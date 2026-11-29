@@ -293,3 +293,51 @@ fn test_autofocus_assigns_initial_focus() {
         Some(text_input_id)
     );
 }
+
+#[test]
+fn first_key_after_autofocus_respects_select_all_on_focus() {
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let input_id = fission_ir::WidgetId::explicit("autofocus-select-all-input");
+    let root = crate::ui::widgets::text_input::TextInput {
+        id: Some(input_id),
+        value: "previous value".into(),
+        autofocus: true,
+        select_all_on_focus: true,
+        ..Default::default()
+    };
+
+    let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+    let root_id = root.lower(&mut cx);
+    cx.ir.root = Some(root_id);
+    let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 50.0));
+    let mut runtime = Runtime::default();
+
+    // The first produced character arrives on the same input turn that
+    // autofocus assigns focus. A later frame boundary must not select that
+    // character away before the next keystroke.
+    for character in ['h', 't'] {
+        runtime
+            .handle_input(
+                InputEvent::Keyboard(KeyEvent::DownWithText {
+                    key_code: KeyCode::Char(character),
+                    modifiers: 0,
+                    text: character.to_string(),
+                }),
+                &cx.ir,
+                &layout,
+            )
+            .unwrap();
+        runtime.post_layout_hook_after_frame(&cx.ir, &layout, false);
+    }
+
+    assert_eq!(
+        runtime
+            .runtime_state
+            .text_edit
+            .get(input_id)
+            .expect("autofocused text input state")
+            .committed_text(),
+        "ht"
+    );
+}

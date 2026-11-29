@@ -1493,6 +1493,12 @@ impl Runtime {
                     Some(autofocus_id),
                     crate::TextEditSource::Programmatic,
                 )?;
+                if matches!(&event, InputEvent::Keyboard(_)) {
+                    // Autofocus can queue select-all-on-focus. Apply that
+                    // selection before delivering the key that assigned
+                    // focus, or the frame hook may select away its text.
+                    self.apply_pending_text_editing(ir, layout);
+                }
             }
         }
 
