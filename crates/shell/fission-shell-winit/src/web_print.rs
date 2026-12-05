@@ -76,15 +76,18 @@ extern "C" {
 }
 
 pub(crate) fn register_web_print_capability(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_with_sync_preflight(
         PRINT_PDF,
-        |request: PrintPdfRequest, ctx: CapabilityCtx| async move {
+        |request: &PrintPdfRequest| {
             request.validate()?;
-            validate_browser_print_options(&request)?;
+            validate_browser_print_options(request)?;
 
-            // Open the surface before awaiting a potentially asynchronous data
-            // stream. This keeps the popup request in the user-action task.
-            let popup = open_print_window().map_err(js_error)?;
+            // This preflight runs synchronously from the user's activation
+            // event. Browser popup policy can block `window.open` after the
+            // operation has been scheduled onto the async executor.
+            open_print_window().map_err(js_error)
+        },
+        |request: PrintPdfRequest, popup, ctx: CapabilityCtx| async move {
             let bytes = match request.pdf {
                 FileWriteSource::Bytes(bytes) => bytes,
                 FileWriteSource::Stream(id) => {
