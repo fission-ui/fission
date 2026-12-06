@@ -464,6 +464,10 @@ impl Lower for TextInput {
                 })
         };
         let needs_default_paragraph_style = !paragraph_styles_for_paint.is_empty()
+            // TextInput keeps the document as one logical value, but shaping
+            // each hard line independently lets the renderer reuse unchanged
+            // paragraph layouts after an edit elsewhere in the file.
+            || (self.multiline && !self.obscure_text && model_text.contains('\n'))
             || self.text_align != IrTextAlign::Start
             || self.text_direction != fission_ir::op::TextDirection::Auto;
         if needs_default_paragraph_style

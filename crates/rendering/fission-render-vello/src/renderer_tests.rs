@@ -495,6 +495,61 @@ fn rich_text_display_break_paints_the_next_segment_after_its_gap() {
 }
 
 #[test]
+fn neutral_paragraph_segmentation_preserves_multiline_text_paint_geometry() {
+    let text = "first line\nsecond paragraph\n";
+    let render = |paragraph_styles| {
+        render_ops(vec![DisplayOp::DrawRichText {
+            runs: vec![fission_render::TextRun {
+                text: text.into(),
+                style: test_style(),
+            }],
+            display_breaks: Vec::new(),
+            paragraph_styles,
+            position: LayoutPoint::new(0.0, 0.0),
+            bounds: LayoutRect::new(0.0, 0.0, 200.0, 120.0),
+            node_id: None,
+            wrap: false,
+            caret_index: None,
+            caret_color: None,
+            caret_width: None,
+            caret_height: None,
+            caret_radius: None,
+            paragraph_style: None,
+            annotations: Vec::new(),
+            resolved_layout: None,
+        }])
+    };
+
+    let unsegmented = render(Vec::new());
+    let segmented = render(vec![fission_ir::op::TextParagraphStyleSpan {
+        text_offset: 0,
+        style: fission_ir::op::TextParagraphLayoutStyle::default(),
+    }]);
+    let sorted_positions = |painter: &RecordingPainter| {
+        let mut positions = painter.glyph_positions.clone();
+        positions.sort_by(|left, right| {
+            left.1
+                .total_cmp(&right.1)
+                .then_with(|| left.0.total_cmp(&right.0))
+        });
+        positions
+    };
+
+    assert_eq!(segmented.glyphs, unsegmented.glyphs);
+    assert_eq!(segmented.glyph_rows.len(), unsegmented.glyph_rows.len());
+    let unsegmented_positions = sorted_positions(&unsegmented);
+    let segmented_positions = sorted_positions(&segmented);
+    assert_eq!(segmented_positions.len(), unsegmented_positions.len());
+    for (segmented, unsegmented) in segmented_positions.iter().zip(&unsegmented_positions) {
+        assert!(
+            (segmented.0 - unsegmented.0).abs() < 0.01
+                && (segmented.1 - unsegmented.1).abs() < 0.01,
+            "neutral paragraph segmentation should preserve glyph geometry: segmented={segmented:?}, unsegmented={unsegmented:?}"
+        );
+    }
+}
+
+#[test]
 fn rich_text_mixed_paragraphs_render_wrapped_indentation_and_alignment() {
     // Keep each word narrower than the 70px content measure. An overflowing
     // unbreakable word is intentionally allowed to extend left when end-aligned.

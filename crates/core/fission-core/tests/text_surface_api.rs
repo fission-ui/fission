@@ -383,6 +383,68 @@ fn text_input_lowers_paragraph_styles_into_shared_layout_boundaries() {
 }
 
 #[test]
+fn multiline_text_input_adds_neutral_paragraph_boundaries_for_rendering() {
+    let text = "first line\nsecond line";
+    let multiline = lower_node(
+        TextInput {
+            value: text.into(),
+            multiline: true,
+            ..Default::default()
+        }
+        .into(),
+    );
+    let single_line = lower_node(TextInput::default().value(text).into());
+
+    let paragraph_styles = |ir: &CoreIR| {
+        paint_ops(ir)
+            .find_map(|op| match op {
+                PaintOp::DrawRichText {
+                    paragraph_styles, ..
+                } => Some(paragraph_styles.clone()),
+                _ => None,
+            })
+            .expect("TextInput rich-text paint op")
+    };
+
+    assert_eq!(
+        paragraph_styles(&multiline),
+        vec![TextParagraphStyleSpan {
+            text_offset: 0,
+            style: TextParagraphLayoutStyle::default(),
+        }],
+        "a neutral initial style activates hard-line paragraph segmentation"
+    );
+    assert!(
+        paragraph_styles(&single_line).is_empty(),
+        "single-line inputs retain their existing layout path"
+    );
+
+    let layout_nodes = fission_core::internal::build_layout_tree(&multiline, &Env::default());
+    let layout_styles = layout_nodes
+        .iter()
+        .find(|node| node.rich_text.is_some())
+        .expect("multiline TextInput layout node")
+        .paragraph_styles
+        .clone();
+    assert_eq!(layout_styles, paragraph_styles(&multiline));
+
+    let semantic_value = multiline
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                semantics.value.as_deref()
+            }
+            _ => None,
+        })
+        .expect("TextInput semantics");
+    assert_eq!(
+        semantic_value, text,
+        "segmentation does not change the value"
+    );
+}
+
+#[test]
 fn container_background_fill_accepts_gradients() {
     let gradient = Fill::LinearGradient {
         start: (0.0, 0.0),
