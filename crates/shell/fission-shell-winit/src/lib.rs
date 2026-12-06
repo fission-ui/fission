@@ -5183,6 +5183,7 @@ where
     sync_env: Option<Arc<dyn Fn(&S, &mut Env) + Send + Sync>>,
     key_handler: Option<KeyHandler<S>>,
     frame_hook: Option<FrameHook<S>>,
+    presented_frame_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     native_surface_handlers: NativeSurfaceRegistry,
     title: String,
     #[cfg(all(
@@ -5263,6 +5264,7 @@ where
             sync_env: None,
             key_handler: None,
             frame_hook: None,
+            presented_frame_hook: None,
             native_surface_handlers: NativeSurfaceRegistry::default(),
             title: "Fission".into(),
             #[cfg(all(
@@ -5432,6 +5434,17 @@ where
         F: Fn(&mut S) -> bool + Send + Sync + 'static,
     {
         self.frame_hook = Some(Arc::new(f));
+        self
+    }
+
+    /// Registers a lightweight callback after each native frame is presented.
+    /// The callback runs on the event-loop thread and must not block or request
+    /// another redraw.
+    pub fn with_presented_frame_hook<F>(mut self, f: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        self.presented_frame_hook = Some(Arc::new(f));
         self
     }
 
@@ -10794,6 +10807,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                             surface_texture,
                                             is_linux_wayland_event_loop(elwt),
                                         );
+                                        if let Some(hook) = &self.presented_frame_hook {
+                                            hook();
+                                        }
                                         let surface_present_ms =
                                             surface_present_started.elapsed().as_secs_f64()
                                                 * 1000.0;

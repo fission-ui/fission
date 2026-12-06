@@ -172,6 +172,17 @@ where
         self
     }
 
+    /// Registers a lightweight callback after each native frame is presented.
+    /// The callback runs on the event-loop thread and must not block or request
+    /// another redraw.
+    pub fn with_presented_frame_hook<F>(mut self, f: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        self.inner = self.inner.with_presented_frame_hook(f);
+        self
+    }
+
     /// Registers an extension that presents opaque custom surfaces in the
     /// desktop host.
     pub fn with_native_surface_handler<H>(mut self, handler: H) -> Self
