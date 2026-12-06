@@ -40,6 +40,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 mod geometry;
 mod paragraph;
@@ -1817,6 +1818,8 @@ impl LayoutEngine {
         viewport_size: LayoutSize,
         scroll_source: &impl ScrollDataSource,
     ) -> Result<LayoutSnapshot> {
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let pass_started = trace_layout.then(Instant::now);
         self.prepare_directional_layout();
         self.active_viewport = viewport_size;
         self.resolved_paragraphs.lock().unwrap().clear();
@@ -1838,6 +1841,7 @@ impl LayoutEngine {
 
         let mut snapshot = LayoutSnapshot::new(viewport_size);
         let mut measure_cache = HashMap::new();
+        let root_started = trace_layout.then(Instant::now);
         self.layout_node_constraints(
             root_node_id,
             constraints,
@@ -1849,14 +1853,22 @@ impl LayoutEngine {
             true,
             0,
         )?;
+        let root_layout_ms = root_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let flyout_width_started = trace_layout.then(Instant::now);
         self.apply_flyout_width_policies(
             viewport_size,
             &mut snapshot,
             &mut measure_cache,
             scroll_source,
         )?;
+        let flyout_width_ms = flyout_width_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let overlays_started = trace_layout.then(Instant::now);
         let visual_location = |node_id: WidgetId| -> Option<LayoutPoint> {
             let mut pos = snapshot.nodes.get(&node_id)?.rect.origin;
             let mut current = self.graph_state.parent_of(node_id);
@@ -1926,7 +1938,11 @@ impl LayoutEngine {
         }
 
         self.apply_flyout_absolute_overrides(&mut snapshot, flyout_abs_overrides)?;
+        let overlays_ms = overlays_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let snapshot_started = trace_layout.then(Instant::now);
         snapshot.paragraphs = self
             .resolved_paragraphs
             .lock()
@@ -1934,6 +1950,16 @@ impl LayoutEngine {
             .iter()
             .map(|(node_id, paragraph)| (*node_id, paragraph.as_ref().clone()))
             .collect();
+        let snapshot_ms = snapshot_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
+        if let Some(started) = pass_started {
+            eprintln!(
+                "[fission-layout] nodes={} root_ms={root_layout_ms:.3} flyout_width_ms={flyout_width_ms:.3} overlays_ms={overlays_ms:.3} snapshot_ms={snapshot_ms:.3} total_ms={:.3}",
+                self.graph_state.ordered_nodes().count(),
+                started.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
         self.graph_state.mark_layout_complete();
         self.incremental_reuse = None;
 
@@ -2374,6 +2400,10 @@ impl LayoutEngine {
             return paragraph;
         }
 
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let resolve_started = trace_layout.then(Instant::now);
+        let mut segment_cache_hits = 0usize;
+        let mut segment_cache_misses = 0usize;
         let paragraph = Arc::new(resolve_rich_text_with_paragraph_styles_using(
             measurer,
             runs,
@@ -2398,8 +2428,10 @@ impl LayoutEngine {
                     segment_runs,
                     style,
                 ) {
+                    segment_cache_hits += 1;
                     return (*cached).clone();
                 }
+                segment_cache_misses += 1;
 
                 let mut part = if let Some(style) = style {
                     measurer.resolve_rich_text_with_paragraph_style(
@@ -2425,6 +2457,16 @@ impl LayoutEngine {
                 (*part).clone()
             },
         ));
+        if let Some(started) = resolve_started {
+            let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+            if duration_ms >= 0.25 || segment_cache_misses > 1 {
+                let text_bytes = runs.iter().map(|run| run.text.len()).sum::<usize>();
+                eprintln!(
+                    "[fission-layout] rich_text node={} bytes={text_bytes} segments_hit={segment_cache_hits} segments_miss={segment_cache_misses} resolve_ms={duration_ms:.3}",
+                    node_id.as_u128(),
+                );
+            }
+        }
         self.resolved_paragraph_cache
             .lock()
             .unwrap()
