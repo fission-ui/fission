@@ -36,7 +36,9 @@ use fission_ir::op::{
 };
 use fission_ir::{FlexDirection as IrFlexDirection, FlexWrap as IrFlexWrap, WidgetId};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 mod geometry;
@@ -1363,8 +1365,45 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
     display_breaks: &[TextDisplayBreak],
     paragraph_styles: &[TextParagraphStyleSpan],
 ) -> ResolvedParagraphLayout {
+    resolve_rich_text_with_paragraph_styles_using(
+        measurer,
+        runs,
+        available_width,
+        display_breaks,
+        paragraph_styles,
+        |measurer, segment_runs, segment_width, style| {
+            let mut part = if let Some(style) = style {
+                measurer.resolve_rich_text_with_paragraph_style(segment_runs, segment_width, style)
+            } else {
+                measurer.resolve_rich_text(segment_runs, segment_width)
+            };
+            if let Some(style) = style {
+                paragraph::inset_resolved_paragraph(&mut part, style.indent, style.text_direction);
+            }
+            part
+        },
+    )
+}
+
+fn resolve_rich_text_with_paragraph_styles_using<M, F>(
+    measurer: &M,
+    runs: &[TextRun],
+    available_width: Option<f32>,
+    display_breaks: &[TextDisplayBreak],
+    paragraph_styles: &[TextParagraphStyleSpan],
+    mut resolve_segment: F,
+) -> ResolvedParagraphLayout
+where
+    M: TextMeasurer + ?Sized,
+    F: FnMut(
+        &M,
+        &[TextRun],
+        Option<f32>,
+        Option<TextParagraphLayoutStyle>,
+    ) -> ResolvedParagraphLayout,
+{
     if display_breaks.is_empty() && paragraph_styles.is_empty() {
-        return measurer.resolve_rich_text(runs, available_width);
+        return resolve_segment(measurer, runs, available_width, None);
     }
 
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
@@ -1389,14 +1428,12 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
             .unwrap_or(0.0)
             .max(0.0);
         let segment_width = available_width.map(|width| (width - indent).max(0.0));
-        let mut part = if let Some(style) = segment.paragraph_style {
-            measurer.resolve_rich_text_with_paragraph_style(&segment_runs, segment_width, style)
-        } else {
-            measurer.resolve_rich_text(&segment_runs, segment_width)
-        };
-        if let Some(style) = segment.paragraph_style {
-            paragraph::inset_resolved_paragraph(&mut part, indent, style.text_direction);
-        }
+        let mut part = resolve_segment(
+            measurer,
+            &segment_runs,
+            segment_width,
+            segment.paragraph_style,
+        );
         if part.size.height <= 0.0 && segment.shape_byte_range.is_empty() {
             let font_size = runs.first().map(|run| run.style.font_size).unwrap_or(16.0);
             let line_height = measurer.measure(" ", font_size, None).1.max(1.0);
@@ -1670,7 +1707,7 @@ impl LayoutEngine {
         if !update.changed_rich_text.is_empty() {
             let mut cache = self.resolved_paragraph_cache.lock().unwrap();
             for node_id in update.changed_rich_text {
-                cache.remove_node(node_id);
+                cache.remove_full_node(node_id);
             }
         }
 
@@ -2357,16 +2394,62 @@ impl LayoutEngine {
         let key = ResolvedParagraphCacheKey {
             node_id,
             width_bits: available_width.map(f32::to_bits),
+            segment_hash: None,
         };
         if let Some(paragraph) = self.resolved_paragraph_cache.lock().unwrap().get(key) {
             return paragraph;
         }
 
-        let paragraph = Arc::new(measurer.resolve_rich_text_with_paragraph_styles(
+        let paragraph = Arc::new(resolve_rich_text_with_paragraph_styles_using(
+            measurer,
             runs,
             available_width,
             display_breaks,
             paragraph_styles,
+            |measurer, segment_runs, segment_width, style| {
+                let mut hasher = DefaultHasher::new();
+                segment_runs.hash(&mut hasher);
+                if let Some(style) = style {
+                    style.indent.to_bits().hash(&mut hasher);
+                    style.text_align.hash(&mut hasher);
+                    style.text_direction.hash(&mut hasher);
+                }
+                let key = ResolvedParagraphCacheKey {
+                    node_id,
+                    width_bits: segment_width.map(f32::to_bits),
+                    segment_hash: Some(hasher.finish()),
+                };
+                if let Some(cached) = self.resolved_paragraph_cache.lock().unwrap().get_segment(
+                    key,
+                    segment_runs,
+                    style,
+                ) {
+                    return (*cached).clone();
+                }
+
+                let mut part = if let Some(style) = style {
+                    measurer.resolve_rich_text_with_paragraph_style(
+                        segment_runs,
+                        segment_width,
+                        style,
+                    )
+                } else {
+                    measurer.resolve_rich_text(segment_runs, segment_width)
+                };
+                if let Some(style) = style {
+                    paragraph::inset_resolved_paragraph(
+                        &mut part,
+                        style.indent.max(0.0),
+                        style.text_direction,
+                    );
+                }
+                let part = Arc::new(part);
+                self.resolved_paragraph_cache
+                    .lock()
+                    .unwrap()
+                    .insert_segment(key, part.clone(), segment_runs, style);
+                (*part).clone()
+            },
         ));
         self.resolved_paragraph_cache
             .lock()

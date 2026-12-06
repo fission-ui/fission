@@ -683,6 +683,58 @@ fn resolved_paragraph_cache_reuses_only_matching_node_runs_and_width() {
 }
 
 #[test]
+fn segmented_layout_reuses_unchanged_paragraph_geometry_after_single_line_edit() {
+    let node_id = WidgetId::from_u128(23);
+    let measurer = Arc::new(CountingParagraphMeasurer::default());
+    let engine = LayoutEngine::new();
+    let paragraph_styles = [TextParagraphStyleSpan {
+        text_offset: 0,
+        style: TextParagraphLayoutStyle::default(),
+    }];
+    let initial_runs = [text_run("first\nmiddle\nlast")];
+
+    let initial = engine.resolve_cached_rich_paragraph(
+        node_id,
+        &initial_runs,
+        &[],
+        &paragraph_styles,
+        Some(400.0),
+        measurer.as_ref(),
+    );
+    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 3);
+
+    let changed_runs = [text_run("first\na substantially longer middle line\nlast")];
+    engine
+        .resolved_paragraph_cache
+        .lock()
+        .unwrap()
+        .remove_full_node(node_id);
+    let changed = engine.resolve_cached_rich_paragraph(
+        node_id,
+        &changed_runs,
+        &[],
+        &paragraph_styles,
+        Some(400.0),
+        measurer.as_ref(),
+    );
+
+    assert_eq!(
+        measurer.resolve_calls.load(Ordering::SeqCst),
+        4,
+        "only the edited paragraph should be shaped again"
+    );
+    assert!(changed.size.width > initial.size.width);
+
+    let uncached = measurer.resolve_rich_text_with_paragraph_styles(
+        &changed_runs,
+        Some(400.0),
+        &[],
+        &paragraph_styles,
+    );
+    assert_eq!(changed.as_ref(), &uncached);
+}
+
+#[test]
 fn reordered_graph_reuses_unchanged_paragraphs_and_invalidates_changed_runs() {
     let root = WidgetId::from_u128(24);
     let paragraph_id = WidgetId::from_u128(25);
@@ -761,6 +813,7 @@ fn resolved_paragraph_cache_obeys_entry_and_byte_limits() {
             ResolvedParagraphCacheKey {
                 node_id: WidgetId::from_u128(10_000 + index as u128),
                 width_bits: Some(100.0f32.to_bits()),
+                segment_hash: None,
             },
             paragraph.clone(),
         );
@@ -775,6 +828,7 @@ fn resolved_paragraph_cache_obeys_entry_and_byte_limits() {
     let oversized_key = ResolvedParagraphCacheKey {
         node_id: WidgetId::from_u128(99_999),
         width_bits: Some(100.0f32.to_bits()),
+        segment_hash: None,
     };
     cache.insert(oversized_key, Arc::new(oversized));
     assert!(!cache.entries.contains_key(&oversized_key));
