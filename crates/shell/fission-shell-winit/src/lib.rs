@@ -898,7 +898,9 @@ enum MainRenderer {
         renderer: GpuSceneRenderer,
         texture_compositor: TextureLayerCompositor,
     },
-    Software,
+    Software {
+        cpu_renderer: fission_render_vello::cpu::CpuRenderer,
+    },
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1393,7 +1395,9 @@ fn create_native_main_renderer(
     );
     let software = |active: &str, reason: String| {
         (
-            MainRenderer::Software,
+            MainRenderer::Software {
+                cpu_renderer: fission_render_vello::cpu::CpuRenderer::new(),
+            },
             RendererReport::new(
                 active,
                 request,
@@ -1678,7 +1682,7 @@ async fn create_webgpu_presenter(
     );
     let active_renderer = match &main_renderer {
         MainRenderer::Vello { .. } => "webgpu-vello",
-        MainRenderer::Software => "webgpu-software",
+        MainRenderer::Software { .. } => "webgpu-software",
     };
     let (backend, adapter) = adapter_labels(device_handle.adapter());
     let renderer_report = RendererReport::new(
@@ -2005,6 +2009,11 @@ fn publish_web_frame_stage_perf(perf: &WebFrameStagePerf<'_>) {
             post_layout_ms: perf.post_layout_ms,
             prepare_ms: perf.prepare_ms,
             render_present_ms: perf.render_present_ms,
+            software_render_ms: perf.software_render_ms,
+            software_scene_recording_ms: perf.software_scene_recording_ms,
+            software_rasterization_ms: perf.software_rasterization_ms,
+            software_output_copy_ms: perf.software_output_copy_ms,
+            software_upload_ms: perf.canvas_upload_ms,
             total_ms: perf.total_ms,
             rebuilt: perf.rebuilt,
             nodes: perf.nodes,
@@ -2016,13 +2025,7 @@ fn publish_web_frame_stage_perf(perf: &WebFrameStagePerf<'_>) {
     set_web_global_json("__FISSION_LAST_FRAME_STAGE_PERF", perf);
 }
 
-#[cfg(target_arch = "wasm32")]
-fn publish_web_input_latency(renderer: &str, latency_ms: f64) {
-    let latency = WebInputLatency {
-        renderer,
-        latency_ms,
-    };
-    append_web_perf_sample("inputLatencies", latency_ms);
+fn publish_input_latency(renderer: &str, latency_ms: f64) {
     diag::emit(
         diag::DiagCategory::Input,
         diag::DiagLevel::Debug,
@@ -2031,6 +2034,16 @@ fn publish_web_input_latency(renderer: &str, latency_ms: f64) {
             latency_ms,
         },
     );
+}
+
+#[cfg(target_arch = "wasm32")]
+fn publish_web_input_latency(renderer: &str, latency_ms: f64) {
+    let latency = WebInputLatency {
+        renderer,
+        latency_ms,
+    };
+    append_web_perf_sample("inputLatencies", latency_ms);
+    publish_input_latency(renderer, latency_ms);
     set_web_global_json("__FISSION_LAST_INPUT_LATENCY", &latency);
 }
 
@@ -6171,8 +6184,7 @@ where
         let mut software_frame_valid = false;
         let mut next_text_trace_seq: u64 = 0;
         let mut pending_text_traces: VecDeque<PendingTextTrace> = VecDeque::new();
-        #[cfg(target_arch = "wasm32")]
-        let mut pending_web_input_at: Option<Instant> = None;
+        let mut pending_input_at: Option<Instant> = None;
         let mut current_mods: u8 = 0;
 
         #[cfg(not(target_os = "android"))]
@@ -7982,6 +7994,34 @@ where
                 // UserEvent — injected by test control server via proxy
                 // ═══════════════════════════════════════════════════════
                 Event::UserEvent(test_event) => {
+                    if matches!(
+                        &test_event,
+                        TestEvent::MouseDown { .. }
+                            | TestEvent::MouseUp { .. }
+                            | TestEvent::PointerDown { .. }
+                            | TestEvent::PointerUp { .. }
+                            | TestEvent::PointerCancel { .. }
+                            | TestEvent::KeyDown { .. }
+                            | TestEvent::KeyUp { .. }
+                            | TestEvent::TextInput { .. }
+                            | TestEvent::ImePreedit { .. }
+                            | TestEvent::ImeCommit { .. }
+                            | TestEvent::ImeCancel
+                            | TestEvent::Scroll { .. }
+                            | TestEvent::PointerScroll { .. }
+                            | TestEvent::Magnify { .. }
+                            | TestEvent::TapText { .. }
+                            | TestEvent::TapSelector { .. }
+                            | TestEvent::ActivateSelector { .. }
+                            | TestEvent::FocusSelector { .. }
+                            | TestEvent::RightClickSelector { .. }
+                            | TestEvent::FillText { .. }
+                            | TestEvent::ClearText { .. }
+                            | TestEvent::Toggle { .. }
+                            | TestEvent::SelectOption { .. }
+                    ) {
+                        pending_input_at.get_or_insert_with(Instant::now);
+                    }
                     let diagnostic_kind = match &test_event {
                         TestEvent::Pump { .. } => 30,
                         TestEvent::Wake => 31,
@@ -8386,7 +8426,7 @@ where
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             render_state.as_ref().is_some_and(|state| {
-                                matches!(&state.main_renderer, MainRenderer::Software)
+                                matches!(&state.main_renderer, MainRenderer::Software { .. })
                             })
                         }
                         #[cfg(target_arch = "wasm32")]
@@ -9721,6 +9761,16 @@ where
                                         prepare_started.elapsed().as_secs_f64() * 1000.0;
                                     record_web_test_diagnostic(350, 0);
                                     let render_started = Instant::now();
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let mut software_render_ms = 0.0;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let mut software_scene_recording_ms = 0.0;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let mut software_rasterization_ms = 0.0;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let mut software_output_copy_ms = 0.0;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let mut software_upload_ms = 0.0;
                                     #[cfg(target_arch = "wasm32")]
                                     let mut software_render_ms = 0.0;
                                     #[cfg(target_arch = "wasm32")]
@@ -9985,7 +10035,7 @@ where
 .ok();
                                                         }
                                                     }
-                                                    MainRenderer::Software => {}
+                                                    MainRenderer::Software { .. } => {}
                                                 }
                                                 record_web_test_diagnostic(368, 2);
                                                 record_web_test_diagnostic(499, 0);
@@ -10206,7 +10256,7 @@ where
                                             paint_hits: stats.paint_hits as u32,
                                             paint_misses: stats.paint_misses as u32,
                                         });
-                                        if let Some(input_at) = pending_web_input_at.take() {
+                                        if let Some(input_at) = pending_input_at.take() {
                                             publish_web_input_latency(
                                                 &active_renderer,
                                                 input_at.elapsed().as_secs_f64() * 1000.0,
@@ -10501,7 +10551,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         .ok();
                                                 }
                                             }
-                                            MainRenderer::Software => {
+                                            MainRenderer::Software { cpu_renderer } => {
                                                 let has_dynamic_surfaces = stats.video_surfaces > 0
                                                     || !pipeline.web_surfaces.is_empty()
                                                     || !pipeline.native_surfaces.is_empty();
@@ -10516,8 +10566,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         .expect(
                                                             "retained render scene missing before render",
                                                         );
-                                                    let Ok(rgba) =
-                                                        fission_render_vello::cpu::render_to_rgba8(
+                                                    let software_render_started = Instant::now();
+                                                    let Ok((rgba, timings)) = cpu_renderer
+                                                        .render_to_rgba8_with_timings(
                                                             retained_scene,
                                                             render_target_size.0,
                                                             render_target_size.1,
@@ -10560,6 +10611,19 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         diag::end_frame(diag::FrameStats::default());
                                                         return;
                                                     };
+                                                    software_render_ms = software_render_started
+                                                        .elapsed()
+                                                        .as_secs_f64()
+                                                        * 1000.0;
+                                                    software_scene_recording_ms =
+                                                        timings.scene_recording.as_secs_f64()
+                                                            * 1000.0;
+                                                    software_rasterization_ms =
+                                                        timings.rasterization.as_secs_f64()
+                                                            * 1000.0;
+                                                    software_output_copy_ms =
+                                                        timings.output_copy.as_secs_f64() * 1000.0;
+                                                    let software_upload_started = Instant::now();
                                                     device_handle.queue.write_texture(
                                                         wgpu::TexelCopyTextureInfo {
                                                             texture: &render_state
@@ -10585,6 +10649,10 @@ fission_render_vello::cpu::render_to_rgba8(
                                                             depth_or_array_layers: 1,
                                                         },
                                                     );
+                                                    software_upload_ms = software_upload_started
+                                                        .elapsed()
+                                                        .as_secs_f64()
+                                                        * 1000.0;
                                                     software_frame_valid = true;
                                                 }
                                             }
@@ -10672,6 +10740,12 @@ fission_render_vello::cpu::render_to_rgba8(
                                             &mut pending_text_traces,
                                             presented_frames,
                                         );
+                                        if let Some(input_at) = pending_input_at.take() {
+                                            publish_input_latency(
+                                                &render_state.renderer_report.active,
+                                                input_at.elapsed().as_secs_f64() * 1000.0,
+                                            );
+                                        }
 
                                         diag::emit(
                                             diag::DiagCategory::Frame,
@@ -10701,6 +10775,11 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     .elapsed()
                                                     .as_secs_f64()
                                                     * 1000.0,
+                                                software_render_ms,
+                                                software_scene_recording_ms,
+                                                software_rasterization_ms,
+                                                software_output_copy_ms,
+                                                software_upload_ms,
                                                 total_ms: now.elapsed().as_secs_f64() * 1000.0,
                                                 rebuilt,
                                                 nodes: pipeline
@@ -10856,8 +10935,7 @@ fission_render_vello::cpu::render_to_rgba8(
                             }
                         }
                         WindowEvent::MouseInput { state, button, .. } => {
-                            #[cfg(target_arch = "wasm32")]
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             if let Some(position) = last_cursor_position {
                                 let point =
                                     window_physical_position_to_layout_point(window, position);
@@ -10917,8 +10995,7 @@ fission_render_vello::cpu::render_to_rgba8(
                             }
                         }
                         WindowEvent::MouseWheel { delta, phase, .. } => {
-                            #[cfg(target_arch = "wasm32")]
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             if let Some(position) = last_cursor_position {
                                 let scale_factor = window.scale_factor();
                                 let point =
@@ -10997,8 +11074,7 @@ fission_render_vello::cpu::render_to_rgba8(
                             );
                         }
                         WindowEvent::Touch(touch) => {
-                            #[cfg(target_arch = "wasm32")]
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             let current_position = touch.location;
                             // Some mobile backends report the end/cancel location after the
                             // contact has already been cleared. Keep the last active touch
@@ -11172,8 +11248,7 @@ fission_render_vello::cpu::render_to_rgba8(
                             }
                         }
                         WindowEvent::KeyboardInput { event, .. } => {
-                            #[cfg(target_arch = "wasm32")]
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             if event.state.is_pressed() {
                                 use winit::keyboard::{Key, NamedKey};
                                 let history_command = match &event.logical_key {
@@ -11276,7 +11351,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                 WebClipboardAction, WebInputEvent, WebSelectionDirection,
                             };
 
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             let input_event = match &web_input {
                                 WebInputEvent::ContextMenuRequested { position, .. } => {
                                     if browser_defaults.contains(BrowserDefaults::CONTEXT_MENU) {
@@ -11422,8 +11497,7 @@ fission_render_vello::cpu::render_to_rgba8(
                             }
                         }
                         WindowEvent::Ime(ime) => {
-                            #[cfg(target_arch = "wasm32")]
-                            pending_web_input_at.get_or_insert_with(Instant::now);
+                            pending_input_at.get_or_insert_with(Instant::now);
                             if let (Some(ir), Some(layout)) =
                                 (&pipeline.prev_ir, &pipeline.last_snapshot)
                             {
