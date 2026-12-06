@@ -9,7 +9,7 @@ use fission_ir::op::{
     TextOverflow, TextParagraphStyle, TextWidthBasis,
 };
 use fission_ir::{semantics::ActionTrigger, ActionEntry};
-use fission_layout::TextMeasurer;
+use fission_layout::{ResolvedParagraphDisplayBreak, TextMeasurer};
 use fission_render::{
     Color as RenderColor, DisplayList, DisplayOp, Fill as RenderFill, LayoutPoint, LayoutRect,
     RenderScene, Renderer, TextStyle as RenderTextStyle,
@@ -547,6 +547,65 @@ fn neutral_paragraph_segmentation_preserves_multiline_text_paint_geometry() {
             "neutral paragraph segmentation should preserve glyph geometry: segmented={segmented:?}, unsegmented={unsegmented:?}"
         );
     }
+}
+
+#[test]
+fn segmented_rich_text_encodes_only_paragraphs_near_the_active_clip() {
+    let text = "first\nsecond\nthird";
+    let mut list = DisplayList::new(LayoutRect::new(0.0, 0.0, 200.0, 200.0));
+    list.push(DisplayOp::ClipRect(LayoutRect::new(
+        0.0, 55.0, 200.0, 145.0,
+    )));
+    list.push(DisplayOp::DrawRichText {
+        runs: vec![fission_render::TextRun {
+            text: text.into(),
+            style: test_style(),
+        }],
+        display_breaks: Vec::new(),
+        paragraph_styles: vec![fission_ir::op::TextParagraphStyleSpan {
+            text_offset: 0,
+            style: fission_ir::op::TextParagraphLayoutStyle::default(),
+        }],
+        position: LayoutPoint::new(0.0, 0.0),
+        bounds: LayoutRect::new(0.0, 0.0, 200.0, 60.0),
+        node_id: None,
+        wrap: false,
+        caret_index: None,
+        caret_color: None,
+        caret_width: None,
+        caret_height: None,
+        caret_radius: None,
+        paragraph_style: None,
+        annotations: Vec::new(),
+        resolved_layout: Some(fission_render::ResolvedParagraphLayout {
+            constraint_width: None,
+            size: fission_render::LayoutSize::new(200.0, 60.0),
+            lines: Vec::new(),
+            inline_boxes: Vec::new(),
+            clusters: Vec::new(),
+            glyphs: Vec::new(),
+            caret_stops: Vec::new(),
+            selection_boxes: Vec::new(),
+            display_breaks: vec![
+                ResolvedParagraphDisplayBreak {
+                    text_offset: "first\n".len(),
+                    gap_rect: LayoutRect::new(0.0, 20.0, 200.0, 0.0),
+                },
+                ResolvedParagraphDisplayBreak {
+                    text_offset: "first\nsecond\n".len(),
+                    gap_rect: LayoutRect::new(0.0, 40.0, 200.0, 0.0),
+                },
+            ],
+        }),
+    });
+
+    let mut painter = RecordingPainter::default();
+    test_renderer(&mut painter)
+        .render_scene(&RenderScene::from_display_list(list))
+        .expect("render clipped text scene");
+
+    assert_eq!(painter.glyph_rows.len(), 1);
+    assert!(painter.glyph_rows[0] > 45.0);
 }
 
 #[test]
