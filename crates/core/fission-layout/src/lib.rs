@@ -44,6 +44,7 @@ use std::sync::{Arc, Mutex};
 mod geometry;
 mod paragraph;
 mod paragraph_cache;
+mod rich_text_slicer;
 mod spotlight;
 use geometry::{intersect_rect, union_rect};
 mod stack;
@@ -53,6 +54,7 @@ pub use paragraph::{
     ResolvedParagraphLayout, RichTextInlineBox, RichTextLayoutInfo, TextDisplaySegment,
 };
 use paragraph_cache::{ResolvedParagraphCache, ResolvedParagraphCacheKey};
+use rich_text_slicer::RichTextRunSlicer;
 use spotlight::spotlight_regions;
 
 mod flyout;
@@ -1408,6 +1410,7 @@ where
 
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
     let segments = split_text_layout_segments(&text, display_breaks, paragraph_styles);
+    let mut run_slicer = RichTextRunSlicer::new(runs);
 
     let mut resolved = ResolvedParagraphLayout::empty(available_width);
     let mut paragraph_y = 0.0;
@@ -1419,8 +1422,7 @@ where
         let shaped_byte_len = segment.shape_byte_range.end - segment.shape_byte_range.start;
         let trailing_separator = segment.byte_range.end - segment.shape_byte_range.end;
         let include_shape_end = segment_index + 1 == segments.len() || trailing_separator > 0;
-        let segment_runs =
-            slice_text_runs(runs, segment.shape_byte_range.clone(), include_shape_end);
+        let segment_runs = run_slicer.slice(segment.shape_byte_range.clone(), include_shape_end);
         let indent = segment
             .paragraph_style
             .map(|style| style.indent)
@@ -1550,34 +1552,6 @@ where
         display_break.gap_rect.size.width = gap_width;
     }
     resolved
-}
-
-fn slice_text_runs(
-    runs: &[TextRun],
-    range: std::ops::Range<usize>,
-    include_end: bool,
-) -> Vec<TextRun> {
-    let mut offset = 0usize;
-    let mut sliced = Vec::new();
-    for run in runs {
-        if run.text.is_empty()
-            && offset >= range.start
-            && (offset < range.end || (include_end && offset == range.end))
-        {
-            sliced.push(run.clone());
-        }
-        let run_end = offset + run.text.len();
-        let start = offset.max(range.start);
-        let end = run_end.min(range.end);
-        if start < end {
-            sliced.push(TextRun {
-                text: run.text[start - offset..end - offset].to_owned(),
-                style: run.style.clone(),
-            });
-        }
-        offset = run_end;
-    }
-    sliced
 }
 
 /// The constraint-based layout solver.

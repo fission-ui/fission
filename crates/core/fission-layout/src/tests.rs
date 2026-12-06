@@ -6,7 +6,7 @@ use super::{
     flyout_root_position, resolve_length, resolve_position_length, split_text_display_segments,
     LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint, LayoutRect, LayoutSize,
     ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox, ResolvedParagraphLayout,
-    TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
+    RichTextRunSlicer, TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
 };
 use fission_ir::op::{
     BoxStyle, Color, FontStyle, GridTrack, Length, ResponsiveCondition, ResponsiveQuery, TextAlign,
@@ -326,6 +326,71 @@ fn text_run(text: &str) -> TextRun {
             background_color: None,
             typography: Default::default(),
         },
+    }
+}
+
+fn reference_slice_text_runs(
+    runs: &[TextRun],
+    range: std::ops::Range<usize>,
+    include_end: bool,
+) -> Vec<TextRun> {
+    let mut offset = 0usize;
+    let mut sliced = Vec::new();
+    for run in runs {
+        if run.text.is_empty()
+            && offset >= range.start
+            && (offset < range.end || (include_end && offset == range.end))
+        {
+            sliced.push(run.clone());
+        }
+        let run_end = offset + run.text.len();
+        let start = offset.max(range.start);
+        let end = run_end.min(range.end);
+        if start < end {
+            sliced.push(TextRun {
+                text: run.text[start - offset..end - offset].to_owned(),
+                style: run.style.clone(),
+            });
+        }
+        offset = run_end;
+    }
+    sliced
+}
+
+#[test]
+fn rich_text_run_slicer_matches_full_scan_at_paragraph_boundaries() {
+    let mut empty_at_start = text_run("");
+    empty_at_start.style.color = Color::RED;
+    let mut empty_at_two = text_run("");
+    empty_at_two.style.color = Color::GREEN;
+    let mut empty_at_four = text_run("");
+    empty_at_four.style.color = Color::BLUE;
+    let mut empty_at_end = text_run("");
+    empty_at_end.style.color = Color::BLACK;
+    let runs = vec![
+        empty_at_start,
+        text_run("ab"),
+        empty_at_two,
+        text_run("c\n"),
+        empty_at_four,
+        text_run("def"),
+        empty_at_end,
+    ];
+    let segments = [
+        (0..0, true),
+        (0..2, true),
+        (2..4, false),
+        (4..7, true),
+        (7..7, true),
+    ];
+    let mut slicer = RichTextRunSlicer::new(&runs);
+
+    for (range, include_end) in segments {
+        assert_eq!(
+            slicer.slice(range.clone(), include_end),
+            reference_slice_text_runs(&runs, range.clone(), include_end),
+            "slicing differs for paragraph range {range:?}"
+        );
     }
 }
 

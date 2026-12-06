@@ -50,12 +50,28 @@ pub fn split_text_layout_segments(
     breaks: &[TextDisplayBreak],
     paragraph_styles: &[TextParagraphStyleSpan],
 ) -> Vec<TextDisplaySegment> {
-    let mut grapheme_bytes = text
-        .grapheme_indices(true)
-        .map(|(byte_offset, _)| byte_offset)
-        .collect::<Vec<_>>();
-    grapheme_bytes.push(text.len());
-    let grapheme_count = grapheme_bytes.len().saturating_sub(1);
+    // Every byte offset is a grapheme boundary in ASCII text. Avoid allocating
+    // and filling a byte-offset table for the common source-code case.
+    let grapheme_bytes = (!text.is_ascii()).then(|| {
+        let mut offsets = text
+            .grapheme_indices(true)
+            .map(|(byte_offset, _)| byte_offset)
+            .collect::<Vec<_>>();
+        offsets.push(text.len());
+        offsets
+    });
+    let grapheme_count = grapheme_bytes
+        .as_ref()
+        .map_or(text.len(), |offsets| offsets.len().saturating_sub(1));
+    let grapheme_index_at_byte = |byte_offset: usize| match grapheme_bytes.as_ref() {
+        Some(offsets) => offsets.binary_search(&byte_offset).ok(),
+        None => (byte_offset <= text.len()).then_some(byte_offset),
+    };
+    let byte_offset_at_grapheme_index = |grapheme_index: usize| {
+        grapheme_bytes
+            .as_ref()
+            .map_or(grapheme_index, |offsets| offsets[grapheme_index])
+    };
 
     #[derive(Clone, Copy)]
     struct Boundary {
@@ -68,9 +84,7 @@ pub fn split_text_layout_segments(
         .iter()
         .copied()
         .filter_map(|display_break| {
-            let grapheme_index = grapheme_bytes
-                .binary_search(&display_break.text_offset)
-                .ok()?;
+            let grapheme_index = grapheme_index_at_byte(display_break.text_offset)?;
             let valid_gap = display_break.gap_after.is_finite() && display_break.gap_after >= 0.0;
             (valid_gap && grapheme_index > 0 && grapheme_index < grapheme_count).then_some(
                 Boundary {
@@ -83,7 +97,7 @@ pub fn split_text_layout_segments(
         .collect::<Vec<_>>();
 
     for span in paragraph_styles {
-        let Ok(grapheme_index) = grapheme_bytes.binary_search(&span.text_offset) else {
+        let Some(grapheme_index) = grapheme_index_at_byte(span.text_offset) else {
             continue;
         };
         let mut style = span.style;
@@ -100,16 +114,14 @@ pub fn split_text_layout_segments(
     }
 
     if !paragraph_styles.is_empty() {
-        for (grapheme_index, grapheme) in text.grapheme_indices(true) {
-            if grapheme == "\n" || grapheme == "\r\n" {
-                let offset = grapheme_index + grapheme.len();
-                if let Ok(boundary_index) = grapheme_bytes.binary_search(&offset) {
-                    boundaries.push(Boundary {
-                        grapheme_index: boundary_index,
-                        display_break: None,
-                        paragraph_style: None,
-                    });
-                }
+        for (newline_start, _) in text.match_indices('\n') {
+            let byte_offset = newline_start + 1;
+            if let Some(boundary_index) = grapheme_index_at_byte(byte_offset) {
+                boundaries.push(Boundary {
+                    grapheme_index: boundary_index,
+                    display_break: None,
+                    paragraph_style: None,
+                });
             }
         }
     }
@@ -149,8 +161,8 @@ pub fn split_text_layout_segments(
             continue;
         }
         let end = boundary.grapheme_index;
-        let byte_start = grapheme_bytes[start];
-        let byte_end = grapheme_bytes[end];
+        let byte_start = byte_offset_at_grapheme_index(start);
+        let byte_end = byte_offset_at_grapheme_index(end);
         let shape_end = if byte_start < byte_end && text[..byte_end].ends_with("\r\n") {
             byte_end - 2
         } else if byte_start < byte_end && text[..byte_end].ends_with('\n') {
@@ -182,8 +194,10 @@ pub fn split_text_layout_segments(
     {
         segments.push(TextDisplaySegment {
             grapheme_range: start..grapheme_count,
-            byte_range: grapheme_bytes[start]..grapheme_bytes[grapheme_count],
-            shape_byte_range: grapheme_bytes[start]..grapheme_bytes[grapheme_count],
+            byte_range: byte_offset_at_grapheme_index(start)
+                ..byte_offset_at_grapheme_index(grapheme_count),
+            shape_byte_range: byte_offset_at_grapheme_index(start)
+                ..byte_offset_at_grapheme_index(grapheme_count),
             break_after: None,
             paragraph_style: style,
             boundary_after: false,
