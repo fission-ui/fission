@@ -1,4 +1,5 @@
-use super::{build_layout_tree, local_paint_hash, Pipeline};
+use super::{build_layout_tree, local_paint_hash, update_layout_tree, Pipeline};
+use fission_core::diff::diff_ir;
 use fission_core::env::Env;
 use fission_core::ScrollStateMap;
 use fission_ir::op::{Color, Fill};
@@ -6,7 +7,11 @@ use fission_ir::{CoreIR, LayoutOp, Op, PaintOp, WidgetId};
 use fission_layout::{LayoutEngine, LayoutRect, LayoutSize};
 use std::hash::{Hash, Hasher};
 
-fn painted_siblings_ir(first_color: Color, second_color: Option<Color>) -> CoreIR {
+fn painted_siblings_ir(
+    first_color: Color,
+    second_color: Option<Color>,
+    first_width: f32,
+) -> CoreIR {
     let root = WidgetId::derived(51, &[0]);
     let first_box = WidgetId::derived(51, &[1]);
     let first_paint = WidgetId::derived(51, &[2]);
@@ -29,7 +34,7 @@ fn painted_siblings_ir(first_color: Color, second_color: Option<Color>) -> CoreI
     ir.add_node(
         first_box,
         Op::Layout(LayoutOp::Box {
-            width: Some(40.0),
+            width: Some(first_width),
             height: Some(20.0),
             min_width: None,
             max_width: None,
@@ -125,7 +130,7 @@ fn refresh_ir_hashes(ir: &mut CoreIR, node_id: WidgetId) -> u64 {
 #[test]
 fn flattened_layout_node_order_is_stable_across_ir_rebuilds() {
     let expected: Vec<_> = build_layout_tree(
-        &painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        &painted_siblings_ir(Color::RED, Some(Color::BLUE), 40.0),
         &Env::default(),
     )
     .into_iter()
@@ -134,13 +139,47 @@ fn flattened_layout_node_order_is_stable_across_ir_rebuilds() {
 
     for _ in 0..32 {
         let actual: Vec<_> = build_layout_tree(
-            &painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+            &painted_siblings_ir(Color::RED, Some(Color::BLUE), 40.0),
             &Env::default(),
         )
         .into_iter()
         .map(|node| node.id)
         .collect();
         assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn incremental_layout_input_updates_match_full_rebuilds() {
+    let env = Env::default();
+    let mut previous_ir = painted_siblings_ir(Color::RED, None, 40.0);
+    let mut incremental = build_layout_tree(&previous_ir, &env);
+    let inherited_paint = WidgetId::derived(51, &[2]);
+
+    let updates = [
+        painted_siblings_ir(Color::RED, None, 72.0),
+        painted_siblings_ir(Color::RED, Some(Color::BLUE), 72.0),
+        painted_siblings_ir(Color::RED, None, 72.0),
+    ];
+
+    for next_ir in updates {
+        let diff = diff_ir(&previous_ir, &next_ir);
+        let changed = update_layout_tree(&next_ir, &mut incremental, &diff.dirty_layout, &env);
+
+        assert_eq!(
+            incremental,
+            build_layout_tree(&next_ir, &env),
+            "incremental layout inputs must match a full rebuild"
+        );
+
+        if diff.dirty_layout.contains(&WidgetId::derived(51, &[1])) {
+            assert!(
+                changed.contains(&inherited_paint),
+                "a changed single-child box must refresh its inherited-size child"
+            );
+        }
+
+        previous_ir = next_ir;
     }
 }
 
@@ -155,7 +194,7 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
     let second_paint = WidgetId::derived(51, &[4]);
 
     pipeline.replace_ir(
-        painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        painted_siblings_ir(Color::RED, Some(Color::BLUE), 40.0),
         &Env::default(),
     );
     pipeline
@@ -176,7 +215,7 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
     assert!(pipeline.boundary_cache.contains_key(&second_box));
 
     pipeline.replace_ir(
-        painted_siblings_ir(Color::GREEN, Some(Color::BLUE)),
+        painted_siblings_ir(Color::GREEN, Some(Color::BLUE), 40.0),
         &Env::default(),
     );
     assert!(pipeline.paint_cache.contains_key(&second_paint));
@@ -230,14 +269,17 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
     assert!(colors.contains(&green));
     assert!(colors.contains(&blue));
 
-    pipeline.replace_ir(painted_siblings_ir(Color::GREEN, None), &Env::default());
+    pipeline.replace_ir(
+        painted_siblings_ir(Color::GREEN, None, 40.0),
+        &Env::default(),
+    );
     assert!(!pipeline.paint_cache.contains_key(&second_paint));
     assert!(!pipeline.boundary_cache.contains_key(&second_box));
 }
 
 #[test]
 fn local_paint_cache_key_includes_display_list_bounds() {
-    let ir = painted_siblings_ir(Color::RED, None);
+    let ir = painted_siblings_ir(Color::RED, None, 40.0);
     let node = ir
         .nodes
         .get(&WidgetId::derived(51, &[2]))
@@ -260,7 +302,7 @@ fn full_layout_invalidates_geometry_dependent_render_caches() {
     let render_size = LayoutSize::new(320.0, 240.0);
 
     pipeline.replace_ir(
-        painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        painted_siblings_ir(Color::RED, Some(Color::BLUE), 40.0),
         &Env::default(),
     );
     pipeline

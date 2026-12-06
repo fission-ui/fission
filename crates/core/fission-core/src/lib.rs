@@ -224,7 +224,9 @@ pub mod authoring {
 /// widget-authoring contract is re-exported from there.
 pub mod internal {
     pub use crate::build_context::BuildCtx;
-    pub use crate::lowering::{build_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext};
+    pub use crate::lowering::{
+        build_layout_tree, update_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext,
+    };
 
     /// Mutable access to the IR a context is lowering into.
     ///

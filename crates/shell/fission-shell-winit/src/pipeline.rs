@@ -3,8 +3,8 @@ mod transform_matrix;
 use anyhow::Result;
 use fission_core::diff::diff_ir;
 use fission_core::env::{Env, VideoStateMap, WebStateMap};
-use fission_core::internal::build_layout_tree;
 use fission_core::internal::downcast_render_object;
+use fission_core::internal::{build_layout_tree, update_layout_tree};
 use fission_core::scrollbar::{scrollbar_geometry_for_node, ScrollbarPalette, ScrollbarStyle};
 use fission_core::{LayoutPoint, ScrollStateMap, ViewportStateMap};
 use fission_core::{MotionPropertyId, MotionStateMap};
@@ -276,6 +276,7 @@ impl Pipeline {
     pub fn replace_ir(&mut self, next_ir: CoreIR, env: &Env) -> InvalidationSet {
         let mut invalidation = InvalidationSet::default();
         let mut changed_nodes = HashSet::new();
+        let mut changed_layout_nodes = HashSet::new();
         self.scrollbar_paint.set_theme(&env.theme.tokens);
         let mut rebuild_layout_tree = self.prev_ir.is_none();
 
@@ -287,7 +288,9 @@ impl Pipeline {
             if !diff.dirty_layout.is_empty() {
                 invalidation.mark_layout();
                 self.pending_layout_invalidated = true;
-                self.pending_layout_dirty_nodes.extend(diff.dirty_layout);
+                changed_layout_nodes.extend(diff.dirty_layout.iter().copied());
+                self.pending_layout_dirty_nodes
+                    .extend(diff.dirty_layout.iter().copied());
             }
             if !diff.dirty_paint.is_empty() {
                 invalidation.mark_paint();
@@ -303,7 +306,17 @@ impl Pipeline {
         }
 
         if rebuild_layout_tree {
-            self.layout_input_nodes = build_layout_tree(&next_ir, env);
+            if self.prev_ir.is_none() {
+                self.layout_input_nodes = build_layout_tree(&next_ir, env);
+            } else {
+                let updated_nodes = update_layout_tree(
+                    &next_ir,
+                    &mut self.layout_input_nodes,
+                    &changed_layout_nodes,
+                    env,
+                );
+                self.pending_layout_dirty_nodes.extend(updated_nodes);
+            }
         }
 
         if invalidation.layout {
