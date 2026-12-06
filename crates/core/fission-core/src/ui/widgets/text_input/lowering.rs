@@ -1,5 +1,19 @@
 use super::*;
 
+fn text_chunks_match<'a>(text: &str, chunks: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut offset = 0;
+    for chunk in chunks {
+        let Some(remaining) = text.get(offset..) else {
+            return false;
+        };
+        let Some(remaining) = remaining.strip_prefix(chunk) else {
+            return false;
+        };
+        offset = text.len() - remaining.len();
+    }
+    offset == text.len()
+}
+
 impl Lower for TextInput {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let input_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
@@ -523,11 +537,7 @@ impl Lower for TextInput {
         } else if let Some(styled) = &self.styled_runs {
             // Preserve syntax colouring while letting the widget-level typography
             // define the default family/weight/spacing.
-            let styled_text = styled
-                .iter()
-                .map(|run| run.text.as_str())
-                .collect::<String>();
-            if styled_text == display_text {
+            if text_chunks_match(&display_text, styled.iter().map(|run| run.text.as_str())) {
                 runs = styled
                     .iter()
                     .cloned()
@@ -1246,5 +1256,23 @@ impl Lower for TextInput {
             }),
         );
         semantics_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text_chunks_match;
+
+    #[test]
+    fn text_chunks_match_without_joining_and_respect_utf8_boundaries() {
+        assert!(text_chunks_match("café 🦀", ["ca", "fé ", "🦀"]));
+        assert!(text_chunks_match("", std::iter::empty()));
+    }
+
+    #[test]
+    fn text_chunks_reject_mismatch_and_incomplete_values() {
+        assert!(!text_chunks_match("café", ["ca", "fo"]));
+        assert!(!text_chunks_match("café", ["ca"]));
+        assert!(!text_chunks_match("café", ["café", "!"]));
     }
 }
