@@ -4228,6 +4228,11 @@ fn report_frame_failure(stage: &str, error: &dyn std::fmt::Display) {
     }
 }
 
+fn build_phase_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("FISSION_BUILD_PHASE_TRACE").is_some())
+}
+
 fn fission_key_down_event(code: KeyCode, modifiers: u8, produced_text: Option<&str>) -> InputEvent {
     // Native backends also attach control text to Tab/Enter/Escape. Preserve
     // their key identity so ordinary focus traversal and activation still run.
@@ -9498,6 +9503,11 @@ where
                             let update_ms = now.elapsed().as_secs_f64() * 1000.0;
                             let build_started = Instant::now();
                             let rebuilt = invalidations.build || pipeline.prev_ir.is_none();
+                            let trace_build_phases = build_phase_trace_enabled();
+                            let widget_tree_ms;
+                            let identity_resolution_ms;
+                            let ir_lowering_ms;
+                            let ir_diff_ms;
                             record_web_test_diagnostic(310, u32::from(rebuilt));
                             if rebuilt {
                                 let (
@@ -9520,18 +9530,27 @@ where
                                     );
                                     let mut ctx = BuildCtx::new();
                                     record_web_test_diagnostic(311, 0);
+                                    let widget_tree_started = trace_build_phases.then(Instant::now);
                                     let node = fission_core::build::enter_with_root(
                                         &mut ctx,
                                         &view,
                                         root_widget_id,
                                         || root_widget.clone().into(),
                                     );
+                                    widget_tree_ms = widget_tree_started
+                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                        .unwrap_or_default();
                                     record_web_test_diagnostic(312, 0);
+                                    let identity_resolution_started =
+                                        trace_build_phases.then(Instant::now);
                                     let node =
                                         fission_core::internal::resolve_widget_identities_owned(
                                             node,
                                             root_widget_id,
                                         );
+                                    identity_resolution_ms = identity_resolution_started
+                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                        .unwrap_or_default();
                                     record_web_test_diagnostic(313, 0);
                                     let resources = ctx.take_resources();
                                     let motion_declarations = ctx.take_motion_declarations();
@@ -9654,6 +9673,7 @@ where
                                 }
                                 .into();
 
+                                let ir_lowering_started = trace_build_phases.then(Instant::now);
                                 let ir = {
                                     let mut lower_cx = LoweringContext::new(
                                         &env,
@@ -9675,6 +9695,9 @@ where
                                     lower_cx.set_root(root_id);
                                     lower_cx.into_ir()
                                 };
+                                ir_lowering_ms = ir_lowering_started
+                                    .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                    .unwrap_or_default();
 
                                 match runtime.reconcile_focus(&ir) {
                                     Ok(true) => invalidations.mark_build(),
@@ -9684,9 +9707,26 @@ where
                                     }
                                 }
 
+                                let ir_diff_started = trace_build_phases.then(Instant::now);
                                 let pipeline_invalidations = pipeline.replace_ir(ir, &env);
+                                ir_diff_ms = ir_diff_started
+                                    .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                    .unwrap_or_default();
                                 invalidations.merge(pipeline_invalidations);
                                 last_built_viewport = Some(build_viewport);
+                                if trace_build_phases {
+                                    let total_ms = build_started.elapsed().as_secs_f64() * 1000.0;
+                                    let measured_ms = widget_tree_ms
+                                        + identity_resolution_ms
+                                        + ir_lowering_ms
+                                        + ir_diff_ms;
+                                    let node_count =
+                                        pipeline.prev_ir.as_ref().map_or(0, |ir| ir.nodes.len());
+                                    eprintln!(
+                                        "[fission-perf] build_phases nodes={node_count} widget_tree_ms={widget_tree_ms:.3} identity_ms={identity_resolution_ms:.3} lower_ir_ms={ir_lowering_ms:.3} diff_ir_ms={ir_diff_ms:.3} other_ms={:.3}",
+                                        (total_ms - measured_ms).max(0.0),
+                                    );
+                                }
                             }
                             record_web_test_diagnostic(314, 0);
                             let build_ms = build_started.elapsed().as_secs_f64() * 1000.0;
