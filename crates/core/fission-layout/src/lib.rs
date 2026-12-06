@@ -2428,10 +2428,14 @@ impl LayoutEngine {
                     segment_runs,
                     style,
                 ) {
-                    segment_cache_hits += 1;
+                    if trace_layout {
+                        segment_cache_hits += 1;
+                    }
                     return (*cached).clone();
                 }
-                segment_cache_misses += 1;
+                if trace_layout {
+                    segment_cache_misses += 1;
+                }
 
                 let mut part = if let Some(style) = style {
                     measurer.resolve_rich_text_with_paragraph_style(
@@ -2461,9 +2465,12 @@ impl LayoutEngine {
             let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
             if duration_ms >= 0.25 || segment_cache_misses > 1 {
                 let text_bytes = runs.iter().map(|run| run.text.len()).sum::<usize>();
+                let cache = self.resolved_paragraph_cache.lock().unwrap();
                 eprintln!(
-                    "[fission-layout] rich_text node={} bytes={text_bytes} segments_hit={segment_cache_hits} segments_miss={segment_cache_misses} resolve_ms={duration_ms:.3}",
+                    "[fission-layout] rich_text node={} bytes={text_bytes} segments_hit={segment_cache_hits} segments_miss={segment_cache_misses} cache_entries={} cache_bytes={} resolve_ms={duration_ms:.3}",
                     node_id.as_u128(),
+                    cache.entries.len(),
+                    cache.estimated_bytes,
                 );
             }
         }
