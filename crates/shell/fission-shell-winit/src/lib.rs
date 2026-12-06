@@ -1958,8 +1958,17 @@ struct WebFrameStagePerf<'a> {
     build_ms: f64,
     layout_ms: f64,
     post_layout_ms: f64,
+    focus_reconcile_ms: f64,
+    runtime_post_layout_ms: f64,
+    scrollbar_update_ms: f64,
+    accessibility_update_ms: f64,
     prepare_ms: f64,
     render_present_ms: f64,
+    surface_acquire_ms: f64,
+    surface_blit_ms: f64,
+    surface_submit_ms: f64,
+    screenshot_ms: f64,
+    surface_present_ms: f64,
     software_render_ms: f64,
     software_scene_recording_ms: f64,
     software_rasterization_ms: f64,
@@ -2007,8 +2016,17 @@ fn publish_web_frame_stage_perf(perf: &WebFrameStagePerf<'_>) {
             build_ms: perf.build_ms,
             layout_ms: perf.layout_ms,
             post_layout_ms: perf.post_layout_ms,
+            focus_reconcile_ms: perf.focus_reconcile_ms,
+            runtime_post_layout_ms: perf.runtime_post_layout_ms,
+            scrollbar_update_ms: perf.scrollbar_update_ms,
+            accessibility_update_ms: perf.accessibility_update_ms,
             prepare_ms: perf.prepare_ms,
             render_present_ms: perf.render_present_ms,
+            surface_acquire_ms: perf.surface_acquire_ms,
+            surface_blit_ms: perf.surface_blit_ms,
+            surface_submit_ms: perf.surface_submit_ms,
+            screenshot_ms: perf.screenshot_ms,
+            surface_present_ms: perf.surface_present_ms,
             software_render_ms: perf.software_render_ms,
             software_scene_recording_ms: perf.software_scene_recording_ms,
             software_rasterization_ms: perf.software_rasterization_ms,
@@ -9688,6 +9706,7 @@ where
 
                             let post_layout_started = Instant::now();
                             record_web_test_diagnostic(322, 0);
+                            let focus_reconcile_started = Instant::now();
                             if let (Some(ir), Some(layout)) =
                                 (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
                             {
@@ -9701,9 +9720,12 @@ where
                                     }
                                 }
                             }
+                            let focus_reconcile_ms =
+                                focus_reconcile_started.elapsed().as_secs_f64() * 1000.0;
                             let refresh_hover = invalidations.build
                                 || layout_updates > 0
                                 || pipeline.scroll_offsets_changed(&runtime.runtime_state.scroll);
+                            let runtime_post_layout_started = Instant::now();
                             if let (Some(ir), Some(layout)) =
                                 (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
                             {
@@ -9713,9 +9735,12 @@ where
                                     invalidations.mark_build();
                                 }
                             }
+                            let runtime_post_layout_ms =
+                                runtime_post_layout_started.elapsed().as_secs_f64() * 1000.0;
                             pipeline.set_viewport_state(&runtime.runtime_state.viewport);
                             // An overlay scrollbar only comes forward for the
                             // pane the pointer is in, or the thumb being dragged.
+                            let scrollbar_update_started = Instant::now();
                             let active_bars = pipeline
                                 .prev_ir
                                 .as_ref()
@@ -9728,6 +9753,9 @@ where
                                 })
                                 .unwrap_or_default();
                             pipeline.set_active_scrollbars(active_bars);
+                            let scrollbar_update_ms =
+                                scrollbar_update_started.elapsed().as_secs_f64() * 1000.0;
+                            let accessibility_update_started = Instant::now();
                             if let (Some(ir), Some(layout)) =
                                 (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
                             {
@@ -9740,6 +9768,8 @@ where
                                 );
                                 record_web_test_diagnostic(324, 0);
                             }
+                            let accessibility_update_ms =
+                                accessibility_update_started.elapsed().as_secs_f64() * 1000.0;
                             record_web_test_diagnostic(330, 0);
                             let post_layout_ms =
                                 post_layout_started.elapsed().as_secs_f64() * 1000.0;
@@ -10236,11 +10266,20 @@ where
                                             build_ms,
                                             layout_ms,
                                             post_layout_ms,
+                                            focus_reconcile_ms,
+                                            runtime_post_layout_ms,
+                                            scrollbar_update_ms,
+                                            accessibility_update_ms,
                                             prepare_ms,
                                             render_present_ms: render_started
                                                 .elapsed()
                                                 .as_secs_f64()
                                                 * 1000.0,
+                                            surface_acquire_ms: 0.0,
+                                            surface_blit_ms: 0.0,
+                                            surface_submit_ms: 0.0,
+                                            screenshot_ms: 0.0,
+                                            surface_present_ms: 0.0,
                                             software_render_ms,
                                             software_scene_recording_ms,
                                             software_rasterization_ms,
@@ -10291,106 +10330,122 @@ where
                                     {
                                         let render_state =
                                             render_state.as_mut().expect("render state");
-                                        let surface_texture = match acquire_surface_texture(
-                                            &render_state.surface.surface,
-                                        ) {
-                                            Ok(texture) => texture,
-                                            Err(error) => {
-                                                match surface_acquire_recovery(&error) {
-                                                    SurfaceAcquireRecovery::Reconfigure => {
-                                                        let device_handle = &render_cx.devices
-                                                            [render_state.surface.dev_id];
-                                                        // A failed frame must discard any synthetic
-                                                        // or otherwise stale pending viewport. If it
-                                                        // remains pending, the next frame immediately
-                                                        // configures the surface back to the rejected
-                                                        // dimensions and enters a retry loop.
-                                                        let recovered_viewport =
-                                                            WindowViewportState::from_window(
-                                                                window,
-                                                            );
-                                                        #[cfg(not(target_os = "android"))]
-                                                        {
-                                                            window_viewport = recovered_viewport;
-                                                        }
-                                                        #[cfg(target_os = "android")]
-                                                        {
-                                                            window_viewport =
+                                        let surface_acquire_started = Instant::now();
+                                        let (surface_texture, surface_acquire_ms) =
+                                            match acquire_surface_texture(
+                                                &render_state.surface.surface,
+                                            ) {
+                                                Ok(texture) => (
+                                                    texture,
+                                                    surface_acquire_started.elapsed().as_secs_f64()
+                                                        * 1000.0,
+                                                ),
+                                                Err(error) => {
+                                                    match surface_acquire_recovery(&error) {
+                                                        SurfaceAcquireRecovery::Reconfigure => {
+                                                            let device_handle = &render_cx.devices
+                                                                [render_state.surface.dev_id];
+                                                            // A failed frame must discard any synthetic
+                                                            // or otherwise stale pending viewport. If it
+                                                            // remains pending, the next frame immediately
+                                                            // configures the surface back to the rejected
+                                                            // dimensions and enters a retry loop.
+                                                            let recovered_viewport =
+                                                                WindowViewportState::from_window(
+                                                                    window,
+                                                                );
+                                                            #[cfg(not(target_os = "android"))]
+                                                            {
+                                                                window_viewport =
+                                                                    recovered_viewport;
+                                                            }
+                                                            #[cfg(target_os = "android")]
+                                                            {
+                                                                window_viewport =
+                                                                    Some(recovered_viewport);
+                                                            }
+                                                            pending_resize =
                                                                 Some(recovered_viewport);
-                                                        }
-                                                        pending_resize = Some(recovered_viewport);
-                                                        let physical_size =
-                                                            recovered_viewport.physical_size;
-                                                        if physical_size.width > 0
-                                                            && physical_size.height > 0
-                                                        {
-                                                            render_state.surface.config.width =
-                                                                physical_size.width;
-                                                            render_state.surface.config.height =
-                                                                physical_size.height;
-                                                        }
-                                                        let capabilities = render_state
-                                                            .surface
-                                                            .surface
-                                                            .get_capabilities(
-                                                                device_handle.adapter(),
+                                                            let physical_size =
+                                                                recovered_viewport.physical_size;
+                                                            if physical_size.width > 0
+                                                                && physical_size.height > 0
+                                                            {
+                                                                render_state.surface.config.width =
+                                                                    physical_size.width;
+                                                                render_state
+                                                                    .surface
+                                                                    .config
+                                                                    .height = physical_size.height;
+                                                            }
+                                                            let capabilities = render_state
+                                                                .surface
+                                                                .surface
+                                                                .get_capabilities(
+                                                                    device_handle.adapter(),
+                                                                );
+                                                            render_state
+                                                                .surface
+                                                                .config
+                                                                .alpha_mode =
+                                                                preferred_surface_alpha_mode(
+                                                                    &capabilities.alpha_modes,
+                                                                );
+                                                            render_state.surface.surface.configure(
+                                                                &device_handle.device,
+                                                                &render_state.surface.config,
                                                             );
-                                                        render_state.surface.config.alpha_mode =
-                                                            preferred_surface_alpha_mode(
-                                                                &capabilities.alpha_modes,
-                                                            );
-                                                        render_state.surface.surface.configure(
-                                                            &device_handle.device,
-                                                            &render_state.surface.config,
-                                                        );
-                                                        eprintln!(
+                                                            eprintln!(
                                                             "render surface became {error}; reconfigured and retrying"
                                                         );
-                                                    }
-                                                    SurfaceAcquireRecovery::Retry => {
-                                                        if matches!(
-                                                            error,
-                                                            SurfaceAcquireError::Occluded
-                                                        ) {
-                                                            if !surface_occluded {
-                                                                eprintln!(
+                                                        }
+                                                        SurfaceAcquireRecovery::Retry => {
+                                                            if matches!(
+                                                                error,
+                                                                SurfaceAcquireError::Occluded
+                                                            ) {
+                                                                if !surface_occluded {
+                                                                    eprintln!(
                                                                     "render surface is occluded; pausing redraws until the window is visible"
                                                                 );
-                                                            }
-                                                            surface_occluded = true;
-                                                        } else {
-                                                            eprintln!(
+                                                                }
+                                                                surface_occluded = true;
+                                                            } else {
+                                                                eprintln!(
                                                                 "render surface acquisition was {error}; retrying"
                                                             );
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                if !surface_occluded {
-                                                    request_redraw_logged(
-                                                        &window,
-                                                        elwt,
-                                                        &mut last_redraw_at,
-                                                        min_frame,
-                                                        &mut redraw_pending,
-                                                        &mut frame_trace,
-                                                        "surface_acquire_recovery",
-                                                    );
-                                                }
-                                                // A covered window cannot present, but live test commands
-                                                // waiting on this frame are still answered: a pump once the
-                                                // frame is built, a screenshot from a software rendering of it.
-                                                if surface_occluded {
-                                                    if let (Some(path), Some(tx)) = (
-                                                        pending_screenshot_path.take(),
-                                                        pending_screenshot_response_tx.take(),
-                                                    ) {
-                                                        pending_capture_settle = false;
-                                                        let response = if path == "__pump__" {
-                                                            fission_test_driver::TestResponse::Ok {}
-                                                        } else {
-                                                            let background =
-                                                                env.theme.tokens.colors.background;
-                                                            covered_window_screenshot(
+                                                    if !surface_occluded {
+                                                        request_redraw_logged(
+                                                            &window,
+                                                            elwt,
+                                                            &mut last_redraw_at,
+                                                            min_frame,
+                                                            &mut redraw_pending,
+                                                            &mut frame_trace,
+                                                            "surface_acquire_recovery",
+                                                        );
+                                                    }
+                                                    // A covered window cannot present, but live test commands
+                                                    // waiting on this frame are still answered: a pump once the
+                                                    // frame is built, a screenshot from a software rendering of it.
+                                                    if surface_occluded {
+                                                        if let (Some(path), Some(tx)) = (
+                                                            pending_screenshot_path.take(),
+                                                            pending_screenshot_response_tx.take(),
+                                                        ) {
+                                                            pending_capture_settle = false;
+                                                            let response = if path == "__pump__" {
+                                                                fission_test_driver::TestResponse::Ok {}
+                                                            } else {
+                                                                let background = env
+                                                                    .theme
+                                                                    .tokens
+                                                                    .colors
+                                                                    .background;
+                                                                covered_window_screenshot(
                                                                 pipeline.retained_scene().map(|scene| {
 fission_render_vello::cpu::render_to_rgba8(
                                                                         scene,
@@ -10413,14 +10468,14 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                 (path != "__capture__")
                                                                     .then_some(path.as_str()),
                                                             )
-                                                        };
-                                                        let _ = tx.send(response);
+                                                            };
+                                                            let _ = tx.send(response);
+                                                        }
                                                     }
+                                                    diag::end_frame(diag::FrameStats::default());
+                                                    return;
                                                 }
-                                                diag::end_frame(diag::FrameStats::default());
-                                                return;
-                                            }
-                                        };
+                                            };
                                         let device_handle =
                                             &render_cx.devices[render_state.surface.dev_id];
 
@@ -10658,6 +10713,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                             }
                                         }
 
+                                        let surface_blit_started = Instant::now();
                                         let surface_view = surface_texture
                                             .texture
                                             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -10674,8 +10730,15 @@ fission_render_vello::cpu::render_to_rgba8(
                                             .blitter
                                             .copy(&mut encoder, &surface_view);
 
-                                        device_handle.queue.submit(Some(encoder.finish()));
+                                        let command_buffer = encoder.finish();
+                                        let surface_blit_ms =
+                                            surface_blit_started.elapsed().as_secs_f64() * 1000.0;
+                                        let surface_submit_started = Instant::now();
+                                        device_handle.queue.submit(Some(command_buffer));
+                                        let surface_submit_ms =
+                                            surface_submit_started.elapsed().as_secs_f64() * 1000.0;
 
+                                        let screenshot_started = Instant::now();
                                         let capture_ready =
                                             !pending_capture_settle || resize_settled;
                                         if capture_ready {
@@ -10723,11 +10786,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                             }
                                         }
 
+                                        let screenshot_ms =
+                                            screenshot_started.elapsed().as_secs_f64() * 1000.0;
+                                        let surface_present_started = Instant::now();
                                         present_native_surface_frame(
                                             window,
                                             surface_texture,
                                             is_linux_wayland_event_loop(elwt),
                                         );
+                                        let surface_present_ms =
+                                            surface_present_started.elapsed().as_secs_f64()
+                                                * 1000.0;
                                         pending_resize = None;
                                         if resize_settled {
                                             resize_needs_settled_frame = false;
@@ -10770,11 +10839,20 @@ fission_render_vello::cpu::render_to_rgba8(
                                                 build_ms,
                                                 layout_ms,
                                                 post_layout_ms,
+                                                focus_reconcile_ms,
+                                                runtime_post_layout_ms,
+                                                scrollbar_update_ms,
+                                                accessibility_update_ms,
                                                 prepare_ms,
                                                 render_present_ms: render_started
                                                     .elapsed()
                                                     .as_secs_f64()
                                                     * 1000.0,
+                                                surface_acquire_ms,
+                                                surface_blit_ms,
+                                                surface_submit_ms,
+                                                screenshot_ms,
+                                                surface_present_ms,
                                                 software_render_ms,
                                                 software_scene_recording_ms,
                                                 software_rasterization_ms,
