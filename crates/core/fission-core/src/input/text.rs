@@ -726,6 +726,7 @@ impl TextInputController {
         let source = result.source;
         let mut caret = result.new_value.selection.extent.utf8_offset();
         let mut anchor = result.new_value.selection.base.utf8_offset();
+        let mut auto_scroll_was_run = false;
         match result.phase {
             crate::TextEditPhase::Selection => {
                 let state = ctx.text_edit.get_mut_or_default(focused_id);
@@ -753,12 +754,15 @@ impl TextInputController {
                     .get_mut_or_default(focused_id)
                     .apply_editing_value(result.new_value.clone());
                 if text_changed {
-                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                    auto_scroll_was_run =
+                        self.dispatch_edit_result(ctx, &semantics, focused_id, result);
                 }
             }
         }
         Self::dispatch_cursor_change_from(ctx, &semantics, focused_id, caret, anchor, source);
-        Self::auto_scroll_textinput(ctx, focused_id);
+        if !auto_scroll_was_run {
+            Self::auto_scroll_textinput(ctx, focused_id);
+        }
         true
     }
 
@@ -1655,7 +1659,7 @@ impl TextInputController {
         semantics: &Semantics,
         node_id: WidgetId,
         result: crate::TextEditResult,
-    ) {
+    ) -> bool {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
         if let Some((envelope, input)) =
@@ -1663,6 +1667,9 @@ impl TextInputController {
         {
             ctx.dispatched_actions.push((node_id, envelope, input));
             Self::auto_scroll_textinput(ctx, node_id);
+            true
+        } else {
+            false
         }
     }
 

@@ -2,6 +2,41 @@
 mod support;
 use support::*;
 
+struct CountingTextMeasurer {
+    metric_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl TextMeasurer for CountingTextMeasurer {
+    fn measure(&self, text: &str, font_size: f32, available_width: Option<f32>) -> (f32, f32) {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.measure(text, font_size, available_width)
+    }
+
+    fn get_line_metrics(
+        &self,
+        text: &str,
+        font_size: f32,
+        available_width: Option<f32>,
+    ) -> Vec<LineMetric> {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.get_line_metrics(text, font_size, available_width)
+    }
+
+    fn get_caret_position(
+        &self,
+        text: &str,
+        font_size: f32,
+        available_width: Option<f32>,
+        caret_index: usize,
+    ) -> (f32, f32) {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.get_caret_position(text, font_size, available_width, caret_index)
+    }
+}
+
 #[test]
 fn complete_value_reconciliation_does_not_redispatch_an_identical_edit() {
     let node_id = WidgetId::derived(39, &[0]);
@@ -2180,7 +2215,10 @@ fn test_single_line_replacement_scrolls_using_the_new_text_value() {
     let mut scroll = ScrollStateMap::default();
     let mut gesture = fission_core::env::GestureState::default();
     let clipboard: Arc<dyn Clipboard> = Arc::new(MockClipboard::new());
-    let measurer: Arc<dyn TextMeasurer> = Arc::new(MockTextMeasurer);
+    let metric_calls = Arc::new(std::sync::atomic::AtomicUsize::default());
+    let measurer: Arc<dyn TextMeasurer> = Arc::new(CountingTextMeasurer {
+        metric_calls: metric_calls.clone(),
+    });
     interaction.set_focused(Some(input_id));
     text_edit.sync_from_runtime(input_id, previous_value, None, None, false);
 
@@ -2214,6 +2252,11 @@ fn test_single_line_replacement_scrolls_using_the_new_text_value() {
     assert!(
         ctx.scroll.get_offset(scroll_id) > 0.0,
         "single-line replacement should scroll using the new text width before the next layout"
+    );
+    assert_eq!(
+        metric_calls.load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "one committed text replacement should calculate auto-scroll only once"
     );
 }
 
