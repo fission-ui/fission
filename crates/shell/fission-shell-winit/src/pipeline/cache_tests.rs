@@ -1,0 +1,296 @@
+use super::{build_layout_tree, local_paint_hash, Pipeline};
+use fission_core::env::Env;
+use fission_core::ScrollStateMap;
+use fission_ir::op::{Color, Fill};
+use fission_ir::{CoreIR, LayoutOp, Op, PaintOp, WidgetId};
+use fission_layout::{LayoutEngine, LayoutRect, LayoutSize};
+use std::hash::{Hash, Hasher};
+
+fn painted_siblings_ir(first_color: Color, second_color: Option<Color>) -> CoreIR {
+    let root = WidgetId::derived(51, &[0]);
+    let first_box = WidgetId::derived(51, &[1]);
+    let first_paint = WidgetId::derived(51, &[2]);
+    let second_box = WidgetId::derived(51, &[3]);
+    let second_paint = WidgetId::derived(51, &[4]);
+    let mut ir = CoreIR::new();
+
+    ir.add_node(
+        first_paint,
+        Op::Paint(PaintOp::DrawRect {
+            fill: Some(Fill::Solid(first_color)),
+            stroke: None,
+            corner_radius: 0.0,
+            shadow: None,
+            corner_radii: None,
+            border_sides: None,
+        }),
+        vec![],
+    );
+    ir.add_node(
+        first_box,
+        Op::Layout(LayoutOp::Box {
+            width: Some(40.0),
+            height: Some(20.0),
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
+            padding: [0.0; 4],
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            aspect_ratio: None,
+        }),
+        vec![first_paint],
+    );
+
+    let mut children = vec![first_box];
+    if let Some(color) = second_color {
+        ir.add_node(
+            second_paint,
+            Op::Paint(PaintOp::DrawRect {
+                fill: Some(Fill::Solid(color)),
+                stroke: None,
+                corner_radius: 0.0,
+                shadow: None,
+                corner_radii: None,
+                border_sides: None,
+            }),
+            vec![],
+        );
+        ir.add_node(
+            second_box,
+            Op::Layout(LayoutOp::Box {
+                width: Some(40.0),
+                height: Some(20.0),
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                aspect_ratio: None,
+            }),
+            vec![second_paint],
+        );
+        children.push(second_box);
+    }
+
+    ir.add_node(
+        root,
+        Op::Layout(LayoutOp::Flex {
+            direction: fission_ir::FlexDirection::Column,
+            wrap: fission_ir::op::FlexWrap::NoWrap,
+            flex_grow: 0.0,
+            flex_shrink: 1.0,
+            padding: [0.0; 4],
+            gap: Some(0.0),
+            line_gap: None,
+            align_items: fission_ir::op::AlignItems::Start,
+            justify_content: fission_ir::op::JustifyContent::Start,
+        }),
+        children,
+    );
+    ir.set_root(root);
+    refresh_ir_hashes(&mut ir, root);
+    ir
+}
+
+fn refresh_ir_hashes(ir: &mut CoreIR, node_id: WidgetId) -> u64 {
+    let children = ir
+        .nodes
+        .get(&node_id)
+        .expect("node to hash")
+        .children
+        .clone();
+    for child in &children {
+        refresh_ir_hashes(ir, *child);
+    }
+
+    let node = ir.nodes.get(&node_id).expect("node to hash");
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    node.op.hash(&mut hasher);
+    node.composite.hash(&mut hasher);
+    for child_id in &children {
+        if let Some(child) = ir.nodes.get(child_id) {
+            child.hash.hash(&mut hasher);
+        }
+        child_id.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    ir.nodes.get_mut(&node_id).expect("node to hash").hash = hash;
+    hash
+}
+
+#[test]
+fn flattened_layout_node_order_is_stable_across_ir_rebuilds() {
+    let expected: Vec<_> = build_layout_tree(
+        &painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        &Env::default(),
+    )
+    .into_iter()
+    .map(|node| node.id)
+    .collect();
+
+    for _ in 0..32 {
+        let actual: Vec<_> = build_layout_tree(
+            &painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+            &Env::default(),
+        )
+        .into_iter()
+        .map(|node| node.id)
+        .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
+    let mut pipeline = Pipeline::new();
+    let mut layout_engine = LayoutEngine::new();
+    let viewport = LayoutRect::new(0.0, 0.0, 320.0, 240.0);
+    let render_size = LayoutSize::new(320.0, 240.0);
+    let scroll = ScrollStateMap::default();
+    let second_box = WidgetId::derived(51, &[3]);
+    let second_paint = WidgetId::derived(51, &[4]);
+
+    pipeline.replace_ir(
+        painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        &Env::default(),
+    );
+    pipeline
+        .ensure_layout(viewport, &mut layout_engine, &scroll)
+        .expect("initial layout");
+    pipeline
+        .prepare_current(
+            render_size,
+            render_size,
+            false,
+            &scroll,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .expect("initial scene");
+    assert!(pipeline.paint_cache.contains_key(&second_paint));
+    assert!(pipeline.boundary_cache.contains_key(&second_box));
+
+    pipeline.replace_ir(
+        painted_siblings_ir(Color::GREEN, Some(Color::BLUE)),
+        &Env::default(),
+    );
+    assert!(pipeline.paint_cache.contains_key(&second_paint));
+    assert!(pipeline.boundary_cache.contains_key(&second_box));
+    let stats = pipeline
+        .prepare_current(
+            render_size,
+            render_size,
+            false,
+            &scroll,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .expect("scene after paint update");
+    assert!(
+        stats.paint_hits > 0,
+        "expected the unchanged sibling to be reused"
+    );
+    assert!(
+        stats.paint_misses > 0,
+        "expected changed content to be rebuilt"
+    );
+
+    let colors: Vec<_> = pipeline
+        .retained_scene()
+        .expect("retained scene")
+        .flatten()
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            fission_render::DisplayOp::DrawRect {
+                fill: Some(fission_render::Fill::Solid(color)),
+                ..
+            } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    let green = fission_render::Color {
+        r: Color::GREEN.r,
+        g: Color::GREEN.g,
+        b: Color::GREEN.b,
+        a: Color::GREEN.a,
+    };
+    let blue = fission_render::Color {
+        r: Color::BLUE.r,
+        g: Color::BLUE.g,
+        b: Color::BLUE.b,
+        a: Color::BLUE.a,
+    };
+    assert!(colors.contains(&green));
+    assert!(colors.contains(&blue));
+
+    pipeline.replace_ir(painted_siblings_ir(Color::GREEN, None), &Env::default());
+    assert!(!pipeline.paint_cache.contains_key(&second_paint));
+    assert!(!pipeline.boundary_cache.contains_key(&second_box));
+}
+
+#[test]
+fn local_paint_cache_key_includes_display_list_bounds() {
+    let ir = painted_siblings_ir(Color::RED, None);
+    let node = ir
+        .nodes
+        .get(&WidgetId::derived(51, &[2]))
+        .expect("paint node");
+
+    let original_bounds = LayoutRect::new(0.0, 0.0, 40.0, 20.0);
+    let moved_bounds = LayoutRect::new(12.0, 8.0, 40.0, 20.0);
+    assert_ne!(
+        local_paint_hash(node, original_bounds),
+        local_paint_hash(node, moved_bounds),
+        "cached display lists contain absolute bounds and must not survive movement"
+    );
+}
+
+#[test]
+fn full_layout_invalidates_geometry_dependent_render_caches() {
+    let mut pipeline = Pipeline::new();
+    let mut layout_engine = LayoutEngine::new();
+    let scroll = ScrollStateMap::default();
+    let render_size = LayoutSize::new(320.0, 240.0);
+
+    pipeline.replace_ir(
+        painted_siblings_ir(Color::RED, Some(Color::BLUE)),
+        &Env::default(),
+    );
+    pipeline
+        .ensure_layout(
+            LayoutRect::new(0.0, 0.0, 320.0, 240.0),
+            &mut layout_engine,
+            &scroll,
+        )
+        .expect("initial layout");
+    pipeline
+        .prepare_current(
+            render_size,
+            render_size,
+            false,
+            &scroll,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .expect("initial scene");
+    assert!(!pipeline.paint_cache.is_empty());
+    assert!(!pipeline.boundary_cache.is_empty());
+
+    pipeline
+        .ensure_layout(
+            LayoutRect::new(0.0, 0.0, 640.0, 480.0),
+            &mut layout_engine,
+            &scroll,
+        )
+        .expect("full viewport layout");
+    assert!(pipeline.paint_cache.is_empty());
+    assert!(pipeline.boundary_cache.is_empty());
+}

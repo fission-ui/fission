@@ -275,11 +275,15 @@ impl Pipeline {
 
     pub fn replace_ir(&mut self, next_ir: CoreIR, env: &Env) -> InvalidationSet {
         let mut invalidation = InvalidationSet::default();
+        let mut changed_nodes = HashSet::new();
         self.scrollbar_paint.set_theme(&env.theme.tokens);
         let mut rebuild_layout_tree = self.prev_ir.is_none();
 
         if let Some(prev_ir) = &self.prev_ir {
             let diff = diff_ir(prev_ir, &next_ir);
+            changed_nodes.extend(diff.dirty_layout.iter().copied());
+            changed_nodes.extend(diff.dirty_paint.iter().copied());
+            changed_nodes.extend(diff.dirty_composite.iter().copied());
             if !diff.dirty_layout.is_empty() {
                 invalidation.mark_layout();
                 self.pending_layout_invalidated = true;
@@ -304,13 +308,17 @@ impl Pipeline {
 
         if invalidation.layout {
             self.pending_layout_full |= self.prev_ir.is_none();
-            self.clear_render_caches();
-        } else if invalidation.paint || invalidation.composite {
-            self.clear_render_caches();
         }
 
         self.prev_ir = Some(next_ir);
-        self.refresh_retained_metadata();
+        self.invalidate_boundary_cache_for_nodes(&changed_nodes);
+        let dynamic_metadata_changed = self.refresh_retained_metadata();
+        if dynamic_metadata_changed {
+            invalidation.mark_paint();
+        }
+        if invalidation.any() {
+            self.invalidate_retained_scene();
+        }
         invalidation
     }
 
@@ -394,7 +402,15 @@ impl Pipeline {
         self.pending_layout_dirty_nodes.clear();
         self.pending_layout_invalidated = false;
         self.pending_layout_full = false;
-        self.clear_render_caches();
+        if needs_full {
+            // A full layout can change resolved paragraph geometry without a
+            // corresponding IR or node-bounds change (for example after a
+            // viewport or font-metric change). Incremental layout updates are
+            // protected by the node hash and bounds in each cache key.
+            self.paint_cache.clear();
+            self.boundary_cache.clear();
+        }
+        self.invalidate_retained_scene();
 
         let duration = start_layout.elapsed().as_nanos() as u64;
         diag::emit(
@@ -611,16 +627,35 @@ impl Pipeline {
         Ok(stats)
     }
 
-    fn refresh_retained_metadata(&mut self) {
+    fn refresh_retained_metadata(&mut self) -> bool {
         self.compositor_animation_keys.clear();
-        self.runtime_dynamic_nodes.clear();
         self.scroll_nodes.clear();
-        self.runtime_dynamic_subtrees.clear();
-        self.boundary_cache.clear();
 
         let Some(ir) = self.prev_ir.as_ref() else {
-            return;
+            let changed = !self.runtime_dynamic_nodes.is_empty()
+                || self
+                    .runtime_dynamic_subtrees
+                    .values()
+                    .any(|dynamic| *dynamic);
+            self.runtime_dynamic_nodes.clear();
+            self.runtime_dynamic_subtrees.clear();
+            if changed {
+                self.boundary_cache.clear();
+            }
+            self.paint_cache.clear();
+            self.boundary_cache.clear();
+            return changed;
         };
+
+        self.paint_cache.retain(|node_id, _| {
+            ir.nodes
+                .get(node_id)
+                .is_some_and(|node| matches!(node.op, Op::Paint(_)))
+        });
+        self.boundary_cache
+            .retain(|node_id, _| ir.nodes.contains_key(node_id));
+
+        let mut dynamic_nodes_changed = false;
 
         for node in ir.nodes.values() {
             let mut node_is_runtime_dynamic = matches!(
@@ -700,14 +735,62 @@ impl Pipeline {
                 node_is_runtime_dynamic = true;
             }
             if node_is_runtime_dynamic {
-                self.runtime_dynamic_nodes.insert(node.id);
+                dynamic_nodes_changed |= self.runtime_dynamic_nodes.insert(node.id);
+            } else {
+                dynamic_nodes_changed |= self.runtime_dynamic_nodes.remove(&node.id);
+            }
+        }
+        let dynamic_nodes_before_prune = self.runtime_dynamic_nodes.len();
+        self.runtime_dynamic_nodes
+            .retain(|node_id| ir.nodes.contains_key(node_id));
+        dynamic_nodes_changed |= dynamic_nodes_before_prune != self.runtime_dynamic_nodes.len();
+
+        let previous_dynamic_subtrees = &self.runtime_dynamic_subtrees;
+        if let Some(root) = ir.root {
+            let mut memo = HashMap::with_capacity(ir.nodes.len());
+            let _ = self.compute_runtime_dynamic_subtree(root, ir, &mut memo);
+            let dynamic_subtrees_changed = previous_dynamic_subtrees
+                .iter()
+                .any(|(node_id, dynamic)| *dynamic && memo.get(node_id).copied() != Some(true))
+                || memo.iter().any(|(node_id, dynamic)| {
+                    *dynamic && previous_dynamic_subtrees.get(node_id).copied() != Some(true)
+                });
+            self.runtime_dynamic_subtrees = memo;
+            if dynamic_nodes_changed || dynamic_subtrees_changed {
+                self.boundary_cache.clear();
+                return true;
+            }
+        } else {
+            let dynamic_subtrees_changed =
+                previous_dynamic_subtrees.values().any(|dynamic| *dynamic);
+            self.runtime_dynamic_subtrees.clear();
+            if dynamic_nodes_changed || dynamic_subtrees_changed {
+                self.boundary_cache.clear();
+                return true;
             }
         }
 
-        if let Some(root) = ir.root {
-            let mut memo = HashMap::new();
-            let _ = self.compute_runtime_dynamic_subtree(root, ir, &mut memo);
-            self.runtime_dynamic_subtrees = memo;
+        dynamic_nodes_changed
+    }
+
+    fn invalidate_boundary_cache_for_nodes(&mut self, changed_nodes: &HashSet<WidgetId>) {
+        let Some(ir) = self.prev_ir.as_ref() else {
+            return;
+        };
+
+        let mut invalidated = HashSet::new();
+        for node_id in changed_nodes {
+            let mut current = Some(*node_id);
+            while let Some(current_id) = current {
+                if !invalidated.insert(current_id) {
+                    break;
+                }
+                current = ir.nodes.get(&current_id).and_then(|node| node.parent);
+            }
+        }
+
+        for node_id in invalidated {
+            self.boundary_cache.remove(&node_id);
         }
     }
 
@@ -769,6 +852,7 @@ impl Pipeline {
         dynamic
     }
 
+    #[cfg(test)]
     fn clear_render_caches(&mut self) {
         if render_trace_enabled() {
             eprintln!(
@@ -780,6 +864,10 @@ impl Pipeline {
         }
         self.paint_cache.clear();
         self.boundary_cache.clear();
+        self.invalidate_retained_scene();
+    }
+
+    fn invalidate_retained_scene(&mut self) {
         self.retained_scene = None;
         self.retained_dynamic_ops = RetainedDynamicOps::default();
         self.retained_texture_plans.clear();
@@ -1763,7 +1851,7 @@ fn generate_render_layer_recursive(
         layer.style.transform = Some(transform);
     }
 
-    let local_hash = local_paint_hash(node);
+    let local_hash = local_paint_hash(node, rect);
     let local_paint = if let Some((cached_hash, cached_ops)) = paint_cache.get(&node_id) {
         if *cached_hash == local_hash {
             *hit_count += 1;
@@ -2338,9 +2426,13 @@ fn collect_video_surfaces_with_visited(
     }
 }
 
-fn local_paint_hash(node: &fission_ir::CoreNode) -> u64 {
+fn local_paint_hash(node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     node.op.hash(&mut hasher);
+    rect.origin.x.to_bits().hash(&mut hasher);
+    rect.origin.y.to_bits().hash(&mut hasher);
+    rect.size.width.to_bits().hash(&mut hasher);
+    rect.size.height.to_bits().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -2824,3 +2916,6 @@ fn translate_rect(rect: LayoutRect, offset: LayoutPoint) -> LayoutRect {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cache_tests;

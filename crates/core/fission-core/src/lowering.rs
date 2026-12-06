@@ -314,12 +314,22 @@ pub fn build_layout_tree(ir: &CoreIR, _env: &Env) -> Vec<LayoutInputNode> {
         }
     }
 
-    for (id, node) in &ir.nodes {
+    // LayoutGraphState applies incremental updates in input order. CoreIR stores
+    // nodes in a randomized HashMap, so iterating that map directly can reorder
+    // an otherwise unchanged tree on every rebuild and force a full topology
+    // replacement. Stable IDs preserve the same flattened order across builds.
+    let mut ordered_ids = ir.nodes.keys().copied().collect::<Vec<_>>();
+    ordered_ids.sort_unstable_by_key(|id| id.as_u128());
+
+    for id in ordered_ids {
+        let Some(node) = ir.nodes.get(&id) else {
+            continue;
+        };
         let mut rich_text_content: Option<Vec<fission_ir::op::TextRun>> = None;
         let mut display_breaks_content = Vec::new();
         let mut paragraph_styles_content = Vec::new();
         let mut inherited_box = None;
-        if let Some(parent_id) = parent_map.get(id) {
+        if let Some(parent_id) = parent_map.get(&id) {
             if let Some(parent) = ir.nodes.get(parent_id) {
                 if parent.children.len() == 1 {
                     if let Op::Layout(LayoutOp::Box {
@@ -813,8 +823,8 @@ pub fn build_layout_tree(ir: &CoreIR, _env: &Env) -> Vec<LayoutInputNode> {
         };
 
         input_nodes.push(LayoutInputNode {
-            id: *id,
-            parent_id: parent_map.get(id).copied(),
+            id,
+            parent_id: parent_map.get(&id).copied(),
             op: layout_op_variant,
             children_ids: children_to_visit,
             debug_name: format!("{:?} ({:?})", node.id, node.op),
