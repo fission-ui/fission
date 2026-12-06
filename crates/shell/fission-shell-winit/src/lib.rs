@@ -3693,6 +3693,21 @@ fn window_physical_position_to_layout_point(
     )
 }
 
+fn pointer_move_needs_build(
+    hover_changed: bool,
+    pointer_sequence_active: bool,
+    custom_render_object_handled: bool,
+) -> bool {
+    hover_changed || pointer_sequence_active || custom_render_object_handled
+}
+
+fn pointer_sequence_active(gesture: &fission_core::env::GestureState) -> bool {
+    gesture.pressed_button.is_some()
+        || gesture.is_panning
+        || gesture.scrollbar_drag.is_some()
+        || gesture.drag_session.is_some()
+}
+
 /// Handle cursor/mouse move — shared by WindowEvent::CursorMoved and TestEvent::MouseMove.
 fn handle_cursor_moved(
     x: f32,
@@ -3718,18 +3733,44 @@ fn handle_cursor_moved(
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
         let point = LayoutPoint { x, y };
+        let previous_hover_path = runtime.runtime_state.interaction.hovered_path().to_vec();
+        let previous_hovered_annotation = runtime
+            .runtime_state
+            .interaction
+            .hovered_rich_text_annotation()
+            .cloned();
+        let previous_cursor = runtime.runtime_state.interaction.cursor();
+        let pointer_sequence_was_active = pointer_sequence_active(&runtime.runtime_state.gesture);
         let event = InputEvent::Pointer(PointerEvent::Move {
             pointer_id,
             kind,
             point,
             modifiers,
         });
-        if let Err(e) = runtime.handle_input(event, ir, layout) {
-            eprintln!("Input handling error: {:?}", e);
-        }
+        let input_needs_build = match runtime.handle_input_with_outcome(event, ir, layout) {
+            Ok(outcome) => {
+                let interaction = &runtime.runtime_state.interaction;
+                let hover_changed = previous_hover_path != interaction.hovered_path()
+                    || previous_hovered_annotation.as_ref()
+                        != interaction.hovered_rich_text_annotation()
+                    || previous_cursor != interaction.cursor();
+                let pointer_sequence_is_active = pointer_sequence_was_active
+                    || pointer_sequence_active(&runtime.runtime_state.gesture);
+                pointer_move_needs_build(
+                    hover_changed,
+                    pointer_sequence_is_active,
+                    outcome.custom_render_object_handled,
+                )
+            }
+            Err(error) => {
+                eprintln!("Input handling error: {:?}", error);
+                // Input handling may have changed retained runtime state before
+                // failing. Keep the existing conservative redraw behavior.
+                true
+            }
+        };
         sync_window_cursor(window, runtime);
-        invalidations.mark_build();
-        if process_pending_effects(
+        let effects_need_build = process_pending_effects(
             runtime,
             effect_result_tx,
             event_proxy,
@@ -3737,7 +3778,9 @@ fn handle_cursor_moved(
             active_services,
             service_bindings,
             next_service_instance_id,
-        ) {
+        );
+        let needs_build = input_needs_build || effects_need_build;
+        if needs_build {
             invalidations.mark_build();
             request_redraw_logged(
                 window,
@@ -3746,18 +3789,13 @@ fn handle_cursor_moved(
                 min_frame,
                 redraw_pending,
                 frame_trace,
-                "pointer_move:effects",
+                if effects_need_build {
+                    "pointer_move:effects"
+                } else {
+                    "pointer_move"
+                },
             );
         }
-        request_redraw_logged(
-            window,
-            elwt,
-            last_redraw_at,
-            min_frame,
-            redraw_pending,
-            frame_trace,
-            "pointer_move",
-        );
     }
 }
 

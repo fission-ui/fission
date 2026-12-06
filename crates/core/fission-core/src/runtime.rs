@@ -129,6 +129,16 @@ enum ScrollIntoViewOutcome {
     Ignored,
 }
 
+/// Outcome metadata from processing one input event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputOutcome {
+    /// A custom render object consumed the event.
+    ///
+    /// Native shells should rebuild after a consumed pointer move because the
+    /// render object may have changed state outside the ordinary widget tree.
+    pub custom_render_object_handled: bool,
+}
+
 /// The core runtime that owns application state, reducers, and the effect queue.
 ///
 /// `Runtime` is the single entry point for the action/reducer pipeline. Platform
@@ -1509,6 +1519,21 @@ impl Runtime {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
     ) -> Result<()> {
+        self.handle_input_with_outcome(event, ir, layout)
+            .map(|_| ())
+    }
+
+    /// Handles input and reports whether a custom render object consumed it.
+    ///
+    /// Shells can use this to avoid rebuilding the retained widget tree for
+    /// pointer movement that did not change hover state, while still
+    /// invalidating when an app-owned render object handles the raw event.
+    pub fn handle_input_with_outcome(
+        &mut self,
+        event: InputEvent,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+    ) -> Result<InputOutcome> {
         use crate::hit_test::{
             find_neighbor_focus_node, find_next_focus_node, hit_test_with_viewports, FocusDirection,
         };
@@ -1530,7 +1555,7 @@ impl Runtime {
         );
         if cancelled_pointer_sequence && matches!(&event, InputEvent::Pointer(_)) {
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
         let input_time = self.clock().current_time();
 
@@ -1597,7 +1622,7 @@ impl Runtime {
                     &input,
                 )?;
                 self.update_focused_ime_state(ir, layout);
-                return Ok(());
+                return Ok(InputOutcome::default());
             }
         }
 
@@ -1757,7 +1782,9 @@ impl Runtime {
                                         .collect(),
                                 )?;
                                 self.update_focused_ime_state(ir, layout);
-                                return Ok(());
+                                return Ok(InputOutcome {
+                                    custom_render_object_handled: true,
+                                });
                             }
                         }
                     }
@@ -1803,7 +1830,9 @@ impl Runtime {
                                         .collect(),
                                 )?;
                                 self.update_focused_ime_state(ir, layout);
-                                return Ok(());
+                                return Ok(InputOutcome {
+                                    custom_render_object_handled: true,
+                                });
                             }
                         }
                     }
@@ -1872,7 +1901,7 @@ impl Runtime {
                     Some(controller),
                     "editable combobox activation must retain controller focus"
                 );
-                return Ok(());
+                return Ok(InputOutcome::default());
             }
         }
 
@@ -1900,7 +1929,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         let (viewport_handled, viewport_actions) = {
@@ -1928,7 +1957,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         let mut pointer_select_all_target = None;
@@ -2051,7 +2080,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         match event {
@@ -2230,7 +2259,7 @@ impl Runtime {
                         // An open context menu is the topmost surface, so Escape closes it first.
                         if self.runtime_state.context_menu.owner.is_some() {
                             self.runtime_state.context_menu.close();
-                            return Ok(());
+                            return Ok(InputOutcome::default());
                         }
                         if let Some((node_id, action)) = crate::hit_test::topmost_semantics_action(
                             ir,
@@ -2260,7 +2289,8 @@ impl Runtime {
                             };
                             let input =
                                 crate::input::scoped_action_input(ir, node_id, ActionInput::None);
-                            return self.dispatch_node_with_input(envelope, node_id, &input);
+                            self.dispatch_node_with_input(envelope, node_id, &input)?;
+                            return Ok(InputOutcome::default());
                         }
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
@@ -2275,14 +2305,15 @@ impl Runtime {
                                     controller,
                                     ActionInput::None,
                                 );
-                                return self.dispatch_node_with_input(
+                                self.dispatch_node_with_input(
                                     ActionEnvelope {
                                         id: ActionId::from_u128(action.action_id),
                                         payload: action.payload_data.unwrap_or_default(),
                                     },
                                     controller,
                                     &input,
-                                );
+                                )?;
+                                return Ok(InputOutcome::default());
                             }
                             if let Some(focused) = old_focus {
                                 let runtime_active =
@@ -2306,7 +2337,7 @@ impl Runtime {
                                         )?;
                                     }
                                     self.update_focused_ime_state(ir, layout);
-                                    return Ok(());
+                                    return Ok(InputOutcome::default());
                                 }
                             }
                         }
@@ -2471,7 +2502,7 @@ impl Runtime {
                                                     &input,
                                                 )?;
                                             }
-                                            return Ok(());
+                                            return Ok(InputOutcome::default());
                                         }
                                     }
                                     current_id = node.parent;
@@ -2641,9 +2672,10 @@ impl Runtime {
                                                 node_id,
                                                 ActionInput::None,
                                             );
-                                            return self.dispatch_node_with_input(
+                                            self.dispatch_node_with_input(
                                                 envelope, node_id, &input,
-                                            );
+                                            )?;
+                                            return Ok(InputOutcome::default());
                                         }
                                     }
                                 }
@@ -2658,7 +2690,7 @@ impl Runtime {
             _ => {}
         }
         self.update_focused_ime_state(ir, layout);
-        Ok(())
+        Ok(InputOutcome::default())
     }
 
     fn dispatch_input_actions(

@@ -551,6 +551,26 @@ fn semantic_cursor_icons_map_to_winit_icons() {
 }
 
 #[test]
+fn stationary_pointer_move_skips_build_without_active_interaction() {
+    assert!(!super::pointer_move_needs_build(false, false, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_when_hover_changes() {
+    assert!(super::pointer_move_needs_build(true, false, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_during_active_pointer_sequence() {
+    assert!(super::pointer_move_needs_build(false, true, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_when_custom_render_object_handles_event() {
+    assert!(super::pointer_move_needs_build(false, false, true));
+}
+
+#[test]
 fn winit_scroll_delta_normalizes_to_positive_down_and_right() {
     assert_eq!(
         normalize_winit_scroll_delta(&MouseScrollDelta::LineDelta(-1.0, -2.0), 1.0),
