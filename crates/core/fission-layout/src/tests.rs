@@ -4,9 +4,9 @@ use super::paragraph_cache::{
 };
 use super::{
     flyout_root_position, resolve_length, resolve_position_length, split_text_display_segments,
-    LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint, LayoutRect, LayoutSize,
-    ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox, ResolvedParagraphLayout,
-    RichTextRunSlicer, TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
+    split_text_layout_segments, LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint,
+    LayoutRect, LayoutSize, ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox,
+    ResolvedParagraphLayout, RichTextRunSlicer, TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
 };
 use fission_ir::op::{
     BoxStyle, Color, FontStyle, GridTrack, Length, ResponsiveCondition, ResponsiveQuery, TextAlign,
@@ -430,6 +430,34 @@ fn display_breaks_keep_logical_utf8_offsets_and_expose_gap_geometry() {
         split_text_display_segments(text, &inside_emoji_grapheme).len(),
         1
     );
+}
+
+#[test]
+fn uniform_paragraph_fast_path_matches_general_segmentation() {
+    let style = TextParagraphLayoutStyle {
+        indent: f32::NAN,
+        text_align: TextAlign::Center,
+        text_direction: TextDirection::Rtl,
+    };
+    let span = TextParagraphStyleSpan {
+        text_offset: 0,
+        style,
+    };
+
+    for text in [
+        "",
+        "plain source",
+        "first\nsecond",
+        "first\n",
+        "\n\n",
+        "first\r\nsecond\r\n",
+        "aé👩‍👩‍👧‍👦\ne\u{301}\n",
+        "\r\n",
+    ] {
+        let fast = split_text_layout_segments(text, &[], &[span]);
+        let general = split_text_layout_segments(text, &[], &[span, span]);
+        assert_eq!(fast, general, "segmentation differs for {text:?}");
+    }
 }
 
 #[test]

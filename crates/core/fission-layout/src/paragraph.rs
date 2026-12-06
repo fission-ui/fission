@@ -50,6 +50,16 @@ pub fn split_text_layout_segments(
     breaks: &[TextDisplayBreak],
     paragraph_styles: &[TextParagraphStyleSpan],
 ) -> Vec<TextDisplaySegment> {
+    // Editor text commonly has one paragraph style for the entire value. In
+    // that case, the general boundary merger allocates a grapheme-offset table
+    // (for non-ASCII), allocates one boundary per newline, sorts the boundary
+    // list, and coalesces it again. Newlines already arrive in byte order, so
+    // split this common shape directly while preserving the general path's
+    // grapheme and CRLF ranges.
+    if breaks.is_empty() && paragraph_styles.len() == 1 && paragraph_styles[0].text_offset == 0 {
+        return split_uniform_paragraph_segments(text, paragraph_styles[0].style);
+    }
+
     // Every byte offset is a grapheme boundary in ASCII text. Avoid allocating
     // and filling a byte-offset table for the common source-code case.
     let grapheme_bytes = (!text.is_ascii()).then(|| {
@@ -200,6 +210,67 @@ pub fn split_text_layout_segments(
                 ..byte_offset_at_grapheme_index(grapheme_count),
             break_after: None,
             paragraph_style: style,
+            boundary_after: false,
+        });
+    }
+
+    segments
+}
+
+fn split_uniform_paragraph_segments(
+    text: &str,
+    mut paragraph_style: TextParagraphLayoutStyle,
+) -> Vec<TextDisplaySegment> {
+    paragraph_style.indent = if paragraph_style.indent.is_finite() {
+        paragraph_style.indent.max(0.0)
+    } else {
+        0.0
+    };
+
+    let mut segments = Vec::new();
+    let mut byte_start = 0usize;
+    let mut grapheme_start = 0usize;
+
+    for text_chunk in text.split_inclusive('\n') {
+        let byte_end = byte_start + text_chunk.len();
+        let has_newline = text_chunk.ends_with('\n');
+        let shape_end = if has_newline && text_chunk.ends_with("\r\n") {
+            byte_end - 2
+        } else if has_newline {
+            byte_end - 1
+        } else {
+            byte_end
+        };
+        let grapheme_count = if text_chunk.is_ascii() {
+            text_chunk.len()
+        } else {
+            text_chunk.graphemes(true).count()
+        };
+        let grapheme_end = grapheme_start + grapheme_count;
+
+        segments.push(TextDisplaySegment {
+            grapheme_range: grapheme_start..grapheme_end,
+            byte_range: byte_start..byte_end,
+            shape_byte_range: byte_start..shape_end,
+            break_after: None,
+            paragraph_style: Some(paragraph_style),
+            boundary_after: has_newline,
+        });
+
+        byte_start = byte_end;
+        grapheme_start = grapheme_end;
+    }
+
+    // `split_inclusive` omits an empty final piece for empty input and for a
+    // value ending in a line separator. The general splitter retains both as
+    // an empty paragraph so cursor/line geometry remains stable.
+    if segments.is_empty() || text.ends_with('\n') {
+        segments.push(TextDisplaySegment {
+            grapheme_range: grapheme_start..grapheme_start,
+            byte_range: byte_start..byte_start,
+            shape_byte_range: byte_start..byte_start,
+            break_after: None,
+            paragraph_style: Some(paragraph_style),
             boundary_after: false,
         });
     }
