@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(super) const RESOLVED_PARAGRAPH_CACHE_MAX_ENTRIES: usize = 4096;
-pub(super) const RESOLVED_PARAGRAPH_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+// Keep both plain and syntax-styled paragraph layouts for an active editor
+// document. At 16 MiB, switching between these content-identical presentations
+// evicted hundreds of unchanged lines on each edit.
+pub(super) const RESOLVED_PARAGRAPH_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ResolvedParagraphCacheKey {
