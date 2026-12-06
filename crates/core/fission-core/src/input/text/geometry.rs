@@ -647,6 +647,20 @@ impl TextInputController {
             display_value.clone()
         };
 
+        // An input event updates the retained editing buffer before the app
+        // has rebuilt its semantics and layout. The old paragraph can have
+        // the same byte length as the new value, so length-based paragraph
+        // validation alone is not enough to make its caret geometry safe.
+        // Skip the expensive fallback shaping until the rebuilt model is
+        // available; the post-layout hook will publish the current caret area.
+        let layout_is_stale_for_edit = ctx.text_edit.get(text_root).is_some_and(|state| {
+            state.pending_model_sync
+                && semantics.value.as_deref().unwrap_or("") == state.last_model_text
+        });
+        if layout_is_stale_for_edit {
+            return None;
+        }
+
         let caret_idx = ctx
             .text_edit
             .get(text_root)

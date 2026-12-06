@@ -1065,7 +1065,28 @@ impl Runtime {
         needs_follow_up_frame |= self.reveal_new_active_descendants(ir, layout);
         needs_follow_up_frame |= self.apply_pending_selection_regions(ir);
         needs_follow_up_frame |= self.apply_pending_text_editing(ir, layout);
+        let focused_text_edit_before_layout = self
+            .runtime_state
+            .interaction
+            .focused
+            .filter(|input_id| {
+                crate::text_control::text_input_scroll_node_id(ir, *input_id).is_some()
+            })
+            .filter(|input_id| {
+                self.runtime_state
+                    .text_edit
+                    .get(*input_id)
+                    .is_some_and(|state| state.pending_model_sync)
+            });
         needs_follow_up_frame |= self.auto_scroll_focused_text_input_after_layout(ir, layout);
+        if focused_text_edit_before_layout.is_some_and(|input_id| {
+            self.runtime_state
+                .text_edit
+                .get(input_id)
+                .is_some_and(|state| !state.pending_model_sync)
+        }) {
+            self.update_focused_ime_state(ir, layout);
+        }
         needs_follow_up_frame |= self.apply_pending_text_scroll(ir, layout);
         needs_follow_up_frame |= self.apply_pending_text_form_validation(ir);
         let current_time = self.clock().current_time();
