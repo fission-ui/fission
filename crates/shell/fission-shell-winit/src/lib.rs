@@ -2247,7 +2247,7 @@ fn request_redraw_once(window: &Window, frame_schedule: &mut FrameScheduleState)
     if let Some(web_redraw) = frame_schedule.web_redraw.as_ref() {
         if let Err(error) = web_redraw.request() {
             eprintln!("failed to request Web animation frame: {error}");
-            frame_schedule.redraw_started();
+            let _ = frame_schedule.redraw_started();
         } else {
             return true;
         }
@@ -2270,7 +2270,7 @@ fn request_capture_redraw_once(window: &Window, frame_schedule: &mut FrameSchedu
 
 #[cfg(any(test, target_arch = "wasm32"))]
 fn prepare_capture_redraw(redraw_pending: &mut bool, frame_schedule: &mut FrameScheduleState) {
-    frame_schedule.redraw_started();
+    let _ = frame_schedule.redraw_started();
     *redraw_pending = false;
 }
 
@@ -2323,6 +2323,7 @@ struct FrameScheduleState {
     enabled: bool,
     redraw_reasons: Vec<String>,
     redraw_scheduled: bool,
+    redraw_requested_at: Option<Instant>,
     #[cfg(target_arch = "wasm32")]
     web_redraw: Option<WebRedrawScheduler>,
 }
@@ -2455,16 +2456,22 @@ impl FrameScheduleState {
             enabled,
             redraw_reasons: Vec::new(),
             redraw_scheduled: false,
+            redraw_requested_at: None,
             #[cfg(target_arch = "wasm32")]
             web_redraw: None,
         }
     }
 
     fn mark_redraw_scheduled(&mut self) -> bool {
+        self.mark_redraw_scheduled_at(Instant::now())
+    }
+
+    fn mark_redraw_scheduled_at(&mut self, requested_at: Instant) -> bool {
         if self.redraw_scheduled {
             return false;
         }
         self.redraw_scheduled = true;
+        self.redraw_requested_at = Some(requested_at);
         true
     }
 
@@ -2479,12 +2486,21 @@ impl FrameScheduleState {
         true
     }
 
-    fn redraw_started(&mut self) {
+    fn redraw_started(&mut self) -> Option<Duration> {
+        self.redraw_started_at(Instant::now())
+    }
+
+    fn redraw_started_at(&mut self, now: Instant) -> Option<Duration> {
+        let request_to_redraw = self
+            .redraw_requested_at
+            .take()
+            .map(|requested_at| now.duration_since(requested_at));
         #[cfg(target_arch = "wasm32")]
         if let Some(web_redraw) = self.web_redraw.as_ref() {
             web_redraw.cancel();
         }
         self.redraw_scheduled = false;
+        request_to_redraw
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -3522,12 +3538,18 @@ fn flush_text_traces(
         let total_ms = now.duration_since(trace.started_at).as_secs_f64() * 1000.0;
         let handle_ms = handled_at.duration_since(trace.started_at).as_secs_f64() * 1000.0;
         let effects_ms = effects_at.duration_since(handled_at).as_secs_f64() * 1000.0;
-        let queue_ms = now.duration_since(effects_at).as_secs_f64() * 1000.0;
+        let post_handler_to_present_ms = now.duration_since(effects_at).as_secs_f64() * 1000.0;
 
         let target_u128 = trace.target.map(|id| id.as_u128());
         let msg = format!(
-            "text_input_latency seq={} src={} handle_ms={:.2} effects_ms={:.2} queue_ms={:.2} total_ms={:.2} frame={}",
-            trace.seq, trace.source, handle_ms, effects_ms, queue_ms, total_ms, presented_frames
+            "text_input_latency seq={} src={} handle_ms={:.2} effects_ms={:.2} post_handler_to_present_ms={:.2} total_ms={:.2} frame={}",
+            trace.seq,
+            trace.source,
+            handle_ms,
+            effects_ms,
+            post_handler_to_present_ms,
+            total_ms,
+            presented_frames
         );
         eprintln!("[text-trace] {}", msg);
         diag::emit(
@@ -9051,7 +9073,7 @@ where
                         WindowEvent::Occluded(occluded) => {
                             surface_occluded = occluded;
                             if occluded {
-                                frame_trace.redraw_started();
+                                let _ = frame_trace.redraw_started();
                             } else {
                                 invalidations.mark_paint();
                                 frame_trace.note_redraw_reason("window_unoccluded");
@@ -9099,7 +9121,7 @@ where
                                 }),
                                 webgpu_queue_backpressure.is_work_in_flight(),
                             ) {
-                                frame_trace.redraw_started();
+                                let _ = frame_trace.redraw_started();
                                 redraw_pending = false;
                                 webgpu_queue_backpressure.defer_redraw();
                                 record_web_test_diagnostic(
@@ -9109,7 +9131,20 @@ where
                                 return;
                             }
                             record_web_test_diagnostic(495, 1);
-                            frame_trace.redraw_started();
+                            let request_to_redraw = frame_trace.redraw_started();
+                            if let Some(wait) = request_to_redraw {
+                                frame_trace.emit(
+                                    "redraw_start",
+                                    presented_frames + 1,
+                                    &[],
+                                    InvalidationSet::default(),
+                                    &[],
+                                    &format!(
+                                        "request_to_redraw_ms={:.3}",
+                                        wait.as_secs_f64() * 1000.0
+                                    ),
+                                );
+                            }
                             record_web_test_diagnostic(496, 1);
                             record_web_test_diagnostic(
                                 300,

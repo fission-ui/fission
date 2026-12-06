@@ -821,7 +821,7 @@ fn redraw_requests_are_coalesced_until_the_frame_starts() {
         RedrawRequestTiming::AlreadyScheduled
     );
 
-    schedule.redraw_started();
+    let _ = schedule.redraw_started();
     assert_eq!(
         schedule.redraw_timing(now + min_frame, now, min_frame),
         RedrawRequestTiming::Ready
@@ -845,11 +845,24 @@ fn scheduled_redraw_waits_for_its_event_instead_of_rearming_a_timer() {
         ControlFlow::Wait
     );
 
-    schedule.redraw_started();
+    let _ = schedule.redraw_started();
     assert_eq!(
         schedule.wait_for_redraw_or_deadline(deadline),
         ControlFlow::WaitUntil(deadline)
     );
+}
+
+#[test]
+fn redraw_schedule_reports_request_to_start_delay() {
+    let mut schedule = FrameScheduleState::new(false);
+    let requested_at = Instant::now();
+
+    assert!(schedule.mark_redraw_scheduled_at(requested_at));
+    assert_eq!(
+        schedule.redraw_started_at(requested_at + Duration::from_millis(7)),
+        Some(Duration::from_millis(7))
+    );
+    assert!(!schedule.redraw_scheduled);
 }
 
 #[test]
