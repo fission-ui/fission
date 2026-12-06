@@ -751,6 +751,25 @@ impl TextInputController {
     }
 
     pub(crate) fn auto_scroll_textinput(ctx: &mut ControllerContext, text_root: WidgetId) -> bool {
+        Self::auto_scroll_textinput_with_layout(ctx, text_root, false)
+    }
+
+    /// Recomputes caret visibility after the shell has rebuilt and laid out the
+    /// current text value. This avoids shaping the whole document from inside
+    /// the input callback when the retained paragraph still represents the
+    /// pre-edit value.
+    pub(crate) fn auto_scroll_textinput_after_layout(
+        ctx: &mut ControllerContext,
+        text_root: WidgetId,
+    ) -> bool {
+        Self::auto_scroll_textinput_with_layout(ctx, text_root, true)
+    }
+
+    fn auto_scroll_textinput_with_layout(
+        ctx: &mut ControllerContext,
+        text_root: WidgetId,
+        layout_is_current: bool,
+    ) -> bool {
         if Self::runtime_config(ctx, text_root)
             .is_some_and(|config| config.scroll_policy == TextScrollPolicy::Never)
         {
@@ -865,19 +884,19 @@ impl TextInputController {
                     // retained editing value before the declarative tree and layout
                     // have been rebuilt. Do not use caret geometry or text width
                     // resolved for the previous value during that interval.
-                    let layout_has_current_text = !ctx
-                        .text_edit
-                        .get(text_root)
-                        .is_some_and(|state| state.pending_model_sync);
-                    let resolved = layout_has_current_text
-                        .then(|| {
-                            Self::resolved_paragraph_for_text(
-                                ctx.layout,
-                                text_op_node_id,
-                                &metric_text,
-                            )
-                        })
-                        .flatten();
+                    let layout_has_current_text = layout_is_current
+                        || !ctx
+                            .text_edit
+                            .get(text_root)
+                            .is_some_and(|state| state.pending_model_sync);
+                    if !layout_has_current_text {
+                        return false;
+                    }
+                    let resolved = Self::resolved_paragraph_for_text(
+                        ctx.layout,
+                        text_op_node_id,
+                        &metric_text,
+                    );
                     let resolved_caret =
                         resolved.and_then(|paragraph| paragraph.caret(metric_caret_idx, false));
                     let (caret_x, caret_y) = resolved_caret

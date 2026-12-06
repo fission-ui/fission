@@ -2143,7 +2143,7 @@ fn test_number_keyboard_hint_does_not_implicitly_validate_text() {
 }
 
 #[test]
-fn test_single_line_auto_scroll_with_rich_text_uses_local_coordinates() {
+fn test_single_line_edit_defers_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(10, &[0]);
     let scroll_id = WidgetId::derived(10, &[1]);
     let text_id = WidgetId::derived(10, &[2]);
@@ -2186,14 +2186,17 @@ fn test_single_line_auto_scroll_with_rich_text_uses_local_coordinates() {
     });
     assert!(controller.handle_event(&mut ctx, &event));
 
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
     assert!(
-        ctx.scroll.get_offset(scroll_id) > 0.0,
-        "single-line inputs should scroll horizontally to keep caret visible"
+        ctx.text_edit
+            .get(input_id)
+            .is_some_and(|state| state.pending_model_sync),
+        "the edit should remain pending until the current declarative value is observed"
     );
 }
 
 #[test]
-fn test_single_line_replacement_scrolls_using_the_new_text_value() {
+fn test_single_line_replacement_defers_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(212, &[0]);
     let scroll_id = WidgetId::derived(212, &[1]);
     let text_id = WidgetId::derived(212, &[2]);
@@ -2249,19 +2252,20 @@ fn test_single_line_replacement_scrolls_using_the_new_text_value() {
             .committed_text(),
         replacement
     );
-    assert!(
-        ctx.scroll.get_offset(scroll_id) > 0.0,
-        "single-line replacement should scroll using the new text width before the next layout"
-    );
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
+    assert!(ctx
+        .text_edit
+        .get(input_id)
+        .is_some_and(|state| state.pending_model_sync));
     assert_eq!(
         metric_calls.load(std::sync::atomic::Ordering::Relaxed),
-        2,
-        "one committed text replacement should calculate auto-scroll only once"
+        0,
+        "a replacement must not synchronously shape the stale pre-edit paragraph"
     );
 }
 
 #[test]
-fn test_single_line_auto_scroll_respects_scroll_padding() {
+fn test_single_line_edit_defers_padded_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(210, &[0]);
     let scroll_id = WidgetId::derived(210, &[1]);
     let text_id = WidgetId::derived(210, &[2]);
@@ -2307,10 +2311,11 @@ fn test_single_line_auto_scroll_respects_scroll_padding() {
     });
     assert!(controller.handle_event(&mut ctx, &event));
 
-    assert!(
-        ctx.scroll.get_offset(scroll_id) >= 24.0,
-        "right scroll padding should leave extra room past the caret"
-    );
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
+    assert!(ctx
+        .text_edit
+        .get(input_id)
+        .is_some_and(|state| state.pending_model_sync));
 }
 
 #[test]

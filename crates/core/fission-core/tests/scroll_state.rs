@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use fission_core::authoring::LoweringContext;
@@ -7,7 +8,10 @@ use fission_core::internal::build_layout_tree;
 use fission_core::ui::{Container, Scroll, TextInput, Widget};
 use fission_core::{Runtime, ScrollStateMap, WidgetIdExt};
 use fission_ir::{CoreIR, FlexDirection, LayoutOp, Op, WidgetId};
-use fission_layout::{LayoutEngine, LayoutSize, LineMetric, TextMeasurer};
+use fission_layout::{
+    LayoutEngine, LayoutPoint, LayoutSize, LineMetric, ParagraphCaretStop, ResolvedParagraphLayout,
+    TextMeasurer,
+};
 
 struct FixedTextMeasurer;
 
@@ -45,12 +49,96 @@ impl TextMeasurer for FixedTextMeasurer {
     }
 }
 
+struct CountingResolvedTextMeasurer {
+    metric_calls: Arc<AtomicUsize>,
+}
+
+impl CountingResolvedTextMeasurer {
+    fn record_metric_call(&self) {
+        self.metric_calls.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl TextMeasurer for CountingResolvedTextMeasurer {
+    fn measure(&self, text: &str, _font_size: f32, _available_width: Option<f32>) -> (f32, f32) {
+        self.record_metric_call();
+        (text.chars().count() as f32 * 10.0, 20.0)
+    }
+
+    fn get_line_metrics(
+        &self,
+        text: &str,
+        _font_size: f32,
+        _available_width: Option<f32>,
+    ) -> Vec<LineMetric> {
+        self.record_metric_call();
+        vec![LineMetric {
+            start_index: 0,
+            end_index: text.len(),
+            baseline: 16.0,
+            height: 20.0,
+            width: text.chars().count() as f32 * 10.0,
+        }]
+    }
+
+    fn get_caret_position(
+        &self,
+        text: &str,
+        _font_size: f32,
+        _available_width: Option<f32>,
+        caret_index: usize,
+    ) -> (f32, f32) {
+        self.record_metric_call();
+        (
+            text[..caret_index.min(text.len())].chars().count() as f32 * 10.0,
+            16.0,
+        )
+    }
+
+    fn resolve_rich_text(
+        &self,
+        runs: &[fission_ir::op::TextRun],
+        available_width: Option<f32>,
+    ) -> ResolvedParagraphLayout {
+        let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+        let mut paragraph = ResolvedParagraphLayout::empty(available_width);
+        paragraph.size = LayoutSize::new(text.chars().count() as f32 * 10.0, 20.0);
+        paragraph.lines.push(LineMetric {
+            start_index: 0,
+            end_index: text.len(),
+            baseline: 16.0,
+            height: 20.0,
+            width: paragraph.size.width,
+        });
+        paragraph.caret_stops = (0..=text.len())
+            .map(|index| ParagraphCaretStop {
+                index,
+                upstream: false,
+                position: LayoutPoint::new(index as f32 * 10.0, 16.0),
+                height: 20.0,
+            })
+            .collect();
+        paragraph
+    }
+}
+
 fn focused_text_input_frame(
     state: &RuntimeState,
     engine: &mut LayoutEngine,
     input_id: WidgetId,
     value: &str,
     width: f32,
+) -> (CoreIR, fission_layout::LayoutSnapshot, WidgetId) {
+    focused_text_input_frame_with_scroll_padding(state, engine, input_id, value, width, None)
+}
+
+fn focused_text_input_frame_with_scroll_padding(
+    state: &RuntimeState,
+    engine: &mut LayoutEngine,
+    input_id: WidgetId,
+    value: &str,
+    width: f32,
+    scroll_padding: Option<[f32; 4]>,
 ) -> (CoreIR, fission_layout::LayoutSnapshot, WidgetId) {
     let env = Env {
         viewport_size: LayoutSize::new(width, 80.0),
@@ -63,6 +151,7 @@ fn focused_text_input_frame(
         width: Some(width),
         height: Some(48.0),
         font_size: Some(16.0),
+        scroll_padding,
         ..Default::default()
     }
     .into();
@@ -132,6 +221,86 @@ fn focused_text_input_keeps_caret_visible_when_viewport_narrows() {
     assert!(
         caret_right - phone_offset <= phone_viewport_width - 3.0 + 0.001,
         "the retained caret should remain inside the phone viewport's trailing scroll margin"
+    );
+}
+
+#[test]
+fn pending_text_edit_scroll_uses_current_layout_and_preserves_padding() {
+    let input_id = WidgetId::explicit("pending-scroll-input");
+    let value = "x".repeat(80);
+    let metric_calls = Arc::new(AtomicUsize::default());
+    let measurer = Arc::new(CountingResolvedTextMeasurer {
+        metric_calls: metric_calls.clone(),
+    });
+    let mut engine = LayoutEngine::new().with_measurer(measurer.clone());
+    let mut runtime = Runtime::default().with_measurer(measurer);
+    runtime
+        .runtime_state
+        .interaction
+        .set_focused(Some(input_id));
+    let previous_value = "x".repeat(value.len() - 1);
+    runtime
+        .runtime_state
+        .text_edit
+        .sync_from_runtime(input_id, &previous_value, None, None, false);
+    let state = runtime.runtime_state.text_edit.get_mut_or_default(input_id);
+    state.apply_edit(
+        previous_value.len()..previous_value.len(),
+        "x",
+        value.len(),
+        value.len(),
+    );
+    assert!(state.pending_model_sync);
+
+    let (ir, layout, scroll_id) = focused_text_input_frame_with_scroll_padding(
+        &runtime.runtime_state,
+        &mut engine,
+        input_id,
+        &value,
+        100.0,
+        Some([18.0, 24.0, 2.0, 3.0]),
+    );
+    let text_id = ir
+        .nodes
+        .iter()
+        .find_map(|(id, node)| {
+            matches!(node.op, Op::Paint(fission_ir::PaintOp::DrawRichText { .. })).then_some(*id)
+        })
+        .expect("text paint node");
+    let paragraph = layout
+        .get_resolved_paragraph(text_id)
+        .expect("layout resolves the current text value");
+    assert_eq!(
+        paragraph.caret_stops.iter().map(|stop| stop.index).max(),
+        Some(value.len())
+    );
+
+    metric_calls.store(0, Ordering::Relaxed);
+    runtime.post_layout_hook(&ir, &layout);
+
+    assert_eq!(metric_calls.load(Ordering::Relaxed), 0);
+    let scroll_offset = runtime.runtime_state.scroll.get_offset(scroll_id);
+    assert!(
+        scroll_offset > 0.0,
+        "the long value should scroll to its caret"
+    );
+    let viewport_width = layout
+        .get_node_geometry(scroll_id)
+        .expect("text input scroll geometry")
+        .rect
+        .width();
+    let caret_right = value.len() as f32 * 10.0 + 2.0;
+    assert!(
+        caret_right - scroll_offset <= viewport_width - 24.0 + 0.001,
+        "right scroll padding should remain visible after deferred auto-scroll"
+    );
+    assert!(
+        !runtime
+            .runtime_state
+            .text_edit
+            .get(input_id)
+            .expect("text input state")
+            .pending_model_sync
     );
 }
 

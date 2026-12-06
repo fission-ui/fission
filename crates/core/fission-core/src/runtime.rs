@@ -1065,8 +1065,7 @@ impl Runtime {
         needs_follow_up_frame |= self.reveal_new_active_descendants(ir, layout);
         needs_follow_up_frame |= self.apply_pending_selection_regions(ir);
         needs_follow_up_frame |= self.apply_pending_text_editing(ir, layout);
-        needs_follow_up_frame |=
-            self.auto_scroll_focused_text_input_after_viewport_change(ir, layout);
+        needs_follow_up_frame |= self.auto_scroll_focused_text_input_after_layout(ir, layout);
         needs_follow_up_frame |= self.apply_pending_text_scroll(ir, layout);
         needs_follow_up_frame |= self.apply_pending_text_form_validation(ir);
         let current_time = self.clock().current_time();
@@ -1149,7 +1148,7 @@ impl Runtime {
         changed
     }
 
-    fn auto_scroll_focused_text_input_after_viewport_change(
+    fn auto_scroll_focused_text_input_after_layout(
         &mut self,
         ir: &CoreIR,
         layout: &LayoutSnapshot,
@@ -1173,7 +1172,32 @@ impl Runtime {
         let viewport_changed =
             self.last_focused_text_input_viewport != Some((input_id, viewport_size));
         self.last_focused_text_input_viewport = Some((input_id, viewport_size));
-        if !viewport_changed {
+        let current_text_layout = self
+            .runtime_state
+            .text_edit
+            .get(input_id)
+            .map(|state| {
+                if !state.pending_model_sync {
+                    return (true, false);
+                }
+                let model_value_changed = ir
+                    .nodes
+                    .get(&input_id)
+                    .and_then(|node| match &node.op {
+                        Op::Semantics(semantics) => semantics.value.as_deref(),
+                        _ => None,
+                    })
+                    .is_some_and(|value| value != state.last_model_text);
+                let has_current_composition =
+                    state.preedit.is_some() || state.platform_composing.is_some();
+                let layout_matches_edit = model_value_changed || has_current_composition;
+                (layout_matches_edit, layout_matches_edit)
+            })
+            // A text field without a retained editing session still has a
+            // current declarative value. Preserve viewport-change scrolling
+            // for that initial/unfocused-session case.
+            .unwrap_or((true, false));
+        if !current_text_layout.0 || (!viewport_changed && !current_text_layout.1) {
             return false;
         }
 
@@ -1194,7 +1218,10 @@ impl Runtime {
             measurer: self.measurer.as_ref(),
             dispatched_actions: Vec::new(),
         };
-        crate::input::text::TextInputController::auto_scroll_textinput(&mut context, input_id)
+        crate::input::text::TextInputController::auto_scroll_textinput_after_layout(
+            &mut context,
+            input_id,
+        )
     }
 
     fn apply_pending_selection_regions(&mut self, ir: &CoreIR) -> bool {
