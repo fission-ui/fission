@@ -154,7 +154,7 @@ impl TextInputController {
             return;
         };
         let Some((scroll_id, text_node_id, scroll_direction)) =
-            Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+            Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
         else {
             Self::clear_text_input_affordances(ctx, focused_id);
             return;
@@ -282,7 +282,7 @@ impl TextInputController {
         if semantics.multiline {
             if let Some(measurer) = ctx.measurer {
                 if let Some((scroll_id, text_op_node_id, _scroll_direction)) =
-                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                 {
                     if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                         if let Some(paragraph) =
@@ -446,39 +446,25 @@ impl TextInputController {
     pub(super) fn find_scroll_container_and_text_op(
         ir: &fission_ir::CoreIR,
         root: WidgetId,
-        multiline_semantics: bool,
     ) -> Option<(WidgetId, WidgetId, op::FlexDirection)> {
-        let mut stack = vec![root];
-        while let Some(id) = stack.pop() {
+        let mut stack = vec![(root, None)];
+        while let Some((id, enclosing_scroll)) = stack.pop() {
             if let Some(n) = ir.nodes.get(&id) {
-                if let Op::Layout(op::LayoutOp::Scroll { direction, .. }) = &n.op {
-                    let matches_multiline_config = (multiline_semantics
-                        && *direction == op::FlexDirection::Column)
-                        || (!multiline_semantics && *direction == op::FlexDirection::Row);
-                    if matches_multiline_config {
-                        let mut q = vec![id]; // Start BFS from scroll node to find text
-                        while let Some(cid) = q.pop() {
-                            if let Some(cn) = ir.nodes.get(&cid) {
-                                if matches!(
-                                    cn.op,
-                                    Op::Paint(fission_ir::PaintOp::DrawText { .. })
-                                        | Op::Paint(fission_ir::PaintOp::DrawRichText { .. })
-                                ) {
-                                    return Some((id, cid, *direction));
-                                }
-                                for &gc in &cn.children {
-                                    q.push(gc);
-                                }
-                            }
-                        }
-                        // Not every scroll in a TextInput subtree owns its text.
-                        // Keep walking: nested layouts may put decorative or
-                        // independently scrollable content before the editor's
-                        // actual text viewport.
+                let enclosing_scroll = match &n.op {
+                    Op::Layout(op::LayoutOp::Scroll { direction, .. }) => Some((id, *direction)),
+                    _ => enclosing_scroll,
+                };
+                if matches!(
+                    n.op,
+                    Op::Paint(fission_ir::PaintOp::DrawText { .. })
+                        | Op::Paint(fission_ir::PaintOp::DrawRichText { .. })
+                ) {
+                    if let Some((scroll_id, direction)) = enclosing_scroll {
+                        return Some((scroll_id, id, direction));
                     }
                 }
                 for &c in &n.children {
-                    stack.push(c);
+                    stack.push((c, enclosing_scroll));
                 }
             }
         }
@@ -663,7 +649,7 @@ impl TextInputController {
         };
 
         let (scroll_id, text_op_node_id, scroll_direction) =
-            Self::find_scroll_container_and_text_op(ctx.ir, text_root, semantics.multiline)?;
+            Self::find_scroll_container_and_text_op(ctx.ir, text_root)?;
         let scroll_geom = ctx.layout.get_node_geometry(scroll_id)?;
         let viewport_size = scroll_geom.rect.size;
         let font_size = Self::extract_font_size(ctx.ir, text_root).unwrap_or(16.0);
@@ -823,19 +809,8 @@ impl TextInputController {
         let mut changed = false;
         let font_size = Self::extract_font_size(ctx.ir, text_root).unwrap_or(16.0);
         if let Some(measurer) = ctx.measurer {
-            // Need to get multiline status from semantics here
-            let is_multiline = if let Some(node) = ctx.ir.nodes.get(&text_root) {
-                if let Op::Semantics(sem) = &node.op {
-                    sem.multiline
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
             if let Some((scroll_id, text_op_node_id, scroll_direction)) =
-                Self::find_scroll_container_and_text_op(ctx.ir, text_root, is_multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, text_root)
             {
                 if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                     let viewport_size = scroll_geom.rect.size;
@@ -1078,7 +1053,7 @@ impl TextInputController {
     ) {
         if let Some(measurer) = ctx.measurer {
             let (text_op_node_id, viewport_w) =
-                Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                     .and_then(|(scroll_id, text_op_node_id, _)| {
                         ctx.layout
                             .get_node_geometry(scroll_id)
@@ -1178,7 +1153,7 @@ impl TextInputController {
     ) {
         if let Some(measurer) = ctx.measurer {
             if let Some((scroll_id, text_op_node_id, _scroll_direction)) =
-                Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
             {
                 if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                     let viewport_w = scroll_geom.rect.size.width;
@@ -1394,7 +1369,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_hit_test_skips_matching_scroll_without_text() {
+    fn text_hit_test_finds_text_scroll_after_empty_scroll_with_another_axis() {
         use fission_ir::op::Color;
         use fission_ir::{CoreIR, Op, PaintOp, Semantics, WidgetId};
 
@@ -1442,7 +1417,7 @@ mod tests {
         ir.add_node(
             empty_scroll,
             Op::Layout(LayoutOp::Scroll {
-                direction: FlexDirection::Row,
+                direction: FlexDirection::Column,
                 show_scrollbar: false,
                 width: None,
                 height: None,
@@ -1457,7 +1432,8 @@ mod tests {
             Vec::new(),
         );
         // Children are pushed onto a stack, so the final child is visited
-        // first. This makes the empty candidate precede the real text scroll.
+        // first. The empty vertical scroll is visited before the real
+        // horizontal text viewport, as happens for a multiline no-wrap input.
         ir.add_node(
             text_input,
             Op::Semantics(Semantics::default()),
@@ -1465,7 +1441,7 @@ mod tests {
         );
 
         assert_eq!(
-            TextInputController::find_scroll_container_and_text_op(&ir, text_input, false),
+            TextInputController::find_scroll_container_and_text_op(&ir, text_input),
             Some((text_scroll, text_node, FlexDirection::Row)),
         );
     }

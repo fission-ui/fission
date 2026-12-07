@@ -301,11 +301,8 @@ impl InputController for TextInputController {
                                     // the click is on this TextInput
                                     let _ = visual_rect;
                                 }
-                                let scroll_result = Self::find_scroll_container_and_text_op(
-                                    ctx.ir,
-                                    focused_id,
-                                    sem.multiline,
-                                );
+                                let scroll_result =
+                                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id);
                                 if trace_pointer {
                                     eprintln!(
                                         "[fission-layout] text_input_pointer_geometry node={} scroll={}",
@@ -437,11 +434,7 @@ impl InputController for TextInputController {
                                     .and_then(|state| state.affordances.active_handle);
                                 if let Some(active_handle) = active_handle {
                                     if let Some((scroll_id, text_op_node_id, scroll_direction)) =
-                                        Self::find_scroll_container_and_text_op(
-                                            ctx.ir,
-                                            focused_id,
-                                            sem.multiline,
-                                        )
+                                        Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                                     {
                                         if let Some(scroll_geom) =
                                             ctx.layout.get_node_geometry(scroll_id)
@@ -548,9 +541,7 @@ impl InputController for TextInputController {
                                             text_op_node_id,
                                             scroll_direction,
                                         )) = Self::find_scroll_container_and_text_op(
-                                            ctx.ir,
-                                            focused_id,
-                                            sem.multiline,
+                                            ctx.ir, focused_id,
                                         ) {
                                             if let Some(scroll_geom) =
                                                 ctx.layout.get_node_geometry(scroll_id)
