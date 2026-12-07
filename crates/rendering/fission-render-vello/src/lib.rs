@@ -3007,25 +3007,37 @@ impl<'a> VelloRenderer<'a> {
                                         .as_ref()
                                         .is_some_and(|layout| layout.constraint_width.is_some()));
                             let mut fallback_y = 0.0;
-                            let mut resolved_segment_rtl = vec![None; segments.len()];
-                            if let Some(layout) = resolved_layout {
-                                let mut segment_index = 0;
-                                for cluster in &layout.clusters {
-                                    while segment_index < segments.len()
-                                        && cluster.start_index
-                                            >= segments[segment_index].byte_range.end
-                                    {
-                                        segment_index += 1;
-                                    }
-                                    if segment_index == segments.len() {
-                                        break;
-                                    }
-                                    let segment = &segments[segment_index];
-                                    if cluster.start_index >= segment.byte_range.start
-                                        && cluster.start_index < segment.byte_range.end
-                                    {
-                                        resolved_segment_rtl[segment_index]
-                                            .get_or_insert(cluster.is_rtl);
+                            let needs_auto_direction_for_indent = segments.iter().any(|segment| {
+                                segment.paragraph_style.is_some_and(|style| {
+                                    style.indent.is_finite()
+                                        && style.indent > 0.0
+                                        && style.text_direction == TextDirection::Auto
+                                })
+                            });
+                            let mut resolved_segment_rtl =
+                                needs_auto_direction_for_indent.then(|| vec![None; segments.len()]);
+                            if needs_auto_direction_for_indent {
+                                if let Some(layout) = resolved_layout {
+                                    let mut segment_index = 0;
+                                    for cluster in &layout.clusters {
+                                        while segment_index < segments.len()
+                                            && cluster.start_index
+                                                >= segments[segment_index].byte_range.end
+                                        {
+                                            segment_index += 1;
+                                        }
+                                        if segment_index == segments.len() {
+                                            break;
+                                        }
+                                        let segment = &segments[segment_index];
+                                        if cluster.start_index >= segment.byte_range.start
+                                            && cluster.start_index < segment.byte_range.end
+                                        {
+                                            if let Some(directions) = &mut resolved_segment_rtl {
+                                                directions[segment_index]
+                                                    .get_or_insert(cluster.is_rtl);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3037,15 +3049,24 @@ impl<'a> VelloRenderer<'a> {
                                     .filter(|indent| indent.is_finite())
                                     .unwrap_or(0.0)
                                     .max(0.0);
-                                let is_rtl =
-                                    style.is_some_and(|style| match style.text_direction {
-                                        TextDirection::Ltr => false,
-                                        TextDirection::Rtl => true,
-                                        TextDirection::Auto => {
-                                            resolved_segment_rtl[segment_index].unwrap_or(false)
+                                let indent_x = if indent == 0.0 {
+                                    0.0
+                                } else {
+                                    match style.map(|style| style.text_direction) {
+                                        Some(TextDirection::Rtl) => 0.0,
+                                        Some(TextDirection::Auto)
+                                            if resolved_segment_rtl
+                                                .as_ref()
+                                                .and_then(|resolved| {
+                                                    resolved.get(segment_index).copied().flatten()
+                                                })
+                                                .unwrap_or(false) =>
+                                        {
+                                            0.0
                                         }
-                                    });
-                                let indent_x = if is_rtl { 0.0 } else { indent };
+                                        _ => indent,
+                                    }
+                                };
                                 let segment_y = if segment_index == 0 {
                                     0.0
                                 } else {
