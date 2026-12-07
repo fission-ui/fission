@@ -8792,6 +8792,9 @@ where
                     if coalesced_text_rebuild_due {
                         coalesced_text_rebuild_deadline = None;
                         invalidations.mark_build();
+                        if build_phase_trace_enabled() {
+                            eprintln!("[fission-perf] deferred_build_source=text_rebuild_deadline");
+                        }
                     }
                     let timer_due = resource_timer_due || coalesced_text_rebuild_due;
                     // A due timer has already caused pending work below. Only
@@ -9266,6 +9269,12 @@ where
                                 Ok(tick_result) => {
                                     if tick_result.resource_actions_dispatched > 0 {
                                         invalidations.mark_build();
+                                        if build_phase_trace_enabled() {
+                                            eprintln!(
+                                                "[fission-perf] deferred_build_source=runtime_timer_actions count={}",
+                                                tick_result.resource_actions_dispatched,
+                                            );
+                                        }
                                     }
                                     let tick_invalidations = pipeline
                                         .classify_animation_updates(&tick_result.changed_motions);
