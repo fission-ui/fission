@@ -364,6 +364,7 @@ pub struct ResolvedParagraphLayout {
     pub lines: Vec<LineMetric>,
     pub inline_boxes: Vec<RichTextInlineBox>,
     /// Visual-order glyph/cluster mapping used by hit testing and selection.
+    /// Clusters are grouped in line order, with each line retaining visual order.
     pub clusters: Vec<ParagraphCluster>,
     /// Shaped glyph positions mapped back to entries in `clusters`.
     pub glyphs: Vec<ParagraphGlyph>,
@@ -393,16 +394,140 @@ impl ResolvedParagraphLayout {
 
     /// Resolve a point to the nearest shaped cluster boundary.
     pub fn hit_test(&self, point: LayoutPoint) -> usize {
-        let Some(cluster) = self.clusters.iter().min_by(|left, right| {
-            distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
-        }) else {
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let started = trace_layout.then(std::time::Instant::now);
+        let (cluster, inspected_clusters) = self.nearest_cluster(point);
+        let Some(cluster) = cluster else {
+            if let Some(started) = started {
+                eprintln!(
+                    "[fission-layout] paragraph_hit_test clusters={} inspected={inspected_clusters} elapsed_us={}",
+                    self.clusters.len(),
+                    started.elapsed().as_micros(),
+                );
+            }
             return 0;
         };
         let after_midpoint = point.x >= cluster.rect.x() + cluster.rect.width() * 0.5;
-        match (cluster.is_rtl, after_midpoint) {
+        let caret = match (cluster.is_rtl, after_midpoint) {
             (false, false) | (true, true) => cluster.start_index,
             (false, true) | (true, false) => cluster.end_index,
+        };
+        if let Some(started) = started {
+            eprintln!(
+                "[fission-layout] paragraph_hit_test clusters={} inspected={inspected_clusters} elapsed_us={}",
+                self.clusters.len(),
+                started.elapsed().as_micros(),
+            );
         }
+        caret
+    }
+
+    fn nearest_cluster(&self, point: LayoutPoint) -> (Option<&ParagraphCluster>, usize) {
+        const INDEXED_HIT_TEST_THRESHOLD: usize = 256;
+
+        let full_scan = || {
+            self.clusters.iter().min_by(|left, right| {
+                distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
+            })
+        };
+
+        if self.clusters.len() <= INDEXED_HIT_TEST_THRESHOLD
+            || self.lines.len() < 2
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+        {
+            return (full_scan(), self.clusters.len());
+        }
+
+        // The resolver emits monotonically increasing line baselines and
+        // line-major clusters. Keep the compatibility path for custom or
+        // malformed layouts that do not satisfy that index contract.
+        let mut maximum_line_height = 0.0f32;
+        let mut previous_baseline = f32::NEG_INFINITY;
+        for line in &self.lines {
+            if !line.baseline.is_finite()
+                || !line.height.is_finite()
+                || line.baseline < previous_baseline
+            {
+                return (full_scan(), self.clusters.len());
+            }
+            previous_baseline = line.baseline;
+            maximum_line_height = maximum_line_height.max(line.height.abs());
+        }
+
+        let line_for_cluster = |cluster: &ParagraphCluster| self.lines.get(cluster.line_index);
+        let insertion = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline < point.y)
+        });
+        let left_index = insertion.saturating_sub(1);
+        let right_index = insertion.min(self.clusters.len().saturating_sub(1));
+        let left_line = self.clusters[left_index].line_index;
+        let right_line = self.clusters[right_index].line_index;
+        if left_line >= self.lines.len() || right_line >= self.lines.len() {
+            return (full_scan(), self.clusters.len());
+        }
+        let left_start = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index < left_line);
+        let left_end = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index <= left_line);
+        let right_start = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index < right_line);
+        let right_end = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index <= right_line);
+        let seed_start = left_start.min(right_start);
+        let seed_end = left_end.max(right_end);
+        let seed = &self.clusters[seed_start..seed_end];
+        let Some(mut nearest) = seed.first() else {
+            return (full_scan(), self.clusters.len());
+        };
+        let mut nearest_distance = distance_to_rect(point, nearest.rect);
+        for cluster in &seed[1..] {
+            let distance = distance_to_rect(point, cluster.rect);
+            if distance < nearest_distance {
+                nearest = cluster;
+                nearest_distance = distance;
+            }
+        }
+
+        // A shaped cluster can move within its line due to ascent/descent and
+        // baseline styling. In the Vello resolver its vertical extent remains
+        // within twice the line height of the baseline. Use the closest
+        // baseline groups as a seed, then inspect every line that could still
+        // beat the current candidate. This avoids scanning every glyph in a
+        // large document while preserving the nearest-rectangle result.
+        let radius = nearest_distance.sqrt() + maximum_line_height * 2.0;
+        let first_baseline = point.y - radius;
+        let last_baseline = point.y + radius;
+        let candidate_start = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline < first_baseline)
+        });
+        let candidate_end = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline <= last_baseline)
+        });
+        let mut inspected_clusters = seed.len();
+        for (index, cluster) in self
+            .clusters
+            .iter()
+            .enumerate()
+            .take(candidate_end)
+            .skip(candidate_start)
+        {
+            if (seed_start..seed_end).contains(&index) {
+                continue;
+            }
+            inspected_clusters += 1;
+            let distance = distance_to_rect(point, cluster.rect);
+            if distance < nearest_distance {
+                nearest = cluster;
+                nearest_distance = distance;
+            }
+        }
+
+        (Some(nearest), inspected_clusters)
     }
 
     /// Return the resolved caret geometry for a byte index and affinity.
@@ -747,6 +872,76 @@ impl From<ResolvedParagraphLayout> for RichTextLayoutInfo {
 #[cfg(test)]
 mod alignment_tests {
     use super::*;
+
+    fn brute_force_hit_test(paragraph: &ResolvedParagraphLayout, point: LayoutPoint) -> usize {
+        let Some(cluster) = paragraph.clusters.iter().min_by(|left, right| {
+            distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
+        }) else {
+            return 0;
+        };
+        let after_midpoint = point.x >= cluster.rect.x() + cluster.rect.width() * 0.5;
+        match (cluster.is_rtl, after_midpoint) {
+            (false, false) | (true, true) => cluster.start_index,
+            (false, true) | (true, false) => cluster.end_index,
+        }
+    }
+
+    #[test]
+    fn indexed_hit_test_matches_full_scan_for_large_multiline_text() {
+        let mut paragraph = ResolvedParagraphLayout::empty(Some(640.0));
+        let mut baseline = 0.0;
+        for line_index in 0..1_024 {
+            let height = [18.0, 20.0, 24.0][line_index % 3];
+            baseline += height;
+            paragraph.lines.push(LineMetric {
+                start_index: line_index * 32,
+                end_index: line_index * 32 + 32,
+                baseline,
+                height,
+                width: 320.0,
+            });
+            for cluster_index in 0..32 {
+                let baseline_shift = ((line_index + cluster_index) % 5) as f32 - 2.0;
+                paragraph.clusters.push(ParagraphCluster {
+                    start_index: line_index * 32 + cluster_index,
+                    end_index: line_index * 32 + cluster_index + 1,
+                    line_index,
+                    rect: LayoutRect::new(
+                        cluster_index as f32 * 10.0,
+                        baseline - height * 0.75 + baseline_shift,
+                        10.0,
+                        height * 0.8,
+                    ),
+                    is_rtl: line_index % 7 == 0,
+                });
+            }
+        }
+
+        for line_index in (0..1_024).step_by(17) {
+            let line = &paragraph.lines[line_index];
+            for point in [
+                LayoutPoint::new(-20.0, line.baseline - 12.0),
+                LayoutPoint::new(0.0, line.baseline - 4.0),
+                LayoutPoint::new(75.0, line.baseline + 2.0),
+                LayoutPoint::new(325.0, line.baseline + 8.0),
+                LayoutPoint::new(1_200.0, line.baseline + 15.0),
+            ] {
+                assert_eq!(
+                    paragraph.hit_test(point),
+                    brute_force_hit_test(&paragraph, point),
+                    "hit-test mismatch at line {line_index}, point {point:?}"
+                );
+            }
+        }
+
+        let (_, inspected) = paragraph.nearest_cluster(LayoutPoint::new(75.0, 4_000.0));
+        assert!(
+            inspected < paragraph.clusters.len() / 10,
+            "indexed hit-testing inspected {inspected} of {} clusters",
+            paragraph.clusters.len()
+        );
+    }
+
     #[test]
     fn wrapped_alignment_keeps_top_based_carets_on_their_source_line() {
         let mut paragraph = ResolvedParagraphLayout::empty(Some(80.0));
