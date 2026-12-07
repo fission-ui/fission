@@ -6807,6 +6807,7 @@ where
                         if let (Some(ir), Some(layout)) =
                             (&pipeline.prev_ir, &pipeline.last_snapshot)
                         {
+                            let invalidations_before_input = invalidations;
                             let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
                             if target.is_some()
                                 || focused_custom_text_input(&runtime, pipeline.prev_ir.as_ref())
@@ -6835,6 +6836,7 @@ where
                                     )
                                 });
                                 let coalesced_text_patched = patched.is_some();
+                                let patch_invalidation = patched.unwrap_or_default();
                                 if build_phase_trace_enabled() {
                                     let opted_in = target.is_some_and(|input_id| {
                                         pipeline.prev_ir.as_ref().is_some_and(|ir| {
@@ -6845,15 +6847,15 @@ where
                                         "[fission-perf] text_input_live_patch opted_in={opted_in} patched={coalesced_text_patched}"
                                     );
                                 }
-                                if let Some(patched) = patched {
-                                    invalidations.merge(patched);
+                                if coalesced_text_patched {
+                                    invalidations.merge(patch_invalidation);
                                     coalesced_text_rebuild_deadline =
                                         Some(Instant::now() + Duration::from_millis(100));
                                 } else {
                                     invalidations.mark_build();
                                 }
                                 mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                                if process_pending_effects(
+                                let effects_changed = process_pending_effects(
                                     &mut runtime,
                                     &effect_result_tx,
                                     &event_proxy,
@@ -6861,11 +6863,21 @@ where
                                     &mut active_services,
                                     &mut service_bindings,
                                     &mut next_service_instance_id,
-                                ) {
+                                );
+                                if effects_changed {
                                     mark_text_trace_effects(&mut pending_text_traces, trace_seq);
                                     if !coalesced_text_patched {
                                         invalidations.mark_build();
                                     }
+                                }
+                                if build_phase_trace_enabled() {
+                                    eprintln!(
+                                        "[fission-perf] text_input_invalidations before={} patch={} effects_changed={} after={}",
+                                        invalidations_before_input.highest_class(),
+                                        patch_invalidation.highest_class(),
+                                        effects_changed,
+                                        invalidations.highest_class(),
+                                    );
                                 }
                                 request_redraw_logged(
                                     window,
