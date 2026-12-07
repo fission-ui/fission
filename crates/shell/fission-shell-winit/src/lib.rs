@@ -4466,7 +4466,9 @@ fn handle_key_up(
     let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) else {
         return;
     };
-    let _ = runtime.handle_input(
+    let focus_before = runtime.runtime_state.interaction.focused;
+    let focus_visible_before = runtime.runtime_state.interaction.focus_visible;
+    let outcome = runtime.handle_input_with_outcome(
         InputEvent::Keyboard(FissionKeyEvent::Up {
             key_code: code,
             modifiers,
@@ -4474,8 +4476,10 @@ fn handle_key_up(
         ir,
         layout,
     );
-    invalidations.mark_build();
-    if process_pending_effects(
+    let focus_changed = focus_before != runtime.runtime_state.interaction.focused;
+    let focus_visibility_changed =
+        focus_visible_before != runtime.runtime_state.interaction.focus_visible;
+    let effects_changed = process_pending_effects(
         runtime,
         effect_result_tx,
         event_proxy,
@@ -4483,18 +4487,38 @@ fn handle_key_up(
         active_services,
         service_bindings,
         next_service_instance_id,
+    );
+    if key_up_requires_build(
+        &outcome,
+        focus_changed,
+        focus_visibility_changed,
+        effects_changed,
     ) {
         invalidations.mark_build();
+        request_redraw_logged(
+            window,
+            elwt,
+            last_redraw_at,
+            min_frame,
+            redraw_pending,
+            frame_trace,
+            "keyboard:release",
+        );
     }
-    request_redraw_logged(
-        window,
-        elwt,
-        last_redraw_at,
-        min_frame,
-        redraw_pending,
-        frame_trace,
-        "keyboard:release",
-    );
+}
+
+fn key_up_requires_build(
+    outcome: &anyhow::Result<fission_core::runtime::InputOutcome>,
+    focus_changed: bool,
+    focus_visibility_changed: bool,
+    effects_changed: bool,
+) -> bool {
+    outcome
+        .as_ref()
+        .map_or(true, |outcome| outcome.custom_render_object_handled)
+        || focus_changed
+        || focus_visibility_changed
+        || effects_changed
 }
 
 fn rects_intersect(a: LayoutRect, b: LayoutRect) -> bool {

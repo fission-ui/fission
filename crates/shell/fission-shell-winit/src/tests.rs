@@ -28,6 +28,7 @@ use crate::pipeline::{software_frame_needs_raster, CompositorTexturePlan};
 use crate::InvalidationSet;
 use fission_core::authoring::BuildCtx;
 use fission_core::event::{InputEvent, KeyCode, KeyEvent};
+use fission_core::runtime::InputOutcome;
 use fission_core::{
     Action as FissionAction, ActionId as FissionActionId, ActionRegistry, DeepLinkConfig,
     GlobalState, MotionPropertyId, PointerId, PointerKind, PointerPhase, ReducerContext,
@@ -184,6 +185,71 @@ fn live_test_scroll_into_view_reveals_a_semantics_wrapper_without_layout_geometr
         visible.node.visibility,
         fission_test_driver::VisibilityState::FullyVisible
     );
+}
+
+#[test]
+fn ordinary_key_release_does_not_schedule_a_frame() {
+    assert!(!super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        false,
+        false,
+    ));
+}
+
+#[test]
+fn unhandled_key_release_has_no_visual_runtime_outcome() {
+    let mut runtime = Runtime::default();
+    let ir = CoreIR::new();
+    let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 100.0));
+    let outcome = runtime
+        .handle_input_with_outcome(
+            InputEvent::Keyboard(KeyEvent::Up {
+                key_code: KeyCode::Enter,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .expect("an unhandled key release should be a no-op");
+
+    assert_eq!(outcome, InputOutcome::default());
+}
+
+#[test]
+fn key_release_schedules_a_frame_for_custom_handling_or_state_changes() {
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome {
+            custom_render_object_handled: true,
+        }),
+        false,
+        false,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        true,
+        false,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        true,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        false,
+        true,
+    ));
+    assert!(super::key_up_requires_build(
+        &Err(anyhow::anyhow!("input failed")),
+        false,
+        false,
+        false,
+    ));
 }
 
 #[test]
