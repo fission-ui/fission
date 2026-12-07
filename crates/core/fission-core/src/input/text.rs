@@ -51,6 +51,21 @@ impl InputController for TextInputController {
                     ctx.viewport,
                     *point,
                 );
+                let trace_pointer = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+                if trace_pointer {
+                    eprintln!(
+                        "[fission-layout] text_input_pointer_down point=({:.1},{:.1}) focused={} hit={} measurer={}",
+                        point.x,
+                        point.y,
+                        ctx.interaction
+                            .focused
+                            .map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                        hit.map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                        ctx.measurer.is_some(),
+                    );
+                }
 
                 if let Some(focused_id) = ctx.interaction.focused {
                     if let Some(node) = ctx.ir.nodes.get(&focused_id) {
@@ -209,6 +224,14 @@ impl InputController for TextInputController {
                         None
                     })
                 };
+                if trace_pointer {
+                    eprintln!(
+                        "[fission-layout] text_input_pointer_route effective_focused={}",
+                        effective_focused
+                            .map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                    );
+                }
                 if let Some(focused_id) = effective_focused {
                     if let Some(node) = ctx.ir.nodes.get(&focused_id) {
                         if let Op::Semantics(sem) = &node.op {
@@ -283,6 +306,19 @@ impl InputController for TextInputController {
                                     focused_id,
                                     sem.multiline,
                                 );
+                                if trace_pointer {
+                                    eprintln!(
+                                        "[fission-layout] text_input_pointer_geometry node={} scroll={}",
+                                        focused_id.as_u128(),
+                                        scroll_result
+                                            .map(|(scroll_id, text_id, direction)| format!(
+                                                "{}:{}:{direction:?}",
+                                                scroll_id.as_u128(),
+                                                text_id.as_u128(),
+                                            ))
+                                            .unwrap_or_else(|| "none".into()),
+                                    );
+                                }
                                 if let Some((scroll_id, text_op_node_id, scroll_direction)) =
                                     scroll_result
                                 {
@@ -311,6 +347,17 @@ impl InputController for TextInputController {
                                                 scroll_geom,
                                                 *point,
                                             );
+                                            if trace_pointer {
+                                                eprintln!(
+                                                    "[fission-layout] text_input_pointer_local node={} scroll_origin=({:.1},{:.1}) scroll_offset={:.1} local=({:.1},{:.1})",
+                                                    focused_id.as_u128(),
+                                                    scroll_geom.rect.origin.x,
+                                                    scroll_geom.rect.origin.y,
+                                                    ctx.scroll.get_offset(scroll_id),
+                                                    local_point.x,
+                                                    local_point.y,
+                                                );
+                                            }
 
                                             let masked_caret = Self::hit_test_text(
                                                 measurer,
@@ -347,6 +394,13 @@ impl InputController for TextInputController {
                                                 point.x,
                                             )
                                         };
+                                        if trace_pointer && ctx.measurer.is_none() {
+                                            eprintln!(
+                                                "[fission-layout] text_input_pointer_caret path=no_measurer_fallback caret={caret} point=({:.1},{:.1})",
+                                                point.x,
+                                                point.y,
+                                            );
+                                        }
                                         let anchor = {
                                             let st = ctx.text_edit.get_mut_or_default(focused_id);
                                             st.caret = caret;
