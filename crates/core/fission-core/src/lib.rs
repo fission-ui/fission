@@ -584,7 +584,7 @@ pub mod public {
     pub use crate::registry::{
         ActionRegistry, Handler, JobResource, PortalLayer, ResourceKey, ResourcePolicy,
         ResourceRegistry, RuntimeResourceDeclaration, RuntimeResourceKind, ServiceResource,
-        TimerResource, VideoRegistration,
+        TimerMissedTickPolicy, TimerResource, VideoRegistration,
     };
     pub use crate::scoped_action_handlers::ScopedActionResolution;
     pub use crate::time::{Clock, CurrentTime};
@@ -826,7 +826,7 @@ pub use platform_wifi::{
 pub use registry::{
     ActionRegistry, Handler, JobResource, PortalLayer, ResourceKey, ResourcePolicy,
     ResourceRegistry, RuntimeResourceDeclaration, RuntimeResourceKind, ServiceResource,
-    TimerResource, VideoRegistration,
+    TimerMissedTickPolicy, TimerResource, VideoRegistration,
 };
 pub use scoped_action_handlers::ScopedActionResolution;
 pub use time::{Clock, CurrentTime};

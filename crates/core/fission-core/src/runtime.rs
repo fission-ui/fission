@@ -13,8 +13,8 @@ use crate::effect::{
 };
 use crate::env::{RuntimeState, VideoStatus};
 use crate::registry::{
-    ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind, TimerResource,
-    VideoRegistration,
+    ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind,
+    TimerMissedTickPolicy, TimerResource, VideoRegistration,
 };
 use crate::ui::custom_render::downcast_render_object;
 use crate::{BoxedReducer, EffectCallbackRegistry};
@@ -52,6 +52,7 @@ enum ActiveResourceKind {
         payload: Vec<u8>,
         on_tick: Option<ActionEnvelope>,
         next_fire_at: CurrentTime,
+        missed_tick_policy: TimerMissedTickPolicy,
     },
 }
 
@@ -845,6 +846,7 @@ impl Runtime {
                 payload,
                 on_tick,
                 next_fire_at,
+                missed_tick_policy,
             } = &mut resource.kind
             {
                 let Some(action) = on_tick.clone() else {
@@ -852,9 +854,25 @@ impl Runtime {
                 };
 
                 let interval_ms = (*interval_ms).max(1);
-                while now >= *next_fire_at {
-                    ticks.push((action.clone(), payload.clone()));
-                    *next_fire_at = next_fire_at.saturating_add(interval_ms);
+                if now >= *next_fire_at {
+                    match missed_tick_policy {
+                        TimerMissedTickPolicy::CatchUp => {
+                            while now >= *next_fire_at {
+                                ticks.push((action.clone(), payload.clone()));
+                                *next_fire_at = next_fire_at.saturating_add(interval_ms);
+                            }
+                        }
+                        TimerMissedTickPolicy::Coalesce => {
+                            ticks.push((action.clone(), payload.clone()));
+                            // Deadline-style UI timers carry no value for old
+                            // intervals. Skip elapsed deadlines before the
+                            // current reducer can reconcile its next state.
+                            let elapsed = now.saturating_sub(*next_fire_at);
+                            let elapsed_intervals = (elapsed / interval_ms).saturating_add(1);
+                            *next_fire_at = next_fire_at
+                                .saturating_add(interval_ms.saturating_mul(elapsed_intervals));
+                        }
+                    }
                 }
             }
         }
@@ -3172,6 +3190,7 @@ impl Runtime {
             } else {
                 now.saturating_add(interval_ms)
             },
+            missed_tick_policy: timer.missed_tick_policy,
         }
     }
 
@@ -3201,17 +3220,17 @@ impl Runtime {
 
 impl ActiveResource {
     fn matches_kind(&self, kind: &RuntimeResourceKind) -> bool {
-        matches!(
-            (&self.kind, kind),
-            (ActiveResourceKind::Job, RuntimeResourceKind::Job(_))
-                | (
-                    ActiveResourceKind::Timer { .. },
-                    RuntimeResourceKind::Timer(_)
-                )
-                | (
-                    ActiveResourceKind::Service { .. },
-                    RuntimeResourceKind::Service(_)
-                )
-        )
+        match (&self.kind, kind) {
+            (ActiveResourceKind::Job, RuntimeResourceKind::Job(_)) => true,
+            (
+                ActiveResourceKind::Timer {
+                    missed_tick_policy: active_policy,
+                    ..
+                },
+                RuntimeResourceKind::Timer(timer),
+            ) => active_policy == &timer.missed_tick_policy,
+            (ActiveResourceKind::Service { .. }, RuntimeResourceKind::Service(_)) => true,
+            _ => false,
+        }
     }
 }

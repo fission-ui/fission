@@ -147,4 +147,59 @@ fn timer_resources_dispatch_actions_from_runtime_tick() {
     let state = runtime.get_app_state::<TestState>().unwrap();
     assert_eq!(state.ticks, 4);
     assert_eq!(state.last_payload, "refresh");
+
+    let tick = runtime.tick(4).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 0);
+    let tick = runtime.tick(1).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 1);
+}
+
+#[test]
+fn timer_resources_can_coalesce_missed_intervals_after_runtime_stall() {
+    let mut runtime = Runtime::default();
+    runtime
+        .add_app_state(Box::new(TestState::default()))
+        .unwrap();
+
+    let mut ctx = BuildCtx::new();
+    let on_tick = with_reducer!(ctx, TimerFired, on_timer_fired);
+    runtime.clear_reducers();
+    runtime.absorb_registry(ctx.registry);
+
+    let timer = TimerResource::new(
+        ResourceKey::new("refresh"),
+        std::time::Duration::from_millis(10),
+        TickPayload {
+            label: "refresh".into(),
+        },
+    )
+    .immediate()
+    .coalesce_missed_ticks()
+    .on_tick(on_tick);
+
+    runtime
+        .reconcile_resources(vec![fission_core::RuntimeResourceDeclaration {
+            key: "refresh".into(),
+            deps: timer.deps.clone(),
+            policy: timer.policy,
+            kind: fission_core::RuntimeResourceKind::Timer(timer),
+        }])
+        .unwrap();
+
+    assert_eq!(runtime.next_timer_deadline(), Some(0));
+    let tick = runtime.tick(0).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 1);
+    assert_eq!(runtime.next_timer_deadline(), Some(10));
+
+    let tick = runtime.tick(35).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 1);
+    assert_eq!(runtime.next_timer_deadline(), Some(40));
+    let state = runtime.get_app_state::<TestState>().unwrap();
+    assert_eq!(state.ticks, 2);
+    assert_eq!(state.last_payload, "refresh");
+
+    let tick = runtime.tick(4).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 0);
+    let tick = runtime.tick(1).unwrap();
+    assert_eq!(tick.resource_actions_dispatched, 1);
 }
