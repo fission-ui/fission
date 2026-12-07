@@ -471,7 +471,10 @@ impl TextInputController {
                                 }
                             }
                         }
-                        return None; // Should find text inside. For now, assume it's directly related.
+                        // Not every scroll in a TextInput subtree owns its text.
+                        // Keep walking: nested layouts may put decorative or
+                        // independently scrollable content before the editor's
+                        // actual text viewport.
                     }
                 }
                 for &c in &n.children {
@@ -1383,5 +1386,87 @@ pub fn caret_from_point_in_text(
             scroll_offset,
             point_x,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_hit_test_skips_matching_scroll_without_text() {
+        use fission_ir::op::Color;
+        use fission_ir::{CoreIR, Op, PaintOp, Semantics, WidgetId};
+
+        let text_input = WidgetId::explicit("test.text-input");
+        let text_scroll = WidgetId::explicit("test.text-scroll");
+        let text_node = WidgetId::explicit("test.text-node");
+        let empty_scroll = WidgetId::explicit("test.empty-scroll");
+
+        let mut ir = CoreIR::default();
+        ir.add_node(
+            text_node,
+            Op::Paint(PaintOp::DrawText {
+                text: "editable text".into(),
+                size: 16.0,
+                color: Color::BLACK,
+                underline: false,
+                locale: None,
+                wrap: false,
+                caret_index: None,
+                caret_color: None,
+                caret_width: None,
+                caret_height: None,
+                caret_radius: None,
+                paragraph_style: None,
+            }),
+            Vec::new(),
+        );
+        ir.add_node(
+            text_scroll,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Row,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![text_node],
+        );
+        ir.add_node(
+            empty_scroll,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Row,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            Vec::new(),
+        );
+        // Children are pushed onto a stack, so the final child is visited
+        // first. This makes the empty candidate precede the real text scroll.
+        ir.add_node(
+            text_input,
+            Op::Semantics(Semantics::default()),
+            vec![text_scroll, empty_scroll],
+        );
+
+        assert_eq!(
+            TextInputController::find_scroll_container_and_text_op(&ir, text_input, false),
+            Some((text_scroll, text_node, FlexDirection::Row)),
+        );
     }
 }
