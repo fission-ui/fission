@@ -560,8 +560,18 @@ impl TextInputController {
         local_x: f32,
         local_y: f32,
     ) -> usize {
+        let trace_hit_test = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
         if let Some(paragraph) = Self::resolved_paragraph_for_text(layout, text_op_node_id, text) {
-            return paragraph.hit_test(fission_layout::LayoutPoint::new(local_x, local_y));
+            let caret = paragraph.hit_test(fission_layout::LayoutPoint::new(local_x, local_y));
+            if trace_hit_test {
+                eprintln!(
+                    "[fission-layout] text_input_hit_test node={} text_op={} path=resolved point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                    focused_id.as_u128(),
+                    text_op_node_id.as_u128(),
+                    text.len(),
+                );
+            }
+            return caret;
         }
 
         let viewport_width = if scroll_geom.rect.size.width > 0.0 {
@@ -587,10 +597,28 @@ impl TextInputController {
 
         if !prefer_plain_text {
             if let Some(runs) = Self::extract_rich_runs(ir, focused_id) {
-                return measurer.hit_test_rich(&runs, render_width, local_x, local_y);
+                let caret = measurer.hit_test_rich(&runs, render_width, local_x, local_y);
+                if trace_hit_test {
+                    eprintln!(
+                        "[fission-layout] text_input_hit_test node={} text_op={} path=rich_fallback point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                        focused_id.as_u128(),
+                        text_op_node_id.as_u128(),
+                        text.len(),
+                    );
+                }
+                return caret;
             }
         }
-        measurer.hit_test(text, font_size, render_width, local_x, local_y)
+        let caret = measurer.hit_test(text, font_size, render_width, local_x, local_y);
+        if trace_hit_test {
+            eprintln!(
+                "[fission-layout] text_input_hit_test node={} text_op={} path=plain_fallback point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                focused_id.as_u128(),
+                text_op_node_id.as_u128(),
+                text.len(),
+            );
+        }
+        caret
     }
 
     /// Returns a retained paragraph only when it describes the complete value
