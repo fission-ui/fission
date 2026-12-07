@@ -3831,9 +3831,8 @@ fn should_defer_text_input_pointer_build(
     opted_in: bool,
     selection_changed: bool,
     selection_patch_applied: bool,
-    custom_render_object_handled: bool,
 ) -> bool {
-    if !input_handled || !focus_transition_is_safe || !opted_in || custom_render_object_handled {
+    if !input_handled || !focus_transition_is_safe || !opted_in {
         return false;
     }
     !selection_changed || selection_patch_applied
@@ -4067,7 +4066,7 @@ fn handle_mouse_button(
             None
         };
 
-        let (input_handled, input_outcome) =
+        let (input_handled, _input_outcome) =
             match runtime.handle_input_with_outcome(input_event, ir, layout) {
                 Ok(outcome) => (true, outcome),
                 Err(error) => {
@@ -4087,10 +4086,13 @@ fn handle_mouse_button(
             focused_widget_before,
             focused_widget_after,
         );
+        // TextInput's built-in custom render object handles pointer-to-caret
+        // events. That is exactly the selection change this opted-in retained
+        // patch supports; only a focused input present in `coalesced_text_inputs`
+        // can take this path, while unrelated custom renderers cannot.
         let opted_in_text_input = input_handled
             && is_primary_button
             && focus_transition_is_safe
-            && !input_outcome.custom_render_object_handled
             && focused_text_input_after.is_some_and(|id| {
                 pipeline
                     .prev_ir
@@ -4122,7 +4124,6 @@ fn handle_mouse_button(
             opted_in_text_input,
             selection_changed,
             selection_patch_applied,
-            input_outcome.custom_render_object_handled,
         );
         if defer_text_input_rebuild && is_pressed && focused_text_input_before.is_none() {
             if let Some(input_id) = focused_text_input_after {

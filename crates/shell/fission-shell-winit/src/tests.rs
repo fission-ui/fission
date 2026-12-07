@@ -637,9 +637,9 @@ fn pointer_move_rebuilds_when_custom_render_object_handles_event() {
 }
 
 #[test]
-fn opted_in_text_input_click_patches_changed_selection_without_a_tree_build() {
+fn opted_in_text_input_click_patches_selection_after_its_custom_renderer_handles_it() {
     assert!(should_defer_text_input_pointer_build(
-        true, true, true, true, true, false,
+        true, true, true, true, true,
     ));
 }
 
@@ -652,21 +652,21 @@ fn opted_in_text_input_focus_gain_can_defer_after_selection_patch() {
         Some(input_id),
     ));
     assert!(should_defer_text_input_pointer_build(
-        true, true, true, true, true, false,
+        true, true, true, true, true,
     ));
 }
 
 #[test]
 fn opted_in_text_input_focus_gain_without_selection_change_needs_only_repaint() {
     assert!(should_defer_text_input_pointer_build(
-        true, true, true, false, false, false,
+        true, true, true, false, false,
     ));
 }
 
 #[test]
 fn opted_in_text_input_focus_gain_rebuilds_when_selection_patch_fails() {
     assert!(!should_defer_text_input_pointer_build(
-        true, true, true, true, false, false,
+        true, true, true, true, false,
     ));
 }
 
@@ -758,30 +758,27 @@ fn focus_action_keeps_the_immediate_tree_build_path() {
 #[test]
 fn opted_in_text_input_click_rebuilds_when_selection_patch_is_unavailable() {
     assert!(!should_defer_text_input_pointer_build(
-        true, true, true, true, false, false,
+        true, true, true, true, false,
     ));
 }
 
 #[test]
 fn opted_in_text_input_click_without_selection_change_only_needs_repaint() {
     assert!(should_defer_text_input_pointer_build(
-        true, true, true, false, false, false,
+        true, true, true, false, false,
     ));
 }
 
 #[test]
 fn text_input_pointer_build_is_not_deferred_when_focus_or_target_changes() {
     assert!(!should_defer_text_input_pointer_build(
-        true, false, true, true, true, false,
+        true, false, true, true, true,
     ));
     assert!(!should_defer_text_input_pointer_build(
-        true, true, false, true, true, false,
+        true, true, false, true, true,
     ));
     assert!(!should_defer_text_input_pointer_build(
-        true, true, true, true, true, true,
-    ));
-    assert!(!should_defer_text_input_pointer_build(
-        false, true, true, true, true, false,
+        false, true, true, true, true,
     ));
 }
 
