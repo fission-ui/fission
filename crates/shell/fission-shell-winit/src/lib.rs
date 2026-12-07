@@ -272,6 +272,10 @@ mod nfc;
 pub use nfc::{MemoryNfcHost, NfcHost, UnsupportedNfcHost};
 mod passkey;
 pub use passkey::{MemoryPasskeyHost, PasskeyHost, UnsupportedPasskeyHost};
+/// Fission views drawn off screen, for helper processes that show UI in a
+/// floating window of their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod offscreen;
 #[cfg(feature = "tray")]
 pub mod tray;
 #[cfg(feature = "tray")]
