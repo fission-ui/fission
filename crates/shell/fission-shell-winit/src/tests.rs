@@ -646,8 +646,8 @@ fn opted_in_text_input_click_patches_changed_selection_without_a_tree_build() {
 #[test]
 fn opted_in_text_input_focus_gain_can_defer_after_selection_patch() {
     let input_id = WidgetId::explicit("editor-input");
+    // `None` also covers focus on a non-text widget such as the file tree.
     assert!(super::text_input_focus_transition_can_be_coalesced(
-        None,
         None,
         Some(input_id),
     ));
@@ -676,23 +676,82 @@ fn text_input_focus_switches_and_focus_loss_are_not_coalesced() {
     let second_input = WidgetId::explicit("second-editor-input");
     assert!(!super::text_input_focus_transition_can_be_coalesced(
         Some(first_input),
-        Some(first_input),
         Some(second_input),
     ));
     assert!(!super::text_input_focus_transition_can_be_coalesced(
-        Some(first_input),
         Some(first_input),
         None,
     ));
     assert!(super::text_input_focus_transition_can_be_coalesced(
         Some(first_input),
         Some(first_input),
-        Some(first_input),
     ));
-    assert!(!super::text_input_focus_transition_can_be_coalesced(
-        Some(WidgetId::explicit("search-button")),
-        None,
-        Some(first_input),
+}
+
+#[test]
+fn focus_from_non_text_control_can_be_coalesced_without_focus_handlers() {
+    let button = WidgetId::explicit("file-tree-entry");
+    let input = WidgetId::explicit("editor-input");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        button,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        input,
+        Op::Semantics(Semantics {
+            role: Role::TextInput,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    assert!(!super::focus_transition_requires_immediate_build(
+        &ir,
+        Some(button),
+        Some(input),
+    ));
+}
+
+#[test]
+fn focus_action_keeps_the_immediate_tree_build_path() {
+    let button = WidgetId::explicit("file-tree-entry");
+    let input = WidgetId::explicit("editor-input");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        button,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        input,
+        Op::Semantics(Semantics {
+            role: Role::TextInput,
+            focusable: true,
+            actions: fission_ir::ActionSet {
+                entries: vec![fission_ir::ActionEntry {
+                    trigger: ActionTrigger::Focus,
+                    action_id: 1,
+                    payload_data: None,
+                }],
+            },
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    assert!(super::focus_transition_requires_immediate_build(
+        &ir,
+        Some(button),
+        Some(input),
     ));
 }
 

@@ -3767,13 +3767,62 @@ fn pointer_move_needs_build(
 }
 
 fn text_input_focus_transition_can_be_coalesced(
-    focused_widget_before: Option<WidgetId>,
     focused_text_input_before: Option<WidgetId>,
+    focused_text_input_after: Option<WidgetId>,
+) -> bool {
+    focused_text_input_after.is_some()
+        && (focused_text_input_before.is_none()
+            || focused_text_input_before == focused_text_input_after)
+}
+
+fn focus_path_has_action(ir: &CoreIR, start: WidgetId, trigger: ActionTrigger) -> bool {
+    let mut current = Some(start);
+    while let Some(id) = current {
+        let Some(node) = ir.nodes.get(&id) else {
+            break;
+        };
+        if matches!(&node.op, Op::Semantics(semantics)
+            if semantics.actions.entries.iter().any(|entry| entry.trigger == trigger))
+        {
+            return true;
+        }
+        current = node.parent;
+    }
+    false
+}
+
+fn focus_path_has_custom_render_object(ir: &CoreIR, start: WidgetId) -> bool {
+    let mut current = Some(start);
+    while let Some(id) = current {
+        if ir.custom_render_objects.contains_key(&id) {
+            return true;
+        }
+        current = ir.nodes.get(&id).and_then(|node| node.parent);
+    }
+    false
+}
+
+fn focus_transition_requires_immediate_build(
+    ir: &CoreIR,
+    focused_before: Option<WidgetId>,
     focused_after: Option<WidgetId>,
 ) -> bool {
-    focused_after.is_some()
-        && (focused_widget_before.is_none()
-            || focused_text_input_before.is_some() && focused_text_input_before == focused_after)
+    if focused_before == focused_after {
+        return false;
+    }
+    if let Some(id) = focused_before {
+        if focus_path_has_action(ir, id, ActionTrigger::Blur)
+            || focus_path_has_custom_render_object(ir, id)
+        {
+            return true;
+        }
+    }
+    if let Some(id) = focused_after {
+        if focus_path_has_action(ir, id, ActionTrigger::Focus) {
+            return true;
+        }
+    }
+    false
 }
 
 fn should_defer_text_input_pointer_build(
@@ -4028,11 +4077,15 @@ fn handle_mouse_button(
             };
         sync_window_cursor(window, runtime);
 
+        let focused_widget_after = runtime.runtime_state.interaction.focused;
         let focused_text_input_after = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
         let focus_transition_is_safe = text_input_focus_transition_can_be_coalesced(
-            focused_widget_before,
             focused_text_input_before,
             focused_text_input_after,
+        ) && !focus_transition_requires_immediate_build(
+            ir,
+            focused_widget_before,
+            focused_widget_after,
         );
         let opted_in_text_input = input_handled
             && is_primary_button
@@ -4071,7 +4124,7 @@ fn handle_mouse_button(
             selection_patch_applied,
             input_outcome.custom_render_object_handled,
         );
-        if defer_text_input_rebuild && is_pressed && focused_widget_before.is_none() {
+        if defer_text_input_rebuild && is_pressed && focused_text_input_before.is_none() {
             if let Some(input_id) = focused_text_input_after {
                 // The retained text-input patch already reflects the new focus
                 // and selection. Let it present immediately, then reconcile the
