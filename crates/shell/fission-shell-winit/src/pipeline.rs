@@ -1,4 +1,5 @@
 use crate::web_backend::WebSurfaceFrame;
+mod animation;
 mod transform_matrix;
 use anyhow::Result;
 use fission_core::diff::diff_ir;
@@ -331,21 +332,6 @@ impl Pipeline {
         }
         if invalidation.any() {
             self.invalidate_retained_scene();
-        }
-        invalidation
-    }
-
-    pub fn classify_animation_updates(
-        &self,
-        changed: &[(WidgetId, MotionPropertyId)],
-    ) -> InvalidationSet {
-        let mut invalidation = InvalidationSet::default();
-        for key in changed {
-            if self.compositor_animation_keys.contains(key) {
-                invalidation.mark_composite();
-            } else {
-                invalidation.mark_build();
-            }
         }
         invalidation
     }

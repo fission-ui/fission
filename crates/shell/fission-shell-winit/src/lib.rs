@@ -9306,8 +9306,10 @@ where
                                             );
                                         }
                                     }
-                                    let tick_invalidations = pipeline
-                                        .classify_animation_updates(&tick_result.changed_motions);
+                                    let tick_invalidations = pipeline.classify_animation_updates(
+                                        &tick_result.changed_motions,
+                                        &runtime.runtime_state.motion,
+                                    );
                                     invalidations.merge(tick_invalidations);
                                     let reasons = if tick_result.changed_motions.is_empty() {
                                         Vec::new()
