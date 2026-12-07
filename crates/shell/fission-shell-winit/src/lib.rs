@@ -3838,6 +3838,10 @@ fn should_defer_text_input_pointer_build(
     !selection_changed || selection_patch_applied
 }
 
+fn should_defer_timer_action_build(text_rebuild_deadline: Option<Instant>, now: Instant) -> bool {
+    text_rebuild_deadline.is_some_and(|deadline| deadline > now)
+}
+
 fn pointer_sequence_active(gesture: &fission_core::env::GestureState) -> bool {
     gesture.pressed_button.is_some()
         || gesture.is_panning
@@ -9476,12 +9480,24 @@ where
                             match runtime.tick(dt_ms) {
                                 Ok(tick_result) => {
                                     if tick_result.resource_actions_dispatched > 0 {
-                                        invalidations.mark_build();
-                                        if build_phase_trace_enabled() {
-                                            eprintln!(
-                                                "[fission-perf] deferred_build_source=runtime_timer_actions count={}",
-                                                tick_result.resource_actions_dispatched,
-                                            );
+                                        if should_defer_timer_action_build(
+                                            coalesced_text_rebuild_deadline,
+                                            Instant::now(),
+                                        ) {
+                                            if build_phase_trace_enabled() {
+                                                eprintln!(
+                                                    "[fission-perf] deferred_build_source=runtime_timer_actions_during_text_coalescing count={}",
+                                                    tick_result.resource_actions_dispatched,
+                                                );
+                                            }
+                                        } else {
+                                            invalidations.mark_build();
+                                            if build_phase_trace_enabled() {
+                                                eprintln!(
+                                                    "[fission-perf] deferred_build_source=runtime_timer_actions count={}",
+                                                    tick_result.resource_actions_dispatched,
+                                                );
+                                            }
                                         }
                                     }
                                     let tick_invalidations = pipeline.classify_animation_updates(
