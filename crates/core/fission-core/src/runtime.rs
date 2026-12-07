@@ -217,7 +217,7 @@ pub struct Runtime {
     pending_text_form_validation: Vec<String>,
     /// Last completed viewport for the currently focused text input. A resize
     /// can hide its retained caret without generating a new text-edit event.
-    last_focused_text_input_viewport: Option<(WidgetId, LayoutSize)>,
+    last_focused_text_input_viewport: Option<(WidgetId, Vec<(WidgetId, LayoutSize)>)>,
     /// Active focus barriers and the targets restored as each barrier closes.
     focus_barriers: Vec<FocusBarrierFrame>,
     /// Semantic identity used to restore focus when a responsive rebuild
@@ -1210,7 +1210,7 @@ impl Runtime {
             self.last_focused_text_input_viewport = None;
             return false;
         };
-        let Some(viewport_size) = layout
+        let Some(inner_viewport_size) = layout
             .get_node_geometry(scroll_id)
             .map(|geometry| geometry.rect.size)
         else {
@@ -1218,9 +1218,23 @@ impl Runtime {
             return false;
         };
 
+        let mut viewport_sizes = vec![(scroll_id, inner_viewport_size)];
+        if let Some(ancestor_scroll_id) = crate::text_control::text_input_ancestor_scroll_node_id(
+            ir,
+            input_id,
+            FlexDirection::Column,
+        ) {
+            if let Some(size) = layout
+                .get_node_geometry(ancestor_scroll_id)
+                .map(|geometry| geometry.rect.size)
+            {
+                viewport_sizes.push((ancestor_scroll_id, size));
+            }
+        }
+
         let viewport_changed =
-            self.last_focused_text_input_viewport != Some((input_id, viewport_size));
-        self.last_focused_text_input_viewport = Some((input_id, viewport_size));
+            self.last_focused_text_input_viewport != Some((input_id, viewport_sizes.clone()));
+        self.last_focused_text_input_viewport = Some((input_id, viewport_sizes));
         let current_text_layout = self
             .runtime_state
             .text_edit
