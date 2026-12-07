@@ -12,6 +12,7 @@ static WEBGPU_QUEUE_SUBMISSION_ID: std::sync::atomic::AtomicU32 =
 pub mod painter;
 pub mod text;
 mod text_effects;
+mod text_viewport;
 use image_decode::decode_dynamic_image;
 #[cfg(test)]
 use image_decode::MAX_DECODED_IMAGE_DIMENSION;
@@ -2968,6 +2969,22 @@ impl<'a> VelloRenderer<'a> {
                     ..
                 } => {
                     if !self.local_rect_visible(Self::layout_rect_to_rect(*bounds)) {
+                        continue;
+                    }
+                    if self.render_uniform_text_viewport(
+                        runs,
+                        paragraph_styles,
+                        *position,
+                        *bounds,
+                        *wrap,
+                        *caret_index,
+                        *caret_color,
+                        *caret_width,
+                        *caret_height,
+                        *caret_radius,
+                        *paragraph_style,
+                        resolved_layout.as_ref(),
+                    ) {
                         continue;
                     }
                     #[cfg(target_arch = "wasm32")]
