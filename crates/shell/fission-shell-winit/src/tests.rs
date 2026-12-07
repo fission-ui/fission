@@ -1489,3 +1489,20 @@ fn startup_deep_link_collection_filters_to_declared_config() {
 }
 
 mod semantics;
+
+#[test]
+fn shortcut_keys_are_named_by_their_physical_key() {
+    use winit::keyboard::{KeyCode as K, PhysicalKey};
+    assert_eq!(
+        super::physical_letter_or_digit(&PhysicalKey::Code(K::KeyK)),
+        Some('k')
+    );
+    assert_eq!(
+        super::physical_letter_or_digit(&PhysicalKey::Code(K::Digit7)),
+        Some('7')
+    );
+    assert_eq!(
+        super::physical_letter_or_digit(&PhysicalKey::Code(K::Space)),
+        None
+    );
+}

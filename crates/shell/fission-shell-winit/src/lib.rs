@@ -4197,6 +4197,53 @@ fn report_frame_failure(stage: &str, error: &dyn std::fmt::Display) {
     }
 }
 
+/// The letter or digit printed on a physical key (US positions), lower case.
+fn physical_letter_or_digit(key: &winit::keyboard::PhysicalKey) -> Option<char> {
+    use winit::keyboard::{KeyCode as K, PhysicalKey};
+    let PhysicalKey::Code(code) = key else {
+        return None;
+    };
+    Some(match code {
+        K::KeyA => 'a',
+        K::KeyB => 'b',
+        K::KeyC => 'c',
+        K::KeyD => 'd',
+        K::KeyE => 'e',
+        K::KeyF => 'f',
+        K::KeyG => 'g',
+        K::KeyH => 'h',
+        K::KeyI => 'i',
+        K::KeyJ => 'j',
+        K::KeyK => 'k',
+        K::KeyL => 'l',
+        K::KeyM => 'm',
+        K::KeyN => 'n',
+        K::KeyO => 'o',
+        K::KeyP => 'p',
+        K::KeyQ => 'q',
+        K::KeyR => 'r',
+        K::KeyS => 's',
+        K::KeyT => 't',
+        K::KeyU => 'u',
+        K::KeyV => 'v',
+        K::KeyW => 'w',
+        K::KeyX => 'x',
+        K::KeyY => 'y',
+        K::KeyZ => 'z',
+        K::Digit0 => '0',
+        K::Digit1 => '1',
+        K::Digit2 => '2',
+        K::Digit3 => '3',
+        K::Digit4 => '4',
+        K::Digit5 => '5',
+        K::Digit6 => '6',
+        K::Digit7 => '7',
+        K::Digit8 => '8',
+        K::Digit9 => '9',
+        _ => return None,
+    })
+}
+
 fn fission_key_down_event(code: KeyCode, modifiers: u8, produced_text: Option<&str>) -> InputEvent {
     // Native backends also attach control text to Tab/Enter/Escape. Preserve
     // their key identity so ordinary focus traversal and activation still run.
@@ -11237,6 +11284,19 @@ fission_render_vello::cpu::render_to_rgba8(
                                     return;
                                 }
                                 let key_code = winit_key_code(&event);
+                                // With Ctrl, Option or Command held, name a letter/digit
+                                // key by the physical key, not the character it typed
+                                // (Option+K types "˚"). Shortcuts are identified by key,
+                                // the way macOS and Windows show them, so an app's shortcut
+                                // recorder can save Option shortcuts. Plain typing (no such
+                                // modifier) is unchanged.
+                                let key_code = if current_mods & (2 | 4 | 8) != 0 {
+                                    physical_letter_or_digit(&event.physical_key)
+                                        .map(KeyCode::Char)
+                                        .or(key_code)
+                                } else {
+                                    key_code
+                                };
 
                                 if let Some(code) = key_code {
                                     #[cfg(target_arch = "wasm32")]
