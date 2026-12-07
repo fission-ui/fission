@@ -14,8 +14,8 @@ use super::{
     present_frame_with_winit_coordination, rect_visible_in_scroll_ancestors,
     repeating_animation_redraw_interval, resize_is_unsettled, resolve_build_viewport,
     resolve_selector_record, runtime_timer_wake_at, scroll_build_dependency_offsets,
-    scroll_build_dependency_offsets_changed, should_defer_webgpu_redraw,
-    should_present_startup_clear_frame, surface_acquire_recovery,
+    scroll_build_dependency_offsets_changed, should_defer_text_input_pointer_build,
+    should_defer_webgpu_redraw, should_present_startup_clear_frame, surface_acquire_recovery,
     sync_tracked_target_texture_size_to_surface, take_one, test_pump_can_ack_current_frame,
     text_input_blink_enabled, texture_plans_fit_device_limits, visual_rect_for_node,
     web_effective_render_scale, web_live_test_event_loop_wait_until,
@@ -634,6 +634,43 @@ fn pointer_move_rebuilds_during_active_pointer_sequence() {
 #[test]
 fn pointer_move_rebuilds_when_custom_render_object_handles_event() {
     assert!(super::pointer_move_needs_build(false, false, true));
+}
+
+#[test]
+fn opted_in_text_input_click_patches_changed_selection_without_a_tree_build() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, true, true, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_click_rebuilds_when_selection_patch_is_unavailable() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, true, true, false, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_click_without_selection_change_only_needs_repaint() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, false, false, false,
+    ));
+}
+
+#[test]
+fn text_input_pointer_build_is_not_deferred_when_focus_or_target_changes() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, false, true, true, true, false,
+    ));
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, false, true, true, false,
+    ));
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, true, true, true, true,
+    ));
+    assert!(!should_defer_text_input_pointer_build(
+        false, true, true, true, true, false,
+    ));
 }
 
 #[test]

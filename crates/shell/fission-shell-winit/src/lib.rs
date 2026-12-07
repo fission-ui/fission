@@ -3766,6 +3766,20 @@ fn pointer_move_needs_build(
     hover_changed || pointer_sequence_active || custom_render_object_handled
 }
 
+fn should_defer_text_input_pointer_build(
+    input_handled: bool,
+    same_focused_input: bool,
+    opted_in: bool,
+    selection_changed: bool,
+    selection_patch_applied: bool,
+    custom_render_object_handled: bool,
+) -> bool {
+    if !input_handled || !same_focused_input || !opted_in || custom_render_object_handled {
+        return false;
+    }
+    !selection_changed || selection_patch_applied
+}
+
 fn pointer_sequence_active(gesture: &fission_core::env::GestureState) -> bool {
     gesture.pressed_button.is_some()
         || gesture.is_panning
@@ -3931,7 +3945,9 @@ fn handle_mouse_button(
     kind: PointerKind,
     modifiers: u8,
     runtime: &mut Runtime,
-    pipeline: &Pipeline,
+    pipeline: &mut Pipeline,
+    env: &Env,
+    coalesced_text_rebuild_deadline: &mut Option<Instant>,
     effect_result_tx: &mpsc::Sender<EffectResult>,
     event_proxy: &EventLoopProxy<TestEvent>,
     async_registry: &AsyncRegistry,
@@ -3952,6 +3968,11 @@ fn handle_mouse_button(
     invalidations: &mut InvalidationSet,
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
+        let is_primary_button = matches!(&button, PointerButton::Primary);
+        let focused_text_input_before = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
+        let selection_before = focused_text_input_before
+            .and_then(|id| runtime.runtime_state.text_edit.get(id))
+            .map(|state| (state.anchor, state.caret));
         let point = LayoutPoint { x, y };
         let pointer_event = if is_pressed {
             PointerEvent::Down {
@@ -3985,11 +4006,63 @@ fn handle_mouse_button(
             None
         };
 
-        if let Err(e) = runtime.handle_input(input_event, ir, layout) {
-            eprintln!("Input handling error: {:?}", e);
-        }
+        let (input_handled, input_outcome) =
+            match runtime.handle_input_with_outcome(input_event, ir, layout) {
+                Ok(outcome) => (true, outcome),
+                Err(error) => {
+                    eprintln!("Input handling error: {error:?}");
+                    (false, Default::default())
+                }
+            };
         sync_window_cursor(window, runtime);
-        invalidations.mark_build();
+
+        let focused_text_input_after = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
+        let unchanged_opted_in_input = input_handled
+            && is_primary_button
+            && focused_text_input_before.is_some()
+            && focused_text_input_before == focused_text_input_after
+            && !input_outcome.custom_render_object_handled
+            && focused_text_input_after.is_some_and(|id| {
+                pipeline
+                    .prev_ir
+                    .as_ref()
+                    .is_some_and(|ir| ir.coalesced_text_inputs.contains(&id))
+            });
+        let selection_after = focused_text_input_after
+            .and_then(|id| runtime.runtime_state.text_edit.get(id))
+            .map(|state| (state.anchor, state.caret));
+        let selection_changed = selection_before != selection_after;
+        let mut selection_patch_applied = false;
+
+        if unchanged_opted_in_input && selection_changed {
+            if let Some(input_id) = focused_text_input_after {
+                if let Some(patch_invalidations) =
+                    patch_coalesced_text_input_ir(runtime, pipeline, env, input_id)
+                {
+                    invalidations.merge(patch_invalidations);
+                    *coalesced_text_rebuild_deadline =
+                        Some(Instant::now() + Duration::from_millis(100));
+                    selection_patch_applied = true;
+                }
+            }
+        }
+
+        let defer_text_input_rebuild = should_defer_text_input_pointer_build(
+            input_handled,
+            focused_text_input_before.is_some()
+                && focused_text_input_before == focused_text_input_after,
+            unchanged_opted_in_input,
+            selection_changed,
+            selection_patch_applied,
+            input_outcome.custom_render_object_handled,
+        );
+        if defer_text_input_rebuild && is_pressed && !selection_changed {
+            // The focused input's selection is unchanged; repaint its caret
+            // without rebuilding the app tree.
+            invalidations.mark_paint();
+        } else if !defer_text_input_rebuild {
+            invalidations.mark_build();
+        }
 
         mark_text_trace_handled(pending_text_traces, trace_seq);
         if process_pending_effects(
@@ -6564,7 +6637,9 @@ where
                             PointerKind::Mouse,
                             0,
                             &mut runtime,
-                            &pipeline,
+                            &mut pipeline,
+                            &env,
+                            &mut coalesced_text_rebuild_deadline,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6599,7 +6674,9 @@ where
                             PointerKind::Mouse,
                             0,
                             &mut runtime,
-                            &pipeline,
+                            &mut pipeline,
+                            &env,
+                            &mut coalesced_text_rebuild_deadline,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6639,7 +6716,9 @@ where
                             map_test_pointer_kind(kind),
                             modifiers,
                             &mut runtime,
-                            &pipeline,
+                            &mut pipeline,
+                            &env,
+                            &mut coalesced_text_rebuild_deadline,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6677,7 +6756,7 @@ where
                             map_test_pointer_kind(kind),
                             modifiers,
                             &mut runtime,
-                            &pipeline,
+                            &mut pipeline,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6712,7 +6791,9 @@ where
                             map_test_pointer_kind(kind),
                             modifiers,
                             &mut runtime,
-                            &pipeline,
+                            &mut pipeline,
+                            &env,
+                            &mut coalesced_text_rebuild_deadline,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -11311,7 +11392,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                         PointerKind::Mouse,
                                         current_mods,
                                         &mut runtime,
-                                        &pipeline,
+                                        &mut pipeline,
+                                        &env,
+                                        &mut coalesced_text_rebuild_deadline,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
@@ -11469,7 +11552,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                         PointerKind::Touch,
                                         current_mods,
                                         &mut runtime,
-                                        &pipeline,
+                                        &mut pipeline,
+                                        &env,
+                                        &mut coalesced_text_rebuild_deadline,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
@@ -11525,7 +11610,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                         PointerKind::Touch,
                                         current_mods,
                                         &mut runtime,
-                                        &pipeline,
+                                        &mut pipeline,
+                                        &env,
+                                        &mut coalesced_text_rebuild_deadline,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
