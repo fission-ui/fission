@@ -353,6 +353,34 @@ impl<S: GlobalState> TrayConfig<S> {
 pub(crate) enum TrayRuntimeEvent {
     TrayIcon(TrayIconEvent),
     Menu(MenuEvent),
+    /// The OS asked the running app to reopen (macOS: a Dock click, or
+    /// Finder/Spotlight/Launchpad opening it again).
+    Reopen,
+}
+
+/// Where `request_show_main_window` sends from: the tray event channel and
+/// the loop's wake-up proxy, set once by `install_event_forwarders`.
+static REOPEN_TX: std::sync::OnceLock<
+    std::sync::Mutex<(
+        std::sync::mpsc::Sender<TrayRuntimeEvent>,
+        Arc<std::sync::Mutex<EventLoopProxy<TestEvent>>>,
+    )>,
+> = std::sync::OnceLock::new();
+
+/// Show the main window if it is hidden to the tray (or minimised),
+/// through exactly the path the tray menu's `TrayHostAction::ShowMainWindow`
+/// takes (`show_window_from_tray`: app switcher policy, visible,
+/// unminimised, focused). For the OS's own "reopen" request; does nothing
+/// when the window is already showing, or before the tray is running.
+/// Callable from any thread.
+pub fn request_show_main_window() {
+    let Some(slot) = REOPEN_TX.get() else { return };
+    let Ok(guard) = slot.lock() else { return };
+    let (tx, proxy) = &*guard;
+    let _ = tx.send(TrayRuntimeEvent::Reopen);
+    if let Ok(proxy) = proxy.lock() {
+        let _ = proxy.send_event(TestEvent::Wake);
+    };
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -366,6 +394,10 @@ pub(crate) struct ActiveTray<S: GlobalState> {
     _tray_icon: TrayIcon,
     _menu: Menu,
     actions_by_menu_id: HashMap<String, TrayMenuAction>,
+    /// Labels, enabled flags and separators of the native menu last set:
+    /// the menu is only replaced when these change, because replacing an
+    /// open `NSMenu` closes it.
+    menu_shape: Vec<Option<(String, bool)>>,
 }
 
 impl<S: GlobalState> ActiveTray<S> {
@@ -386,6 +418,7 @@ impl<S: GlobalState> ActiveTray<S> {
         let icon = load_icon(&config.icon)?;
         let tray_menu = fallback_tray_menu(&config);
         let (menu, actions_by_menu_id) = native_menu_from_tray_menu(&tray_menu)?;
+        let menu_shape = menu_shape(&tray_menu);
         let mut builder = TrayIconBuilder::new()
             .with_icon(icon)
             .with_menu(Box::new(menu.clone()))
@@ -406,6 +439,7 @@ impl<S: GlobalState> ActiveTray<S> {
             _tray_icon: tray_icon,
             _menu: menu,
             actions_by_menu_id,
+            menu_shape,
         })
     }
 
@@ -416,10 +450,19 @@ impl<S: GlobalState> ActiveTray<S> {
         pipeline: &Pipeline,
     ) -> Result<ActionRegistry<S>> {
         let (tray_menu, registry) = build_tray_menu(&self.config, runtime, env, pipeline)?;
+        // Replacing the native menu closes it if it's open, and this runs on
+        // every rebuild of the app. Only replace it when what it shows
+        // changed; otherwise just refresh the actions (ids are positional).
+        let shape = menu_shape(&tray_menu);
+        if shape == self.menu_shape {
+            self.actions_by_menu_id = menu_actions(&tray_menu);
+            return Ok(registry);
+        }
         let (menu, actions_by_menu_id) = native_menu_from_tray_menu(&tray_menu)?;
         self._tray_icon.set_menu(Some(Box::new(menu.clone())));
         self._menu = menu;
         self.actions_by_menu_id = actions_by_menu_id;
+        self.menu_shape = shape;
         Ok(registry)
     }
 
@@ -434,6 +477,16 @@ impl<S: GlobalState> ActiveTray<S> {
                 if should_activate_from_tray_event(&event) {
                     apply_activate_behavior(
                         self.config.activate_behavior,
+                        self.config.app_switcher_policy,
+                        window,
+                    );
+                }
+                Ok(TrayEventOutcome::default())
+            }
+            TrayRuntimeEvent::Reopen => {
+                if !window.is_visible().unwrap_or(true) || window.is_minimized() == Some(true) {
+                    apply_host_action(
+                        TrayHostAction::ShowMainWindow,
                         self.config.app_switcher_policy,
                         window,
                     );
@@ -491,6 +544,7 @@ pub(crate) fn install_event_forwarders(
             crate::send_wake_event(&proxy);
         }
     }));
+    let _ = REOPEN_TX.set(std::sync::Mutex::new((tx.clone(), proxy.clone())));
     let menu_tx = tx;
     tray_icon::menu::MenuEvent::set_event_handler(Some(move |event| {
         let _ = menu_tx.send(TrayRuntimeEvent::Menu(event));
@@ -647,6 +701,34 @@ fn fallback_tray_menu<S: GlobalState>(config: &TrayConfig<S>) -> TrayMenu {
     } else {
         tray_menu
     }
+}
+
+/// What the native menu shows: one entry per item (label, enabled) or None
+/// for a separator.
+fn menu_shape(tray_menu: &TrayMenu) -> Vec<Option<(String, bool)>> {
+    tray_menu
+        .entries()
+        .iter()
+        .map(|entry| match entry {
+            TrayMenuEntry::Separator => None,
+            TrayMenuEntry::Item(item) => Some((item.label.clone(), item.enabled)),
+        })
+        .collect()
+}
+
+/// The action for each positional menu id, without building a native menu.
+fn menu_actions(tray_menu: &TrayMenu) -> HashMap<String, TrayMenuAction> {
+    tray_menu
+        .entries()
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| match entry {
+            TrayMenuEntry::Item(item) => {
+                Some((format!("fission-tray-menu-{idx}"), item.action.clone()))
+            }
+            TrayMenuEntry::Separator => None,
+        })
+        .collect()
 }
 
 fn native_menu_from_tray_menu(
