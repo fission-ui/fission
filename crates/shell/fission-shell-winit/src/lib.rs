@@ -3842,6 +3842,14 @@ fn should_defer_timer_action_build(text_rebuild_deadline: Option<Instant>, now: 
     text_rebuild_deadline.is_some_and(|deadline| deadline > now)
 }
 
+fn should_defer_pending_build_for_text_input(
+    text_input_rebuild_deferred: bool,
+    selection_patch_applied: bool,
+    effects_changed: bool,
+) -> bool {
+    text_input_rebuild_deferred && selection_patch_applied && !effects_changed
+}
+
 fn pointer_sequence_active(gesture: &fission_core::env::GestureState) -> bool {
     gesture.pressed_button.is_some()
         || gesture.is_panning
@@ -4174,6 +4182,23 @@ fn handle_mouse_button(
                     "pointer_up:effects"
                 },
             );
+        }
+        if should_defer_pending_build_for_text_input(
+            defer_text_input_rebuild,
+            selection_patch_applied,
+            effects_changed,
+        ) {
+            // A timer or earlier event may already have queued a tree rebuild
+            // before this caret event arrives. The retained patch is valid for
+            // the focused opted-in input, so let its paint happen first and
+            // reconcile the latest app state at the existing coalescing deadline.
+            // Keep layout invalidations intact (for example, a pending resize).
+            invalidations.build = false;
+            if build_phase_trace_enabled() {
+                eprintln!(
+                    "[fission-perf] deferred_build_source=pending_tree_build_during_text_coalescing"
+                );
+            }
         }
         if build_phase_trace_enabled()
             && (focused_text_input_before.is_some()

@@ -14,9 +14,9 @@ use super::{
     present_frame_with_winit_coordination, rect_visible_in_scroll_ancestors,
     repeating_animation_redraw_interval, resize_is_unsettled, resolve_build_viewport,
     resolve_selector_record, runtime_timer_wake_at, scroll_build_dependency_offsets,
-    scroll_build_dependency_offsets_changed, should_defer_text_input_pointer_build,
-    should_defer_timer_action_build, should_defer_webgpu_redraw,
-    should_present_startup_clear_frame, surface_acquire_recovery,
+    scroll_build_dependency_offsets_changed, should_defer_pending_build_for_text_input,
+    should_defer_text_input_pointer_build, should_defer_timer_action_build,
+    should_defer_webgpu_redraw, should_present_startup_clear_frame, surface_acquire_recovery,
     sync_tracked_target_texture_size_to_surface, take_one, test_pump_can_ack_current_frame,
     text_input_blink_enabled, texture_plans_fit_device_limits, visual_rect_for_node,
     web_effective_render_scale, web_live_test_event_loop_wait_until,
@@ -655,6 +655,18 @@ fn timer_actions_wait_for_the_pending_coalesced_text_rebuild() {
     assert!(!should_defer_timer_action_build(
         Some(now - std::time::Duration::from_millis(1)),
         now,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_paint_defers_an_existing_build_only_after_a_safe_patch() {
+    assert!(should_defer_pending_build_for_text_input(true, true, false));
+    assert!(!should_defer_pending_build_for_text_input(true, true, true));
+    assert!(!should_defer_pending_build_for_text_input(
+        true, false, false
+    ));
+    assert!(!should_defer_pending_build_for_text_input(
+        false, true, false
     ));
 }
 
