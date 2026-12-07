@@ -3399,11 +3399,41 @@ fn patch_coalesced_text_input_ir(
     env: &Env,
     input_id: WidgetId,
 ) -> Option<InvalidationSet> {
+    let trace = build_phase_trace_enabled();
+    let clone_started = trace.then(Instant::now);
     let mut next_ir = pipeline.prev_ir.as_ref()?.clone();
+    let clone_ms = clone_started
+        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+        .unwrap_or_default();
+    let patch_started = trace.then(Instant::now);
     if !runtime.patch_coalesced_text_input(&mut next_ir, input_id) {
+        if trace {
+            let patch_ms = patch_started
+                .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                .unwrap_or_default();
+            eprintln!(
+                "[fission-perf] coalesced_text_patch applied=false nodes={} clone_ms={clone_ms:.3} live_update_ms={patch_ms:.3}",
+                next_ir.nodes.len(),
+            );
+        }
         return None;
     }
-    Some(pipeline.replace_ir(next_ir, env))
+    let patch_ms = patch_started
+        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+        .unwrap_or_default();
+    let node_count = next_ir.nodes.len();
+    let replace_started = trace.then(Instant::now);
+    let invalidations = pipeline.replace_ir(next_ir, env);
+    if trace {
+        let replace_ms = replace_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
+        eprintln!(
+            "[fission-perf] coalesced_text_patch applied=true nodes={node_count} clone_ms={clone_ms:.3} live_update_ms={patch_ms:.3} replace_ir_ms={replace_ms:.3} invalidation={}",
+            invalidations.highest_class(),
+        );
+    }
+    Some(invalidations)
 }
 
 fn focused_text_input_config(runtime: &Runtime, ir: Option<&CoreIR>) -> Option<TextInputConfig> {
