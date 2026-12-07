@@ -1174,6 +1174,18 @@ impl LiveTestClient {
         self.tap_selector(SelectorQuery::semantic_identifier(identifier))
     }
 
+    /// Activate a semantic identifier without pumping before or after it.
+    ///
+    /// This is useful for latency measurements that synchronize explicitly
+    /// around the input and presentation boundary. Most tests should prefer
+    /// [`Self::tap_semantic_identifier`] so the resulting UI is fully pumped.
+    pub fn tap_semantic_identifier_without_pump(&self, identifier: &str) -> Result<()> {
+        self.send(TestCommand::TapSelector {
+            query: self.scoped_query(SelectorQuery::semantic_identifier(identifier)),
+        })?;
+        Ok(())
+    }
+
     pub fn activate_selector(&self, query: SelectorQuery) -> Result<()> {
         activate_selector_with(self.scoped_query(query), |command| self.send(command))
     }
