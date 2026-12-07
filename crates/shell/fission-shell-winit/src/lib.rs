@@ -6140,6 +6140,12 @@ where
             .checked_sub(min_frame)
             .unwrap_or_else(Instant::now);
         let mut redraw_pending = false;
+        // Shortest interval among the app's declared `TimerResource`s.
+        // Timers only fire inside `runtime.tick`, which only runs on a
+        // redraw, and an idle loop waited (`ControlFlow::Wait`) with nothing
+        // scheduled, so a 1 s timer (a "Recording 0:06" counter) never fired
+        // until some other event woke the window.
+        let mut active_timer_interval: Option<Duration> = None;
         // Set while the window is covered and its surface cannot be acquired. Redraws pause
         // until the window is visible again instead of retrying every frame.
         let mut surface_occluded = false;
@@ -8549,6 +8555,28 @@ where
                     } else {
                         None
                     };
+                    // Wake for the app's own timers too, and run
+                    // a frame (which runs `runtime.tick`) once one is due.
+                    let timer_wake_at =
+                        active_timer_interval.map(|interval| last_redraw_at + interval);
+                    if let Some(due) = timer_wake_at {
+                        if now >= due && !redraw_pending {
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "resource_timer",
+                            );
+                        }
+                    }
+                    let frame_hook_wake_at =
+                        match (frame_hook_wake_at, timer_wake_at.filter(|at| *at > now)) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
 
                     let current_runtime_time = runtime.clock().current_time();
                     let long_press_wake_at = runtime.next_long_press_deadline().map(|deadline| {
@@ -9515,6 +9543,15 @@ where
                                 if let Some(registry) = tray_registry {
                                     runtime.absorb_registry(registry);
                                 }
+                                active_timer_interval = resources
+                                    .iter()
+                                    .filter_map(|d| match &d.kind {
+                                        fission_core::RuntimeResourceKind::Timer(t) => {
+                                            Some(Duration::from_millis(t.interval_ms.max(1)))
+                                        }
+                                        _ => None,
+                                    })
+                                    .min();
                                 if let Err(err) = runtime.reconcile_resources(resources) {
                                     eprintln!("Runtime resource reconciliation error: {:?}", err);
                                 }
