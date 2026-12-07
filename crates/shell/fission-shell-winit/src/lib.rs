@@ -4031,6 +4031,7 @@ fn handle_mouse_button(
     invalidations: &mut InvalidationSet,
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
+        let invalidations_before_input = *invalidations;
         let is_primary_button = matches!(&button, PointerButton::Primary);
         let focused_widget_before = runtime.runtime_state.interaction.focused;
         let focused_text_input_before = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
@@ -4070,7 +4071,7 @@ fn handle_mouse_button(
             None
         };
 
-        let (input_handled, _input_outcome) =
+        let (input_handled, input_outcome) =
             match runtime.handle_input_with_outcome(input_event, ir, layout) {
                 Ok(outcome) => (true, outcome),
                 Err(error) => {
@@ -4148,7 +4149,7 @@ fn handle_mouse_button(
         }
 
         mark_text_trace_handled(pending_text_traces, trace_seq);
-        if process_pending_effects(
+        let effects_changed = process_pending_effects(
             runtime,
             effect_result_tx,
             event_proxy,
@@ -4156,7 +4157,8 @@ fn handle_mouse_button(
             active_services,
             service_bindings,
             next_service_instance_id,
-        ) {
+        );
+        if effects_changed {
             mark_text_trace_effects(pending_text_traces, trace_seq);
             invalidations.mark_build();
             request_redraw_logged(
@@ -4171,6 +4173,24 @@ fn handle_mouse_button(
                 } else {
                     "pointer_up:effects"
                 },
+            );
+        }
+        if build_phase_trace_enabled()
+            && (focused_text_input_before.is_some()
+                || focused_text_input_after.is_some()
+                || opted_in_text_input)
+        {
+            eprintln!(
+                "[fission-perf] text_input_pointer_input handled={input_handled} custom_render_object_handled={} focus_safe={focus_transition_is_safe} opted_in={opted_in_text_input} selection_changed={selection_changed} patch_applied={selection_patch_applied} defer_build={defer_text_input_rebuild} effects_changed={effects_changed} invalidations_before=build:{} layout:{} paint:{} composite:{} invalidations_after=build:{} layout:{} paint:{} composite:{}",
+                input_outcome.custom_render_object_handled,
+                invalidations_before_input.build,
+                invalidations_before_input.layout,
+                invalidations_before_input.paint,
+                invalidations_before_input.composite,
+                invalidations.build,
+                invalidations.layout,
+                invalidations.paint,
+                invalidations.composite,
             );
         }
         if is_pressed {
