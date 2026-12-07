@@ -1,3 +1,4 @@
+use super::rich_text_slicer::layout_signature_runs;
 use super::{
     LineMetric, ParagraphCaretStop, ParagraphCluster, ParagraphGlyph, ParagraphSelectionBox,
     ResolvedParagraphLayout, RichTextInlineBox,
@@ -55,13 +56,13 @@ impl ResolvedParagraphCache {
     pub(super) fn get_segment(
         &self,
         key: ResolvedParagraphCacheKey,
-        runs: &[TextRun],
         paragraph_style: Option<TextParagraphLayoutStyle>,
+        matches_runs: impl FnOnce(&[TextRun]) -> bool,
     ) -> Option<Arc<ResolvedParagraphLayout>> {
         let cached = self.entries.get(&key)?;
         let signature = cached.segment_signature.as_ref()?;
-        (signature.runs == runs
-            && paragraph_style_matches(signature.paragraph_style, paragraph_style))
+        (paragraph_style_matches(signature.paragraph_style, paragraph_style)
+            && matches_runs(&signature.runs))
         .then(|| cached.paragraph.clone())
     }
 
@@ -81,7 +82,7 @@ impl ResolvedParagraphCache {
         paragraph_style: Option<TextParagraphLayoutStyle>,
     ) {
         let signature = SegmentSignature {
-            runs: runs.to_vec(),
+            runs: layout_signature_runs(runs),
             paragraph_style,
         };
         self.insert_entry(key, paragraph, Some(signature));
