@@ -195,6 +195,7 @@ pub struct Pipeline {
     pub layout_full_rebuild_count: u32,
     retained_scene: Option<RenderScene>,
     retained_dynamic_ops: RetainedDynamicOps,
+    pending_paint_nodes: HashSet<WidgetId>,
     layout_input_nodes: Vec<LayoutInputNode>,
     pending_layout_dirty_nodes: HashSet<WidgetId>,
     pending_layout_invalidated: bool,
@@ -233,6 +234,7 @@ impl Pipeline {
             layout_full_rebuild_count: 0,
             retained_scene: None,
             retained_dynamic_ops: RetainedDynamicOps::default(),
+            pending_paint_nodes: HashSet::new(),
             layout_input_nodes: Vec::new(),
             pending_layout_dirty_nodes: HashSet::new(),
             pending_layout_invalidated: false,
@@ -278,6 +280,8 @@ impl Pipeline {
         let mut invalidation = InvalidationSet::default();
         let mut changed_nodes = HashSet::new();
         let mut changed_layout_nodes = HashSet::new();
+        let mut changed_paint_nodes = HashSet::new();
+        let mut paint_only_change = false;
         self.scrollbar_paint.set_theme(&env.theme.tokens);
         let mut rebuild_layout_tree = self.prev_ir.is_none();
 
@@ -286,6 +290,10 @@ impl Pipeline {
             changed_nodes.extend(diff.dirty_layout.iter().copied());
             changed_nodes.extend(diff.dirty_paint.iter().copied());
             changed_nodes.extend(diff.dirty_composite.iter().copied());
+            changed_paint_nodes.extend(diff.dirty_paint.iter().copied());
+            paint_only_change = !diff.dirty_paint.is_empty()
+                && diff.dirty_layout.is_empty()
+                && diff.dirty_composite.is_empty();
             if !diff.dirty_layout.is_empty() {
                 invalidation.mark_layout();
                 self.pending_layout_invalidated = true;
@@ -330,7 +338,17 @@ impl Pipeline {
         if dynamic_metadata_changed {
             invalidation.mark_paint();
         }
-        if invalidation.any() {
+        if dynamic_metadata_changed {
+            self.invalidate_retained_scene();
+        } else if paint_only_change && self.retained_scene.is_some() {
+            // Paint updates do not change layer geometry or composite bindings.
+            // Keep the retained scene and replace only the changed nodes' local
+            // display lists during prepare_current. Invalidated ancestor cache
+            // entries are already removed above, so a later full rebuild cannot
+            // reuse stale descendants.
+            self.pending_paint_nodes.extend(changed_paint_nodes);
+            self.retained_texture_plans.clear();
+        } else if invalidation.any() {
             self.invalidate_retained_scene();
         }
         invalidation
@@ -489,6 +507,62 @@ impl Pipeline {
             );
         }
         stats.video_surfaces = self.video_surfaces.len();
+
+        if self.retained_scene.is_some() && !self.pending_paint_nodes.is_empty() {
+            let dirty_nodes = std::mem::take(&mut self.pending_paint_nodes);
+            let mut paint_updates = HashMap::with_capacity(dirty_nodes.len());
+            let mut paint_patch_failed = false;
+            for node_id in dirty_nodes {
+                let Some(node) = ir.nodes.get(&node_id) else {
+                    paint_patch_failed = true;
+                    break;
+                };
+                let Some(geom) = snapshot.nodes.get(&node_id) else {
+                    paint_patch_failed = true;
+                    break;
+                };
+                let local_hash = local_paint_hash(node, geom.rect);
+                let paint = build_local_paint_list(
+                    ir,
+                    node_id,
+                    node,
+                    geom.rect,
+                    snapshot.get_resolved_paragraph(node_id),
+                );
+                if let Some(list) = &paint {
+                    self.paint_cache.insert(node_id, (local_hash, list.clone()));
+                } else {
+                    self.paint_cache.remove(&node_id);
+                }
+                paint_updates.insert(node_id, paint);
+            }
+
+            if paint_patch_failed {
+                self.retained_scene = None;
+                self.retained_dynamic_ops = RetainedDynamicOps::default();
+                self.pending_paint_nodes.clear();
+                self.retained_texture_plans.clear();
+                self.retained_texture_root_transform = None;
+            } else if self.retained_scene.is_some() {
+                let patched_node_count = paint_updates.len();
+                let patched = self
+                    .retained_scene
+                    .as_mut()
+                    .is_some_and(|scene| patch_render_scene_paints(scene, &mut paint_updates));
+                if patched {
+                    stats.paint_misses += patched_node_count;
+                    stats.paint_hits += self.paint_cache.len().saturating_sub(patched_node_count);
+                } else {
+                    // A missing retained layer means this IR change cannot be
+                    // patched safely. Fall back to the normal full scene build.
+                    self.retained_scene = None;
+                    self.retained_dynamic_ops = RetainedDynamicOps::default();
+                    self.pending_paint_nodes.clear();
+                    self.retained_texture_plans.clear();
+                    self.retained_texture_root_transform = None;
+                }
+            }
+        }
 
         if self.retained_scene.is_none() {
             if render_trace_enabled() {
@@ -869,6 +943,7 @@ impl Pipeline {
     fn invalidate_retained_scene(&mut self) {
         self.retained_scene = None;
         self.retained_dynamic_ops = RetainedDynamicOps::default();
+        self.pending_paint_nodes.clear();
         self.retained_texture_plans.clear();
         self.retained_texture_root_transform = None;
     }
@@ -2083,6 +2158,53 @@ fn generate_render_layer_recursive(
     }
 
     Some(layer)
+}
+
+fn patch_render_scene_paints(
+    scene: &mut RenderScene,
+    paint_updates: &mut HashMap<WidgetId, Option<DisplayList>>,
+) -> bool {
+    fn patch_nodes(
+        nodes: &mut [RenderNode],
+        paint_updates: &mut HashMap<WidgetId, Option<DisplayList>>,
+    ) {
+        for node in nodes {
+            let RenderNode::Layer(layer) = node else {
+                continue;
+            };
+
+            if let Some(node_id) = layer.node_id {
+                if let Some(paint) = paint_updates.remove(&node_id) {
+                    let paint_index = layer
+                        .children
+                        .iter()
+                        .position(|child| matches!(child, RenderNode::Paint(_)));
+                    match (paint_index, paint) {
+                        (Some(index), Some(paint)) => {
+                            layer.children[index] = RenderNode::Paint(paint);
+                        }
+                        (Some(index), None) => {
+                            layer.children.remove(index);
+                        }
+                        (None, Some(paint)) => {
+                            layer.children.insert(0, RenderNode::Paint(paint));
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+
+            if !paint_updates.is_empty() {
+                patch_nodes(&mut layer.children, paint_updates);
+            }
+            if paint_updates.is_empty() {
+                return;
+            }
+        }
+    }
+
+    patch_nodes(&mut scene.roots, paint_updates);
+    paint_updates.is_empty()
 }
 
 fn push_video_surface(

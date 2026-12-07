@@ -184,7 +184,7 @@ fn incremental_layout_input_updates_match_full_rebuilds() {
 }
 
 #[test]
-fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
+fn paint_only_update_patches_the_retained_layer_and_preserves_sibling_cache() {
     let mut pipeline = Pipeline::new();
     let mut layout_engine = LayoutEngine::new();
     let viewport = LayoutRect::new(0.0, 0.0, 320.0, 240.0);
@@ -218,6 +218,10 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
         painted_siblings_ir(Color::GREEN, Some(Color::BLUE), 40.0),
         &Env::default(),
     );
+    assert!(
+        pipeline.retained_scene().is_some(),
+        "a paint-only change should keep the existing scene until its dirty layer is patched"
+    );
     assert!(pipeline.paint_cache.contains_key(&second_paint));
     assert!(pipeline.boundary_cache.contains_key(&second_box));
     let stats = pipeline
@@ -233,11 +237,11 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
         .expect("scene after paint update");
     assert!(
         stats.paint_hits > 0,
-        "expected the unchanged sibling to be reused"
+        "unchanged paint nodes should remain reused in the retained scene"
     );
     assert!(
-        stats.paint_misses > 0,
-        "expected changed content to be rebuilt"
+        stats.paint_misses == 1,
+        "only the changed paint node should be regenerated"
     );
 
     let colors: Vec<_> = pipeline
@@ -268,6 +272,9 @@ fn paint_update_reuses_unchanged_sibling_cache_and_prunes_removed_nodes() {
     };
     assert!(colors.contains(&green));
     assert!(colors.contains(&blue));
+
+    assert!(pipeline.paint_cache.contains_key(&second_paint));
+    assert!(pipeline.boundary_cache.contains_key(&second_box));
 
     pipeline.replace_ir(
         painted_siblings_ir(Color::GREEN, None, 40.0),
