@@ -2766,7 +2766,6 @@ struct TestPumpState {
     active_animation: bool,
     playing_video: bool,
     has_dynamic_surfaces: bool,
-    frame_hook_registered: bool,
     pending_effects: bool,
     pending_screenshot: bool,
     pending_image_cache: bool,
@@ -2781,7 +2780,6 @@ fn test_pump_can_ack_current_frame(state: TestPumpState) -> bool {
         && !state.active_animation
         && !state.playing_video
         && !state.has_dynamic_surfaces
-        && !state.frame_hook_registered
         && !state.pending_effects
         && !state.pending_screenshot
         && !state.pending_image_cache
@@ -6585,9 +6583,11 @@ where
         let test_control_enabled = web_test_control::install(event_proxy.clone());
         #[cfg(not(target_os = "android"))]
         let _ = test_control_enabled;
-        // Pending screenshot/pump: path + whether it needs a screenshot (vs pump).
+        // Pending screenshot requests are capture barriers; LiveTest pump waiters
+        // are completed after an ordinary frame without forcing a full repaint.
         let mut pending_screenshot_path: Option<String> = None;
         let mut pending_screenshot_response_tx: Option<test_control::ResponseSender> = None;
+        let mut pending_pump_response_txs: Vec<test_control::ResponseSender> = Vec::new();
         #[cfg(not(target_os = "android"))]
         let mut window_viewport = WindowViewportState::from_window(&platform_window);
         #[cfg(target_os = "android")]
@@ -8025,6 +8025,19 @@ where
                                 invalidations.mark_build();
                             }
                         }
+                        // Pump is a synchronization point for application work as
+                        // well as rendering. Run the hook now so a no-op hook does
+                        // not force a capture frame merely because one is installed.
+                        let frame_hook_wants_redraw = self
+                            .frame_hook
+                            .as_ref()
+                            .and_then(|hook| {
+                                runtime.get_global_state_mut::<S>().map(|state| hook(state))
+                            })
+                            .unwrap_or(false);
+                        if frame_hook_wants_redraw {
+                            invalidations.mark_build();
+                        }
                         let renderer_ready = {
                             #[cfg(not(target_arch = "wasm32"))]
                             {
@@ -8055,7 +8068,6 @@ where
                             has_dynamic_surfaces: !pipeline.video_surfaces.is_empty()
                                 || !pipeline.web_surfaces.is_empty()
                                 || !pipeline.native_surfaces.is_empty(),
-                            frame_hook_registered: self.frame_hook.is_some(),
                             pending_effects: !runtime.pending_effects.is_empty(),
                             pending_screenshot: pending_screenshot_path.is_some(),
                             pending_image_cache: fission_render_vello::image_cache_has_pending(),
@@ -8063,14 +8075,18 @@ where
                         if test_pump_can_ack_current_frame(pump_state) {
                             let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
                         } else {
-                            pending_screenshot_path = Some("__pump__".into());
-                            pending_screenshot_response_tx = Some(response_tx);
-                            pending_capture_settle = resize_is_unsettled(
-                                pending_resize.is_some(),
-                                resize_needs_settled_frame,
-                                live_resize.is_live(Instant::now()),
-                            );
-                            request_capture_redraw_once(window, &mut frame_trace);
+                            pending_pump_response_txs.push(response_tx);
+                            if invalidations.any() {
+                                request_redraw_logged(
+                                    window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "test_pump",
+                                );
+                            }
                         }
                     }
                     // Mapped to a redraw before dispatch.
@@ -8505,7 +8521,10 @@ where
                     // drain holds the test event handler, which owns that screenshot slot.
                     #[cfg(target_os = "android")]
                     drain_pending_test_events();
-                    if surface_occluded && pending_screenshot_response_tx.is_some() {
+                    if surface_occluded
+                        && (pending_screenshot_response_tx.is_some()
+                            || !pending_pump_response_txs.is_empty())
+                    {
                         let _ = event_proxy.send_event(TestEvent::HeadlessFrame);
                     }
                     #[cfg(feature = "tray")]
@@ -9072,6 +9091,7 @@ where
                         || image_cache_changed
                         || long_press_due
                         || timer_due
+                        || !pending_pump_response_txs.is_empty()
                         || invalidations.any()
                         || resize_unsettled
                         || pending_capture_settle;
@@ -9087,6 +9107,7 @@ where
                             || long_press_wake_at.is_some()
                             || timer_wake_at.is_some()
                             || image_cache_pending
+                            || !pending_pump_response_txs.is_empty()
                             || pending_screenshot_path.is_some()
                             || pending_screenshot_response_tx.is_some();
                         if redraw_expected {
@@ -10737,6 +10758,14 @@ where
 
                                         record_web_test_diagnostic(351, 0);
                                         presented_frames = presented_frames.saturating_add(1);
+                                        if !resize_needs_settled_frame
+                                            && !live_resize.is_live(Instant::now())
+                                        {
+                                            for response_tx in pending_pump_response_txs.drain(..) {
+                                                let _ = response_tx
+                                                    .send(fission_test_driver::TestResponse::Ok {});
+                                            }
+                                        }
                                         if web_frame_has_content {
                                             web_rendered_frames =
                                                 web_rendered_frames.saturating_add(1);
@@ -11310,6 +11339,14 @@ fission_render_vello::cpu::render_to_rgba8(
                                         invalidations = InvalidationSet::default();
 
                                         presented_frames = presented_frames.saturating_add(1);
+                                        if !resize_needs_settled_frame
+                                            && !live_resize.is_live(Instant::now())
+                                        {
+                                            for response_tx in pending_pump_response_txs.drain(..) {
+                                                let _ = response_tx
+                                                    .send(fission_test_driver::TestResponse::Ok {});
+                                            }
+                                        }
                                         flush_text_traces(
                                             text_trace_enabled,
                                             &mut pending_text_traces,
