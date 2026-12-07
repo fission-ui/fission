@@ -26,10 +26,12 @@ use unicode_segmentation::UnicodeSegmentation;
 mod config;
 mod decoration;
 mod display_breaks;
+mod live_update;
 mod lowering;
 mod text_runs;
 pub use config::*;
 use display_breaks::{map_display_breaks_through_preedit, map_paragraph_styles_through_preedit};
+pub(crate) use live_update::patch_live_text_input;
 use text_runs::{clamp_text_offset, split_runs_for_range};
 
 #[cfg(debug_assertions)]
@@ -146,6 +148,18 @@ pub struct TextInput {
     /// The bound action payload is preserved. The reducer reads the live text,
     /// widget identity, caret, and anchor from [`crate::ActionInput::text_change`].
     pub on_input: Option<ActionEnvelope>,
+    /// Coalesces full authored-tree rebuilds while this input is being edited.
+    ///
+    /// The input action still runs for every edit, and the text value, caret,
+    /// selection, layout, and paint remain live. Other UI that reads the same
+    /// application state is refreshed after 100 ms of input inactivity, when
+    /// focus or another control is changed, or when an effect explicitly asks
+    /// for a rebuild. Use this for large code/content editors whose companion
+    /// UI can tolerate that short refresh delay. Unsupported text configurations
+    /// (for example masked inputs or placeholder-only initial content) fall
+    /// back to the normal immediate rebuild path.
+    #[serde(default)]
+    pub coalesce_rebuilds_while_typing: bool,
     /// Action dispatched when the user submits the field (for example by pressing Enter
     /// on a single-line input).
     pub on_submit: Option<ActionEnvelope>,
@@ -798,6 +812,7 @@ impl Default for TextInput {
             error_text: None,
             counter_text: None,
             on_input: None,
+            coalesce_rebuilds_while_typing: false,
             on_submit: None,
             on_tab: None,
             on_editing_complete: None,

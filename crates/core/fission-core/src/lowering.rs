@@ -70,6 +70,13 @@ impl<'a> LoweringContext<'a> {
         self.ir.scroll_build_dependencies.insert(node_id);
     }
 
+    /// Marks a text input as safe for shells to update directly from retained
+    /// editing state while coalescing full authored-tree rebuilds during
+    /// continuous typing.
+    pub(crate) fn mark_coalesced_text_input(&mut self, node_id: WidgetId) {
+        self.ir.coalesced_text_inputs.insert(node_id);
+    }
+
     /// The text measurer, when the host supplies one, for widgets that size
     /// themselves around text.
     pub fn measurer(&self) -> Option<&'a Arc<dyn TextMeasurer>> {

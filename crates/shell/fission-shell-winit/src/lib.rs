@@ -3393,6 +3393,19 @@ fn focused_text_input_id(runtime: &Runtime, ir: Option<&CoreIR>) -> Option<Widge
     None
 }
 
+fn patch_coalesced_text_input_ir(
+    runtime: &Runtime,
+    pipeline: &mut Pipeline,
+    env: &Env,
+    input_id: WidgetId,
+) -> Option<InvalidationSet> {
+    let mut next_ir = pipeline.prev_ir.as_ref()?.clone();
+    if !runtime.patch_coalesced_text_input(&mut next_ir, input_id) {
+        return None;
+    }
+    Some(pipeline.replace_ir(next_ir, env))
+}
+
 fn focused_text_input_config(runtime: &Runtime, ir: Option<&CoreIR>) -> Option<TextInputConfig> {
     let id = focused_text_input_id(runtime, ir)?;
     let ir = ir?;
@@ -6363,6 +6376,7 @@ where
             paint: true,
             composite: true,
         };
+        let mut coalesced_text_rebuild_deadline: Option<Instant> = None;
         let mut vello_image_cache_generation = fission_render_vello::image_cache_generation();
         #[cfg(not(target_arch = "wasm32"))]
         let mut navigation_history = navigation::NavigationHistory::new(env.current_route.clone());
@@ -6812,7 +6826,32 @@ where
                                     ir,
                                     layout,
                                 );
-                                invalidations.mark_build();
+                                let patched = target.and_then(|input_id| {
+                                    patch_coalesced_text_input_ir(
+                                        &runtime,
+                                        &mut pipeline,
+                                        &env,
+                                        input_id,
+                                    )
+                                });
+                                let coalesced_text_patched = patched.is_some();
+                                if build_phase_trace_enabled() {
+                                    let opted_in = target.is_some_and(|input_id| {
+                                        pipeline.prev_ir.as_ref().is_some_and(|ir| {
+                                            ir.coalesced_text_inputs.contains(&input_id)
+                                        })
+                                    });
+                                    eprintln!(
+                                        "[fission-perf] text_input_live_patch opted_in={opted_in} patched={coalesced_text_patched}"
+                                    );
+                                }
+                                if let Some(patched) = patched {
+                                    invalidations.merge(patched);
+                                    coalesced_text_rebuild_deadline =
+                                        Some(Instant::now() + Duration::from_millis(100));
+                                } else {
+                                    invalidations.mark_build();
+                                }
                                 mark_text_trace_handled(&mut pending_text_traces, trace_seq);
                                 if process_pending_effects(
                                     &mut runtime,
@@ -6824,7 +6863,9 @@ where
                                     &mut next_service_instance_id,
                                 ) {
                                     mark_text_trace_effects(&mut pending_text_traces, trace_seq);
-                                    invalidations.mark_build();
+                                    if !coalesced_text_patched {
+                                        invalidations.mark_build();
+                                    }
                                 }
                                 request_redraw_logged(
                                     window,
@@ -8732,12 +8773,26 @@ where
                     }
 
                     let next_timer_wake_at = runtime_timer_wake_at(&runtime, last_frame_time);
-                    let timer_due = next_timer_wake_at.is_some_and(|wake_at| wake_at <= now);
+                    let resource_timer_due =
+                        next_timer_wake_at.is_some_and(|wake_at| wake_at <= now);
+                    let coalesced_text_rebuild_due =
+                        coalesced_text_rebuild_deadline.is_some_and(|deadline| deadline <= now);
+                    if coalesced_text_rebuild_due {
+                        coalesced_text_rebuild_deadline = None;
+                        invalidations.mark_build();
+                    }
+                    let timer_due = resource_timer_due || coalesced_text_rebuild_due;
                     // A due timer has already caused pending work below. Only
                     // future deadlines participate in the wait calculation;
                     // using an expired deadline there would spin while a
                     // redraw is deferred by the frame-rate limit.
-                    let timer_wake_at = next_timer_wake_at.filter(|_| !timer_due);
+                    let timer_wake_at = [
+                        next_timer_wake_at.filter(|_| !resource_timer_due),
+                        coalesced_text_rebuild_deadline,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min();
 
                     let has_pending_work = effect_results_dispatched
                         || frame_hook_wants_redraw
@@ -8801,7 +8856,9 @@ where
                             "pending_work:paint"
                         } else if invalidations.composite {
                             "pending_work:composite"
-                        } else if timer_due {
+                        } else if coalesced_text_rebuild_due {
+                            "text_input:coalesced_rebuild"
+                        } else if resource_timer_due {
                             "resource:timer"
                         } else if effect_results_dispatched {
                             "pending_work:effects"
@@ -9600,6 +9657,9 @@ where
                             let update_ms = now.elapsed().as_secs_f64() * 1000.0;
                             let build_started = Instant::now();
                             let rebuilt = invalidations.build || pipeline.prev_ir.is_none();
+                            if invalidations.build {
+                                coalesced_text_rebuild_deadline = None;
+                            }
                             let trace_build_phases = build_phase_trace_enabled();
                             let widget_tree_ms;
                             let identity_resolution_ms;
@@ -11729,6 +11789,7 @@ fission_render_vello::cpu::render_to_rgba8(
                         }
                         WindowEvent::Ime(ime) => {
                             pending_input_at.get_or_insert_with(Instant::now);
+                            let commit_input = matches!(&ime, Ime::Commit(_));
                             if let (Some(ir), Some(layout)) =
                                 (&pipeline.prev_ir, &pipeline.last_snapshot)
                             {
@@ -11791,7 +11852,26 @@ fission_render_vello::cpu::render_to_rgba8(
                                         presented_frames,
                                     );
                                     let _ = runtime.handle_input(e, ir, layout);
-                                    invalidations.mark_build();
+                                    let patched = if commit_input {
+                                        target.and_then(|input_id| {
+                                            patch_coalesced_text_input_ir(
+                                                &runtime,
+                                                &mut pipeline,
+                                                &env,
+                                                input_id,
+                                            )
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    let coalesced_text_patched = patched.is_some();
+                                    if let Some(patched) = patched {
+                                        invalidations.merge(patched);
+                                        coalesced_text_rebuild_deadline =
+                                            Some(Instant::now() + Duration::from_millis(100));
+                                    } else {
+                                        invalidations.mark_build();
+                                    }
                                     mark_text_trace_handled(&mut pending_text_traces, trace_seq);
                                     if process_pending_effects(
                                         &mut runtime,
@@ -11806,7 +11886,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                             &mut pending_text_traces,
                                             trace_seq,
                                         );
-                                        invalidations.mark_build();
+                                        if !coalesced_text_patched {
+                                            invalidations.mark_build();
+                                        }
                                         request_redraw_logged(
                                             &window,
                                             elwt,

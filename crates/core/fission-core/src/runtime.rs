@@ -1457,6 +1457,19 @@ impl Runtime {
         Ok(handled)
     }
 
+    /// Patches the current live text value into an opted-in TextInput's IR.
+    ///
+    /// Native shells use this between full component rebuilds while a large
+    /// editor is being typed into. Unsupported TextInput projections return
+    /// `false`, requiring the shell to use its normal rebuild path.
+    #[doc(hidden)]
+    pub fn patch_coalesced_text_input(&self, ir: &mut CoreIR, input_id: WidgetId) -> bool {
+        let Some(state) = self.runtime_state.text_edit.get(input_id) else {
+            return false;
+        };
+        crate::ui::widgets::text_input::patch_live_text_input(ir, input_id, state)
+    }
+
     fn apply_pending_text_scroll(&mut self, ir: &CoreIR, layout: &LayoutSnapshot) -> bool {
         let pending = std::mem::take(&mut self.pending_text_scroll);
         let mut changed = false;

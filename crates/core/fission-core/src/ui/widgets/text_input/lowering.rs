@@ -17,6 +17,15 @@ fn text_chunks_match<'a>(text: &str, chunks: impl IntoIterator<Item = &'a str>) 
 impl Lower for TextInput {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let input_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
+        if self.coalesce_rebuilds_while_typing
+            && self.show_cursor
+            && !self.obscure_text
+            && self.highlight_ranges.is_empty()
+            && self.display_breaks.is_empty()
+            && self.paragraph_styles.is_empty()
+        {
+            cx.mark_coalesced_text_input(input_id);
+        }
         let is_focused = cx.runtime_state.interaction.is_focused(input_id);
         let is_hovered = cx.runtime_state.interaction.is_hovered(input_id);
 
