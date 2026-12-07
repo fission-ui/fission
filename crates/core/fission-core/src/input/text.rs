@@ -873,7 +873,7 @@ impl TextInputController {
         let displayed_value = ctx
             .text_edit
             .get(focused_id)
-            .map(|state| state.committed_text().to_owned())
+            .map(|state| state.committed_text())
             .unwrap_or(value);
         Self::sync_text_input_affordances(
             ctx,
