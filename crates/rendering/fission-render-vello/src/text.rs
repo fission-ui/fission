@@ -1259,6 +1259,13 @@ impl TextMeasurer for VelloTextMeasurer {
         available_width: Option<f32>,
         style: fission_ir::op::TextParagraphLayoutStyle,
     ) -> ResolvedParagraphLayout {
+        if style.indent == 0.0
+            && style.text_align == fission_ir::op::TextAlign::Start
+            && style.text_direction == fission_ir::op::TextDirection::Auto
+        {
+            return self.resolve_rich_text(runs, available_width);
+        }
+
         resolution::resolve_styled_paragraph(self, runs, available_width, style)
     }
 
@@ -1506,6 +1513,26 @@ mod tests {
                 typography: Default::default(),
             },
         }
+    }
+
+    #[test]
+    fn default_paragraph_style_matches_unstyled_rich_text_resolution() {
+        let measurer = measurer();
+        let runs = vec![
+            text_run("fn main() {\n    println!(\"hello\");\n}", 16.0, 20.0),
+            text_run("", 16.0, 20.0),
+        ];
+        let width = Some(480.0);
+
+        let direct = measurer.resolve_rich_text(&runs, width);
+        let styled = resolution::resolve_styled_paragraph(
+            &measurer,
+            &runs,
+            width,
+            fission_ir::op::TextParagraphLayoutStyle::default(),
+        );
+
+        assert_eq!(direct, styled);
     }
 
     #[test]
