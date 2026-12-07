@@ -3766,15 +3766,25 @@ fn pointer_move_needs_build(
     hover_changed || pointer_sequence_active || custom_render_object_handled
 }
 
+fn text_input_focus_transition_can_be_coalesced(
+    focused_widget_before: Option<WidgetId>,
+    focused_text_input_before: Option<WidgetId>,
+    focused_after: Option<WidgetId>,
+) -> bool {
+    focused_after.is_some()
+        && (focused_widget_before.is_none()
+            || focused_text_input_before.is_some() && focused_text_input_before == focused_after)
+}
+
 fn should_defer_text_input_pointer_build(
     input_handled: bool,
-    same_focused_input: bool,
+    focus_transition_is_safe: bool,
     opted_in: bool,
     selection_changed: bool,
     selection_patch_applied: bool,
     custom_render_object_handled: bool,
 ) -> bool {
-    if !input_handled || !same_focused_input || !opted_in || custom_render_object_handled {
+    if !input_handled || !focus_transition_is_safe || !opted_in || custom_render_object_handled {
         return false;
     }
     !selection_changed || selection_patch_applied
@@ -3948,6 +3958,7 @@ fn handle_mouse_button(
     pipeline: &mut Pipeline,
     env: &Env,
     coalesced_text_rebuild_deadline: &mut Option<Instant>,
+    pending_coalesced_text_focus_build: &mut Option<WidgetId>,
     effect_result_tx: &mpsc::Sender<EffectResult>,
     event_proxy: &EventLoopProxy<TestEvent>,
     async_registry: &AsyncRegistry,
@@ -3969,6 +3980,7 @@ fn handle_mouse_button(
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
         let is_primary_button = matches!(&button, PointerButton::Primary);
+        let focused_widget_before = runtime.runtime_state.interaction.focused;
         let focused_text_input_before = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
         let selection_before = focused_text_input_before
             .and_then(|id| runtime.runtime_state.text_edit.get(id))
@@ -4017,10 +4029,14 @@ fn handle_mouse_button(
         sync_window_cursor(window, runtime);
 
         let focused_text_input_after = focused_text_input_id(runtime, pipeline.prev_ir.as_ref());
-        let unchanged_opted_in_input = input_handled
+        let focus_transition_is_safe = text_input_focus_transition_can_be_coalesced(
+            focused_widget_before,
+            focused_text_input_before,
+            focused_text_input_after,
+        );
+        let opted_in_text_input = input_handled
             && is_primary_button
-            && focused_text_input_before.is_some()
-            && focused_text_input_before == focused_text_input_after
+            && focus_transition_is_safe
             && !input_outcome.custom_render_object_handled
             && focused_text_input_after.is_some_and(|id| {
                 pipeline
@@ -4034,7 +4050,7 @@ fn handle_mouse_button(
         let selection_changed = selection_before != selection_after;
         let mut selection_patch_applied = false;
 
-        if unchanged_opted_in_input && selection_changed {
+        if opted_in_text_input && selection_changed {
             if let Some(input_id) = focused_text_input_after {
                 if let Some(patch_invalidations) =
                     patch_coalesced_text_input_ir(runtime, pipeline, env, input_id)
@@ -4049,13 +4065,22 @@ fn handle_mouse_button(
 
         let defer_text_input_rebuild = should_defer_text_input_pointer_build(
             input_handled,
-            focused_text_input_before.is_some()
-                && focused_text_input_before == focused_text_input_after,
-            unchanged_opted_in_input,
+            focus_transition_is_safe,
+            opted_in_text_input,
             selection_changed,
             selection_patch_applied,
             input_outcome.custom_render_object_handled,
         );
+        if defer_text_input_rebuild && is_pressed && focused_widget_before.is_none() {
+            if let Some(input_id) = focused_text_input_after {
+                // The retained text-input patch already reflects the new focus
+                // and selection. Let it present immediately, then reconcile the
+                // app tree with the existing coalescing deadline.
+                *pending_coalesced_text_focus_build = Some(input_id);
+                *coalesced_text_rebuild_deadline =
+                    Some(Instant::now() + Duration::from_millis(100));
+            }
+        }
         if defer_text_input_rebuild && is_pressed && !selection_changed {
             // The focused input's selection is unchanged; repaint its caret
             // without rebuilding the app tree.
@@ -6480,6 +6505,7 @@ where
             composite: true,
         };
         let mut coalesced_text_rebuild_deadline: Option<Instant> = None;
+        let mut pending_coalesced_text_focus_build: Option<WidgetId> = None;
         let mut vello_image_cache_generation = fission_render_vello::image_cache_generation();
         #[cfg(not(target_arch = "wasm32"))]
         let mut navigation_history = navigation::NavigationHistory::new(env.current_route.clone());
@@ -6640,6 +6666,7 @@ where
                             &mut pipeline,
                             &env,
                             &mut coalesced_text_rebuild_deadline,
+                            &mut pending_coalesced_text_focus_build,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6677,6 +6704,7 @@ where
                             &mut pipeline,
                             &env,
                             &mut coalesced_text_rebuild_deadline,
+                            &mut pending_coalesced_text_focus_build,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6719,6 +6747,7 @@ where
                             &mut pipeline,
                             &env,
                             &mut coalesced_text_rebuild_deadline,
+                            &mut pending_coalesced_text_focus_build,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -6794,6 +6823,7 @@ where
                             &mut pipeline,
                             &env,
                             &mut coalesced_text_rebuild_deadline,
+                            &mut pending_coalesced_text_focus_build,
                             &effect_result_tx,
                             &event_proxy,
                             &async_registry,
@@ -8686,6 +8716,11 @@ where
                     let focused_text_input =
                         focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
                     if focused_text_input != blink_focus_id {
+                        let defer_focus_build = focused_text_input.is_some()
+                            && pending_coalesced_text_focus_build.take() == focused_text_input;
+                        if focused_text_input.is_none() {
+                            pending_coalesced_text_focus_build = None;
+                        }
                         if let Some(prev) = blink_focus_id {
                             runtime.runtime_state.caret_visible.remove(&prev);
                         }
@@ -8693,7 +8728,11 @@ where
                         if let Some(id) = blink_focus_id {
                             runtime.runtime_state.caret_visible.insert(id, true);
                             last_blink_toggle = now;
-                            invalidations.mark_build();
+                            if defer_focus_build {
+                                invalidations.mark_paint();
+                            } else {
+                                invalidations.mark_build();
+                            }
                             request_redraw_logged(
                                 &window,
                                 elwt,
@@ -8701,7 +8740,11 @@ where
                                 min_frame,
                                 &mut redraw_pending,
                                 &mut frame_trace,
-                                "caret_focus_changed",
+                                if defer_focus_build {
+                                    "caret_focus_changed_coalesced"
+                                } else {
+                                    "caret_focus_changed"
+                                },
                             );
                         }
                     }
@@ -11395,6 +11438,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut pipeline,
                                         &env,
                                         &mut coalesced_text_rebuild_deadline,
+                                        &mut pending_coalesced_text_focus_build,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
@@ -11555,6 +11599,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut pipeline,
                                         &env,
                                         &mut coalesced_text_rebuild_deadline,
+                                        &mut pending_coalesced_text_focus_build,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
@@ -11613,6 +11658,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut pipeline,
                                         &env,
                                         &mut coalesced_text_rebuild_deadline,
+                                        &mut pending_coalesced_text_focus_build,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,

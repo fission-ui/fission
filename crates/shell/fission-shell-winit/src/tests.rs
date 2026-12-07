@@ -644,6 +644,59 @@ fn opted_in_text_input_click_patches_changed_selection_without_a_tree_build() {
 }
 
 #[test]
+fn opted_in_text_input_focus_gain_can_defer_after_selection_patch() {
+    let input_id = WidgetId::explicit("editor-input");
+    assert!(super::text_input_focus_transition_can_be_coalesced(
+        None,
+        None,
+        Some(input_id),
+    ));
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, true, true, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_focus_gain_without_selection_change_needs_only_repaint() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, false, false, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_focus_gain_rebuilds_when_selection_patch_fails() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, true, true, false, false,
+    ));
+}
+
+#[test]
+fn text_input_focus_switches_and_focus_loss_are_not_coalesced() {
+    let first_input = WidgetId::explicit("first-editor-input");
+    let second_input = WidgetId::explicit("second-editor-input");
+    assert!(!super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        Some(first_input),
+        Some(second_input),
+    ));
+    assert!(!super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        Some(first_input),
+        None,
+    ));
+    assert!(super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        Some(first_input),
+        Some(first_input),
+    ));
+    assert!(!super::text_input_focus_transition_can_be_coalesced(
+        Some(WidgetId::explicit("search-button")),
+        None,
+        Some(first_input),
+    ));
+}
+
+#[test]
 fn opted_in_text_input_click_rebuilds_when_selection_patch_is_unavailable() {
     assert!(!should_defer_text_input_pointer_build(
         true, true, true, true, false, false,
