@@ -2425,8 +2425,8 @@ impl LayoutEngine {
                 };
                 if let Some(cached) = self.resolved_paragraph_cache.lock().unwrap().get_segment(
                     key,
-                    segment_runs,
                     style,
+                    |cached_runs| cached_runs == segment_runs,
                 ) {
                     if trace_layout {
                         segment_cache_hits += 1;
