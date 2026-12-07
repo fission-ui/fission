@@ -1396,7 +1396,8 @@ fn create_native_main_renderer(
     let software = |active: &str, reason: String| {
         (
             MainRenderer::Software {
-                cpu_renderer: fission_render_vello::cpu::CpuRenderer::new(),
+                cpu_renderer: fission_render_vello::cpu::CpuRenderer::new()
+                    .with_exact_root_clip_elision(true),
             },
             RendererReport::new(
                 active,
