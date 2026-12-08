@@ -137,6 +137,9 @@ pub struct TextInputRuntimeConfig {
     pub spell_check_configuration: Option<SpellCheckConfiguration>,
     pub custom_input_formatters: Vec<crate::SharedTextInputFormatter>,
     pub select_all_on_focus: bool,
+    /// Marks a selection supplied by the app as authoritative during IR
+    /// reconciliation, rather than only for the current painted frame.
+    pub controlled_selection: bool,
     pub scroll_policy: TextScrollPolicy,
     pub scroll_physics: TextScrollPhysics,
     pub form_id: Option<String>,

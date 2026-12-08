@@ -133,6 +133,14 @@ pub struct TextInput {
     /// When supplied, text, directional selection, and composing range are
     /// reconciled atomically. `value` remains as the compatibility shorthand.
     pub editing_value: Option<crate::TextEditingValue>,
+    /// Optional controlled selection for large documents that should not need
+    /// to copy their complete text into a [`crate::TextEditingValue`].
+    ///
+    /// When present, the selection is authoritative for both the painted caret
+    /// and the retained editing session. Offsets are UTF-8 byte positions in
+    /// `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<crate::TextSelection>,
     /// Optional label shown above the field.
     pub label: Option<TextContent>,
     /// Placeholder text shown when `value` is empty.
@@ -422,7 +430,18 @@ impl TextInput {
 
     pub fn editing_value(mut self, value: crate::TextEditingValue) -> Self {
         self.value = value.text.clone();
+        self.selection = Some(value.selection);
         self.editing_value = Some(value);
+        self
+    }
+
+    /// Controls the caret/selection without copying the complete document.
+    ///
+    /// This is useful for source editors that already own a large text buffer
+    /// and need to move the caret programmatically, such as after navigating to
+    /// a symbol or diagnostic.
+    pub fn selection(mut self, selection: crate::TextSelection) -> Self {
+        self.selection = Some(selection);
         self
     }
 
@@ -806,6 +825,7 @@ impl Default for TextInput {
             semantics: None,
             value: String::new(),
             editing_value: None,
+            selection: None,
             label: None,
             placeholder: None,
             helper_text: None,

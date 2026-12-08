@@ -728,6 +728,25 @@ impl TextEditStateMap {
             self.restoration.insert(rid.to_string(), st.snapshot());
         }
     }
+
+    /// Synchronizes an app-controlled selection after the text input's newly
+    /// lowered semantic value has been accepted. The document remains owned by
+    /// the text input model; this updates the retained editing session so the
+    /// next keyboard or IME event starts from the same selection as the paint
+    /// tree.
+    pub(crate) fn sync_controlled_selection(
+        &mut self,
+        id: WidgetId,
+        semantic_value: &str,
+        anchor: usize,
+        caret: usize,
+    ) {
+        let state = self.states.entry(id).or_default();
+        state.sync_from_model(semantic_value);
+        state.anchor = crate::TextPosition::floor(semantic_value, anchor).utf8_offset();
+        state.caret = crate::TextPosition::floor(semantic_value, caret).utf8_offset();
+    }
+
     pub fn persist_restoration(
         &mut self,
         id: WidgetId,

@@ -36,12 +36,15 @@ impl Lower for TextInput {
             .as_ref()
             .map(|value| value.text.as_str())
             .unwrap_or(self.value.as_str());
-        let controlled_selection = self.editing_value.as_ref().map(|value| {
-            (
-                value.selection.extent.utf8_offset(),
-                value.selection.base.utf8_offset(),
-            )
-        });
+        let controlled_selection = self
+            .selection
+            .or_else(|| self.editing_value.as_ref().map(|value| value.selection))
+            .map(|selection| {
+                (
+                    clamp_text_offset(model_text, selection.extent.utf8_offset()),
+                    clamp_text_offset(model_text, selection.base.utf8_offset()),
+                )
+            });
         let session = cx.runtime_state.text_edit.get(input_id);
         let pending_model_transform = session.is_some_and(|state| {
             state.pending_model_sync
@@ -80,9 +83,8 @@ impl Lower for TextInput {
                 )
             }
         };
-        let model_selection = retained_session
-            .map(selection_for)
-            .or(controlled_selection)
+        let model_selection = controlled_selection
+            .or_else(|| retained_session.map(selection_for))
             .or_else(|| session.map(selection_for))
             .unwrap_or((model_text.len(), model_text.len()));
         let semantic_value = retained_session
@@ -397,9 +399,13 @@ impl Lower for TextInput {
                 if let Some((display, _)) = &session_display {
                     combined = display.clone();
                 }
-                let (caret, anchor) = retained_session
-                    .map(|state| (state.caret, state.anchor))
-                    .unwrap_or(model_selection);
+                let (caret, anchor) = if controlled_selection.is_some() {
+                    model_selection
+                } else {
+                    retained_session
+                        .map(|state| (state.caret, state.anchor))
+                        .unwrap_or(model_selection)
+                };
                 let masked = Self::mask_text(&combined, self.obscuring_character);
                 let mapped_caret = Self::masked_byte_offset(&combined, &masked, caret);
                 let mapped_anchor = Self::masked_byte_offset(&combined, &masked, anchor);
@@ -407,9 +413,13 @@ impl Lower for TextInput {
             } else {
                 match session_display.as_ref() {
                     Some((combined, preedit_range)) => {
-                        let (caret, anchor) = retained_session
-                            .map(|state| (state.caret, state.anchor))
-                            .unwrap_or(model_selection);
+                        let (caret, anchor) = if controlled_selection.is_some() {
+                            model_selection
+                        } else {
+                            retained_session
+                                .map(|state| (state.caret, state.anchor))
+                                .unwrap_or(model_selection)
+                        };
                         let cursor_range =
                             retained_session.and_then(|state| state.display_preedit_cursor_range());
                         let preedit_range = (*preedit_range).or_else(|| {
@@ -1258,6 +1268,7 @@ impl Lower for TextInput {
                 spell_check_configuration: self.spell_check_configuration.clone(),
                 custom_input_formatters: self.custom_input_formatters.clone(),
                 select_all_on_focus: self.select_all_on_focus,
+                controlled_selection: self.selection.is_some() || self.editing_value.is_some(),
                 scroll_policy: self.scroll_policy,
                 scroll_physics: self.scroll_physics,
                 form_id: self.form_id.clone(),

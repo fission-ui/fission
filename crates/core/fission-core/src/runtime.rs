@@ -1026,6 +1026,29 @@ impl Runtime {
                 )
             })
         });
+        for (id, node) in &ir.nodes {
+            let Op::Semantics(semantics) = &node.op else {
+                continue;
+            };
+            if !semantics.supports_text_editing()
+                || !ir
+                    .custom_render_objects
+                    .get(id)
+                    .and_then(crate::ui::widgets::text_input::downcast_text_input_runtime_config)
+                    .is_some_and(|config| config.controlled_selection)
+            {
+                continue;
+            }
+            let Some((anchor, caret)) = semantics.text_selection else {
+                continue;
+            };
+            self.runtime_state.text_edit.sync_controlled_selection(
+                *id,
+                semantics.value.as_deref().unwrap_or_default(),
+                anchor,
+                caret,
+            );
+        }
         self.runtime_state.viewport.reconcile(ir);
         self.runtime_state.range_slider.reconcile(ir);
         crate::selection::reconcile_selection_state(&mut self.runtime_state.selectable_text, ir);
