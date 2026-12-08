@@ -1215,6 +1215,20 @@ impl Lower for TextInput {
                 payload_data: Some(env.payload.clone()),
             });
         }
+        if let Some(env) = &self.on_hover_move {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::HoverMove,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
+        if let Some(env) = &self.on_hover_exit {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::HoverExit,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
         if let Some(env) = &self.on_submit {
             semantics.actions.entries.push(fission_ir::ActionEntry {
                 trigger: fission_ir::semantics::ActionTrigger::Submit,

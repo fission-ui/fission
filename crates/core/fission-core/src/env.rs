@@ -1065,6 +1065,10 @@ pub struct InteractionStateMap {
     /// Last mouse or stylus position over the window, used to refresh hover after the tree or
     /// layout changes beneath a stationary pointer.
     pub pointer_position: Option<LayoutPoint>,
+    /// Last text-input pointer position reported to a `HoverMove` action.
+    /// Repeated motion events inside the same character do not need to rebuild
+    /// the editor UI or re-run the text hit test.
+    pub text_pointer_hover: Option<(WidgetId, usize)>,
     pub pressed: HashMap<WidgetId, bool>,
     pub focused: Option<WidgetId>,
     /// Whether focus should be drawn: true after keyboard focus movement, false after pointer

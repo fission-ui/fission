@@ -403,6 +403,11 @@ pub enum ActionInput {
     },
     /// Platform-produced text and IME composition for an opted-in non-editing control.
     TextEntry(TextEntryInput),
+    /// The pointer moved over editable text.
+    ///
+    /// `byte_offset` is a UTF-8 byte offset into the committed text value;
+    /// `x` and `y` are pointer coordinates in the current viewport.
+    TextPointerMoved { byte_offset: usize, x: f32, y: f32 },
 }
 
 impl ActionInput {
@@ -504,6 +509,15 @@ impl ActionInput {
     pub fn text_entry(&self) -> Option<&TextEntryInput> {
         match self.unscoped() {
             ActionInput::TextEntry(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    /// Returns the text position and viewport coordinates accompanying a
+    /// pointer-move action on an editable text input.
+    pub fn text_pointer_move(&self) -> Option<(usize, f32, f32)> {
+        match self.unscoped() {
+            ActionInput::TextPointerMoved { byte_offset, x, y } => Some((*byte_offset, *x, *y)),
             _ => None,
         }
     }

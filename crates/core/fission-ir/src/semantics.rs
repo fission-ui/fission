@@ -423,6 +423,12 @@ pub enum ActionTrigger {
     /// Platform-produced text was committed to a focused non-editing control,
     /// or its IME composition changed.
     TextEntry,
+    /// The pointer moved within this node's hit area.
+    ///
+    /// This is continuous input and should be used sparingly. Text inputs use
+    /// it to report the text position beneath the pointer for editor-style
+    /// symbol hover.
+    HoverMove,
 }
 
 #[cfg(test)]

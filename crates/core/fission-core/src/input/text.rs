@@ -24,6 +24,15 @@ pub struct TextInputController;
 
 impl InputController for TextInputController {
     fn handle_event(&mut self, ctx: &mut ControllerContext, event: &InputEvent) -> bool {
+        if !matches!(
+            event,
+            InputEvent::Pointer(PointerEvent::Move {
+                kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
+                ..
+            })
+        ) {
+            ctx.interaction.text_pointer_hover = None;
+        }
         match event {
             InputEvent::Keyboard(KeyEvent::Down {
                 key_code,
@@ -1929,4 +1938,5 @@ impl TextInputController {
 
 mod geometry;
 mod ime;
+mod pointer_hover;
 pub use geometry::caret_from_point_in_text;

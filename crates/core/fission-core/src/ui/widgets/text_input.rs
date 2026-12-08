@@ -260,6 +260,17 @@ pub struct TextInput {
     pub auto_indent: bool,
     /// Action dispatched when the caret or selection anchor changes.
     pub on_cursor_change: Option<ActionEnvelope>,
+    /// Action dispatched when the pointer moves over the editable text.
+    ///
+    /// The action receives [`crate::ActionInput::TextPointerMoved`] with the
+    /// UTF-8 byte offset beneath the pointer. Pointer moves are frequent; use
+    /// this for lightweight hit testing or schedule expensive work after a
+    /// short delay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hover_move: Option<ActionEnvelope>,
+    /// Action dispatched when the pointer leaves the editable text input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hover_exit: Option<ActionEnvelope>,
     /// Ranges to highlight in the text (e.g. find-match results).
     ///
     /// Each entry is `(start_byte, end_byte, background_color)`.
@@ -720,6 +731,19 @@ impl TextInput {
         self
     }
 
+    /// Handles pointer movement over the editable text without changing the
+    /// caret or selection.
+    pub fn on_hover_move(mut self, action: ActionEnvelope) -> Self {
+        self.on_hover_move = Some(action);
+        self
+    }
+
+    /// Handles the pointer leaving the editable text input.
+    pub fn on_hover_exit(mut self, action: ActionEnvelope) -> Self {
+        self.on_hover_exit = Some(action);
+        self
+    }
+
     /// Handles Tab and Shift+Tab instead of allowing focus traversal to move
     /// away from this field. Inspect `ctx.input.key_press().modifiers` to
     /// distinguish forward from reverse navigation.
@@ -876,6 +900,8 @@ impl Default for TextInput {
             capture_tab: false,
             auto_indent: false,
             on_cursor_change: None,
+            on_hover_move: None,
+            on_hover_exit: None,
             highlight_ranges: Vec::new(),
             background_fill: None,
             border_color: None,

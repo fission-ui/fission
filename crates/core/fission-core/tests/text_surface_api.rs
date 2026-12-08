@@ -1278,6 +1278,49 @@ fn text_input_tap_action_keeps_the_native_text_input_semantics_node() {
 }
 
 #[test]
+fn text_input_hover_move_action_lowers_on_the_editable_semantics_node() {
+    let hover = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_move"),
+        payload: br#""source-input-hover""#.to_vec(),
+    };
+    let exit = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_exit"),
+        payload: br#""source-input-exit""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_hover_move: Some(hover.clone()),
+            on_hover_exit: Some(exit.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverMove
+            && entry.action_id == hover.id.as_u128()
+            && entry.payload_data.as_deref() == Some(hover.payload.as_slice())
+    }));
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverExit
+            && entry.action_id == exit.id.as_u128()
+            && entry.payload_data.as_deref() == Some(exit.payload.as_slice())
+    }));
+}
+
+#[test]
 fn text_locale_scale_selection_and_identifier_lower_to_rich_text() {
     let ir = lower_node(
         Text::new("Visible text")
