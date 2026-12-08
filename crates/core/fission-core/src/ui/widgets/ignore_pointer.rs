@@ -21,6 +21,15 @@ impl IgnorePointer {
     }
 }
 
+impl Default for IgnorePointer {
+    fn default() -> Self {
+        Self {
+            id: None,
+            child: crate::ui::widgets::Spacer::default().into(),
+        }
+    }
+}
+
 impl LowerWidget for IgnorePointer {
     fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
         let id = self.id.unwrap_or_else(|| cx.next_node_id());
@@ -54,5 +63,15 @@ impl LowerWidget for IgnorePointer {
 impl From<IgnorePointer> for Widget {
     fn from(value: IgnorePointer) -> Self {
         crate::authoring::custom_widget("IgnorePointer", value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IgnorePointer;
+
+    #[test]
+    fn default_ignore_pointer_has_no_explicit_identity() {
+        assert!(IgnorePointer::default().id.is_none());
     }
 }
