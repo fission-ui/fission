@@ -823,11 +823,10 @@ impl CustomRenderObject for TerminalRenderNode {
                         _ => {}
                     }
                 }
-                if self
-                    .session
-                    .send_key(map_key_code(key_code), *modifiers)
-                    .is_ok()
-                {
+                let Some(key) = map_key_code(key_code) else {
+                    return CustomEventResult::consumed();
+                };
+                if self.session.send_key(key, *modifiers).is_ok() {
                     return CustomEventResult::consumed();
                 }
                 CustomEventResult::ignored()
@@ -1268,10 +1267,10 @@ fn map_pointer_button(button: &fission_core::event::PointerButton) -> TermMouseB
     }
 }
 
-fn map_key_code(key: &KeyCode) -> TermKeyCode {
-    match key {
+fn map_key_code(key: &KeyCode) -> Option<TermKeyCode> {
+    Some(match key {
         KeyCode::Space => TermKeyCode::Char(' '),
-        KeyCode::Shift => TermKeyCode::Null,
+        KeyCode::Shift => return None,
         KeyCode::Enter => TermKeyCode::Enter,
         KeyCode::Escape => TermKeyCode::Escape,
         KeyCode::Backspace => TermKeyCode::Backspace,
@@ -1286,7 +1285,7 @@ fn map_key_code(key: &KeyCode) -> TermKeyCode {
         KeyCode::PageUp => TermKeyCode::PageUp,
         KeyCode::PageDown => TermKeyCode::PageDown,
         KeyCode::Char(ch) => TermKeyCode::Char(*ch),
-    }
+    })
 }
 
 fn extract_selection_text(snapshot: &TerminalSnapshot, selection: TerminalSelection) -> String {
