@@ -740,11 +740,13 @@ impl TextEditStateMap {
         semantic_value: &str,
         anchor: usize,
         caret: usize,
-    ) {
+    ) -> bool {
         let state = self.states.entry(id).or_default();
+        let previous_selection = (state.anchor, state.caret);
         state.sync_from_model(semantic_value);
         state.anchor = crate::TextPosition::floor(semantic_value, anchor).utf8_offset();
         state.caret = crate::TextPosition::floor(semantic_value, caret).utf8_offset();
+        previous_selection != (state.anchor, state.caret)
     }
 
     pub fn persist_restoration(

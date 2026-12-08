@@ -1042,12 +1042,16 @@ impl Runtime {
             let Some((anchor, caret)) = semantics.text_selection else {
                 continue;
             };
-            self.runtime_state.text_edit.sync_controlled_selection(
+            let selection_changed = self.runtime_state.text_edit.sync_controlled_selection(
                 *id,
                 semantics.value.as_deref().unwrap_or_default(),
                 anchor,
                 caret,
             );
+            if selection_changed && self.runtime_state.interaction.is_focused(*id) {
+                self.pending_text_scroll
+                    .push((*id, crate::TextScrollCommand::Caret));
+            }
         }
         self.runtime_state.viewport.reconcile(ir);
         self.runtime_state.range_slider.reconcile(ir);
