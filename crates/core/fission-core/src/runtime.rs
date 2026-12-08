@@ -223,6 +223,10 @@ pub struct Runtime {
     /// Semantic identity used to restore focus when a responsive rebuild
     /// replaces the focused widget with another widget serving the same role.
     focus_semantic_anchor: Option<FocusSemanticAnchor>,
+    /// Autofocus controls currently present in the last reconciled tree.
+    /// Newly mounted controls may request focus once without stealing it on
+    /// every later rebuild after the user deliberately moves elsewhere.
+    autofocus_nodes: HashSet<WidgetId>,
     /// Monotonically increasing counter for deterministic request id generation.
     pub next_req_id: u64,
     /// Declarative runtime resources that currently exist.
@@ -256,6 +260,7 @@ impl Default for Runtime {
             last_focused_text_input_viewport: None,
             focus_barriers: Vec::new(),
             focus_semantic_anchor: None,
+            autofocus_nodes: HashSet::new(),
             next_req_id: 0,
             active_resources: HashMap::new(),
             next_resource_generation: 1,
@@ -385,7 +390,7 @@ impl Runtime {
         }
 
         let current = self.runtime_state.interaction.focused;
-        let next = if let Some(barrier_id) = active_barriers.last().copied() {
+        let mut next = if let Some(barrier_id) = active_barriers.last().copied() {
             current
                 .filter(|id| {
                     is_enabled_focus_node(ir, *id) && is_descendant_or_self(ir, *id, barrier_id)
@@ -415,6 +420,33 @@ impl Runtime {
         } else {
             current.filter(|id| is_enabled_focus_node(ir, *id))
         };
+
+        let focusable_nodes = get_all_focusable_nodes(ir);
+        let newly_mounted_autofocus = focusable_nodes.iter().copied().find(|id| {
+            let is_autofocus = matches!(
+                ir.nodes.get(id).map(|node| &node.op),
+                Some(Op::Semantics(semantics))
+                    if semantics.autofocus && !semantics.disabled
+            );
+            is_autofocus
+                && !self.autofocus_nodes.contains(id)
+                && active_barriers
+                    .last()
+                    .is_none_or(|barrier| is_descendant_or_self(ir, *id, *barrier))
+        });
+        self.autofocus_nodes = focusable_nodes
+            .into_iter()
+            .filter(|id| {
+                matches!(
+                    ir.nodes.get(id).map(|node| &node.op),
+                    Some(Op::Semantics(semantics))
+                        if semantics.autofocus && !semantics.disabled
+                )
+            })
+            .collect();
+        if let Some(autofocus_id) = newly_mounted_autofocus {
+            next = Some(autofocus_id);
+        }
 
         if current == next {
             return Ok(focus_changed);
