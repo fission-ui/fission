@@ -1271,6 +1271,7 @@ fn map_pointer_button(button: &fission_core::event::PointerButton) -> TermMouseB
 fn map_key_code(key: &KeyCode) -> TermKeyCode {
     match key {
         KeyCode::Space => TermKeyCode::Char(' '),
+        KeyCode::Shift => TermKeyCode::Null,
         KeyCode::Enter => TermKeyCode::Enter,
         KeyCode::Escape => TermKeyCode::Escape,
         KeyCode::Backspace => TermKeyCode::Backspace,

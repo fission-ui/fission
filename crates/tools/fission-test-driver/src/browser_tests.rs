@@ -450,6 +450,16 @@ fn browser_primary_shortcuts_request_native_editing_commands() {
 #[test]
 fn browser_key_events_use_dom_key_names() {
     assert_eq!(
+        cdp_key_description("Shift", 0),
+        CdpKeyDescription {
+            key: "Shift".into(),
+            code: "ShiftLeft".into(),
+            text: String::new(),
+            key_code: 16,
+            location: 1,
+        }
+    );
+    assert_eq!(
         cdp_key_description("Left", 0),
         CdpKeyDescription {
             key: "ArrowLeft".into(),

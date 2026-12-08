@@ -4473,6 +4473,7 @@ fn handle_cursor_left(
 /// Parse a key name string into a `KeyCode`.
 fn parse_key_code(key: &str) -> KeyCode {
     match key {
+        "Shift" | "ShiftLeft" | "ShiftRight" => KeyCode::Shift,
         "Enter" => KeyCode::Enter,
         "Escape" => KeyCode::Escape,
         "Tab" => KeyCode::Tab,
@@ -4495,7 +4496,15 @@ fn parse_key_code(key: &str) -> KeyCode {
 fn winit_key_code(event: &winit::event::KeyEvent) -> Option<KeyCode> {
     use winit::keyboard::{Key, NamedKey};
 
+    // Modifier repeats do not carry a useful application action. In
+    // particular, app-level double-press shortcuts should only see distinct
+    // presses, not the platform's auto-repeat while a modifier is held.
+    if event.repeat && matches!(&event.logical_key, Key::Named(NamedKey::Shift)) {
+        return None;
+    }
+
     match &event.logical_key {
+        Key::Named(NamedKey::Shift) => Some(KeyCode::Shift),
         Key::Named(NamedKey::Space) => Some(KeyCode::Space),
         Key::Named(NamedKey::Enter) => Some(KeyCode::Enter),
         Key::Named(NamedKey::Escape) => Some(KeyCode::Escape),

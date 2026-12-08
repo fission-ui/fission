@@ -35,6 +35,12 @@ pub enum KeyCode {
     PageDown,
     /// A printable character.
     Char(char),
+    /// A Shift modifier key press, exposed to app-level keyboard handlers.
+    ///
+    /// This is not a text input and does not declare Shift as a shortcut
+    /// modifier; the current modifier bitmask still carries that information.
+    /// It is appended to preserve the serialized indices of existing keys.
+    Shift,
 }
 
 /// Shift modifier bit.

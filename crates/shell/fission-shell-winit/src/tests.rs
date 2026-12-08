@@ -397,6 +397,13 @@ fn key_down_keeps_framework_navigation_keys_out_of_the_text_path() {
         );
     }
 }
+
+#[test]
+fn test_control_shift_key_is_not_misread_as_space() {
+    assert_eq!(super::parse_key_code("Shift"), KeyCode::Shift);
+    assert_eq!(super::parse_key_code("ShiftLeft"), KeyCode::Shift);
+    assert_eq!(super::parse_key_code("ShiftRight"), KeyCode::Shift);
+}
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;

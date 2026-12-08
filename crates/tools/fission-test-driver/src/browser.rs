@@ -1076,6 +1076,8 @@ struct CdpKeyDescription {
 #[cfg(not(target_arch = "wasm32"))]
 fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
     let named = match key {
+        "Shift" | "ShiftLeft" => Some(("Shift", "ShiftLeft", "", 16)),
+        "ShiftRight" => Some(("Shift", "ShiftRight", "", 16)),
         "Backspace" => Some(("Backspace", "Backspace", "", 8)),
         "Tab" => Some(("Tab", "Tab", "", 9)),
         "Enter" => Some(("Enter", "Enter", "\r", 13)),
@@ -1102,7 +1104,11 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
                 String::new()
             },
             key_code,
-            location: 0,
+            location: match code {
+                "ShiftLeft" => 1,
+                "ShiftRight" => 2,
+                _ => 0,
+            },
         };
     }
     let mut chars = key.chars();
