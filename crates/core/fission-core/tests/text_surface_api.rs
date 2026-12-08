@@ -1246,6 +1246,38 @@ fn text_semantics_actions_keep_text_role_and_focusability() {
 }
 
 #[test]
+fn text_input_tap_action_keeps_the_native_text_input_semantics_node() {
+    let tap = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_tap"),
+        payload: br#""source-input""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_tap: Some(tap.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+    assert!(semantics.focusable);
+    assert!(semantics.text_editable);
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::Default && entry.action_id == tap.id.as_u128()
+    }));
+}
+
+#[test]
 fn text_locale_scale_selection_and_identifier_lower_to_rich_text() {
     let ir = lower_node(
         Text::new("Visible text")

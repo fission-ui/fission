@@ -1131,11 +1131,21 @@ impl GestureController {
                                     ),
                                 )
                             } else {
-                                ActionInput::Pointer {
-                                    x: point.x,
-                                    y: point.y,
-                                    delta_x: delta.x,
-                                    delta_y: delta.y,
+                                if trigger == ActionTrigger::Default && ctx.gesture.modifiers != 0 {
+                                    ActionInput::PointerWithModifiers {
+                                        x: point.x,
+                                        y: point.y,
+                                        delta_x: delta.x,
+                                        delta_y: delta.y,
+                                        modifiers: ctx.gesture.modifiers,
+                                    }
+                                } else {
+                                    ActionInput::Pointer {
+                                        x: point.x,
+                                        y: point.y,
+                                        delta_x: delta.x,
+                                        delta_y: delta.y,
+                                    }
                                 }
                             };
                             let input = crate::input::scoped_action_input(ctx.ir, node_id, input);

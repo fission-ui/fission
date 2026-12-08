@@ -151,6 +151,11 @@ pub struct TextInput {
     pub error_text: Option<TextContent>,
     /// Optional explicit counter text shown below the field.
     pub counter_text: Option<TextContent>,
+    /// Action dispatched when the field is clicked or tapped. Pointer
+    /// activations expose held modifier keys through
+    /// [`crate::ActionInput::pointer_modifiers`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_tap: Option<ActionEnvelope>,
     /// Action dispatched when the text changes.
     ///
     /// The bound action payload is preserved. The reducer reads the live text,
@@ -708,6 +713,13 @@ impl TextInput {
         self
     }
 
+    /// Handles pointer activation without adding a separate focusable wrapper
+    /// around the text field.
+    pub fn on_tap(mut self, action: ActionEnvelope) -> Self {
+        self.on_tap = Some(action);
+        self
+    }
+
     /// Handles Tab and Shift+Tab instead of allowing focus traversal to move
     /// away from this field. Inspect `ctx.input.key_press().modifiers` to
     /// distinguish forward from reverse navigation.
@@ -831,6 +843,7 @@ impl Default for TextInput {
             helper_text: None,
             error_text: None,
             counter_text: None,
+            on_tap: None,
             on_input: None,
             coalesce_rebuilds_while_typing: false,
             on_submit: None,

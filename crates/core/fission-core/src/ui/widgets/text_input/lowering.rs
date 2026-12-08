@@ -1194,6 +1194,13 @@ impl Lower for TextInput {
                 );
             }
         }
+        if let Some(env) = &self.on_tap {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::Default,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
         if let Some(env) = &self.on_input {
             semantics.actions.entries.push(fission_ir::ActionEntry {
                 trigger: fission_ir::semantics::ActionTrigger::TextChanged,
