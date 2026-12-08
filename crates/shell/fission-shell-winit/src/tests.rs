@@ -659,6 +659,25 @@ fn timer_actions_wait_for_the_pending_coalesced_text_rebuild() {
 }
 
 #[test]
+fn coalesced_text_input_rebuilds_once_per_burst_and_after_switching_inputs() {
+    let first_input = WidgetId::explicit("first-editor-input");
+    let second_input = WidgetId::explicit("second-editor-input");
+
+    assert!(super::coalesced_text_input_needs_state_build(
+        None,
+        first_input
+    ));
+    assert!(!super::coalesced_text_input_needs_state_build(
+        Some(first_input),
+        first_input,
+    ));
+    assert!(super::coalesced_text_input_needs_state_build(
+        Some(first_input),
+        second_input,
+    ));
+}
+
+#[test]
 fn opted_in_text_input_paint_defers_an_existing_build_only_after_a_safe_patch() {
     assert!(should_defer_pending_build_for_text_input(true, true, false));
     assert!(!should_defer_pending_build_for_text_input(true, true, true));

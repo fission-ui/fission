@@ -3774,6 +3774,13 @@ fn text_input_focus_transition_can_be_coalesced(
             || focused_text_input_before == focused_text_input_after)
 }
 
+fn coalesced_text_input_needs_state_build(
+    input_in_current_burst: Option<WidgetId>,
+    input_id: WidgetId,
+) -> bool {
+    input_in_current_burst != Some(input_id)
+}
+
 fn focus_path_has_action(ir: &CoreIR, start: WidgetId, trigger: ActionTrigger) -> bool {
     let mut current = Some(start);
     while let Some(id) = current {
@@ -6609,6 +6616,12 @@ where
             composite: true,
         };
         let mut coalesced_text_rebuild_deadline: Option<Instant> = None;
+        // Full app-tree rebuilds remain coalesced during a typing burst, but
+        // the first committed edit must publish app-state changes (for example
+        // dirty markers) immediately. Later edits patch the retained input;
+        // the idle deadline performs the final full rebuild.
+        let mut coalesced_text_input_burst: Option<WidgetId> = None;
+        let mut coalesced_text_state_build_pending = false;
         let mut pending_coalesced_text_focus_build: Option<WidgetId> = None;
         let mut vello_image_cache_generation = fission_render_vello::image_cache_generation();
         #[cfg(not(target_arch = "wasm32"))]
@@ -7054,6 +7067,12 @@ where
                         {
                             let invalidations_before_input = invalidations;
                             let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                            let publish_app_state = target.is_some_and(|input_id| {
+                                coalesced_text_input_needs_state_build(
+                                    coalesced_text_input_burst,
+                                    input_id,
+                                )
+                            });
                             if target.is_some()
                                 || focused_custom_text_input(&runtime, pipeline.prev_ir.as_ref())
                             {
@@ -7094,10 +7113,19 @@ where
                                 }
                                 if coalesced_text_patched {
                                     invalidations.merge(patch_invalidation);
+                                    if let Some(input_id) = target {
+                                        if publish_app_state {
+                                            invalidations.mark_build();
+                                            coalesced_text_state_build_pending = true;
+                                        }
+                                        coalesced_text_input_burst = Some(input_id);
+                                    }
                                     coalesced_text_rebuild_deadline =
                                         Some(Instant::now() + Duration::from_millis(100));
                                 } else {
                                     invalidations.mark_build();
+                                    coalesced_text_input_burst = None;
+                                    coalesced_text_state_build_pending = false;
                                 }
                                 mark_text_trace_handled(&mut pending_text_traces, trace_seq);
                                 let effects_changed = process_pending_effects(
@@ -9068,6 +9096,8 @@ where
                         coalesced_text_rebuild_deadline.is_some_and(|deadline| deadline <= now);
                     if coalesced_text_rebuild_due {
                         coalesced_text_rebuild_deadline = None;
+                        coalesced_text_input_burst = None;
+                        coalesced_text_state_build_pending = false;
                         invalidations.mark_build();
                         if build_phase_trace_enabled() {
                             eprintln!("[fission-perf] deferred_build_source=text_rebuild_deadline");
@@ -9972,7 +10002,12 @@ where
                             let build_started = Instant::now();
                             let rebuilt = invalidations.build || pipeline.prev_ir.is_none();
                             if invalidations.build {
-                                coalesced_text_rebuild_deadline = None;
+                                if coalesced_text_state_build_pending {
+                                    coalesced_text_state_build_pending = false;
+                                } else {
+                                    coalesced_text_rebuild_deadline = None;
+                                    coalesced_text_input_burst = None;
+                                }
                             }
                             let trace_build_phases = build_phase_trace_enabled();
                             let widget_tree_ms;
@@ -12182,6 +12217,13 @@ fission_render_vello::cpu::render_to_rgba8(
                                 if let Some(e) = input_event {
                                     let target =
                                         focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                                    let publish_app_state = commit_input
+                                        && target.is_some_and(|input_id| {
+                                            coalesced_text_input_needs_state_build(
+                                                coalesced_text_input_burst,
+                                                input_id,
+                                            )
+                                        });
                                     let trace_seq = start_text_trace(
                                         text_trace_enabled && target.is_some(),
                                         &mut pending_text_traces,
@@ -12206,10 +12248,21 @@ fission_render_vello::cpu::render_to_rgba8(
                                     let coalesced_text_patched = patched.is_some();
                                     if let Some(patched) = patched {
                                         invalidations.merge(patched);
+                                        if commit_input {
+                                            if let Some(input_id) = target {
+                                                if publish_app_state {
+                                                    invalidations.mark_build();
+                                                    coalesced_text_state_build_pending = true;
+                                                }
+                                                coalesced_text_input_burst = Some(input_id);
+                                            }
+                                        }
                                         coalesced_text_rebuild_deadline =
                                             Some(Instant::now() + Duration::from_millis(100));
                                     } else {
                                         invalidations.mark_build();
+                                        coalesced_text_input_burst = None;
+                                        coalesced_text_state_build_pending = false;
                                     }
                                     mark_text_trace_handled(&mut pending_text_traces, trace_seq);
                                     if process_pending_effects(
