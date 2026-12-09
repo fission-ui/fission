@@ -6,11 +6,10 @@ use fission_core::internal::{
     CustomEventResult, CustomHitResult, CustomRenderObject, InternalRenderNode,
 };
 use fission_core::op::Color;
-use fission_core::ui::SemanticsRegion;
 use fission_core::ui::Widget;
 use fission_core::FlexDirection;
 use fission_ir::op::{AlignItems, Fill, LayoutOp, PaintOp, TextRun, TextStyle};
-use fission_ir::{Op, WidgetId};
+use fission_ir::{Op, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::fmt::{Debug, Formatter};
@@ -204,24 +203,19 @@ impl From<TerminalView> for Widget {
             this.line_height,
             this.padding_x,
             this.padding_y,
+            this.autofocus,
         ));
         let lowerer: Arc<dyn LowerWidget> = render_node.clone();
         let render_object: Arc<dyn CustomRenderObject> = render_node;
         // The terminal owns raw keys and IME, so it has to be reachable by
         // keyboard and announced as an editable surface rather than an opaque
-        // painted region.
-        SemanticsRegion::new(fission_core::internal::custom_render_widget(
-            InternalRenderNode {
-                debug_tag: format!("TerminalView({})", this.session.id()),
-                lowerer: Some(lowerer),
-                render_object: Some(render_object),
-            },
-        ))
-        .role(fission_ir::Role::TextInput)
-        .label("Terminal")
-        .focusable(true)
-        .autofocus(this.autofocus)
-        .into()
+        // painted region. Its semantic node is lowered inside the custom
+        // render node so focus routes back up to the terminal's input handler.
+        fission_core::internal::custom_render_widget(InternalRenderNode {
+            debug_tag: format!("TerminalView({})", this.session.id()),
+            lowerer: Some(lowerer),
+            render_object: Some(render_object),
+        })
     }
 }
 
@@ -261,6 +255,7 @@ struct TerminalRenderNode {
     char_width: f32,
     padding_x: f32,
     padding_y: f32,
+    autofocus: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash)]
@@ -317,6 +312,7 @@ impl TerminalRenderNode {
         line_height: f32,
         padding_x: f32,
         padding_y: f32,
+        autofocus: bool,
     ) -> Self {
         Self {
             session,
@@ -328,6 +324,7 @@ impl TerminalRenderNode {
             char_width: font_size * 0.6,
             padding_x,
             padding_y,
+            autofocus,
         }
     }
 
@@ -493,6 +490,9 @@ impl TerminalRenderNode {
 
 impl LowerWidget for TerminalRenderNode {
     fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
+        // Keep the focus/accessibility node stable even while the number of
+        // terminal rows changes as output arrives.
+        let semantics_id = cx.next_node_id();
         let outer_height = self
             .viewport_height
             .max(self.line_height * self.snapshot.rows as f32 + self.padding_y * 2.0);
@@ -679,7 +679,16 @@ impl LowerWidget for TerminalRenderNode {
             builder.build(cx)
         };
 
-        outer
+        let semantics = Semantics {
+            role: fission_ir::Role::TextInput,
+            label: Some("Terminal".into()),
+            focusable: true,
+            autofocus: self.autofocus,
+            ..Default::default()
+        };
+        let mut builder = IrBuilder::new(semantics_id, Op::Semantics(semantics));
+        builder.add_child(outer);
+        builder.build(cx)
     }
 
     fn widget_id(&self) -> Option<WidgetId> {

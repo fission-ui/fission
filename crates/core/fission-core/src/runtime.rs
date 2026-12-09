@@ -16,7 +16,6 @@ use crate::registry::{
     ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind,
     TimerMissedTickPolicy, TimerResource, VideoRegistration,
 };
-use crate::ui::custom_render::downcast_render_object;
 use crate::{BoxedReducer, EffectCallbackRegistry};
 use crate::{
     Clipboard, Clock, CurrentTime, ImeHandler, InputEvent, KeyCode, KeyEvent, PointerButton,
@@ -1854,7 +1853,11 @@ impl Runtime {
                                 ) {
                                     self.set_focused_widget(
                                         ir,
-                                        Some(nid),
+                                        Some(Self::custom_render_focus_target(
+                                            ir,
+                                            hit_node_id,
+                                            nid,
+                                        )),
                                         crate::TextEditSource::Pointer,
                                     )?;
                                     if let Some(ime_handler) = &self.ime_handler {
@@ -3014,17 +3017,25 @@ impl Runtime {
 
         if let Some(ime_handler) = &self.ime_handler {
             let accepts_text = next.is_some_and(|id| {
-                matches!(
-                    ir.nodes.get(&id).map(|node| &node.op),
-                    Some(Op::Semantics(semantics))
-                        if semantics.supports_text_editing()
-                            && !semantics.disabled
-                            && !semantics.read_only
-                ) || ir
-                    .custom_render_objects
-                    .get(&id)
-                    .and_then(downcast_render_object)
-                    .is_some_and(|render_object| render_object.accepts_text_input())
+                if let Some(Op::Semantics(semantics)) = ir.nodes.get(&id).map(|node| &node.op) {
+                    if semantics.supports_text_editing() {
+                        return !semantics.disabled && !semantics.read_only;
+                    }
+                }
+
+                let mut current = Some(id);
+                while let Some(node_id) = current {
+                    if ir
+                        .custom_render_objects
+                        .get(&node_id)
+                        .and_then(crate::ui::custom_render::downcast_render_object)
+                        .is_some_and(|render_object| render_object.accepts_text_input())
+                    {
+                        return true;
+                    }
+                    current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+                }
+                false
             });
             ime_handler.set_ime_allowed(accepts_text);
         }
@@ -3137,6 +3148,27 @@ impl Runtime {
         }
 
         ir.root.and_then(|root| walk(ir, root))
+    }
+
+    fn custom_render_focus_target(
+        ir: &CoreIR,
+        hit_node_id: WidgetId,
+        render_object_id: WidgetId,
+    ) -> WidgetId {
+        let mut current = Some(hit_node_id);
+        while let Some(node_id) = current {
+            if node_id == render_object_id {
+                break;
+            }
+            if matches!(
+                ir.nodes.get(&node_id).map(|node| &node.op),
+                Some(Op::Semantics(semantics)) if semantics.focusable && !semantics.disabled
+            ) {
+                return node_id;
+            }
+            current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+        }
+        render_object_id
     }
 
     pub fn reconcile_resources(
