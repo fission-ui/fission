@@ -1302,6 +1302,7 @@ fn map_key_code(key: &KeyCode) -> Option<TermKeyCode> {
         KeyCode::End => TermKeyCode::End,
         KeyCode::PageUp => TermKeyCode::PageUp,
         KeyCode::PageDown => TermKeyCode::PageDown,
+        KeyCode::Insert => TermKeyCode::Insert,
         KeyCode::Char(ch) => TermKeyCode::Char(*ch),
     })
 }
@@ -1461,6 +1462,11 @@ fn flush_run(
 mod tests {
     use super::*;
     use wezterm_term::{Cell, Line};
+
+    #[test]
+    fn terminal_key_mapping_preserves_insert() {
+        assert_eq!(map_key_code(&KeyCode::Insert), Some(TermKeyCode::Insert));
+    }
 
     #[test]
     fn terminal_surface_follows_the_theme_in_light_and_dark() {
