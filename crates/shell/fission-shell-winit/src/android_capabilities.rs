@@ -285,51 +285,10 @@ impl AndroidClipboardHost {
 impl ClipboardHost for AndroidClipboardHost {
     fn read_text(&self) -> Result<ClipboardText, ClipboardError> {
         let text = self
-            .context
-            .with_env(|env, activity| {
-                let clipboard = system_service(env, activity, "clipboard")?;
-                let has_clip = env
-                    .call_method(&clipboard, "hasPrimaryClip", "()Z", &[])?
-                    .z()?;
-                if !has_clip {
-                    return Ok(None);
-                }
-                let clip = env
-                    .call_method(
-                        &clipboard,
-                        "getPrimaryClip",
-                        "()Landroid/content/ClipData;",
-                        &[],
-                    )?
-                    .l()?;
-                if clip.as_raw().is_null() {
-                    return Ok(None);
-                }
-                let item = env
-                    .call_method(
-                        &clip,
-                        "getItemAt",
-                        "(I)Landroid/content/ClipData$Item;",
-                        &[JValue::Int(0)],
-                    )?
-                    .l()?;
-                if item.as_raw().is_null() {
-                    return Ok(None);
-                }
-                let text = env
-                    .call_method(
-                        &item,
-                        "coerceToText",
-                        "(Landroid/content/Context;)Ljava/lang/CharSequence;",
-                        &[JValue::Object(activity)],
-                    )?
-                    .l()?;
-                if text.as_raw().is_null() {
-                    return Ok(None);
-                }
-                Ok(Some(char_sequence_to_string(env, &text)?))
-            })
-            .map_err(clipboard_host_error)?;
+            .read_content()?
+            .into_iter()
+            .find(|item| clipboard_mime_type(&item.content_type) == "text/plain")
+            .and_then(|item| String::from_utf8(item.bytes.to_vec()).ok());
         Ok(ClipboardText { text })
     }
 
@@ -361,28 +320,111 @@ impl ClipboardHost for AndroidClipboardHost {
     }
 
     fn read_content(&self) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
-        let text = self.read_text()?.text.unwrap_or_default();
-        Ok(if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![ClipboardHostItem {
-                content_type: "text/plain".into(),
-                bytes: Bytes::from(text),
-                suggested_name: None,
-            }]
-        })
+        self.context
+            .with_env(|env, activity| {
+                let clipboard = system_service(env, activity, "clipboard")?;
+                let has_clip = env
+                    .call_method(&clipboard, "hasPrimaryClip", "()Z", &[])?
+                    .z()?;
+                if !has_clip {
+                    return Ok(Vec::new());
+                }
+
+                let clip = env
+                    .call_method(
+                        &clipboard,
+                        "getPrimaryClip",
+                        "()Landroid/content/ClipData;",
+                        &[],
+                    )?
+                    .l()?;
+                if clip.as_raw().is_null() {
+                    return Ok(Vec::new());
+                }
+
+                let item_count = env.call_method(&clip, "getItemCount", "()I", &[])?.i()?;
+                let mut content = Vec::new();
+                for index in 0..item_count {
+                    let item = env
+                        .call_method(
+                            &clip,
+                            "getItemAt",
+                            "(I)Landroid/content/ClipData$Item;",
+                            &[JValue::Int(index)],
+                        )?
+                        .l()?;
+                    if item.as_raw().is_null() {
+                        continue;
+                    }
+
+                    let text = env
+                        .call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])?
+                        .l()?;
+                    if !text.as_raw().is_null() {
+                        content.push(ClipboardHostItem {
+                            content_type: "text/plain".into(),
+                            bytes: Bytes::from(char_sequence_to_string(env, &text)?),
+                            suggested_name: None,
+                        });
+                    }
+
+                    let html = env
+                        .call_method(&item, "getHtmlText", "()Ljava/lang/String;", &[])?
+                        .l()?;
+                    if !html.as_raw().is_null() {
+                        content.push(ClipboardHostItem {
+                            content_type: "text/html".into(),
+                            bytes: Bytes::from(java_string(env, html)?),
+                            suggested_name: None,
+                        });
+                    }
+                }
+                Ok(content)
+            })
+            .map_err(clipboard_host_error)
     }
 
     fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {
-        let Some(item) = request
-            .into_iter()
-            .find(|item| item.content_type.starts_with("text/plain"))
-        else {
-            return Err(ClipboardError::unsupported("write_content_non_text"));
-        };
-        let text = String::from_utf8(item.bytes.to_vec())
-            .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?;
-        self.write_text(ClipboardWriteTextRequest { text })
+        let (text, html) = android_clipboard_text_content(request)?;
+        self.context
+            .with_env(|env, activity| {
+                let clipboard = system_service(env, activity, "clipboard")?;
+                let label = env.new_string("Clipboard")?;
+                let label_obj = JObject::from(label);
+                let text = env.new_string(text.as_deref().unwrap_or_default())?;
+                let text_obj = JObject::from(text);
+                let clip = if let Some(html) = html.as_deref() {
+                    let html = env.new_string(html)?;
+                    let html_obj = JObject::from(html);
+                    env.call_static_method(
+                        "android/content/ClipData",
+                        "newHtmlText",
+                        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/String;)Landroid/content/ClipData;",
+                        &[
+                            JValue::Object(&label_obj),
+                            JValue::Object(&text_obj),
+                            JValue::Object(&html_obj),
+                        ],
+                    )?
+                    .l()?
+                } else {
+                    env.call_static_method(
+                        "android/content/ClipData",
+                        "newPlainText",
+                        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                        &[JValue::Object(&label_obj), JValue::Object(&text_obj)],
+                    )?
+                    .l()?
+                };
+                env.call_method(
+                    &clipboard,
+                    "setPrimaryClip",
+                    "(Landroid/content/ClipData;)V",
+                    &[JValue::Object(&clip)],
+                )?;
+                Ok(())
+            })
+            .map_err(clipboard_host_error)
     }
 
     fn clear(&self) -> Result<(), ClipboardError> {
@@ -390,6 +432,52 @@ impl ClipboardHost for AndroidClipboardHost {
             text: String::new(),
         })
     }
+}
+
+fn clipboard_mime_type(content_type: &str) -> &str {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+}
+
+fn android_clipboard_text_content(
+    request: Vec<ClipboardHostItem>,
+) -> Result<(Option<String>, Option<String>), ClipboardError> {
+    let mut text = None;
+    let mut html = None;
+    for item in request {
+        let mime = clipboard_mime_type(&item.content_type);
+        let target = match mime.to_ascii_lowercase().as_str() {
+            "text/plain" => &mut text,
+            "text/html" => &mut html,
+            _ => {
+                return Err(ClipboardError::new(
+                    "unsupported",
+                    format!(
+                        "clipboard MIME type `{}` cannot be preserved by this host",
+                        item.content_type
+                    ),
+                ));
+            }
+        };
+        if target.is_some() {
+            return Err(ClipboardError::new(
+                "duplicate_mime",
+                format!("clipboard content contains multiple `{mime}` items"),
+            ));
+        }
+        *target = Some(
+            String::from_utf8(item.bytes.to_vec())
+                .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?,
+        );
+    }
+
+    if text.is_none() && html.is_none() {
+        return Err(ClipboardError::unsupported("write_content_empty"));
+    }
+    Ok((text, html))
 }
 
 struct AndroidHapticHost {
@@ -2308,5 +2396,50 @@ mod tests {
             630_319_610
         );
         assert!(notification_id_to_i32(&NotificationId::new("x")) >= 0);
+    }
+
+    #[test]
+    fn android_clipboard_preserves_plain_and_html_payloads() {
+        let content = android_clipboard_text_content(vec![
+            ClipboardHostItem {
+                content_type: "text/plain; charset=utf-8".into(),
+                bytes: Bytes::from("plain"),
+                suggested_name: None,
+            },
+            ClipboardHostItem {
+                content_type: "text/html".into(),
+                bytes: Bytes::from("<b>rich</b>"),
+                suggested_name: None,
+            },
+        ])
+        .unwrap();
+
+        assert_eq!(content.0.as_deref(), Some("plain"));
+        assert_eq!(content.1.as_deref(), Some("<b>rich</b>"));
+    }
+
+    #[test]
+    fn android_clipboard_accepts_html_without_plain_text() {
+        let content = android_clipboard_text_content(vec![ClipboardHostItem {
+            content_type: "text/html".into(),
+            bytes: Bytes::from("<p>rich</p>"),
+            suggested_name: None,
+        }])
+        .unwrap();
+
+        assert_eq!(content.0, None);
+        assert_eq!(content.1.as_deref(), Some("<p>rich</p>"));
+    }
+
+    #[test]
+    fn android_clipboard_rejects_unpreserved_mime_types() {
+        let error = android_clipboard_text_content(vec![ClipboardHostItem {
+            content_type: "image/png".into(),
+            bytes: Bytes::from(vec![1, 2, 3]),
+            suggested_name: None,
+        }])
+        .unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
     }
 }
