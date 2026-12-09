@@ -1026,6 +1026,27 @@ impl TextInputController {
         None
     }
 
+    fn dispatch_custom_text_edit_result(
+        ctx: &mut ControllerContext,
+        render_node_id: WidgetId,
+        render_object: &dyn crate::ui::custom_render::CustomRenderObject,
+        result: &crate::TextEditResult,
+    ) {
+        let outcome = render_object.on_text_edit_result(render_node_id, result);
+        for (target, envelope) in outcome.actions {
+            let input = crate::input::scoped_action_input(
+                ctx.ir,
+                target,
+                crate::ActionInput::None,
+            );
+            ctx.dispatched_actions.push((target, envelope, input));
+        }
+        for (target, envelope, input) in outcome.input_actions {
+            let input = crate::input::scoped_action_input(ctx.ir, target, input);
+            ctx.dispatched_actions.push((target, envelope, input));
+        }
+    }
+
     fn dispatch_text_entry(ctx: &mut ControllerContext, input: crate::TextEntryInput) -> bool {
         let Some(focused_id) = ctx.interaction.focused else {
             return false;
@@ -1796,7 +1817,12 @@ impl TextInputController {
                 result.new_value.selection.extent.utf8_offset(),
                 result.new_value.selection.base.utf8_offset(),
             );
-            render_object.on_text_edit_result(render_node_id, &result);
+            Self::dispatch_custom_text_edit_result(
+                ctx,
+                render_node_id,
+                render_object.as_ref(),
+                &result,
+            );
             if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
                 state.last_dispatched_cursor = Some(selection);
             }
@@ -1909,14 +1935,17 @@ impl TextInputController {
                 new_value.selection = selection;
             }
             if old_value != new_value {
-                render_object.on_text_edit_result(
+                let result = crate::TextEditResult {
+                    old_value,
+                    new_value,
+                    source,
+                    phase: crate::TextEditPhase::Selection,
+                };
+                Self::dispatch_custom_text_edit_result(
+                    ctx,
                     render_node_id,
-                    &crate::TextEditResult {
-                        old_value,
-                        new_value,
-                        source,
-                        phase: crate::TextEditPhase::Selection,
-                    },
+                    render_object.as_ref(),
+                    &result,
                 );
             }
             if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
@@ -1975,14 +2004,17 @@ impl TextInputController {
             Self::custom_text_input_render_object(ctx.ir, node_id)
         {
             let value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
-            render_object.on_text_edit_result(
+            let result = crate::TextEditResult {
+                old_value: value.clone(),
+                new_value: value,
+                source: crate::TextEditSource::Keyboard,
+                phase: crate::TextEditPhase::Submitted,
+            };
+            Self::dispatch_custom_text_edit_result(
+                ctx,
                 render_node_id,
-                &crate::TextEditResult {
-                    old_value: value.clone(),
-                    new_value: value,
-                    source: crate::TextEditSource::Keyboard,
-                    phase: crate::TextEditPhase::Submitted,
-                },
+                render_object.as_ref(),
+                &result,
             );
             return true;
         }

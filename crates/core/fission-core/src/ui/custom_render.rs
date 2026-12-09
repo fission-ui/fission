@@ -344,8 +344,16 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     /// session. The result carries the complete old and new values, including
     /// selection and composing ranges, together with the source and lifecycle
     /// phase. Selection-only and composition lifecycle transitions are
-    /// delivered even when the text is unchanged.
-    fn on_text_edit_result(&self, _node_id: WidgetId, _result: &TextEditResult) {}
+    /// delivered even when the text is unchanged. Return actions to update
+    /// application state from the edit; the runtime dispatches them after the
+    /// text controller finishes processing the input event.
+    fn on_text_edit_result(
+        &self,
+        _node_id: WidgetId,
+        _result: &TextEditResult,
+    ) -> CustomEventResult {
+        CustomEventResult::ignored()
+    }
 
     /// Platform IME cursor area for this render object, in runtime window-layout
     /// coordinates. `node_rect` is the visual, axis-aligned bounds after

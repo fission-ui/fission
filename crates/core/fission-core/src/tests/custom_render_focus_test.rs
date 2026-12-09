@@ -809,9 +809,14 @@ impl CustomRenderObject for EditingPipelineSurface {
         Some(self.value.lock().unwrap().clone())
     }
 
-    fn on_text_edit_result(&self, _node_id: WidgetId, result: &crate::TextEditResult) {
+    fn on_text_edit_result(
+        &self,
+        _node_id: WidgetId,
+        result: &crate::TextEditResult,
+    ) -> CustomEventResult {
         *self.value.lock().unwrap() = result.new_value.clone();
         self.received.lock().unwrap().push(result.clone());
+        CustomEventResult::consumed()
     }
 }
 
