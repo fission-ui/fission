@@ -1060,12 +1060,29 @@ impl Runtime {
         // from the controlled model value rather than reviving a stale edit buffer. Text meant to
         // survive removal is kept by its restoration id, not its session.
         self.runtime_state.text_edit.states.retain(|id, _| {
-            ir.nodes.get(id).is_some_and(|node| {
+            let semantic_input = ir.nodes.get(id).is_some_and(|node| {
                 matches!(
                     &node.op,
                     Op::Semantics(semantics) if semantics.supports_text_editing()
                 )
-            })
+            });
+            let mut current_id = Some(*id);
+            let mut custom_input = false;
+            while let Some(node_id) = current_id {
+                if ir
+                    .custom_render_objects
+                    .get(&node_id)
+                    .and_then(crate::ui::custom_render::downcast_render_object)
+                    .is_some_and(|render_object| {
+                        render_object.uses_text_edit_pipeline()
+                    })
+                {
+                    custom_input = true;
+                    break;
+                }
+                current_id = ir.nodes.get(&node_id).and_then(|node| node.parent);
+            }
+            semantic_input || custom_input
         });
         for (id, node) in &ir.nodes {
             let Op::Semantics(semantics) = &node.op else {
@@ -2003,6 +2020,9 @@ impl Runtime {
                 while let Some(nid) = walk_id {
                     if let Some(any_ro) = ir.custom_render_objects.get(&nid) {
                         if let Some(render_obj) = downcast_render_object(any_ro) {
+                            if render_obj.uses_text_edit_pipeline() {
+                                break;
+                            }
                             let node_rect = layout
                                 .get_node_rect(nid)
                                 .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
@@ -2199,6 +2219,17 @@ impl Runtime {
                             }
                             break;
                         }
+                    }
+                    if ir
+                        .custom_render_objects
+                        .get(&node_id)
+                        .and_then(crate::ui::custom_render::downcast_render_object)
+                        .is_some_and(|render_object| {
+                            render_object.uses_text_edit_pipeline()
+                        })
+                    {
+                        next = Some(node_id);
+                        break;
                     }
                     candidate = node.parent;
                 }

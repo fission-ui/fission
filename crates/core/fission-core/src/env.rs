@@ -729,6 +729,28 @@ impl TextEditStateMap {
         }
     }
 
+    /// Synchronizes a complete custom text value, including selection and
+    /// platform composition state, without creating an edit-history entry.
+    pub fn sync_from_editing_value(&mut self, id: WidgetId, value: &crate::TextEditingValue) {
+        let state = self.states.entry(id).or_default();
+        if state.buffer.to_string() != value.text {
+            state.buffer = TextBuffer::from_str(&value.text);
+            state.history = TextEditHistory::default();
+            state.composition_base = None;
+        }
+        state.anchor = crate::TextPosition::floor(&value.text, value.selection.base.utf8_offset())
+            .utf8_offset();
+        state.caret = crate::TextPosition::floor(&value.text, value.selection.extent.utf8_offset())
+            .utf8_offset();
+        state.preedit = None;
+        state.platform_composing = value.composing;
+        state.pending_model_sync = false;
+        state.last_model_text = value.text.clone();
+        if value.composing.is_none() {
+            state.composition_base = None;
+        }
+    }
+
     /// Synchronizes an app-controlled selection after the text input's newly
     /// lowered semantic value has been accepted. The document remains owned by
     /// the text input model; this updates the retained editing session so the

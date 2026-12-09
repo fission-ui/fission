@@ -18,6 +18,7 @@ use fission_ir::{
     Semantics, WidgetId,
 };
 use serde_json;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct TextInputController;
@@ -749,6 +750,10 @@ impl TextInputController {
             return true;
         };
         if matches!(result.phase, crate::TextEditPhase::Submitted) {
+            if Self::custom_text_input_render_object(ctx.ir, focused_id).is_some() {
+                self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                return true;
+            }
             Self::dispatch_action_for_trigger(
                 ctx,
                 &semantics,
@@ -759,6 +764,10 @@ impl TextInputController {
             return true;
         }
         if matches!(result.phase, crate::TextEditPhase::EditingCompleted) {
+            if Self::custom_text_input_render_object(ctx.ir, focused_id).is_some() {
+                self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                return true;
+            }
             Self::dispatch_action_for_trigger(
                 ctx,
                 &semantics,
@@ -794,6 +803,9 @@ impl TextInputController {
                 let state = ctx.text_edit.get_mut_or_default(focused_id);
                 state.caret = caret;
                 state.anchor = anchor;
+                state.platform_composing = result.new_value.composing;
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             crate::TextEditPhase::CompositionCancelled => {
                 let new_value = {
@@ -934,7 +946,13 @@ impl TextInputController {
                     }
                 };
                 if let Some((next, next_caret, next_anchor)) = edit {
-                    self.dispatch_change(ctx, &semantics, focused_id, next);
+                    self.dispatch_change(
+                        ctx,
+                        &semantics,
+                        focused_id,
+                        next,
+                        crate::TextEditSource::Keyboard,
+                    );
                     Self::dispatch_cursor_change(
                         ctx,
                         &semantics,
@@ -970,6 +988,38 @@ impl TextInputController {
                 if semantics.supports_text_editing() {
                     return Some(semantics.clone());
                 }
+            }
+            if let Some(render_object) = ctx
+                .ir
+                .custom_render_objects
+                .get(&node_id)
+                .and_then(crate::ui::custom_render::downcast_render_object)
+            {
+                if render_object.uses_text_edit_pipeline() {
+                    if let Some(semantics) = render_object.text_input_semantics() {
+                        return Some(semantics);
+                    }
+                }
+            }
+            current_id = node.parent;
+        }
+        None
+    }
+
+    fn custom_text_input_render_object(
+        ir: &fission_ir::CoreIR,
+        focused_id: WidgetId,
+    ) -> Option<(WidgetId, Arc<dyn crate::ui::custom_render::CustomRenderObject>)> {
+        let mut current_id = Some(focused_id);
+        while let Some(node_id) = current_id {
+            let node = ir.nodes.get(&node_id)?;
+            if let Some(render_object) = ir
+                .custom_render_objects
+                .get(&node_id)
+                .and_then(crate::ui::custom_render::downcast_render_object)
+                .filter(|render_object| render_object.uses_text_edit_pipeline())
+            {
+                return Some((node_id, Arc::clone(render_object)));
             }
             current_id = node.parent;
         }
@@ -1077,25 +1127,7 @@ impl TextInputController {
             return false;
         };
 
-        let mut semantics_node = None;
-        let mut current_id = Some(focused_id);
-        while let Some(node_id) = current_id {
-            if let Some(node) = ctx.ir.nodes.get(&node_id) {
-                if let Op::Semantics(s) = &node.op {
-                    if s.supports_text_editing() {
-                        semantics_node = Some(s);
-                        break;
-                    }
-                }
-                current_id = node.parent;
-            } else {
-                break;
-            }
-        }
-
-        let semantics = if let Some(s) = semantics_node {
-            s
-        } else {
+        let Some(semantics) = Self::text_input_semantics(ctx, focused_id) else {
             if key_code == KeyCode::Space && modifiers == 0 {
                 return Self::dispatch_text_entry(
                     ctx,
@@ -1109,6 +1141,7 @@ impl TextInputController {
             }
             return false;
         };
+        let semantics = &semantics;
 
         let (value, mut caret, mut anchor) =
             Self::resolve_editing_value(ctx, focused_id, semantics.value.as_deref().unwrap_or(""));
@@ -1530,6 +1563,24 @@ impl TextInputController {
         let runtime = Self::runtime_config(ctx, focused_id);
         let masked =
             Self::text_input_semantics(ctx, focused_id).is_some_and(|semantics| semantics.masked);
+        if let Some((_, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, focused_id)
+            && let Some(value) = render_object.editing_value()
+        {
+            ctx.text_edit.sync_from_runtime(
+                focused_id,
+                &value.text,
+                runtime
+                    .as_ref()
+                    .and_then(|cfg| cfg.restoration_id.as_deref()),
+                runtime
+                    .as_ref()
+                    .and_then(|cfg| cfg.undo_controller.as_ref().map(|undo| undo.capacity)),
+                masked,
+            );
+            ctx.text_edit.sync_from_editing_value(focused_id, &value);
+            return;
+        }
         ctx.text_edit.sync_from_runtime(
             focused_id,
             semantic_value,
@@ -1738,6 +1789,19 @@ impl TextInputController {
     ) -> bool {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let selection = (
+                result.new_value.selection.extent.utf8_offset(),
+                result.new_value.selection.base.utf8_offset(),
+            );
+            render_object.on_text_edit_result(render_node_id, &result);
+            if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
+                state.last_dispatched_cursor = Some(selection);
+            }
+            return true;
+        }
         if let Some((envelope, input)) =
             crate::input::prepare_scoped_text_input_edit(ctx.ir, semantics, node_id, result)
         {
@@ -1755,9 +1819,30 @@ impl TextInputController {
         semantics: &fission_ir::Semantics,
         node_id: WidgetId,
         new_text: String,
+        source: crate::TextEditSource,
     ) {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
+        if let Some((_, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let old_value = render_object
+                .editing_value()
+                .unwrap_or_else(|| crate::TextEditingValue::from_text(new_text.clone()));
+            let new_value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            self.dispatch_edit_result(
+                ctx,
+                semantics,
+                node_id,
+                crate::TextEditResult {
+                    old_value,
+                    new_value,
+                    source,
+                    phase: crate::TextEditPhase::Committed,
+                },
+            );
+            return;
+        }
         let (new_caret, new_anchor) = ctx
             .text_edit
             .get(node_id)
@@ -1808,6 +1893,38 @@ impl TextInputController {
             }
         }
 
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let old_value = render_object
+                .editing_value()
+                .unwrap_or_else(|| ctx.text_edit.get_mut_or_default(node_id).editing_value());
+            let mut new_value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            if let Ok(selection) = crate::TextSelection::new(
+                &new_value.text,
+                new_anchor,
+                new_caret,
+                crate::TextAffinity::Downstream,
+            ) {
+                new_value.selection = selection;
+            }
+            if old_value != new_value {
+                render_object.on_text_edit_result(
+                    render_node_id,
+                    &crate::TextEditResult {
+                        old_value,
+                        new_value,
+                        source,
+                        phase: crate::TextEditPhase::Selection,
+                    },
+                );
+            }
+            if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
+                state.last_dispatched_cursor = Some((new_caret, new_anchor));
+            }
+            return;
+        }
+
         Self::persist_runtime_state(ctx, node_id);
 
         if let Some(action_entry) = semantics
@@ -1854,6 +1971,21 @@ impl TextInputController {
         node_id: WidgetId,
         current_value: &str,
     ) -> bool {
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            render_object.on_text_edit_result(
+                render_node_id,
+                &crate::TextEditResult {
+                    old_value: value.clone(),
+                    new_value: value,
+                    source: crate::TextEditSource::Keyboard,
+                    phase: crate::TextEditPhase::Submitted,
+                },
+            );
+            return true;
+        }
         let mut dispatched = false;
         for trigger in [
             fission_ir::semantics::ActionTrigger::Validation,

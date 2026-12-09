@@ -7,10 +7,10 @@
 use crate::action::ActionEnvelope;
 use crate::authoring::LowerWidget;
 use crate::event::{PointerEvent, PointerId};
-use crate::text_editing::TextEditingValue;
+use crate::text_editing::{TextEditResult, TextEditingValue};
 use crate::ui::node::InternalRenderNode;
 use crate::ui::Widget;
-use fission_ir::{AnyRenderObject, WidgetId};
+use fission_ir::{AnyRenderObject, Role, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -229,7 +229,48 @@ pub trait CustomRenderObject: Send + Sync + Debug {
 
     /// Whether this custom render object participates in text input / IME.
     fn accepts_text_input(&self) -> bool {
+        self.uses_text_edit_pipeline()
+    }
+
+    /// Opts this custom surface into Fission's normalized text-edit pipeline.
+    ///
+    /// When enabled, keyboard, editing, text-edit, and IME events for this
+    /// surface are normalized by Fission's text-edit pipeline and delivered
+    /// to [`Self::on_text_edit_result`]. Implementations should also return an
+    /// authoritative value from [`Self::editing_value`] and apply each result
+    /// synchronously before returning from the callback. Custom objects that
+    /// keep handling text events themselves should leave this disabled.
+    fn receives_text_edit_results(&self) -> bool {
         false
+    }
+
+    /// Returns whether this object can participate in Fission's normalized
+    /// text-edit pipeline with a complete value and semantics configuration.
+    fn uses_text_edit_pipeline(&self) -> bool {
+        self.receives_text_edit_results() && self.text_input_semantics().is_some()
+    }
+
+    /// Input configuration used when no semantic text-input ancestor is
+    /// present.
+    ///
+    /// Override this to provide input constraints for a custom text surface.
+    /// The default exposes the current value as an editable multiline input.
+    /// This does not add a semantic node to the tree; author a semantic text
+    /// input separately when the surface needs an accessible label. Returning
+    /// `None` opts out of text editing.
+    fn text_input_semantics(&self) -> Option<Semantics> {
+        if !self.receives_text_edit_results() {
+            return None;
+        }
+        let value = self.editing_value()?;
+        Some(Semantics {
+            role: Role::TextInput,
+            value: Some(value.text),
+            focusable: true,
+            text_editable: true,
+            multiline: true,
+            ..Semantics::default()
+        })
     }
 
     /// Hit-test the custom content.
@@ -298,6 +339,13 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     fn editing_value(&self) -> Option<TextEditingValue> {
         None
     }
+
+    /// Receives a normalized edit after Fission has applied it to its editing
+    /// session. The result carries the complete old and new values, including
+    /// selection and composing ranges, together with the source and lifecycle
+    /// phase. Selection-only and composition lifecycle transitions are
+    /// delivered even when the text is unchanged.
+    fn on_text_edit_result(&self, _node_id: WidgetId, _result: &TextEditResult) {}
 
     /// Platform IME cursor area for this render object, in runtime window-layout
     /// coordinates. `node_rect` is the visual, axis-aligned bounds after

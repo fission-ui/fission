@@ -793,3 +793,112 @@ fn custom_focused_text_surface_synchronizes_its_editing_value_to_the_ime() {
     assert!(ime.allowed.load(Ordering::Relaxed));
     assert_eq!(ime.editing_value.lock().unwrap().as_ref(), Some(&value));
 }
+
+#[derive(Debug)]
+struct EditingPipelineSurface {
+    value: Mutex<crate::TextEditingValue>,
+    received: Mutex<Vec<crate::TextEditResult>>,
+}
+
+impl CustomRenderObject for EditingPipelineSurface {
+    fn receives_text_edit_results(&self) -> bool {
+        true
+    }
+
+    fn editing_value(&self) -> Option<crate::TextEditingValue> {
+        Some(self.value.lock().unwrap().clone())
+    }
+
+    fn on_text_edit_result(&self, _node_id: WidgetId, result: &crate::TextEditResult) {
+        *self.value.lock().unwrap() = result.new_value.clone();
+        self.received.lock().unwrap().push(result.clone());
+    }
+}
+
+#[test]
+fn custom_text_surface_receives_ordered_selection_and_composition_results() {
+    let id = WidgetId::explicit("custom-editing-pipeline-surface");
+    let render_object = Arc::new(EditingPipelineSurface {
+        value: Mutex::new(crate::TextEditingValue::from_text("ab")),
+        received: Mutex::new(Vec::new()),
+    });
+    let widget = crate::internal::custom_render_widget(InternalRenderNode {
+        debug_tag: "EditingPipelineSurface".into(),
+        lowerer: Some(Arc::new(TextSurfaceLowerer { id })),
+        render_object: Some(render_object.clone()),
+    });
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = widget.lower(&mut cx);
+    cx.ir.root = Some(root);
+    let layout = LayoutSnapshot::new(LayoutSize::new(320.0, 180.0));
+    let mut runtime = Runtime::default();
+    runtime
+        .set_focused_widget(&cx.ir, Some(id), crate::TextEditSource::Programmatic)
+        .unwrap();
+
+    let first_composition = "a😀";
+    let second_composition = "a😀🧪";
+    let events = [
+        InputEvent::TextEdit(crate::TextEditCommand::SetSelection {
+            selection: crate::TextSelection::new(
+                "ab",
+                2,
+                1,
+                crate::TextAffinity::Downstream,
+            )
+            .unwrap(),
+            source: crate::TextEditSource::Programmatic,
+        }),
+        InputEvent::Ime(ImeEvent::Preedit {
+            text: "😀".into(),
+            cursor: Some((4, 4)),
+        }),
+        InputEvent::Ime(ImeEvent::Preedit {
+            text: "😀".into(),
+            cursor: Some((4, 4)),
+        }),
+        InputEvent::Ime(ImeEvent::Commit {
+            text: "😀".into(),
+        }),
+        InputEvent::Ime(ImeEvent::Preedit {
+            text: "🧪".into(),
+            cursor: Some((4, 4)),
+        }),
+        InputEvent::Ime(ImeEvent::Cancel),
+        InputEvent::Keyboard(KeyEvent::DownWithText {
+            key_code: KeyCode::Char('x'),
+            modifiers: 0,
+            text: "x".into(),
+        }),
+    ];
+    for event in events {
+        runtime
+            .handle_input(event, &cx.ir, &layout)
+            .unwrap();
+    }
+
+    let received = render_object.received.lock().unwrap();
+    assert_eq!(
+        received.iter().map(|result| result.phase).collect::<Vec<_>>(),
+        [
+            crate::TextEditPhase::Selection,
+            crate::TextEditPhase::CompositionStarted,
+            crate::TextEditPhase::CompositionUpdated,
+            crate::TextEditPhase::CompositionCommitted,
+            crate::TextEditPhase::CompositionStarted,
+            crate::TextEditPhase::CompositionCancelled,
+            crate::TextEditPhase::Committed,
+        ]
+    );
+    assert_eq!(received[0].new_value.selection.base.utf8_offset(), 2);
+    assert_eq!(received[0].new_value.selection.extent.utf8_offset(), 1);
+    assert_eq!(received[2].old_value, received[2].new_value);
+    assert_eq!(received[3].new_value.text, first_composition);
+    assert_eq!(received[3].new_value.composing, None);
+    assert_eq!(received[5].new_value.text, first_composition);
+    assert_eq!(received[5].new_value.composing, None);
+    assert_eq!(received[6].new_value.text, "a😀x");
+    assert_eq!(received[6].source, crate::TextEditSource::Keyboard);
+}

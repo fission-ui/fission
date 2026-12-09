@@ -6,6 +6,11 @@ impl TextInputController {
         ctx: &mut ControllerContext,
         ime: &crate::event::ImeEvent,
     ) -> bool {
+        if let Some(focused_id) = ctx.interaction.focused
+            && Self::custom_text_input_render_object(ctx.ir, focused_id).is_some()
+        {
+            return self.handle_custom_text_ime(ctx, focused_id, ime);
+        }
         match ime {
             crate::event::ImeEvent::Commit { text } => {
                 if ctx
@@ -25,68 +30,62 @@ impl TextInputController {
                     return true;
                 }
                 if let Some(focused_id) = ctx.interaction.focused {
-                    if let Some(node) = ctx.ir.nodes.get(&focused_id) {
-                        if let Op::Semantics(semantics) = &node.op {
-                            if semantics.supports_text_editing() {
-                                if semantics.disabled || semantics.read_only {
-                                    return true;
-                                }
-                                Self::sync_runtime_state(
-                                    ctx,
-                                    focused_id,
-                                    semantics.value.as_deref().unwrap_or(""),
-                                );
-                                let (value, start, end) = {
-                                    let st = ctx.text_edit.get_mut_or_default(focused_id);
-                                    if let Some(preedit) = &st.preedit {
-                                        let (start, end) = preedit.range;
-                                        let committed = st.committed_text();
-                                        // Legacy IME preedit is a display projection over the
-                                        // committed buffer. Remove that projection before the
-                                        // canonical transaction replaces its original range;
-                                        // otherwise the replacement is compared with the already
-                                        // projected display value and is incorrectly treated as a
-                                        // no-op.
-                                        st.clear_preedit();
-                                        (committed, start, end)
-                                    } else {
-                                        let value = st.editing_value();
-                                        let range = value.selection_range();
-                                        (
-                                            value.text,
-                                            range.start.utf8_offset(),
-                                            range.end.utf8_offset(),
-                                        )
-                                    }
-                                };
-
-                                if let Some(filtered_text) =
-                                    Self::prepare_inserted_text(semantics, &value, start, end, text)
-                                {
-                                    if let Some(result) = Self::apply_text_edit_transaction(
-                                        ctx,
-                                        semantics,
-                                        focused_id,
-                                        start..end,
-                                        filtered_text,
-                                        crate::TextEditSource::Ime,
-                                    ) {
-                                        let caret = result.new_value.selection.extent.utf8_offset();
-                                        let anchor = result.new_value.selection.base.utf8_offset();
-                                        self.dispatch_edit_result(
-                                            ctx, semantics, focused_id, result,
-                                        );
-                                        Self::dispatch_cursor_change(
-                                            ctx, semantics, focused_id, caret, anchor,
-                                        );
-                                    }
-                                } else {
-                                    ctx.text_edit.get_mut_or_default(focused_id).clear_preedit();
-                                }
-
-                                return true;
-                            }
+                    if let Some(semantics) = Self::text_input_semantics(ctx, focused_id) {
+                        if semantics.disabled || semantics.read_only {
+                            return true;
                         }
+                        Self::sync_runtime_state(
+                            ctx,
+                            focused_id,
+                            semantics.value.as_deref().unwrap_or(""),
+                        );
+                        let (value, start, end) = {
+                            let st = ctx.text_edit.get_mut_or_default(focused_id);
+                            if let Some(preedit) = &st.preedit {
+                                let (start, end) = preedit.range;
+                                let committed = st.committed_text();
+                                // Legacy IME preedit is a display projection over the
+                                // committed buffer. Remove that projection before the
+                                // canonical transaction replaces its original range;
+                                // otherwise the replacement is compared with the already
+                                // projected display value and is incorrectly treated as a
+                                // no-op.
+                                st.clear_preedit();
+                                (committed, start, end)
+                            } else {
+                                let value = st.editing_value();
+                                let range = value.selection_range();
+                                (
+                                    value.text,
+                                    range.start.utf8_offset(),
+                                    range.end.utf8_offset(),
+                                )
+                            }
+                        };
+
+                        if let Some(filtered_text) =
+                            Self::prepare_inserted_text(&semantics, &value, start, end, text)
+                        {
+                            if let Some(result) = Self::apply_text_edit_transaction(
+                                ctx,
+                                &semantics,
+                                focused_id,
+                                start..end,
+                                filtered_text,
+                                crate::TextEditSource::Ime,
+                            ) {
+                                let caret = result.new_value.selection.extent.utf8_offset();
+                                let anchor = result.new_value.selection.base.utf8_offset();
+                                self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                                Self::dispatch_cursor_change(
+                                    ctx, &semantics, focused_id, caret, anchor,
+                                );
+                            }
+                        } else {
+                            ctx.text_edit.get_mut_or_default(focused_id).clear_preedit();
+                        }
+
+                        return true;
                     }
                 }
             }
@@ -201,6 +200,105 @@ impl TextInputController {
             }
         }
         false
+    }
+
+    fn handle_custom_text_ime(
+        &mut self,
+        ctx: &mut ControllerContext,
+        focused_id: crate::WidgetId,
+        ime: &crate::event::ImeEvent,
+    ) -> bool {
+        let Some(semantics) = Self::text_input_semantics(ctx, focused_id) else {
+            return false;
+        };
+        if semantics.disabled || semantics.read_only {
+            return true;
+        }
+        Self::sync_runtime_state(
+            ctx,
+            focused_id,
+            semantics.value.as_deref().unwrap_or_default(),
+        );
+
+        match ime {
+            crate::event::ImeEvent::Commit { text } => self.handle_text_edit_command_for(
+                ctx,
+                focused_id,
+                crate::TextEditCommand::CommitComposition {
+                    text: text.clone(),
+                    source: crate::TextEditSource::Ime,
+                },
+            ),
+            crate::event::ImeEvent::Cancel => {
+                let value = ctx.text_edit.get_mut_or_default(focused_id).editing_value();
+                if value.composing.is_none() {
+                    true
+                } else {
+                    self.handle_text_edit_command_for(
+                        ctx,
+                        focused_id,
+                        crate::TextEditCommand::CancelComposition,
+                    )
+                }
+            }
+            crate::event::ImeEvent::Preedit { text, cursor } => {
+                let old_value = ctx.text_edit.get_mut_or_default(focused_id).editing_value();
+                if text.is_empty() {
+                    return if old_value.composing.is_some() {
+                        self.handle_text_edit_command_for(
+                            ctx,
+                            focused_id,
+                            crate::TextEditCommand::CancelComposition,
+                        )
+                    } else {
+                        true
+                    };
+                }
+
+                let range = old_value.composing.unwrap_or_else(|| old_value.selection_range());
+                let start = range.start.utf8_offset();
+                let end = range.end.utf8_offset();
+                let mut next_text = old_value.text.clone();
+                next_text.replace_range(start..end, text);
+                let (cursor_anchor, cursor_extent) =
+                    (*cursor).unwrap_or((text.len(), text.len()));
+                let cursor_anchor = crate::TextPosition::floor(text, cursor_anchor).utf8_offset();
+                let cursor_extent = crate::TextPosition::floor(text, cursor_extent).utf8_offset();
+                let Ok(selection) = crate::TextSelection::new(
+                    &next_text,
+                    start + cursor_anchor,
+                    start + cursor_extent,
+                    crate::TextAffinity::Downstream,
+                ) else {
+                    return true;
+                };
+                let Ok(composing) = crate::TextRange::new(&next_text, start, start + text.len())
+                else {
+                    return true;
+                };
+                let Ok(value) = crate::TextEditingValue::new(
+                    next_text,
+                    selection,
+                    Some(composing),
+                ) else {
+                    return true;
+                };
+                let phase = if old_value.composing.is_some() {
+                    crate::TextValuePhase::CompositionUpdated
+                } else {
+                    crate::TextValuePhase::CompositionStarted
+                };
+                self.handle_text_edit_command_for(
+                    ctx,
+                    focused_id,
+                    crate::TextEditCommand::SetValue {
+                        value,
+                        source: crate::TextEditSource::Ime,
+                        phase,
+                    },
+                )
+            }
+        }
     }
 }
 
