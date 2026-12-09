@@ -67,6 +67,7 @@ const SITE_COMMAND: &str = r#"(command => {
       focusable, sequential_focusable:focusable&&el.tabIndex>=0, text_editable:editable, disabled, read_only:readOnly,
       checked:'checked' in el?Boolean(el.checked):(el.hasAttribute('aria-checked')?el.getAttribute('aria-checked')==='true':null),
       selected:'selected' in el?Boolean(el.selected):(el.hasAttribute('aria-selected')?el.getAttribute('aria-selected')==='true':null),
+      current_item:el.getAttribute('aria-current'),
       expanded:el.hasAttribute('aria-expanded')?el.getAttribute('aria-expanded')==='true':(disclosure?disclosure.open:null),
       has_popup:el.getAttribute('aria-haspopup'), orientation:el.getAttribute('aria-orientation'), modal:el.getAttribute('aria-modal')==='true',
       required:!!el.required||el.getAttribute('aria-required')==='true', invalid:el.getAttribute('aria-invalid')==='true',

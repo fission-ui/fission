@@ -748,6 +748,9 @@ pub struct SemanticNode {
     pub checked: Option<bool>,
     #[serde(default)]
     pub selected: Option<bool>,
+    /// Current-item value read from the node's `aria-current` attribute.
+    #[serde(default)]
+    pub current_item: Option<String>,
     #[serde(default)]
     pub expanded: Option<bool>,
     #[serde(default)]

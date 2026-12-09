@@ -4835,8 +4835,19 @@ fn semantic_html_attrs(ir: &CoreIR, node_id: WidgetId, semantics: &Semantics) ->
     if let Some(checked) = semantics.checked {
         attrs.push_str(&format!(" aria-checked=\"{checked}\""));
     }
-    if let Some(selected) = semantics.selected {
+    if let Some(selected) = semantics.selected.filter(|_| {
+        matches!(
+            semantics.role,
+            Role::Option | Role::Tab | Role::TreeItem | Role::TableRow | Role::ColumnHeader
+        )
+    }) {
         attrs.push_str(&format!(" aria-selected=\"{selected}\""));
+    }
+    if let Some(current_item) = semantics.current_item {
+        attrs.push_str(&format!(
+            " aria-current=\"{}\"",
+            current_item.as_aria_value()
+        ));
     }
     if let Some(expanded) = semantics.expanded {
         attrs.push_str(&format!(" aria-expanded=\"{expanded}\""));

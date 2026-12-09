@@ -230,6 +230,7 @@ fn resolved_node(visibility: VisibilityState, disabled: bool, value: Option<&str
             read_only: false,
             checked: None,
             selected: None,
+            current_item: None,
             expanded: None,
             has_popup: None,
             orientation: None,

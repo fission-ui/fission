@@ -45,6 +45,198 @@ fn accessibility_character_geometry_comes_from_resolved_unicode_clusters() {
     assert_eq!(widths, vec![5.0, 9.0]);
 }
 
+#[derive(Debug)]
+struct CustomTextGeometryProvider;
+
+impl fission_core::authoring::CustomRenderObject for CustomTextGeometryProvider {
+    fn accessibility_text_geometry(
+        &self,
+        text: &str,
+        node_rect: LayoutRect,
+    ) -> Option<Vec<fission_core::authoring::CustomTextCharacterGeometry>> {
+        let geometry = [
+            (2.0, 1.0, 5.0, 12.0, fission_core::authoring::CustomTextDirection::LeftToRight),
+            (10.0, 1.0, 7.0, 12.0, fission_core::authoring::CustomTextDirection::RightToLeft),
+            (22.0, 1.0, 11.0, 14.0, fission_core::authoring::CustomTextDirection::TopToBottom),
+        ];
+        Some(
+            text.chars()
+                .zip(geometry)
+                .map(|(_, (x, y, width, height, direction))| {
+                    fission_core::authoring::CustomTextCharacterGeometry {
+                        bounds: LayoutRect::new(
+                            node_rect.x() + x,
+                            node_rect.y() + y,
+                            width,
+                            height,
+                        ),
+                        direction,
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+#[derive(Debug)]
+struct CustomTextSemanticsLowerer {
+    render_node: WidgetId,
+    semantics_node: WidgetId,
+}
+
+impl fission_core::authoring::LowerWidget for CustomTextSemanticsLowerer {
+    fn lower_dyn(&self, cx: &mut fission_core::authoring::LoweringContext) -> WidgetId {
+        fission_core::authoring::IrBuilder::new(
+            self.semantics_node,
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                label: Some("Notes".into()),
+                value: Some("aé🙂".into()),
+                text_selection: Some(("aé".len(), 1)),
+                focusable: true,
+                text_editable: true,
+                ..Semantics::default()
+            }),
+        )
+        .build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        Some(self.render_node)
+    }
+}
+
+#[test]
+fn custom_text_geometry_exposes_character_runs_and_selection_positions() {
+    let render_node = WidgetId::explicit("custom-text-geometry-render");
+    let semantics_node = WidgetId::explicit("custom-text-geometry-semantics");
+    let widget = fission_core::authoring::custom_widget_with_render_object(
+        "CustomTextGeometry",
+        CustomTextSemanticsLowerer {
+            render_node,
+            semantics_node,
+        },
+        CustomTextGeometryProvider,
+    );
+    let env = fission_core::Env::default();
+    let runtime_state = fission_core::RuntimeState::default();
+    let mut lowering = fission_core::authoring::LoweringContext::new(
+        &env,
+        &runtime_state,
+        None,
+        None,
+    );
+    let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
+    lowering.set_root(root);
+    let ir = lowering.into_ir();
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(120.0, 40.0));
+    for id in [render_node, semantics_node] {
+        layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect: LayoutRect::new(10.0, 8.0, 80.0, 24.0),
+                content_size: LayoutSize::new(80.0, 24.0),
+            },
+        );
+    }
+
+    let built = build_tree_update(&ir, &layout, &Runtime::default(), 2.0);
+    let input = mapped_access_node(&built, semantics_node);
+    let run_ids = input.children();
+    assert_eq!(run_ids.len(), 3);
+    let runs = run_ids
+        .iter()
+        .map(|run_id| {
+            built
+                .update
+                .nodes
+                .iter()
+                .find_map(|(id, node)| (id == run_id).then_some(node))
+                .expect("custom text run")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        runs.iter()
+            .map(|run| run.value().expect("character value"))
+            .collect::<Vec<_>>(),
+        vec!["a", "é", "🙂"]
+    );
+    assert_eq!(runs[0].character_lengths(), &[1]);
+    assert_eq!(runs[1].character_lengths(), &[2]);
+    assert_eq!(runs[2].character_lengths(), &[4]);
+    assert_eq!(runs[0].character_positions(), Some(&[0.0][..]));
+    assert_eq!(runs[0].character_widths(), Some(&[10.0][..]));
+    assert_eq!(runs[1].character_widths(), Some(&[14.0][..]));
+    assert_eq!(runs[2].character_widths(), Some(&[28.0][..]));
+    assert_eq!(runs[0].text_direction(), Some(AccessTextDirection::LeftToRight));
+    assert_eq!(runs[1].text_direction(), Some(AccessTextDirection::RightToLeft));
+    assert_eq!(runs[2].text_direction(), Some(AccessTextDirection::TopToBottom));
+    let bounds = runs[1].bounds().expect("character bounds");
+    assert_eq!(
+        (bounds.x0, bounds.y0, bounds.x1, bounds.y1),
+        (40.0, 18.0, 54.0, 42.0)
+    );
+
+    let selection = *input.text_selection().expect("custom text selection");
+    assert_eq!(selection.anchor.node, run_ids[1]);
+    assert_eq!(selection.anchor.character_index, 1);
+    assert_eq!(selection.focus.node, run_ids[0]);
+    assert_eq!(selection.focus.character_index, 1);
+
+    let mut selection_runtime = Runtime::default();
+    let semantics = semantics_for(&ir, semantics_node).expect("custom text semantics");
+    assert!(set_text_selection(
+        &mut selection_runtime,
+        &ir,
+        &layout,
+        semantics_node,
+        semantics,
+        &selection,
+        &built.text_run_map,
+    ));
+    let editing_state = selection_runtime
+        .runtime_state
+        .text_edit
+        .get(semantics_node)
+        .expect("custom text editing state");
+    assert_eq!(editing_state.anchor, "aé".len());
+    assert_eq!(editing_state.caret, "a".len());
+}
+
+#[test]
+fn custom_text_geometry_defaults_to_existing_accessibility_shape() {
+    let target = WidgetId::explicit("default-text-geometry");
+    let mut ir = CoreIR::new();
+    add_node(
+        &mut ir,
+        target,
+        Op::Semantics(Semantics {
+            role: Role::TextInput,
+            value: Some("text".into()),
+            text_selection: Some((1, 2)),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.root = Some(target);
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(80.0, 32.0));
+    layout.nodes.insert(
+        target,
+        LayoutNodeGeometry {
+            rect: LayoutRect::new(0.0, 0.0, 80.0, 32.0),
+            content_size: LayoutSize::new(80.0, 32.0),
+        },
+    );
+
+    let built = build_tree_update(&ir, &layout, &Runtime::default(), 1.0);
+    let input_id = mapped_access_id(&built, target);
+    let input = mapped_access_node(&built, target);
+    assert!(input.children().is_empty());
+    let selection = input.text_selection().expect("default text selection");
+    assert_eq!(selection.anchor.node, input_id);
+    assert_eq!(selection.focus.node, input_id);
+}
+
 #[test]
 fn rich_text_hyperlink_is_exposed_as_a_bounded_accesskit_link() {
     let root = WidgetId::explicit("rich-link-root");
@@ -1311,6 +1503,7 @@ fn accessibility_selection_dispatches_unicode_byte_offsets_in_scope() {
         target,
         &semantics,
         &selection,
+        &HashMap::new(),
     ));
 
     let state = runtime
@@ -1390,6 +1583,7 @@ fn accessibility_selection_updates_a_coordinated_read_only_region() {
         region,
         &semantics,
         &selection,
+        &HashMap::new(),
     ));
     let selected = SelectionRegionController::new(region)
         .selection(&runtime.runtime_state)

@@ -113,6 +113,7 @@ fn populated_semantic_node() -> SemanticNode {
         read_only: false,
         checked: None,
         selected: Some(true),
+        current_item: Some("page".into()),
         expanded: Some(true),
         has_popup: Some("ListBox".into()),
         orientation: Some("Vertical".into()),
@@ -205,6 +206,7 @@ fn extended_semantic_node_fields_round_trip() {
     let decoded: SemanticNode = serde_json::from_str(&encoded).unwrap();
 
     assert_eq!(decoded.selected, Some(true));
+    assert_eq!(decoded.current_item.as_deref(), Some("page"));
     assert_eq!(decoded.expanded, Some(true));
     assert_eq!(decoded.has_popup.as_deref(), Some("ListBox"));
     assert_eq!(decoded.orientation.as_deref(), Some("Vertical"));
@@ -225,6 +227,7 @@ fn extended_semantic_node_fields_default_for_older_wire_payloads() {
         "sequential_focusable",
         "text_editable",
         "selected",
+        "current_item",
         "expanded",
         "has_popup",
         "orientation",
@@ -248,6 +251,7 @@ fn extended_semantic_node_fields_default_for_older_wire_payloads() {
     assert!(!decoded.text_editable);
     assert!(!decoded.supports_text_editing());
     assert_eq!(decoded.selected, None);
+    assert_eq!(decoded.current_item, None);
     assert_eq!(decoded.expanded, None);
     assert_eq!(decoded.has_popup, None);
     assert_eq!(decoded.orientation, None);

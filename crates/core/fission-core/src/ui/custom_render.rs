@@ -168,6 +168,32 @@ pub struct CustomPointerEventResult {
     pub focus_target: Option<WidgetId>,
 }
 
+/// Direction used to interpret a custom text character's caret and selection
+/// geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomTextDirection {
+    /// Text advances from left to right.
+    LeftToRight,
+    /// Text advances from right to left.
+    RightToLeft,
+    /// Text advances from top to bottom.
+    TopToBottom,
+    /// Text advances from bottom to top.
+    BottomToTop,
+}
+
+/// Bounds and direction for one selectable Unicode scalar in a custom text
+/// surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CustomTextCharacterGeometry {
+    /// Character bounds in runtime window-layout coordinates, after ancestor
+    /// scrolling and transforms. The rectangle also defines the caret edges
+    /// and selection highlight area for this character.
+    pub bounds: LayoutRect,
+    /// Logical text direction within these bounds.
+    pub direction: CustomTextDirection,
+}
+
 impl CustomPointerEventResult {
     /// The pointer event was not consumed.
     pub fn ignored() -> Self {
@@ -359,6 +385,23 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     /// coordinates. `node_rect` is the visual, axis-aligned bounds after
     /// ancestor scroll, transform, and viewport mapping.
     fn ime_cursor_area(&self, _node_rect: LayoutRect) -> Option<LayoutRect> {
+        None
+    }
+
+    /// Per-character geometry for an accessible custom text surface.
+    ///
+    /// Return one entry for each Unicode scalar in `text`, in logical text
+    /// order. The returned rectangles must be in runtime window-layout
+    /// coordinates, after ancestor scrolling and transforms. AccessKit uses
+    /// each rectangle to locate caret positions and selection highlights.
+    /// Returning `None` preserves the default geometry lookup from resolved
+    /// paragraph layout. Returning `Some` with a different number of entries
+    /// is ignored and also preserves that fallback.
+    fn accessibility_text_geometry(
+        &self,
+        _text: &str,
+        _node_rect: LayoutRect,
+    ) -> Option<Vec<CustomTextCharacterGeometry>> {
         None
     }
 

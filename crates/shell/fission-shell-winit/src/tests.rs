@@ -404,6 +404,15 @@ fn test_control_shift_key_is_not_misread_as_space() {
     assert_eq!(super::parse_key_code("ShiftLeft"), KeyCode::Shift);
     assert_eq!(super::parse_key_code("ShiftRight"), KeyCode::Shift);
 }
+
+#[test]
+fn insert_named_key_maps_to_public_insert_code() {
+    assert_eq!(
+        super::winit_named_key_code(&winit::keyboard::NamedKey::Insert),
+        Some(KeyCode::Insert)
+    );
+    assert_eq!(super::parse_key_code("Insert"), KeyCode::Insert);
+}
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;

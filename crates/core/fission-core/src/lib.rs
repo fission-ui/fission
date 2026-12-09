@@ -154,7 +154,7 @@ pub mod authoring {
     pub use crate::lowering::{IrBuilder, LoweringContext};
     pub use crate::ui::custom_render::{
         CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
-        CustomRender, CustomRenderObject,
+        CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
     };
     pub use crate::ui::traits::{Lower, LowerWidget};
 
@@ -376,7 +376,7 @@ pub mod internal {
 
     pub use crate::ui::custom_render::{
         downcast_render_object, CustomEventResult, CustomHitResult, CustomRender,
-        CustomRenderObject,
+        CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
     };
     pub use crate::ui::node::{CustomWidget, InternalRenderNode};
     pub use crate::ui::traits::{Lower, LowerWidget};
@@ -385,7 +385,7 @@ pub mod internal {
 pub mod public {
     pub use crate::ui::custom_render::{
         CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
-        CustomRender, CustomRenderObject,
+        CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
     };
     pub mod action {
         pub use crate::action::*;
@@ -628,10 +628,10 @@ pub mod public {
         Overflow, TextAlign, TextDirection, TextParagraphLayoutStyle, TextParagraphStyleSpan,
     };
     pub use fission_ir::{
-        EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding, LinkTarget,
-        MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension,
-        SceneTarget, SemanticOrientation, Semantics, TextCapitalization, TextFieldValidationState,
-        TextInputAction, TextInputType, TextWrapMode, WidgetId,
+        CurrentItem, EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding,
+        LinkTarget, MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role,
+        SceneDimension, SceneTarget, SemanticOrientation, Semantics, TextCapitalization,
+        TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, WidgetId,
     };
     pub use fission_layout::{
         BoxConstraints, FlexDirection, LayoutEngine, LayoutInspection, LayoutNodeGeometry,
@@ -721,10 +721,10 @@ pub use fission_ir::op::{
     Overflow,
 };
 pub use fission_ir::{
-    EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding, LinkTarget,
-    MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension,
-    SceneTarget, SemanticOrientation, Semantics, TextCapitalization, TextFieldValidationState,
-    TextInputAction, TextInputType, TextWrapMode, WidgetId,
+    CurrentItem, EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding,
+    LinkTarget, MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role,
+    SceneDimension, SceneTarget, SemanticOrientation, Semantics, TextCapitalization,
+    TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, WidgetId,
 };
 pub use fission_layout::{
     BoxConstraints, FlexDirection, LayoutEngine, LayoutInspection, LayoutNodeGeometry, LayoutOp,

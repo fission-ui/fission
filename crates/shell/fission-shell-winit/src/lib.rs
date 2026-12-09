@@ -4487,9 +4487,34 @@ fn parse_key_code(key: &str) -> KeyCode {
         "End" => KeyCode::End,
         "PageUp" => KeyCode::PageUp,
         "PageDown" => KeyCode::PageDown,
+        "Insert" => KeyCode::Insert,
         "Space" => KeyCode::Space,
         s if s.len() == 1 => KeyCode::Char(s.chars().next().unwrap()),
         _ => KeyCode::Space,
+    }
+}
+
+fn winit_named_key_code(key: &winit::keyboard::NamedKey) -> Option<KeyCode> {
+    use winit::keyboard::NamedKey;
+
+    match key {
+        NamedKey::Shift => Some(KeyCode::Shift),
+        NamedKey::Space => Some(KeyCode::Space),
+        NamedKey::Enter => Some(KeyCode::Enter),
+        NamedKey::Escape => Some(KeyCode::Escape),
+        NamedKey::Backspace => Some(KeyCode::Backspace),
+        NamedKey::Delete => Some(KeyCode::Delete),
+        NamedKey::Tab => Some(KeyCode::Tab),
+        NamedKey::ArrowLeft => Some(KeyCode::Left),
+        NamedKey::ArrowRight => Some(KeyCode::Right),
+        NamedKey::ArrowUp => Some(KeyCode::Up),
+        NamedKey::ArrowDown => Some(KeyCode::Down),
+        NamedKey::Home => Some(KeyCode::Home),
+        NamedKey::End => Some(KeyCode::End),
+        NamedKey::PageUp => Some(KeyCode::PageUp),
+        NamedKey::PageDown => Some(KeyCode::PageDown),
+        NamedKey::Insert => Some(KeyCode::Insert),
+        _ => None,
     }
 }
 
@@ -4504,21 +4529,13 @@ fn winit_key_code(event: &winit::event::KeyEvent) -> Option<KeyCode> {
     }
 
     match &event.logical_key {
-        Key::Named(NamedKey::Shift) => Some(KeyCode::Shift),
-        Key::Named(NamedKey::Space) => Some(KeyCode::Space),
-        Key::Named(NamedKey::Enter) => Some(KeyCode::Enter),
-        Key::Named(NamedKey::Escape) => Some(KeyCode::Escape),
-        Key::Named(NamedKey::Backspace) => Some(KeyCode::Backspace),
-        Key::Named(NamedKey::Delete) => Some(KeyCode::Delete),
-        Key::Named(NamedKey::Tab) => Some(KeyCode::Tab),
-        Key::Named(NamedKey::ArrowLeft) => Some(KeyCode::Left),
-        Key::Named(NamedKey::ArrowRight) => Some(KeyCode::Right),
-        Key::Named(NamedKey::ArrowUp) => Some(KeyCode::Up),
-        Key::Named(NamedKey::ArrowDown) => Some(KeyCode::Down),
-        Key::Named(NamedKey::Home) => Some(KeyCode::Home),
-        Key::Named(NamedKey::End) => Some(KeyCode::End),
-        Key::Named(NamedKey::PageUp) => Some(KeyCode::PageUp),
-        Key::Named(NamedKey::PageDown) => Some(KeyCode::PageDown),
+        Key::Named(key) => winit_named_key_code(key).or_else(|| {
+            event
+                .text
+                .as_ref()
+                .and_then(|text| text.chars().next())
+                .map(KeyCode::Char)
+        }),
         Key::Character(text) => text.chars().next().map(KeyCode::Char),
         _ => event
             .text

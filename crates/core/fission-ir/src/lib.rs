@@ -25,18 +25,20 @@ pub use op::{
 };
 pub use semantics::{
     ActionEntry, ActionSet, ActionTrigger, CanvasNodeMoveTarget, CanvasSelectionPolicy,
-    CanvasTarget, CanvasTargetKind, FocusPolicy, FormSelectOption, Hyperlink, InputFormatter,
-    KeyAction, KeyBinding, KeyCode, LinkTarget, MaxLengthEnforcement, PopoverAction, PopoverTarget,
-    PopupKind, Role, SceneDimension, SceneTarget, SelectionRegionSemantics, SemanticOrientation,
-    Semantics, TextCapitalization, TextFieldValidationState, TextInputAction, TextInputType,
-    TextWrapMode, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER,
+    CanvasTarget, CanvasTargetKind, CurrentItem, FocusPolicy, FormSelectOption, Hyperlink,
+    InputFormatter, KeyAction, KeyBinding, KeyCode, LinkTarget, MaxLengthEnforcement,
+    PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension, SceneTarget,
+    SelectionRegionSemantics, SemanticOrientation, Semantics, TextCapitalization,
+    TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, MOD_ALT, MOD_CTRL,
+    MOD_SHIFT, MOD_SUPER,
 };
 pub use widget_id::WidgetId;
 
 /// Version of the serialized core IR schema.
 ///
 /// Version 3 adds retained image batches and scene interaction targets.
-pub const IR_VERSION: u32 = 3;
+/// Version 4 adds current-item semantics.
+pub const IR_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoreNode {

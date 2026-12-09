@@ -2,7 +2,7 @@ use crate::authoring::Lower;
 use crate::lowering::IrBuilder;
 use crate::ui::Widget;
 use crate::ActionEnvelope;
-use fission_ir::semantics::{ActionTrigger, PopupKind, SemanticOrientation};
+use fission_ir::semantics::{ActionTrigger, CurrentItem, PopupKind, SemanticOrientation};
 use fission_ir::{
     ActionEntry, ActionSet, Hyperlink, Op, PopoverAction, PopoverTarget, Role, Semantics,
     TextFieldValidationState, WidgetId,
@@ -37,6 +37,9 @@ pub struct SemanticsRegion {
     /// Selection state for options, tabs, and other selectable descendants.
     #[serde(default)]
     pub selected: Option<bool>,
+    /// Current-item state exposed through `aria-current` by HTML renderers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_item: Option<CurrentItem>,
     /// Expansion state for controls that reveal or control another surface.
     #[serde(default)]
     pub expanded: Option<bool>,
@@ -213,6 +216,12 @@ impl SemanticsRegion {
         self
     }
 
+    /// Marks this region as the current item in a related set.
+    pub fn current_item(mut self, current_item: CurrentItem) -> Self {
+        self.current_item = Some(current_item);
+        self
+    }
+
     /// Sets the expansion state exposed for this region.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -372,6 +381,7 @@ impl Default for SemanticsRegion {
             popover_target: None,
             role: Role::Generic,
             selected: None,
+            current_item: None,
             expanded: None,
             has_popup: None,
             orientation: None,
@@ -424,6 +434,7 @@ impl Lower for SemanticsRegion {
                         })
                 }),
                 selected: self.selected,
+                current_item: self.current_item,
                 expanded: self.expanded,
                 has_popup: self.has_popup,
                 orientation: self.orientation,
@@ -478,6 +489,7 @@ mod tests {
         let widget: Widget = SemanticsRegion::new(Spacer::default())
             .role(Role::ComboBox)
             .selected(true)
+            .current_item(CurrentItem::Step)
             .expanded(true)
             .has_popup(PopupKind::ListBox)
             .orientation(SemanticOrientation::Vertical)
@@ -501,6 +513,7 @@ mod tests {
 
         assert_eq!(semantics.role, Role::ComboBox);
         assert_eq!(semantics.selected, Some(true));
+        assert_eq!(semantics.current_item, Some(CurrentItem::Step));
         assert_eq!(semantics.expanded, Some(true));
         assert_eq!(semantics.has_popup, Some(PopupKind::ListBox));
         assert_eq!(semantics.orientation, Some(SemanticOrientation::Vertical));
@@ -556,6 +569,7 @@ mod tests {
         assert!(!decoded.window_drag_region);
         assert!(!decoded.disabled);
         assert_eq!(decoded.selected, None);
+        assert_eq!(decoded.current_item, None);
         assert_eq!(decoded.expanded, None);
         assert_eq!(decoded.has_popup, None);
         assert_eq!(decoded.orientation, None);
