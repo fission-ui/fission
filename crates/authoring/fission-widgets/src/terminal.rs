@@ -142,6 +142,7 @@ pub struct TerminalView {
     pub line_height: f32,
     pub padding_x: f32,
     pub padding_y: f32,
+    pub autofocus: bool,
 }
 
 impl TerminalView {
@@ -154,6 +155,7 @@ impl TerminalView {
             line_height: DEFAULT_LINE_HEIGHT,
             padding_x: DEFAULT_PADDING_X,
             padding_y: DEFAULT_PADDING_Y,
+            autofocus: false,
         }
     }
 
@@ -170,6 +172,12 @@ impl TerminalView {
     pub fn padding(mut self, x: f32, y: f32) -> Self {
         self.padding_x = x;
         self.padding_y = y;
+        self
+    }
+
+    /// Requests focus when the terminal is added to the widget tree.
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
         self
     }
 }
@@ -212,6 +220,7 @@ impl From<TerminalView> for Widget {
         .role(fission_ir::Role::TextInput)
         .label("Terminal")
         .focusable(true)
+        .autofocus(this.autofocus)
         .into()
     }
 }
