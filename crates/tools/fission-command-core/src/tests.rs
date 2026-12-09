@@ -10,6 +10,14 @@ fn generated_starter_teaches_compose_as_the_default_authoring_api() {
     assert!(!APP_RS.contains("#[fission_reducer(Increment)]"));
 }
 
+#[test]
+fn generated_android_handoff_keeps_the_entry_symbol_out_of_the_app_crate() {
+    assert!(APP_LIB.contains("pub use fission::shell::AndroidApp;"));
+    assert!(APP_LIB.contains("pub fn run_with_android_app(app_handle: AndroidApp)"));
+    assert!(!APP_LIB.contains("#[no_mangle]"));
+    assert!(!APP_LIB.contains("#[unsafe(no_mangle)]"));
+}
+
 fn unique_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "fission-command-core-{name}-{}",
@@ -275,6 +283,7 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(activity.contains("com.google.androidgamesdk.GameActivity"));
 
     let gradle = fs::read_to_string(dir.join("platforms/android/app/build.gradle.kts")).unwrap();
+    assert!(gradle.contains("abiFilters += listOf(\"arm64-v8a\")"));
     assert!(gradle.contains("org.jetbrains.kotlin:kotlin-bom:1.8.22"));
     assert!(gradle.contains("androidx.appcompat:appcompat:1.7.0"));
     assert!(gradle.contains("androidx.games:games-activity:4.4.0"));
@@ -283,10 +292,22 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(manifest.contains("rs.fission.runtime.FissionActivity"));
     assert!(manifest.contains("android:hasCode=\"true\""));
 
+    let entry_manifest = fs::read_to_string(
+        dir.join("platforms/android/native-entry/Cargo.toml"),
+    )
+    .unwrap();
+    assert!(entry_manifest.contains("[workspace]"));
+    assert!(entry_manifest.contains("path = \"../../..\""));
+    let entrypoint =
+        fs::read_to_string(dir.join("platforms/android/native-entry/src/lib.rs")).unwrap();
+    assert!(entrypoint.contains("#[unsafe(no_mangle)]"));
+    assert!(entrypoint.contains("run_with_android_app(app_handle)"));
+
     for script in ["package-apk.sh", "package-aab.sh"] {
         let package = fs::read_to_string(dir.join("platforms/android").join(script)).unwrap();
         assert!(package.contains("CXX_aarch64_linux_android"));
         assert!(package.contains("aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang++"));
+        assert!(package.contains("--manifest-path \"$SCRIPT_DIR/native-entry/Cargo.toml\""));
     }
 
     fs::remove_dir_all(dir).unwrap();

@@ -2729,6 +2729,16 @@ fn scaffold_android_bundle(
         write_policy,
     )?;
     write_file_with_policy(
+        &root.join("platforms/android/native-entry/Cargo.toml"),
+        &render_android_native_entry_cargo_toml(project),
+        write_policy,
+    )?;
+    write_file_with_policy(
+        &root.join("platforms/android/native-entry/src/lib.rs"),
+        &render_android_native_entry_lib(project),
+        write_policy,
+    )?;
+    write_file_with_policy(
         &root.join("platforms/android/native-modules.gradle"),
         &render_android_native_modules_gradle(project),
         write_policy,
@@ -3817,6 +3827,10 @@ android {{
         targetSdk = (System.getenv("ANDROID_TARGET_API_LEVEL") ?: "35").toInt()
         versionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("ANDROID_VERSION_NAME") ?: "0.1.0"
+
+        ndk {{
+            abiFilters += listOf("arm64-v8a")
+        }}
     }}
 
     sourceSets {{
@@ -3861,6 +3875,30 @@ dependencies {{
 apply(from = "../native-modules.gradle")
 "#,
         app_id = project.app.app_id,
+    )
+}
+
+fn render_android_native_entry_cargo_toml(project: &FissionProject) -> String {
+    let lib_name = project.app.name.replace('-', "_");
+    format!(
+        "[package]\nname = \"fission-android-entrypoint\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[lib]\nname = \"{lib_name}\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n{lib_name} = {{ package = \"{package_name}\", path = \"../../..\" }}\n",
+        lib_name = lib_name,
+        package_name = project.app.name,
+    )
+}
+
+fn render_android_native_entry_lib(project: &FissionProject) -> String {
+    let lib_name = project.app.name.replace('-', "_");
+    format!(
+        r#"use {lib_name}::{{run_with_android_app, AndroidApp}};
+
+// SAFETY: Android activity loading requires this unique exported symbol and signature.
+#[unsafe(no_mangle)]
+fn android_main(app_handle: AndroidApp) {{
+    let _ = run_with_android_app(app_handle);
+}}
+"#,
+        lib_name = lib_name,
     )
 }
 
@@ -5256,7 +5294,6 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)
 PROJECT_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 TARGET="${{ANDROID_TARGET_TRIPLE:-aarch64-linux-android}}"
-PACKAGE_NAME="{package_name}"
 LIB_NAME="{lib_name}"
 PROFILE="${{ANDROID_PROFILE:-debug}}"
 ANDROID_HOME="${{ANDROID_HOME:-${{ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}}}"
@@ -5335,7 +5372,7 @@ else
   GRADLE_CMD=(gradle)
 fi
 
-BUILD_ARGS=(build --manifest-path "$PROJECT_DIR/Cargo.toml" --lib --target "$TARGET" --package "$PACKAGE_NAME")
+BUILD_ARGS=(build --manifest-path "$SCRIPT_DIR/native-entry/Cargo.toml" --lib --target "$TARGET")
 ARTIFACT_DIR=debug
 GRADLE_VARIANT=Debug
 GRADLE_OUTPUT_DIR=debug
@@ -5389,7 +5426,7 @@ PY
 fi
 
 cargo "${{BUILD_ARGS[@]}}"
-TARGET_DIR=$(python3 - <<'PY' "$PROJECT_DIR/Cargo.toml"
+TARGET_DIR=$(python3 - <<'PY' "$SCRIPT_DIR/native-entry/Cargo.toml"
 import json
 import subprocess
 import sys
@@ -5431,7 +5468,6 @@ if [[ ! -f "$ARTIFACT" ]]; then
 fi
 printf '%s\n' "$ARTIFACT"
 "#,
-        package_name = project.app.name,
         lib_name = lib_name,
         task_prefix = kind.task_prefix,
         output_subdir = kind.output_subdir,
@@ -6173,6 +6209,14 @@ fn mobile_app() -> MobileApp<crate::app::CounterState, CounterApp> {
     app
 }
 
+#[cfg(target_os = "android")]
+pub use fission::shell::AndroidApp;
+
+#[cfg(target_os = "android")]
+pub fn run_with_android_app(app_handle: AndroidApp) -> anyhow::Result<()> {
+    mobile_app().run_with_android_app(app_handle)
+}
+
 #[cfg(target_arch = "wasm32")]
 fn web_app() -> WebApp<crate::app::CounterState, CounterApp> {
     WebApp::<crate::app::CounterState, _>::new(CounterApp).with_title("Fission App")
@@ -6186,12 +6230,6 @@ pub fn run_desktop() -> anyhow::Result<()> {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn run_mobile() -> anyhow::Result<()> {
     mobile_app().run()
-}
-
-#[cfg(target_os = "android")]
-#[no_mangle]
-fn android_main(app_handle: AndroidApp) {
-    let _ = mobile_app().run_with_android_app(app_handle);
 }
 
 #[cfg(target_arch = "wasm32")]
