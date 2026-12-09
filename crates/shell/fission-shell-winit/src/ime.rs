@@ -992,9 +992,9 @@ mod tests {
     fn complete_platform_state_converts_utf16_selection_and_composition() {
         let command = text_edit_command_from_ime_state(&winit::event::ImeTextState {
             text: "A🙂世".into(),
-            selection_start: 3,
-            selection_end: 4,
-            composing: Some((1, 4)),
+            selection_start: 4,
+            selection_end: 1,
+            composing: Some((1, 3)),
         })
         .expect("valid platform text state");
 
@@ -1006,13 +1006,14 @@ mod tests {
         else {
             panic!("platform state must become a complete SetValue command");
         };
+        assert_eq!(value.text, "A🙂世");
         assert_eq!(source, TextEditSource::Ime);
         assert_eq!(phase, fission_core::TextValuePhase::CompositionUpdated);
-        assert_eq!(value.selection.base.utf8_offset(), 5);
-        assert_eq!(value.selection.extent.utf8_offset(), 8);
+        assert_eq!(value.selection.base.utf16_offset(&value.text).unwrap(), 4);
+        assert_eq!(value.selection.extent.utf16_offset(&value.text).unwrap(), 1);
         let composing = value.composing.expect("composition");
-        assert_eq!(composing.start.utf8_offset(), 1);
-        assert_eq!(composing.end.utf8_offset(), 8);
+        assert_eq!(composing.start.utf16_offset(&value.text).unwrap(), 1);
+        assert_eq!(composing.end.utf16_offset(&value.text).unwrap(), 3);
     }
 
     #[test]

@@ -571,9 +571,9 @@ pub mod prelude {
     // below provide whole widget/theme families that the root intentionally
     // exposes primarily through namespaces.
     pub use crate::authoring::{
-        custom_widget, lower_widget, lower_widget_to_ir, lower_widget_to_ir_in,
-        lower_widget_to_ir_with_root, lower_widget_with_root, IrBuilder, Lower, LowerWidget,
-        LoweringContext,
+        custom_widget, custom_widget_with_render_object, lower_widget, lower_widget_to_ir,
+        lower_widget_to_ir_in, lower_widget_to_ir_with_root, lower_widget_with_root, IrBuilder,
+        Lower, LowerWidget, LoweringContext,
     };
     pub use crate::*;
     pub use fission_core::public::*;

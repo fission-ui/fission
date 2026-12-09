@@ -196,6 +196,7 @@ impl InputController for GestureController {
             InputEvent::Pointer(pe) => {
                 match pe {
                     PointerEvent::Down {
+                        pointer_id,
                         point,
                         button,
                         kind,
@@ -237,6 +238,7 @@ impl InputController for GestureController {
                                 ctx.gesture.target_node = Some(hit.geometry.node_id);
                                 ctx.gesture.dragging_payload = None;
                                 ctx.gesture.scrollbar_drag = Some(ScrollbarDragState {
+                                    pointer_id: *pointer_id,
                                     node_id: hit.geometry.node_id,
                                     pointer_to_thumb_start,
                                 });
@@ -263,11 +265,19 @@ impl InputController for GestureController {
                         }
                     }
                     PointerEvent::Move {
+                        pointer_id,
                         point,
                         kind,
                         modifiers,
                         ..
                     } => {
+                        if ctx
+                            .gesture
+                            .scrollbar_drag
+                            .is_some_and(|drag| drag.pointer_id != *pointer_id)
+                        {
+                            return false;
+                        }
                         ctx.gesture.pointer_kind = *kind;
                         ctx.gesture.modifiers = *modifiers;
                         if !matches!(
@@ -413,12 +423,20 @@ impl InputController for GestureController {
                         }
                     }
                     PointerEvent::Up {
+                        pointer_id,
                         point,
                         button,
                         kind,
                         modifiers,
                         ..
                     } => {
+                        if ctx
+                            .gesture
+                            .scrollbar_drag
+                            .is_some_and(|drag| drag.pointer_id != *pointer_id)
+                        {
+                            return false;
+                        }
                         ctx.gesture.pointer_kind = *kind;
                         ctx.gesture.modifiers = *modifiers;
                         let scrollbar_drag = ctx.gesture.scrollbar_drag.take();
@@ -580,11 +598,19 @@ impl InputController for GestureController {
                         return handled;
                     }
                     PointerEvent::Cancel {
+                        pointer_id,
                         point,
                         kind,
                         modifiers,
                         ..
                     } => {
+                        if ctx
+                            .gesture
+                            .scrollbar_drag
+                            .is_some_and(|drag| drag.pointer_id != *pointer_id)
+                        {
+                            return false;
+                        }
                         let had_sequence = ctx.gesture.pressed_button.is_some()
                             || ctx.gesture.drag_session.is_some()
                             || ctx.gesture.scrollbar_drag.is_some();

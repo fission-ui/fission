@@ -773,7 +773,15 @@ impl TextInputController {
         // reconciliation as acknowledgement, not a second application edit.
         // Selection-only changes still flow through below so caret state stays
         // synchronized with the native control.
-        if result.new_value == result.old_value {
+        if result.new_value == result.old_value
+            && !matches!(
+                result.phase,
+                crate::TextEditPhase::CompositionStarted
+                    | crate::TextEditPhase::CompositionUpdated
+                    | crate::TextEditPhase::CompositionCancelled
+                    | crate::TextEditPhase::CompositionCommitted
+            )
+        {
             return true;
         }
         let text_changed = result.new_value.text != result.old_value.text;
@@ -788,26 +796,40 @@ impl TextInputController {
                 state.anchor = anchor;
             }
             crate::TextEditPhase::CompositionCancelled => {
-                let state = ctx.text_edit.get_mut_or_default(focused_id);
-                state.clear_preedit();
-                // The current IR may contain the projected composing value from
-                // the preceding frame. Keep the restored base authoritative
-                // until the next declarative rebuild supplies the model value.
-                state.pending_model_sync = true;
-                state.last_model_text = semantics.value.clone().unwrap_or_default();
-                caret = state.caret;
-                anchor = state.anchor;
+                let new_value = {
+                    let state = ctx.text_edit.get_mut_or_default(focused_id);
+                    state.clear_preedit();
+                    // The current IR may contain the projected composing value
+                    // from the preceding frame. Keep the restored base
+                    // authoritative until the next declarative rebuild supplies
+                    // the model value.
+                    state.pending_model_sync = true;
+                    state.last_model_text = semantics.value.clone().unwrap_or_default();
+                    caret = state.caret;
+                    anchor = state.anchor;
+                    state.editing_value()
+                };
+                // Cancellation restores the composition base, which can differ
+                // from the pipeline's proposed value containing the preedit.
+                let result = crate::TextEditResult {
+                    new_value,
+                    ..result
+                };
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             crate::TextEditPhase::CompositionStarted | crate::TextEditPhase::CompositionUpdated => {
                 ctx.interaction.clear_active_descendant(focused_id);
                 let state = ctx.text_edit.get_mut_or_default(focused_id);
-                state.sync_composing_value(result.new_value);
+                state.sync_composing_value(result.new_value.clone());
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             _ => {
                 ctx.text_edit
                     .get_mut_or_default(focused_id)
                     .apply_editing_value(result.new_value.clone());
-                if text_changed {
+                if text_changed || result.phase == crate::TextEditPhase::CompositionCommitted {
                     auto_scroll_was_run =
                         self.dispatch_edit_result(ctx, &semantics, focused_id, result);
                 }
@@ -1940,3 +1962,159 @@ mod geometry;
 mod ime;
 mod pointer_hover;
 pub use geometry::caret_from_point_in_text;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{
+        ContextMenuState, GestureState, InteractionStateMap, ScrollStateMap,
+        SelectableTextStateMap, TextEditStateMap,
+    };
+    use crate::input::{viewport::ViewportStateMap, TextEditingConvention};
+    use crate::ActionInput;
+    use crate::{
+        TextEditCommand, TextEditingValue, TextPosition, TextRange, TextSelection, UpdateTextInput,
+    };
+    use fission_ir::{ActionEntry, ActionSet, ActionTrigger, CoreIR, Op, Role, Semantics};
+    use fission_layout::{LayoutSize, LayoutSnapshot};
+
+    fn run_composition_command(
+        model_text: &str,
+        initial_value: TextEditingValue,
+        command: TextEditCommand,
+    ) -> Vec<UpdateTextInput> {
+        let input_id = WidgetId::explicit("composition-cancel.input");
+        let mut ir = CoreIR::default();
+        ir.add_node(
+            input_id,
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                value: Some(model_text.into()),
+                actions: ActionSet {
+                    entries: vec![
+                        ActionEntry {
+                            trigger: ActionTrigger::TextChanged,
+                            action_id: 1,
+                            payload_data: Some(Vec::new()),
+                        },
+                        ActionEntry {
+                            trigger: ActionTrigger::CursorChange,
+                            action_id: 2,
+                            payload_data: Some(Vec::new()),
+                        },
+                    ],
+                },
+                ..Semantics::default()
+            }),
+            Vec::new(),
+        );
+        ir.set_root(input_id);
+
+        let mut text_edit = TextEditStateMap::default();
+        let initial_caret = initial_value.selection.extent.utf8_offset();
+        let initial_anchor = initial_value.selection.base.utf8_offset();
+        let state = text_edit.get_mut_or_default(input_id);
+        state.sync_from_model(model_text);
+        state.caret = initial_caret;
+        state.anchor = initial_anchor;
+        state.sync_composing_value(initial_value);
+        state.last_dispatched_cursor = Some((initial_caret, initial_anchor));
+
+        let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 40.0));
+        let mut selectable_text = SelectableTextStateMap::default();
+        let mut context_menu = ContextMenuState::default();
+        let mut interaction = InteractionStateMap::default();
+        interaction.set_focused(Some(input_id));
+        let mut scroll = ScrollStateMap::default();
+        let viewport = ViewportStateMap::default();
+        let mut gesture = GestureState::default();
+        let mut ctx = ControllerContext {
+            ir: &ir,
+            layout: &layout,
+            text_edit: &mut text_edit,
+            selectable_text: &mut selectable_text,
+            context_menu: &mut context_menu,
+            interaction: &mut interaction,
+            scroll: &mut scroll,
+            viewport: &viewport,
+            gesture: &mut gesture,
+            editing_convention: TextEditingConvention::Standard,
+            current_time: 0,
+            clipboard: None,
+            measurer: None,
+            dispatched_actions: Vec::new(),
+        };
+
+        assert!(TextInputController.handle_text_edit_command_for(&mut ctx, input_id, command));
+        ctx.dispatched_actions
+            .into_iter()
+            .filter_map(|(_, _, input)| match input {
+                ActionInput::TextChanged(update) => Some(update),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn composition_value(text: &str, start: usize, end: usize, caret: usize) -> TextEditingValue {
+        TextEditingValue::new(
+            text,
+            TextSelection::collapsed(TextPosition::from_utf8(text, caret).unwrap()),
+            Some(TextRange::new(text, start, end).unwrap()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn composition_cancel_dispatches_when_the_cursor_is_unchanged() {
+        let updates = run_composition_command(
+            "ab",
+            composition_value("aXb", 1, 2, 2),
+            TextEditCommand::CancelComposition,
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionCancelled);
+        assert_eq!(update.new_caret, update.new_anchor);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert!(update.old_value.composing.is_some());
+        assert!(update.new_value.composing.is_none());
+        assert_eq!(update.new_value.text, "ab");
+    }
+
+    #[test]
+    fn composition_commit_dispatches_when_text_and_cursor_are_unchanged() {
+        let updates = run_composition_command(
+            "ab",
+            composition_value("ab", 2, 2, 2),
+            TextEditCommand::CommitComposition {
+                text: String::new(),
+                source: crate::TextEditSource::Ime,
+            },
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionCommitted);
+        assert_eq!(update.old_value.text, update.new_value.text);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert!(update.old_value.composing.is_some());
+        assert!(update.new_value.composing.is_none());
+    }
+
+    #[test]
+    fn composition_range_update_dispatches_without_text_or_selection_changes() {
+        let text = "aXb";
+        let updates = run_composition_command(
+            "ab",
+            composition_value(text, 1, 2, 2),
+            TextEditCommand::SetComposing {
+                range: TextRange::new(text, 0, 1).unwrap(),
+            },
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionUpdated);
+        assert_eq!(update.old_value.text, update.new_value.text);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert_ne!(update.old_value.composing, update.new_value.composing);
+    }
+}

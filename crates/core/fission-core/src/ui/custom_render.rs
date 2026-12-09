@@ -6,6 +6,8 @@
 
 use crate::action::ActionEnvelope;
 use crate::authoring::LowerWidget;
+use crate::event::{PointerEvent, PointerId};
+use crate::text_editing::TextEditingValue;
 use crate::ui::node::InternalRenderNode;
 use crate::ui::Widget;
 use fission_ir::{AnyRenderObject, WidgetId};
@@ -45,6 +47,39 @@ impl CustomHitResult {
         Self {
             hit: false,
             byte_offset: None,
+        }
+    }
+}
+
+/// Pointer input delivered to a custom render object.
+///
+/// `event` keeps the original point in runtime window-layout coordinates.
+/// `local_point` is relative to the custom node's layout origin after ancestor
+/// scroll, transform, and viewport mapping have been inverted. `hit_result` is
+/// refreshed for each event; it can report a miss while `captured` is true
+/// when a captured drag has moved outside the custom node.
+#[derive(Debug, Clone)]
+pub struct CustomPointerEvent {
+    /// Original pointer event, whose point remains in runtime window-layout coordinates.
+    pub event: PointerEvent,
+    /// Event position in the custom node's local layout coordinates.
+    pub local_point: LayoutPoint,
+    /// Result from the custom object's hit test at `local_point`.
+    pub hit_result: CustomHitResult,
+    /// Whether this event is being delivered to the node that captured its pointer.
+    pub captured: bool,
+}
+
+impl CustomPointerEvent {
+    /// Pointer identity for contact events; scroll and magnify events have no
+    /// pointer lifecycle identity.
+    pub fn pointer_id(&self) -> Option<PointerId> {
+        match &self.event {
+            PointerEvent::Down { pointer_id, .. }
+            | PointerEvent::Move { pointer_id, .. }
+            | PointerEvent::Up { pointer_id, .. }
+            | PointerEvent::Cancel { pointer_id, .. } => Some(*pointer_id),
+            PointerEvent::Scroll { .. } | PointerEvent::Magnify { .. } => None,
         }
     }
 }
@@ -99,6 +134,80 @@ impl CustomEventResult {
             input_actions: actions,
         }
     }
+
+    /// Requests pointer capture when returned by [`CustomRenderObject::handle_pointer_event`].
+    pub fn capture_pointer(self) -> CustomPointerEventResult {
+        CustomPointerEventResult {
+            result: self,
+            capture_pointer: true,
+            focus_target: None,
+        }
+    }
+}
+
+impl Default for CustomEventResult {
+    fn default() -> Self {
+        Self::ignored()
+    }
+}
+
+/// Result of handling a pointer event, including an optional capture request.
+///
+/// Keeping pointer capture separate from [`CustomEventResult`] preserves the
+/// existing result shape for custom keyboard, text, and accessibility events.
+#[derive(Debug, Clone)]
+pub struct CustomPointerEventResult {
+    /// Whether the event was consumed and any actions it produced.
+    pub result: CustomEventResult,
+    /// Capture a handled `Down` event and route its `Move`, `Up`, and `Cancel`
+    /// events to this node even when they fall outside its bounds.
+    pub capture_pointer: bool,
+    /// Optional enabled focus target to focus when this object handles a
+    /// primary pointer down. This can point to an editable control elsewhere
+    /// in the widget tree when the custom surface only supplies pointer input.
+    pub focus_target: Option<WidgetId>,
+}
+
+impl CustomPointerEventResult {
+    /// The pointer event was not consumed.
+    pub fn ignored() -> Self {
+        CustomEventResult::ignored().into()
+    }
+
+    /// The pointer event was consumed without resulting actions.
+    pub fn consumed() -> Self {
+        CustomEventResult::consumed().into()
+    }
+
+    /// Requests capture of this pointer after a handled `Down` event.
+    pub fn capture_pointer(mut self) -> Self {
+        self.capture_pointer = true;
+        self
+    }
+
+    /// Requests focus for an enabled semantic node when this result handles a
+    /// primary pointer down. Invalid or disabled targets fall back to the
+    /// custom render node's usual focus target.
+    pub fn focus_target(mut self, target: WidgetId) -> Self {
+        self.focus_target = Some(target);
+        self
+    }
+}
+
+impl Default for CustomPointerEventResult {
+    fn default() -> Self {
+        Self::ignored()
+    }
+}
+
+impl From<CustomEventResult> for CustomPointerEventResult {
+    fn from(result: CustomEventResult) -> Self {
+        Self {
+            result,
+            capture_pointer: false,
+            focus_target: None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -126,16 +235,21 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     /// Hit-test the custom content.
     ///
     /// `local_point` is relative to the top-left corner of the node's layout
-    /// rect.  `node_rect` is the absolute layout rect for reference.
+    /// rect, before ancestor scroll, transform, or viewport mapping.
+    /// `node_rect` is that absolute layout rect in the same untransformed space.
     ///
     /// The default implementation returns a hit whenever the point is inside
     /// `node_rect`.
     fn hit_test(&self, local_point: LayoutPoint, node_rect: LayoutRect) -> CustomHitResult {
-        let _ = local_point;
-        let _ = node_rect;
-        // By default any point that reached us (caller already checked bounds)
-        // is a hit with no offset information.
-        CustomHitResult::inside(None)
+        if local_point.x >= 0.0
+            && local_point.y >= 0.0
+            && local_point.x < node_rect.width()
+            && local_point.y < node_rect.height()
+        {
+            CustomHitResult::inside(None)
+        } else {
+            CustomHitResult::miss()
+        }
     }
 
     /// Handle an input event targeted at (or bubbling through) this node.
@@ -155,7 +269,39 @@ pub trait CustomRenderObject: Send + Sync + Debug {
         CustomEventResult::ignored()
     }
 
-    /// Platform IME cursor area for this render object, in absolute layout coordinates.
+    /// Handle pointer input with its custom hit result and node-local position.
+    ///
+    /// `node_rect` is the node's visual, axis-aligned bounds after ancestor
+    /// scroll, transform, and viewport mapping, in runtime window-layout
+    /// coordinates. Use `event.local_point` for geometry in the node's layout
+    /// space.
+    ///
+    /// The default implementation forwards the original event to
+    /// [`Self::handle_event`], preserving existing custom render objects.
+    fn handle_pointer_event(
+        &self,
+        node_id: WidgetId,
+        event: &CustomPointerEvent,
+        node_rect: LayoutRect,
+    ) -> CustomPointerEventResult {
+        self.handle_event(
+            node_id,
+            &crate::event::InputEvent::Pointer(event.event.clone()),
+            node_rect,
+        )
+        .into()
+    }
+
+    /// Authoritative text, selection, and composition state for a custom text
+    /// surface. The runtime publishes it to the platform IME after input and
+    /// focus changes. Return `None` when this object does not own editable text.
+    fn editing_value(&self) -> Option<TextEditingValue> {
+        None
+    }
+
+    /// Platform IME cursor area for this render object, in runtime window-layout
+    /// coordinates. `node_rect` is the visual, axis-aligned bounds after
+    /// ancestor scroll, transform, and viewport mapping.
     fn ime_cursor_area(&self, _node_rect: LayoutRect) -> Option<LayoutRect> {
         None
     }

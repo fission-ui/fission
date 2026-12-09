@@ -1,4 +1,5 @@
 use crate::env::ScrollStateMap;
+use crate::event::PointerId;
 use fission_ir::{op::Color, CoreIR, FlexDirection, LayoutOp, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect, LayoutSnapshot};
 
@@ -168,6 +169,8 @@ pub struct ScrollbarHit {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarDragState {
+    /// Pointer whose primary-button sequence owns this drag.
+    pub pointer_id: PointerId,
     pub node_id: WidgetId,
     pub pointer_to_thumb_start: f32,
 }

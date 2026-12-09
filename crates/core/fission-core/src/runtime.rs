@@ -19,12 +19,13 @@ use crate::registry::{
 use crate::{BoxedReducer, EffectCallbackRegistry};
 use crate::{
     Clipboard, Clock, CurrentTime, ImeHandler, InputEvent, KeyCode, KeyEvent, PointerButton,
-    PointerEvent, ResourceExecutionContext,
+    PointerEvent, PointerId, ResourceExecutionContext,
 };
 use anyhow::{anyhow, Context, Result};
 use fission_diagnostics::prelude as diag;
 use fission_ir::{CoreIR, FlexDirection, FocusPolicy, LayoutOp, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot, TextMeasurer};
+use glam::{Mat4, Vec4};
 use serde_json;
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -226,12 +227,20 @@ pub struct Runtime {
     /// Newly mounted controls may request focus once without stealing it on
     /// every later rebuild after the user deliberately moves elsewhere.
     autofocus_nodes: HashSet<WidgetId>,
+    /// Custom render objects that own active pointer sequences.
+    custom_pointer_captures: HashMap<PointerId, CustomPointerCapture>,
     /// Monotonically increasing counter for deterministic request id generation.
     pub next_req_id: u64,
     /// Declarative runtime resources that currently exist.
     active_resources: HashMap<String, ActiveResource>,
     /// Monotonically increasing generation counter for runtime resources.
     next_resource_generation: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CustomPointerCapture {
+    node_id: WidgetId,
+    button: PointerButton,
 }
 
 impl Default for Runtime {
@@ -260,6 +269,7 @@ impl Default for Runtime {
             focus_barriers: Vec::new(),
             focus_semantic_anchor: None,
             autofocus_nodes: HashSet::new(),
+            custom_pointer_captures: HashMap::new(),
             next_req_id: 0,
             active_resources: HashMap::new(),
             next_resource_generation: 1,
@@ -1650,6 +1660,8 @@ impl Runtime {
         use crate::ui::custom_render::downcast_render_object;
 
         self.reconcile_focus_with_layout(ir, layout)?;
+        self.custom_pointer_captures
+            .retain(|_, capture| ir.custom_render_objects.contains_key(&capture.node_id));
         crate::input::update_focus_modality(&mut self.runtime_state.interaction, &event);
         let cancelled_pointer_sequence = crate::input::gesture::cancel_unavailable_pointer_sequence(
             ir,
@@ -1759,120 +1771,195 @@ impl Runtime {
         // check whether any ancestor carries a custom render object.  The
         // first one that returns `handled = true` short-circuits the entire
         // standard controller chain.
-        let pointer_targets_scrollbar = match &event {
-            InputEvent::Pointer(PointerEvent::Down { point, button, .. })
-                if matches!(button, PointerButton::Primary) =>
-            {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Move { .. })
-            | InputEvent::Pointer(PointerEvent::Up { .. }) => {
-                self.runtime_state.gesture.scrollbar_drag.is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Scroll { point, .. }) => {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
+        let pointer_has_custom_capture = match &event {
+            InputEvent::Pointer(pointer_event) => Self::pointer_event_id(pointer_event)
+                .is_some_and(|pointer_id| self.custom_pointer_captures.contains_key(&pointer_id)),
             _ => false,
         };
+        let pointer_targets_scrollbar = !pointer_has_custom_capture
+            && match &event {
+                InputEvent::Pointer(PointerEvent::Down { point, button, .. })
+                    if matches!(button, PointerButton::Primary) =>
+                {
+                    scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
+                }
+                InputEvent::Pointer(PointerEvent::Move { pointer_id, .. })
+                | InputEvent::Pointer(PointerEvent::Up { pointer_id, .. }) => self
+                    .runtime_state
+                    .gesture
+                    .scrollbar_drag
+                    .is_some_and(|drag| drag.pointer_id == *pointer_id),
+                InputEvent::Pointer(PointerEvent::Scroll { point, .. }) => {
+                    scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
+                }
+                _ => false,
+            };
 
         if !pointer_targets_scrollbar {
-            if let Some(point) = Self::event_point(&event) {
-                if let Some(hit_node_id) = hit_test_with_viewports(
-                    ir,
-                    layout,
-                    &self.runtime_state.scroll,
-                    &self.runtime_state.viewport,
-                    point,
-                ) {
-                    // Find the custom render object for this click.  Walk up from the
-                    // hit node first; if not found, check all registered render objects
-                    // by rect containment (the hit may be on a wrapper node above the
-                    // InternalRenderNode's lowered subtree).
-                    let mut target_ro: Option<(WidgetId, &fission_ir::AnyRenderObject)> = None;
-                    {
-                        let mut walk = Some(hit_node_id);
-                        while let Some(nid) = walk {
-                            if let Some(ro) = ir.custom_render_objects.get(&nid) {
-                                target_ro = Some((nid, ro));
+            if let (Some(point), InputEvent::Pointer(pointer_event)) =
+                (Self::event_point(&event), &event)
+            {
+                let pointer_id = Self::pointer_event_id(pointer_event);
+                let captured_node_id = pointer_id.and_then(|id| {
+                    self.custom_pointer_captures
+                        .get(&id)
+                        .map(|capture| capture.node_id)
+                });
+                let mut hit_node_id = None;
+                let mut target_ro: Option<(WidgetId, &fission_ir::AnyRenderObject)> =
+                    captured_node_id.and_then(|id| {
+                        ir.custom_render_objects.get(&id).map(|object| (id, object))
+                    });
+
+                if target_ro.is_none() {
+                    hit_node_id = hit_test_with_viewports(
+                        ir,
+                        layout,
+                        &self.runtime_state.scroll,
+                        &self.runtime_state.viewport,
+                        point,
+                    );
+                    if let Some(hit_node) = hit_node_id {
+                        let mut walk = Some(hit_node);
+                        while let Some(node_id) = walk {
+                            if let Some(object) = ir.custom_render_objects.get(&node_id) {
+                                target_ro = Some((node_id, object));
                                 break;
                             }
-                            walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                        }
-                    }
-                    if target_ro.is_none() {
-                        for (ro_nid, ro) in &ir.custom_render_objects {
-                            if let Some(rect) = layout.get_node_rect(*ro_nid) {
-                                if rect.contains(point) {
-                                    target_ro = Some((*ro_nid, ro));
-                                    break;
-                                }
-                            }
+                            walk = ir.nodes.get(&node_id).and_then(|node| node.parent);
                         }
                     }
 
-                    if let Some((nid, any_ro)) = target_ro {
-                        if let Some(render_obj) = downcast_render_object(any_ro) {
-                            let mut node_rect = layout
-                                .get_node_rect(nid)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                            // Adjust node_rect by ancestor scroll offsets so it reflects
-                            // the VISUAL position, matching the screen-coordinate click.
+                    if target_ro.is_none() {
+                        for (node_id, object) in &ir.custom_render_objects {
+                            if Self::visual_node_rect(
+                                ir,
+                                layout,
+                                &self.runtime_state.scroll,
+                                &self.runtime_state.viewport,
+                                *node_id,
+                            )
+                            .is_some_and(|rect| rect.contains(point))
                             {
-                                let mut walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                                while let Some(pid) = walk {
-                                    if let Some(pnode) = ir.nodes.get(&pid) {
-                                        if let fission_ir::Op::Layout(
-                                            fission_ir::LayoutOp::Scroll { direction, .. },
-                                        ) = &pnode.op
-                                        {
-                                            let off = self.runtime_state.scroll.get_offset(pid);
-                                            match direction {
-                                                fission_ir::FlexDirection::Row => {
-                                                    node_rect.origin.x -= off
-                                                }
-                                                fission_ir::FlexDirection::Column => {
-                                                    node_rect.origin.y -= off
-                                                }
-                                            }
-                                        }
-                                        walk = pnode.parent;
-                                    } else {
-                                        break;
+                                target_ro = Some((*node_id, object));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some((node_id, any_object)) = target_ro {
+                    if let Some(render_object) = downcast_render_object(any_object) {
+                        let node_layout_rect = layout
+                            .get_node_rect(node_id)
+                            .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+                        let node_rect = Self::visual_node_rect(
+                            ir,
+                            layout,
+                            &self.runtime_state.scroll,
+                            &self.runtime_state.viewport,
+                            node_id,
+                        )
+                        .unwrap_or(node_layout_rect);
+                        let node_space_point = crate::hit_test::point_to_node_space(
+                            ir,
+                            layout,
+                            &self.runtime_state.scroll,
+                            &self.runtime_state.viewport,
+                            node_id,
+                            point,
+                        );
+                        let local_point = LayoutPoint::new(
+                            node_space_point.x - node_layout_rect.origin.x,
+                            node_space_point.y - node_layout_rect.origin.y,
+                        );
+                        let hit_result = render_object.hit_test(local_point, node_layout_rect);
+                        let captured = pointer_id.is_some_and(|id| {
+                            self.custom_pointer_captures
+                                .get(&id)
+                                .is_some_and(|capture| capture.node_id == node_id)
+                        });
+
+                        if hit_result.hit || captured {
+                            let pointer = crate::ui::custom_render::CustomPointerEvent {
+                                event: pointer_event.clone(),
+                                local_point,
+                                hit_result,
+                                captured,
+                            };
+                            let crate::ui::custom_render::CustomPointerEventResult {
+                                result,
+                                capture_pointer,
+                                focus_target,
+                            } = render_object.handle_pointer_event(node_id, &pointer, node_rect);
+                            let handled = result.handled || captured;
+                            let is_down = matches!(pointer_event, PointerEvent::Down { .. });
+                            if let Some(pointer_id) = pointer_id {
+                                if is_down
+                                    && result.handled
+                                    && capture_pointer
+                                    && !self.custom_pointer_captures.contains_key(&pointer_id)
+                                {
+                                    if let PointerEvent::Down { button, .. } = pointer_event {
+                                        self.custom_pointer_captures.insert(
+                                            pointer_id,
+                                            CustomPointerCapture {
+                                                node_id,
+                                                button: (*button).clone(),
+                                            },
+                                        );
                                     }
+                                }
+                                let release_capture = match pointer_event {
+                                    PointerEvent::Up { button, .. } => self
+                                        .custom_pointer_captures
+                                        .get(&pointer_id)
+                                        .is_some_and(|capture| capture.button == (*button).clone()),
+                                    PointerEvent::Cancel { .. } => true,
+                                    _ => false,
+                                };
+                                if release_capture {
+                                    self.custom_pointer_captures.remove(&pointer_id);
                                 }
                             }
-                            let result = render_obj.handle_event(nid, &event, node_rect);
-                            if result.handled {
-                                // Set focus to this node so keyboard events route here
+
+                            if handled {
                                 if matches!(
-                                    event,
-                                    InputEvent::Pointer(PointerEvent::Down {
+                                    pointer_event,
+                                    PointerEvent::Down {
                                         button: PointerButton::Primary,
                                         ..
-                                    })
+                                    }
                                 ) {
+                                    let focus_source = hit_node_id.unwrap_or(node_id);
+                                    let requested_focus_target = focus_target.filter(|target| {
+                                        crate::hit_test::is_enabled_focus_node(ir, *target)
+                                    });
                                     self.set_focused_widget(
                                         ir,
-                                        Some(Self::custom_render_focus_target(
-                                            ir,
-                                            hit_node_id,
-                                            nid,
-                                        )),
+                                        Some(requested_focus_target.unwrap_or_else(|| {
+                                            Self::custom_render_focus_target(
+                                                ir,
+                                                focus_source,
+                                                node_id,
+                                            )
+                                        })),
                                         crate::TextEditSource::Pointer,
                                     )?;
-                                    if let Some(ime_handler) = &self.ime_handler {
-                                        let accepts_text = render_obj.accepts_text_input();
-                                        ime_handler.set_ime_allowed(accepts_text);
-                                        if accepts_text {
-                                            if let Some(rect) =
-                                                render_obj.ime_cursor_area(node_rect)
-                                            {
-                                                ime_handler.set_ime_cursor_area(rect);
+                                    if requested_focus_target.is_none() {
+                                        if let Some(ime_handler) = &self.ime_handler {
+                                            let accepts_text = render_object.accepts_text_input();
+                                            ime_handler.set_ime_allowed(accepts_text);
+                                            if accepts_text {
+                                                if let Some(rect) =
+                                                    render_object.ime_cursor_area(node_rect)
+                                                {
+                                                    ime_handler.set_ime_cursor_area(rect);
+                                                }
                                             }
                                         }
                                     }
                                 }
-                                // Dispatch any actions the render object produced.
                                 for (target, envelope) in result.actions {
                                     self.dispatch_node(envelope, target)?;
                                 }
@@ -2255,7 +2342,10 @@ impl Runtime {
                                     eprintln!(
                                         "[scroll-trace] scroll_node={} axis={} offset={:.1}->{:.1} max={:.1} viewport=({:.1},{:.1}) content=({:.1},{:.1})",
                                         node_id.as_u128(),
-                                        match direction { FlexDirection::Row => "x", FlexDirection::Column => "y" },
+                                        match direction {
+                                            FlexDirection::Row => "x",
+                                            FlexDirection::Column => "y",
+                                        },
                                         current_offset,
                                         new_offset,
                                         max_offset,
@@ -2827,9 +2917,17 @@ impl Runtime {
                     let accepts_text = render_obj.accepts_text_input();
                     ime_handler.set_ime_allowed(accepts_text);
                     if accepts_text {
-                        let rect =
-                            Self::visual_node_rect(ir, layout, &self.runtime_state.scroll, node_id)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+                        if let Some(value) = render_obj.editing_value() {
+                            ime_handler.set_editing_value(&value);
+                        }
+                        let rect = Self::visual_node_rect(
+                            ir,
+                            layout,
+                            &self.runtime_state.scroll,
+                            &self.runtime_state.viewport,
+                            node_id,
+                        )
+                        .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
                         if let Some(cursor_area) = render_obj.ime_cursor_area(rect) {
                             ime_handler.set_ime_cursor_area(cursor_area);
                         }
@@ -2913,24 +3011,87 @@ impl Runtime {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
         scroll: &crate::env::ScrollStateMap,
+        viewport: &crate::input::viewport::ViewportStateMap,
         node_id: WidgetId,
     ) -> Option<LayoutRect> {
-        let mut rect = layout.get_node_rect(node_id)?;
+        let rect = layout.get_node_rect(node_id)?;
+        let mut corners = [
+            rect.origin,
+            LayoutPoint::new(rect.right(), rect.y()),
+            LayoutPoint::new(rect.right(), rect.bottom()),
+            LayoutPoint::new(rect.x(), rect.bottom()),
+        ];
         let mut walk = ir.nodes.get(&node_id).and_then(|node| node.parent);
         while let Some(parent_id) = walk {
             let Some(parent) = ir.nodes.get(&parent_id) else {
                 break;
             };
-            if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &parent.op {
-                let offset = scroll.get_offset(parent_id);
-                match direction {
-                    FlexDirection::Row => rect.origin.x -= offset,
-                    FlexDirection::Column => rect.origin.y -= offset,
-                }
-            }
             walk = parent.parent;
+            let Some(geometry) = layout.get_node_geometry(parent_id) else {
+                continue;
+            };
+            match &parent.op {
+                Op::Layout(LayoutOp::Scroll { direction, .. }) => {
+                    let offset = scroll.get_offset(parent_id);
+                    for point in &mut corners {
+                        match direction {
+                            FlexDirection::Row => point.x -= offset,
+                            FlexDirection::Column => point.y -= offset,
+                        }
+                    }
+                }
+                Op::Layout(LayoutOp::Transform { transform }) => {
+                    let matrix = Mat4::from_cols_array(transform);
+                    for point in &mut corners {
+                        let local = Vec4::new(
+                            point.x - geometry.rect.origin.x,
+                            point.y - geometry.rect.origin.y,
+                            0.0,
+                            1.0,
+                        );
+                        let transformed = matrix * local;
+                        *point = LayoutPoint::new(
+                            transformed.x + geometry.rect.origin.x,
+                            transformed.y + geometry.rect.origin.y,
+                        );
+                    }
+                }
+                Op::Layout(LayoutOp::InteractiveViewport { .. }) => {
+                    if let Some(transform) = viewport.transform(parent_id) {
+                        for point in &mut corners {
+                            let local = [
+                                point.x - geometry.rect.origin.x,
+                                point.y - geometry.rect.origin.y,
+                            ];
+                            let screen = transform.world_to_screen(local);
+                            *point = LayoutPoint::new(
+                                screen[0] + geometry.rect.origin.x,
+                                screen[1] + geometry.rect.origin.y,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-        Some(rect)
+
+        let left = corners
+            .iter()
+            .map(|point| point.x)
+            .fold(f32::INFINITY, f32::min);
+        let top = corners
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        let right = corners
+            .iter()
+            .map(|point| point.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let bottom = corners
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        Some(LayoutRect::new(left, top, right - left, bottom - top))
     }
 
     fn dispatch_text_session_action(
@@ -3128,6 +3289,16 @@ impl Runtime {
             | InputEvent::Pointer(PointerEvent::Scroll { point, .. })
             | InputEvent::Pointer(PointerEvent::Magnify { point, .. }) => Some(*point),
             _ => None,
+        }
+    }
+
+    fn pointer_event_id(event: &PointerEvent) -> Option<PointerId> {
+        match event {
+            PointerEvent::Down { pointer_id, .. }
+            | PointerEvent::Move { pointer_id, .. }
+            | PointerEvent::Up { pointer_id, .. }
+            | PointerEvent::Cancel { pointer_id, .. } => Some(*pointer_id),
+            PointerEvent::Scroll { .. } | PointerEvent::Magnify { .. } => None,
         }
     }
 
