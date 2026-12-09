@@ -55,9 +55,27 @@ impl fission_core::authoring::CustomRenderObject for CustomTextGeometryProvider 
         node_rect: LayoutRect,
     ) -> Option<Vec<fission_core::authoring::CustomTextCharacterGeometry>> {
         let geometry = [
-            (2.0, 1.0, 5.0, 12.0, fission_core::authoring::CustomTextDirection::LeftToRight),
-            (10.0, 1.0, 7.0, 12.0, fission_core::authoring::CustomTextDirection::RightToLeft),
-            (22.0, 1.0, 11.0, 14.0, fission_core::authoring::CustomTextDirection::TopToBottom),
+            (
+                2.0,
+                1.0,
+                5.0,
+                12.0,
+                fission_core::authoring::CustomTextDirection::LeftToRight,
+            ),
+            (
+                10.0,
+                1.0,
+                7.0,
+                12.0,
+                fission_core::authoring::CustomTextDirection::RightToLeft,
+            ),
+            (
+                22.0,
+                1.0,
+                11.0,
+                14.0,
+                fission_core::authoring::CustomTextDirection::TopToBottom,
+            ),
         ];
         Some(
             text.chars()
@@ -120,12 +138,8 @@ fn custom_text_geometry_exposes_character_runs_and_selection_positions() {
     );
     let env = fission_core::Env::default();
     let runtime_state = fission_core::RuntimeState::default();
-    let mut lowering = fission_core::authoring::LoweringContext::new(
-        &env,
-        &runtime_state,
-        None,
-        None,
-    );
+    let mut lowering =
+        fission_core::authoring::LoweringContext::new(&env, &runtime_state, None, None);
     let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
     lowering.set_root(root);
     let ir = lowering.into_ir();
@@ -168,9 +182,18 @@ fn custom_text_geometry_exposes_character_runs_and_selection_positions() {
     assert_eq!(runs[0].character_widths(), Some(&[10.0][..]));
     assert_eq!(runs[1].character_widths(), Some(&[14.0][..]));
     assert_eq!(runs[2].character_widths(), Some(&[28.0][..]));
-    assert_eq!(runs[0].text_direction(), Some(AccessTextDirection::LeftToRight));
-    assert_eq!(runs[1].text_direction(), Some(AccessTextDirection::RightToLeft));
-    assert_eq!(runs[2].text_direction(), Some(AccessTextDirection::TopToBottom));
+    assert_eq!(
+        runs[0].text_direction(),
+        Some(AccessTextDirection::LeftToRight)
+    );
+    assert_eq!(
+        runs[1].text_direction(),
+        Some(AccessTextDirection::RightToLeft)
+    );
+    assert_eq!(
+        runs[2].text_direction(),
+        Some(AccessTextDirection::TopToBottom)
+    );
     let bounds = runs[1].bounds().expect("character bounds");
     assert_eq!(
         (bounds.x0, bounds.y0, bounds.x1, bounds.y1),
@@ -494,7 +517,7 @@ fn dispatch_set_value_data(
         target_node: access_node,
         data: Some(data),
     };
-    dispatch_mapped_accessibility_action(request, runtime, ir, layout, &node_map)
+    dispatch_mapped_accessibility_action(request, runtime, ir, layout, &node_map, &HashMap::new())
 }
 
 fn add_scoped_text_input(
@@ -902,6 +925,7 @@ fn accesskit_range_thumbs_set_and_increment_with_contextual_input() {
         &ir,
         &layout,
         &node_map,
+        &HashMap::new(),
     ));
 
     let state = runtime.get_app_state::<RangeDispatchState>().unwrap();

@@ -22,7 +22,10 @@ pub struct ClipboardHostItem {
 
 #[derive(Debug, PartialEq, Eq)]
 enum PreparedClipboardWrite {
-    Html { html: String, plain_text: Option<String> },
+    Html {
+        html: String,
+        plain_text: Option<String>,
+    },
     PlainText(String),
 }
 
@@ -47,20 +50,27 @@ fn prepare_clipboard_write(
         } else {
             return Err(ClipboardError::new(
                 "unsupported",
-                format!("clipboard MIME type `{}` is not supported", item.content_type),
+                format!(
+                    "clipboard MIME type `{}` is not supported",
+                    item.content_type
+                ),
             ));
         };
 
         if destination.is_some() {
             return Err(ClipboardError::new(
                 "invalid_content",
-                format!("clipboard MIME type `{}` appears more than once", item.content_type),
+                format!(
+                    "clipboard MIME type `{}` appears more than once",
+                    item.content_type
+                ),
             ));
         }
 
-        *destination = Some(String::from_utf8(item.bytes.to_vec()).map_err(|error| {
-            ClipboardError::new("invalid_text", error.to_string())
-        })?);
+        *destination = Some(
+            String::from_utf8(item.bytes.to_vec())
+                .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?,
+        );
     }
 
     match (html, plain_text) {
@@ -70,7 +80,10 @@ fn prepare_clipboard_write(
     }
 }
 
-fn typed_clipboard_items(html: Option<String>, plain_text: Option<String>) -> Vec<ClipboardHostItem> {
+fn typed_clipboard_items(
+    html: Option<String>,
+    plain_text: Option<String>,
+) -> Vec<ClipboardHostItem> {
     let mut items = Vec::with_capacity(2);
     if let Some(html) = html {
         items.push(ClipboardHostItem {
@@ -399,11 +412,11 @@ impl ClipboardHost for DesktopClipboard {
                 PreparedClipboardWrite::Html { html, plain_text } => clipboard
                     .set_html(html.as_str(), plain_text.as_deref())
                     .map_err(html_write_error)?,
-                PreparedClipboardWrite::PlainText(text) => clipboard
-                    .set_text(text.as_str())
-                    .map_err(|error| {
+                PreparedClipboardWrite::PlainText(text) => {
+                    clipboard.set_text(text.as_str()).map_err(|error| {
                         ClipboardError::new("clipboard_write_failed", error.to_string())
-                    })?,
+                    })?
+                }
             }
         }
 

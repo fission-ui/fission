@@ -1073,9 +1073,7 @@ impl Runtime {
                     .custom_render_objects
                     .get(&node_id)
                     .and_then(crate::ui::custom_render::downcast_render_object)
-                    .is_some_and(|render_object| {
-                        render_object.uses_text_edit_pipeline()
-                    })
+                    .is_some_and(|render_object| render_object.uses_text_edit_pipeline())
                 {
                     custom_input = true;
                     break;
@@ -2224,9 +2222,7 @@ impl Runtime {
                         .custom_render_objects
                         .get(&node_id)
                         .and_then(crate::ui::custom_render::downcast_render_object)
-                        .is_some_and(|render_object| {
-                            render_object.uses_text_edit_pipeline()
-                        })
+                        .is_some_and(|render_object| render_object.uses_text_edit_pipeline())
                     {
                         next = Some(node_id);
                         break;

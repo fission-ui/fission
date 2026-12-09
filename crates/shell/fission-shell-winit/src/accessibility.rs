@@ -540,8 +540,7 @@ mod imp {
                         .selection_region
                         .as_ref()
                         .is_some_and(|region| !region.excluded);
-                    let custom_text_run_ids =
-                        self.custom_text_geometry_runs(node_id, &semantics);
+                    let custom_text_run_ids = self.custom_text_geometry_runs(node_id, &semantics);
                     let mut child_ids = children
                         .iter()
                         .flat_map(|child| {
@@ -738,15 +737,12 @@ mod imp {
             }
 
             let mut run_ids = Vec::with_capacity(characters.len());
-            let mut run_nodes = Vec::with_capacity(characters.len());
+            let mut run_nodes: Vec<(NodeId, Node)> = Vec::with_capacity(characters.len());
             let mut previous_geometry = None;
             for (index, (character, character_geometry)) in
                 characters.into_iter().zip(geometry).enumerate()
             {
-                let run_widget = WidgetId::derived(
-                    node_id.as_u128(),
-                    &[0x4354_4745, index as u32],
-                );
+                let run_widget = WidgetId::derived(node_id.as_u128(), &[0x4354_4745, index as u32]);
                 let run_id = self.node_id_for(run_widget);
                 self.text_run_positions.insert(
                     run_id,
@@ -756,18 +752,22 @@ mod imp {
                     },
                 );
                 let (direction, advance) = match character_geometry.direction {
-                    fission_core::public::CustomTextDirection::LeftToRight => {
-                        (AccessTextDirection::LeftToRight, character_geometry.bounds.width())
-                    }
-                    fission_core::public::CustomTextDirection::RightToLeft => {
-                        (AccessTextDirection::RightToLeft, character_geometry.bounds.width())
-                    }
-                    fission_core::public::CustomTextDirection::TopToBottom => {
-                        (AccessTextDirection::TopToBottom, character_geometry.bounds.height())
-                    }
-                    fission_core::public::CustomTextDirection::BottomToTop => {
-                        (AccessTextDirection::BottomToTop, character_geometry.bounds.height())
-                    }
+                    fission_core::public::CustomTextDirection::LeftToRight => (
+                        AccessTextDirection::LeftToRight,
+                        character_geometry.bounds.width(),
+                    ),
+                    fission_core::public::CustomTextDirection::RightToLeft => (
+                        AccessTextDirection::RightToLeft,
+                        character_geometry.bounds.width(),
+                    ),
+                    fission_core::public::CustomTextDirection::TopToBottom => (
+                        AccessTextDirection::TopToBottom,
+                        character_geometry.bounds.height(),
+                    ),
+                    fission_core::public::CustomTextDirection::BottomToTop => (
+                        AccessTextDirection::BottomToTop,
+                        character_geometry.bounds.height(),
+                    ),
                 };
                 let mut run = Node::new(AccessRole::TextRun);
                 run.set_value(character.to_string());

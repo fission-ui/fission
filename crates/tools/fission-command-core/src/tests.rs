@@ -292,10 +292,8 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(manifest.contains("rs.fission.runtime.FissionActivity"));
     assert!(manifest.contains("android:hasCode=\"true\""));
 
-    let entry_manifest = fs::read_to_string(
-        dir.join("platforms/android/native-entry/Cargo.toml"),
-    )
-    .unwrap();
+    let entry_manifest =
+        fs::read_to_string(dir.join("platforms/android/native-entry/Cargo.toml")).unwrap();
     assert!(entry_manifest.contains("[workspace]"));
     assert!(entry_manifest.contains("path = \"../../..\""));
     let entrypoint =

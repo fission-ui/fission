@@ -1904,6 +1904,7 @@ fn default_button_semantics() -> Semantics {
         context_menu: false,
         checked: None,
         selected: None,
+        current_item: None,
         expanded: None,
         busy: false,
         has_popup: None,

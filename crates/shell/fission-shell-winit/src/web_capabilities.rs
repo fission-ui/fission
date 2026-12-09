@@ -1068,14 +1068,12 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
                         "clipboard item has no content type",
                     )
                 })?;
-                let content_type = supported_clipboard_content_type(&raw_content_type)
-                    .ok_or_else(|| {
-                        ClipboardError::unsupported(format!(
-                            "read_content_mime:{raw_content_type}"
-                        ))
+                let content_type =
+                    supported_clipboard_content_type(&raw_content_type).ok_or_else(|| {
+                        ClipboardError::unsupported(format!("read_content_mime:{raw_content_type}"))
                     })?;
-                let value = Reflect::get(&entry, &JsValue::from_str("bytes"))
-                    .map_err(clipboard_error)?;
+                let value =
+                    Reflect::get(&entry, &JsValue::from_str("bytes")).map_err(clipboard_error)?;
                 let bytes = Uint8Array::new(&value).to_vec();
                 let byte_len = bytes.len() as u64;
                 items.push(ClipboardItem {
@@ -1085,9 +1083,7 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
                     suggested_name: None,
                 });
             }
-            Ok(ClipboardContent {
-                items,
-            })
+            Ok(ClipboardContent { items })
         },
     );
 
@@ -1096,16 +1092,16 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
         move |request, ctx| async move {
             let mut requested_items = Vec::with_capacity(request.items.len());
             for item in request.items {
-                let stream = ctx
-                    .open_data_stream(item.stream)
-                    .map_err(|error| ClipboardError::new("stream_open_failed", error.to_string()))?;
-                let bytes = collect_data_stream(stream)
-                    .await
-                    .map_err(|error| ClipboardError::new("stream_read_failed", error.to_string()))?;
+                let stream = ctx.open_data_stream(item.stream).map_err(|error| {
+                    ClipboardError::new("stream_open_failed", error.to_string())
+                })?;
+                let bytes = collect_data_stream(stream).await.map_err(|error| {
+                    ClipboardError::new("stream_read_failed", error.to_string())
+                })?;
                 requested_items.push((item.content_type, bytes));
             }
 
-            let mut payload = Array::new();
+            let payload = Array::new();
             let mut seen_types = Vec::with_capacity(requested_items.len());
             for (raw_content_type, bytes) in requested_items {
                 let Some(content_type) = supported_clipboard_content_type(&raw_content_type) else {
@@ -1153,11 +1149,7 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
 }
 
 fn supported_clipboard_content_type(content_type: &str) -> Option<&'static str> {
-    let mime_type = content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim();
+    let mime_type = content_type.split(';').next().unwrap_or_default().trim();
     if mime_type.eq_ignore_ascii_case("text/plain") {
         Some("text/plain")
     } else if mime_type.eq_ignore_ascii_case("text/html") {

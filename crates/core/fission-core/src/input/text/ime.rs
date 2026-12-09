@@ -6,10 +6,10 @@ impl TextInputController {
         ctx: &mut ControllerContext,
         ime: &crate::event::ImeEvent,
     ) -> bool {
-        if let Some(focused_id) = ctx.interaction.focused
-            && Self::custom_text_input_render_object(ctx.ir, focused_id).is_some()
-        {
-            return self.handle_custom_text_ime(ctx, focused_id, ime);
+        if let Some(focused_id) = ctx.interaction.focused {
+            if Self::custom_text_input_render_object(ctx.ir, focused_id).is_some() {
+                return self.handle_custom_text_ime(ctx, focused_id, ime);
+            }
         }
         match ime {
             crate::event::ImeEvent::Commit { text } => {
@@ -255,13 +255,14 @@ impl TextInputController {
                     };
                 }
 
-                let range = old_value.composing.unwrap_or_else(|| old_value.selection_range());
+                let range = old_value
+                    .composing
+                    .unwrap_or_else(|| old_value.selection_range());
                 let start = range.start.utf8_offset();
                 let end = range.end.utf8_offset();
                 let mut next_text = old_value.text.clone();
                 next_text.replace_range(start..end, text);
-                let (cursor_anchor, cursor_extent) =
-                    (*cursor).unwrap_or((text.len(), text.len()));
+                let (cursor_anchor, cursor_extent) = (*cursor).unwrap_or((text.len(), text.len()));
                 let cursor_anchor = crate::TextPosition::floor(text, cursor_anchor).utf8_offset();
                 let cursor_extent = crate::TextPosition::floor(text, cursor_extent).utf8_offset();
                 let Ok(selection) = crate::TextSelection::new(
@@ -276,11 +277,8 @@ impl TextInputController {
                 else {
                     return true;
                 };
-                let Ok(value) = crate::TextEditingValue::new(
-                    next_text,
-                    selection,
-                    Some(composing),
-                ) else {
+                let Ok(value) = crate::TextEditingValue::new(next_text, selection, Some(composing))
+                else {
                     return true;
                 };
                 let phase = if old_value.composing.is_some() {

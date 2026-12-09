@@ -847,13 +847,8 @@ fn custom_text_surface_receives_ordered_selection_and_composition_results() {
     let second_composition = "a😀🧪";
     let events = [
         InputEvent::TextEdit(crate::TextEditCommand::SetSelection {
-            selection: crate::TextSelection::new(
-                "ab",
-                2,
-                1,
-                crate::TextAffinity::Downstream,
-            )
-            .unwrap(),
+            selection: crate::TextSelection::new("ab", 2, 1, crate::TextAffinity::Downstream)
+                .unwrap(),
             source: crate::TextEditSource::Programmatic,
         }),
         InputEvent::Ime(ImeEvent::Preedit {
@@ -865,7 +860,7 @@ fn custom_text_surface_receives_ordered_selection_and_composition_results() {
             cursor: Some((4, 4)),
         }),
         InputEvent::Ime(ImeEvent::Commit {
-            text: "😀".into(),
+            text: "😀".into()
         }),
         InputEvent::Ime(ImeEvent::Preedit {
             text: "🧪".into(),
@@ -879,14 +874,15 @@ fn custom_text_surface_receives_ordered_selection_and_composition_results() {
         }),
     ];
     for event in events {
-        runtime
-            .handle_input(event, &cx.ir, &layout)
-            .unwrap();
+        runtime.handle_input(event, &cx.ir, &layout).unwrap();
     }
 
     let received = render_object.received.lock().unwrap();
     assert_eq!(
-        received.iter().map(|result| result.phase).collect::<Vec<_>>(),
+        received
+            .iter()
+            .map(|result| result.phase)
+            .collect::<Vec<_>>(),
         [
             crate::TextEditPhase::Selection,
             crate::TextEditPhase::CompositionStarted,
@@ -902,6 +898,8 @@ fn custom_text_surface_receives_ordered_selection_and_composition_results() {
     assert_eq!(received[2].old_value, received[2].new_value);
     assert_eq!(received[3].new_value.text, first_composition);
     assert_eq!(received[3].new_value.composing, None);
+    assert_eq!(received[4].new_value.text, second_composition);
+    assert!(received[4].new_value.composing.is_some());
     assert_eq!(received[5].new_value.text, first_composition);
     assert_eq!(received[5].new_value.composing, None);
     assert_eq!(received[6].new_value.text, "a😀x");

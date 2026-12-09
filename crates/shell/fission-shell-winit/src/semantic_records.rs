@@ -221,6 +221,9 @@ fn semantic_record_for_node(
         read_only: semantics.read_only,
         checked: semantics.checked,
         selected: semantics.selected,
+        current_item: semantics
+            .current_item
+            .map(|current_item| current_item.as_aria_value().to_owned()),
         expanded: semantics.expanded,
         has_popup: semantics.has_popup.map(|value| format!("{value:?}")),
         orientation: semantics.orientation.map(|value| format!("{value:?}")),

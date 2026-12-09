@@ -1009,7 +1009,10 @@ impl TextInputController {
     fn custom_text_input_render_object(
         ir: &fission_ir::CoreIR,
         focused_id: WidgetId,
-    ) -> Option<(WidgetId, Arc<dyn crate::ui::custom_render::CustomRenderObject>)> {
+    ) -> Option<(
+        WidgetId,
+        Arc<dyn crate::ui::custom_render::CustomRenderObject>,
+    )> {
         let mut current_id = Some(focused_id);
         while let Some(node_id) = current_id {
             let node = ir.nodes.get(&node_id)?;
@@ -1034,11 +1037,7 @@ impl TextInputController {
     ) {
         let outcome = render_object.on_text_edit_result(render_node_id, result);
         for (target, envelope) in outcome.actions {
-            let input = crate::input::scoped_action_input(
-                ctx.ir,
-                target,
-                crate::ActionInput::None,
-            );
+            let input = crate::input::scoped_action_input(ctx.ir, target, crate::ActionInput::None);
             ctx.dispatched_actions.push((target, envelope, input));
         }
         for (target, envelope, input) in outcome.input_actions {
@@ -1584,23 +1583,23 @@ impl TextInputController {
         let runtime = Self::runtime_config(ctx, focused_id);
         let masked =
             Self::text_input_semantics(ctx, focused_id).is_some_and(|semantics| semantics.masked);
-        if let Some((_, render_object)) =
-            Self::custom_text_input_render_object(ctx.ir, focused_id)
-            && let Some(value) = render_object.editing_value()
+        if let Some((_, render_object)) = Self::custom_text_input_render_object(ctx.ir, focused_id)
         {
-            ctx.text_edit.sync_from_runtime(
-                focused_id,
-                &value.text,
-                runtime
-                    .as_ref()
-                    .and_then(|cfg| cfg.restoration_id.as_deref()),
-                runtime
-                    .as_ref()
-                    .and_then(|cfg| cfg.undo_controller.as_ref().map(|undo| undo.capacity)),
-                masked,
-            );
-            ctx.text_edit.sync_from_editing_value(focused_id, &value);
-            return;
+            if let Some(value) = render_object.editing_value() {
+                ctx.text_edit.sync_from_runtime(
+                    focused_id,
+                    &value.text,
+                    runtime
+                        .as_ref()
+                        .and_then(|cfg| cfg.restoration_id.as_deref()),
+                    runtime
+                        .as_ref()
+                        .and_then(|cfg| cfg.undo_controller.as_ref().map(|undo| undo.capacity)),
+                    masked,
+                );
+                ctx.text_edit.sync_from_editing_value(focused_id, &value);
+                return;
+            }
         }
         ctx.text_edit.sync_from_runtime(
             focused_id,
@@ -1849,9 +1848,7 @@ impl TextInputController {
     ) {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
-        if let Some((_, render_object)) =
-            Self::custom_text_input_render_object(ctx.ir, node_id)
-        {
+        if let Some((_, render_object)) = Self::custom_text_input_render_object(ctx.ir, node_id) {
             let old_value = render_object
                 .editing_value()
                 .unwrap_or_else(|| crate::TextEditingValue::from_text(new_text.clone()));

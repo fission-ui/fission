@@ -435,11 +435,7 @@ impl ClipboardHost for AndroidClipboardHost {
 }
 
 fn clipboard_mime_type(content_type: &str) -> &str {
-    content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
+    content_type.split(';').next().unwrap_or_default().trim()
 }
 
 fn android_clipboard_text_content(
