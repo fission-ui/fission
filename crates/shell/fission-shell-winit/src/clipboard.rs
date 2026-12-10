@@ -127,7 +127,9 @@ use arboard::Clipboard as Arboard;
 fn html_write_error(error: arboard::Error) -> ClipboardError {
     let message = error.to_string();
     match error {
-        arboard::Error::ClipboardNotSupported | arboard::Error::ConversionFailure => {
+        arboard::Error::ClipboardNotSupported
+        | arboard::Error::ConversionFailure
+        | arboard::Error::ContentNotAvailable => {
             ClipboardError::new(
                 "unsupported",
                 format!("desktop clipboard cannot preserve text/html: {message}"),
@@ -138,6 +140,13 @@ fn html_write_error(error: arboard::Error) -> ClipboardError {
             format!("could not write text/html to the desktop clipboard: {message}"),
         ),
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+fn verify_desktop_html_write(
+    read_result: Result<String, arboard::Error>,
+) -> Result<(), ClipboardError> {
+    read_result.map(|_| ()).map_err(html_write_error)
 }
 
 #[cfg(target_os = "ios")]
@@ -432,6 +441,14 @@ impl ClipboardHost for DesktopClipboard {
                     })?
                 }
             }
+
+            // The Windows host can write the plain-text fallback while failing
+            // to register the HTML clipboard format. Verify that the requested
+            // rich format is present before reporting a successful typed write.
+            #[cfg(target_os = "windows")]
+            if matches!(&content, PreparedClipboardWrite::Html { .. }) {
+                verify_desktop_html_write(clipboard.get().html())?;
+            }
         }
 
         #[cfg(target_os = "ios")]
@@ -690,5 +707,21 @@ mod tests {
         .unwrap();
         let content = ClipboardHost::read_content(&host).unwrap();
         assert_eq!(content[0].content_type, "text/plain");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    #[test]
+    fn desktop_html_write_verification_accepts_a_native_format() {
+        assert!(verify_desktop_html_write(Ok("<b>copied</b>".into())).is_ok());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    #[test]
+    fn desktop_html_write_verification_rejects_a_missing_native_format() {
+        let error =
+            verify_desktop_html_write(Err(arboard::Error::ContentNotAvailable)).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/html"));
     }
 }

@@ -215,13 +215,17 @@ pub enum CustomTextSemanticRole {
     ListItem,
     /// A link within the text.
     Link,
+    /// A mathematical object within the text.
+    Math,
 }
 
 /// A structural semantic range within a custom editable text value.
 ///
 /// Ranges use UTF-8 byte offsets into the authoritative editing value. The
-/// descriptor contains no text copy: hosts derive its accessible name and
-/// bounds from the current value and [`CustomRenderObject::accessibility_text_geometry`].
+/// descriptor contains no text copy: hosts derive its default accessible name
+/// from the current value and bounds from
+/// [`CustomRenderObject::accessibility_text_geometry`]. `accessible_name`
+/// overrides that default for ranges whose stored text is not descriptive.
 /// `parent` names another span in the same returned list, allowing nested
 /// structures such as a list item containing a link. IDs must remain stable
 /// when edits shift a span's range.
@@ -237,6 +241,11 @@ pub struct CustomTextSemanticSpan {
     pub range: Range<usize>,
     /// Structural role and heading level, when applicable.
     pub role: CustomTextSemanticRole,
+    /// Optional accessible name override for this range.
+    ///
+    /// Math spans require a non-empty accessible name because their source
+    /// text is typically an object replacement character.
+    pub accessible_name: Option<String>,
     /// Optional destination for a link span.
     pub hyperlink: Option<Hyperlink>,
 }
@@ -245,8 +254,9 @@ pub struct CustomTextSemanticSpan {
 ///
 /// Ranges must be non-empty UTF-8 character-boundary ranges. IDs are unique,
 /// parents must exist and contain their children, and sibling ranges may not
-/// overlap. The heading level must be in `1..=6`; hyperlink metadata is only
-/// valid on link spans. Invalid sets are ignored by host accessibility trees.
+/// overlap. The heading level must be in `1..=6`; math spans need a non-empty
+/// accessible name; hyperlink metadata is only valid on link spans. Invalid
+/// sets are ignored by host accessibility trees.
 pub fn validate_custom_text_semantic_spans(
     text: &str,
     spans: &[CustomTextSemanticSpan],
@@ -267,6 +277,10 @@ pub fn validate_custom_text_semantic_spans(
             CustomTextSemanticRole::Heading { level } if !(1..=6).contains(&level) => {
                 return false;
             }
+            CustomTextSemanticRole::Math => match span.accessible_name.as_deref() {
+                Some(name) if !name.trim().is_empty() => {}
+                _ => return false,
+            },
             CustomTextSemanticRole::Heading { .. }
             | CustomTextSemanticRole::Paragraph
             | CustomTextSemanticRole::List
@@ -565,10 +579,12 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     }
 
     /// Structural semantics for UTF-8 byte ranges in a custom editable text
-    /// value. Hosts derive each range's label and bounds from `text` and the
-    /// existing per-character geometry, preserving one authoritative editable
-    /// value and the current selection/IME state. Return stable span IDs when
-    /// edits shift ranges. Invalid or overlapping ranges are ignored as a set.
+    /// value. Hosts derive each range's default label and bounds from `text`
+    /// and the existing per-character geometry, preserving one authoritative
+    /// editable value and the current selection/IME state. `accessible_name`
+    /// overrides the label when the source range is not descriptive. Return
+    /// stable span IDs when edits shift ranges. Invalid or overlapping ranges
+    /// are ignored as a set.
     fn accessibility_text_semantic_spans(
         &self,
         _text: &str,
@@ -659,6 +675,7 @@ mod text_semantic_span_tests {
                 parent: None,
                 range: 0..text.len(),
                 role: CustomTextSemanticRole::Paragraph,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -667,6 +684,7 @@ mod text_semantic_span_tests {
                 parent: Some(paragraph_id),
                 range: list_start..text.len(),
                 role: CustomTextSemanticRole::List,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -675,6 +693,7 @@ mod text_semantic_span_tests {
                 parent: Some(list_id),
                 range: list_start..text.len(),
                 role: CustomTextSemanticRole::ListItem,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -683,6 +702,7 @@ mod text_semantic_span_tests {
                 parent: Some(item_id),
                 range: list_start..text.len(),
                 role: CustomTextSemanticRole::Link,
+                accessible_name: None,
                 hyperlink: Some(Hyperlink::new("https://example.com")),
             },
         ];
@@ -699,6 +719,7 @@ mod text_semantic_span_tests {
             parent: Some(paragraph_id),
             range: list_start + 1..text.len(),
             role: CustomTextSemanticRole::Heading { level: 2 },
+            accessible_name: None,
             hyperlink: None,
         });
         assert!(!validate_custom_text_semantic_spans(text, &overlapping_siblings));
@@ -709,5 +730,27 @@ mod text_semantic_span_tests {
         }
         cycle[0].parent = Some(link_id);
         assert!(!validate_custom_text_semantic_spans(text, &cycle));
+    }
+
+    #[test]
+    fn math_semantics_require_an_accessible_name() {
+        let text = "\u{fffc}";
+        let mut span = CustomTextSemanticSpan {
+            id: WidgetId::explicit("span-test-math"),
+            identifier: None,
+            parent: None,
+            range: 0..text.len(),
+            role: CustomTextSemanticRole::Math,
+            accessible_name: None,
+            hyperlink: None,
+        };
+
+        assert!(!validate_custom_text_semantic_spans(text, std::slice::from_ref(&span)));
+
+        span.accessible_name = Some("  ".into());
+        assert!(!validate_custom_text_semantic_spans(text, std::slice::from_ref(&span)));
+
+        span.accessible_name = Some("x squared".into());
+        assert!(validate_custom_text_semantic_spans(text, &[span]));
     }
 }

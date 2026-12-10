@@ -927,10 +927,14 @@ mod imp {
                 CustomTextSemanticRole::List => AccessRole::List,
                 CustomTextSemanticRole::ListItem => AccessRole::ListItem,
                 CustomTextSemanticRole::Link => AccessRole::Link,
+                CustomTextSemanticRole::Math => AccessRole::Math,
             };
             let mut node = Node::new(role);
             if let Some(identifier) = span.identifier.as_deref() {
                 node.set_author_id(identifier);
+            }
+            if let Some(name) = span.accessible_name.as_deref() {
+                node.set_label(name);
             }
             if let CustomTextSemanticRole::Heading { level } = span.role {
                 node.set_level(u32::from(level));

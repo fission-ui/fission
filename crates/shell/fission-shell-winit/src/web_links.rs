@@ -9,7 +9,10 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, MouseEvent};
 use winit::event_loop::EventLoopProxy;
 
 use crate::SemanticRecord;
-use crate::semantic_records::{web_text_semantic_children, WebTextSemanticChild, WebTextSemanticNode};
+use crate::semantic_records::{
+    web_text_semantic_children, web_text_semantic_role, WebTextSemanticChild,
+    WebTextSemanticNode,
+};
 
 /// Projects canvas semantics into genuine, transparent browser anchors.
 ///
@@ -440,15 +443,14 @@ fn append_text_semantic_node(
         .dyn_into::<HtmlElement>()
         .map_err(|_| "browser created a non-HTML text semantics node".to_string())?;
     if !is_link {
-        let role = match span.role.as_str() {
-            "Paragraph" => "paragraph",
-            "Heading" => "heading",
-            "List" => "list",
-            "ListItem" => "listitem",
-            _ => "group",
-        };
+        let role = web_text_semantic_role(&span.role);
         element
             .set_attribute("role", role)
+            .map_err(crate::js_error_to_string)?;
+    }
+    if let Some(name) = &span.accessible_name {
+        element
+            .set_attribute("aria-label", name)
             .map_err(crate::js_error_to_string)?;
     }
     if let Some(level) = span.heading_level {

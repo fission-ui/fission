@@ -69,6 +69,7 @@ pub(crate) struct SemanticRecord {
     pub(crate) id: WidgetId,
     pub(crate) semantics: Semantics,
     pub(crate) node: fission_test_driver::SemanticNode,
+    pub(crate) accessible_name: Option<String>,
     /// Per-line hit rectangles for links embedded in rich text.
     pub(crate) link_fragments: Vec<fission_test_driver::Bounds>,
 }
@@ -86,12 +87,24 @@ pub(crate) struct WebTextSemanticNode {
     pub(crate) target: WidgetId,
     pub(crate) widget_id: String,
     pub(crate) role: String,
+    pub(crate) accessible_name: Option<String>,
     pub(crate) heading_level: Option<u8>,
     pub(crate) range: Range<usize>,
     pub(crate) hyperlink: Option<fission_ir::Hyperlink>,
     pub(crate) bounds: fission_test_driver::Bounds,
     pub(crate) link_fragments: Vec<fission_test_driver::Bounds>,
     pub(crate) children: Vec<WebTextSemanticChild>,
+}
+
+pub(crate) fn web_text_semantic_role(role: &str) -> &'static str {
+    match role {
+        "Paragraph" => "paragraph",
+        "Heading" => "heading",
+        "List" => "list",
+        "ListItem" => "listitem",
+        "Math" => "math",
+        _ => "group",
+    }
 }
 
 /// Builds the browser's semantic DOM source tree from one authoritative input
@@ -182,6 +195,7 @@ fn project_web_text_span(
         target: record.id,
         widget_id: record.node.widget_id.clone(),
         role: record.node.role.clone(),
+        accessible_name: record.accessible_name.clone(),
         heading_level: record.node.heading_level,
         range: start..end,
         hyperlink: record.semantics.hyperlink.clone(),
@@ -537,10 +551,15 @@ fn custom_text_semantic_records(
             fission_core::public::CustomTextSemanticRole::List => Role::List,
             fission_core::public::CustomTextSemanticRole::ListItem => Role::ListItem,
             fission_core::public::CustomTextSemanticRole::Link => Role::Link,
+            fission_core::public::CustomTextSemanticRole::Math => Role::Text,
         };
+        let label = span
+            .accessible_name
+            .clone()
+            .unwrap_or_else(|| text[span.range.clone()].to_owned());
         let mut span_semantics = Semantics {
             role,
-            label: Some(text[span.range.clone()].to_owned()),
+            label: Some(label.clone()),
             identifier: span.identifier.clone(),
             hyperlink,
             ..Semantics::default()
@@ -563,7 +582,6 @@ fn custom_text_semantic_records(
             fission_core::public::CustomTextSemanticRole::Heading { level } => Some(level),
             _ => None,
         };
-        let label = text[span.range.clone()].to_owned();
         let link_target = span.hyperlink.as_ref().map(|link| link.href.clone());
         let semantic_node = fission_test_driver::SemanticNode {
             identifier: span.identifier.clone(),
@@ -577,6 +595,7 @@ fn custom_text_semantic_records(
                 fission_core::public::CustomTextSemanticRole::List => "List".into(),
                 fission_core::public::CustomTextSemanticRole::ListItem => "ListItem".into(),
                 fission_core::public::CustomTextSemanticRole::Link => "Link".into(),
+                fission_core::public::CustomTextSemanticRole::Math => "Math".into(),
             },
             label: Some(label),
             value: None,
@@ -619,6 +638,7 @@ fn custom_text_semantic_records(
             id,
             semantics: span_semantics,
             node: semantic_node,
+            accessible_name: span.accessible_name.clone(),
             link_fragments: visible_rects.iter().map(|rect| bounds_from_rect(*rect)).collect(),
         });
     }
@@ -802,6 +822,7 @@ fn semantic_record_for_node(
         id,
         semantics: semantics.clone(),
         node: semantic_node,
+        accessible_name: None,
         link_fragments,
     })
 }

@@ -339,13 +339,14 @@ impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvi
         let paragraph_id = WidgetId::explicit("structured-paragraph");
         let list_id = WidgetId::explicit("structured-list");
         let item_id = WidgetId::explicit("structured-list-item");
-        Some(vec![
+        let mut spans = vec![
             fission_core::authoring::CustomTextSemanticSpan {
                 id: paragraph_id,
                 identifier: Some("structured.paragraph".into()),
                 parent: None,
                 range: 0..text.len(),
                 role: fission_core::authoring::CustomTextSemanticRole::Paragraph,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -354,6 +355,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvi
                 parent: Some(paragraph_id),
                 range: heading,
                 role: fission_core::authoring::CustomTextSemanticRole::Heading { level: 2 },
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -362,6 +364,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvi
                 parent: Some(paragraph_id),
                 range: list.clone(),
                 role: fission_core::authoring::CustomTextSemanticRole::List,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -370,6 +373,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvi
                 parent: Some(list_id),
                 range: list,
                 role: fission_core::authoring::CustomTextSemanticRole::ListItem,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -378,9 +382,25 @@ impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvi
                 parent: Some(item_id),
                 range: link,
                 role: fission_core::authoring::CustomTextSemanticRole::Link,
+                accessible_name: None,
                 hyperlink: Some(fission_ir::Hyperlink::new("https://example.com/section")),
             },
-        ])
+        ];
+        if let Some(math_start) = text.find('\u{fffc}') {
+            spans.insert(
+                2,
+                fission_core::authoring::CustomTextSemanticSpan {
+                    id: WidgetId::explicit("structured-math"),
+                    identifier: Some("structured.math".into()),
+                    parent: Some(paragraph_id),
+                    range: math_start..math_start + '\u{fffc}'.len_utf8(),
+                    role: fission_core::authoring::CustomTextSemanticRole::Math,
+                    accessible_name: Some("x squared plus y squared".into()),
+                    hyperlink: None,
+                },
+            );
+        }
+        Some(spans)
     }
 }
 
@@ -513,6 +533,20 @@ fn custom_text_semantic_ranges_group_existing_runs_and_follow_insertions() {
         assert_eq!(selection.anchor.node, first_run);
         assert_eq!(selection.focus.node, first_run);
     }
+}
+
+#[test]
+fn custom_text_math_span_exposes_a_named_math_accessibility_node() {
+    let (built, input_id) = build_structured_text_accessibility("Title \u{fffc} item link");
+    let (math_id, math) = built
+        .update
+        .nodes
+        .iter()
+        .find_map(|(id, node)| (node.role() == AccessRole::Math).then_some((*id, node)))
+        .expect("math semantic node");
+
+    assert_eq!(math.label(), Some("x squared plus y squared"));
+    assert!(mapped_access_node(&built, input_id).children().contains(&math_id));
 }
 
 #[test]

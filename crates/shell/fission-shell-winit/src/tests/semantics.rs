@@ -405,13 +405,14 @@ impl fission_core::authoring::CustomRenderObject for StructuredWebTextProvider {
         let paragraph_id = WidgetId::explicit("web-structured-paragraph");
         let list_id = WidgetId::explicit("web-structured-list");
         let item_id = WidgetId::explicit("web-structured-list-item");
-        Some(vec![
+        let mut spans = vec![
             fission_core::authoring::CustomTextSemanticSpan {
                 id: paragraph_id,
                 identifier: None,
                 parent: None,
                 range: 0..text.len(),
                 role: fission_core::authoring::CustomTextSemanticRole::Paragraph,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -420,6 +421,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredWebTextProvider {
                 parent: Some(paragraph_id),
                 range: heading_start..heading_start + "Title".len(),
                 role: fission_core::authoring::CustomTextSemanticRole::Heading { level: 2 },
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -428,6 +430,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredWebTextProvider {
                 parent: Some(paragraph_id),
                 range: list_start..text.len(),
                 role: fission_core::authoring::CustomTextSemanticRole::List,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -436,6 +439,7 @@ impl fission_core::authoring::CustomRenderObject for StructuredWebTextProvider {
                 parent: Some(list_id),
                 range: list_start..text.len(),
                 role: fission_core::authoring::CustomTextSemanticRole::ListItem,
+                accessible_name: None,
                 hyperlink: None,
             },
             fission_core::authoring::CustomTextSemanticSpan {
@@ -444,9 +448,25 @@ impl fission_core::authoring::CustomRenderObject for StructuredWebTextProvider {
                 parent: Some(item_id),
                 range: link_start..text.len(),
                 role: fission_core::authoring::CustomTextSemanticRole::Link,
+                accessible_name: None,
                 hyperlink: Some(fission_ir::Hyperlink::new("https://example.com/section")),
             },
-        ])
+        ];
+        if let Some(math_start) = text.find('\u{fffc}') {
+            spans.insert(
+                2,
+                fission_core::authoring::CustomTextSemanticSpan {
+                    id: WidgetId::explicit("web-structured-math"),
+                    identifier: None,
+                    parent: Some(paragraph_id),
+                    range: math_start..math_start + '\u{fffc}'.len_utf8(),
+                    role: fission_core::authoring::CustomTextSemanticRole::Math,
+                    accessible_name: Some("x squared plus y squared".into()),
+                    hyperlink: None,
+                },
+            );
+        }
+        Some(spans)
     }
 }
 
@@ -602,6 +622,40 @@ fn flatten_web_text_children(children: &[WebTextSemanticChild], output: &mut Str
             }
         }
     }
+}
+
+#[test]
+fn web_math_semantics_keep_the_object_character_and_publish_name_and_role() {
+    let text = "Title \u{fffc} item link";
+    let records = collect_structured_web_records(text);
+    let math_record = records
+        .iter()
+        .find(|record| record.node.role == "Math")
+        .expect("math semantic record");
+    assert_eq!(math_record.node.label.as_deref(), Some("x squared plus y squared"));
+
+    let owner = records
+        .iter()
+        .find(|record| record.node.text_editable)
+        .expect("editable owner record");
+    let children = web_text_semantic_children(&records, owner.id, text);
+    let mut flattened = String::new();
+    flatten_web_text_children(&children, &mut flattened);
+    assert_eq!(flattened, text);
+
+    let WebTextSemanticChild::Span(paragraph) = &children[0] else {
+        panic!("paragraph should be a structural range");
+    };
+    let math = paragraph
+        .children
+        .iter()
+        .find_map(|child| match child {
+            WebTextSemanticChild::Span(span) if span.role == "Math" => Some(span),
+            _ => None,
+        })
+        .expect("math web semantic span");
+    assert_eq!(math.accessible_name.as_deref(), Some("x squared plus y squared"));
+    assert_eq!(web_text_semantic_role(&math.role), "math");
 }
 
 #[test]
