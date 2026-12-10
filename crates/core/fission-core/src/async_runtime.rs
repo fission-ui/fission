@@ -480,6 +480,56 @@ mod job_context_tests {
     }
 }
 
+#[cfg(test)]
+mod service_context_tests {
+    use super::{EmitFn, ServiceCtx, ServiceSpec};
+    use crate::{
+        single_chunk_data_stream, Bytes, DataStreamRegistry, FissionDataStreamErrorKind,
+    };
+    use futures_core::Stream;
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
+
+    struct StreamService;
+
+    impl ServiceSpec for StreamService {
+        type Config = ();
+        type Command = ();
+        type CommandOk = ();
+        type CommandErr = ();
+        type Event = ();
+        type StartErr = ();
+        const NAME: &'static str = "stream-service";
+    }
+
+    #[test]
+    fn service_can_register_a_stream_for_a_later_consumer() {
+        let streams = DataStreamRegistry::new();
+        let emit: Arc<EmitFn> = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let service = ServiceCtx::<StreamService>::new_runtime(
+            "stream-service".into(),
+            "default".into(),
+            1,
+            streams,
+            emit,
+        );
+        let id = service.register_data_stream(single_chunk_data_stream(
+            Bytes::from_static(b"snapshot bytes"),
+        ));
+
+        let mut reader = service.open_data_stream(id).unwrap();
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(
+            reader.as_mut().poll_next(&mut context),
+            Poll::Ready(Some(Ok(Bytes::from_static(b"snapshot bytes"))))
+        );
+        assert!(matches!(
+            service.open_data_stream(id),
+            Err(error) if error.kind == FissionDataStreamErrorKind::AlreadyConsumed
+        ));
+    }
+}
+
 type EmitFn = dyn Fn(Vec<u8>) -> BoxFuture<Result<(), String>> + Send + Sync;
 
 struct ServiceCtxInner {
@@ -552,6 +602,15 @@ impl<S: ServiceSpec> ServiceCtx<S> {
             Ok(bytes) => (self.inner.emit)(bytes),
             Err(err) => Box::pin(async move { Err(err.to_string()) }),
         }
+    }
+
+    /// Registers a host-owned stream that a later command or capability can open.
+    ///
+    /// The returned identifier can be included in a service event or another
+    /// typed result without serializing the stream bytes. Each stream can be
+    /// opened by one consumer.
+    pub fn register_data_stream(&self, stream: BoxFissionDataStream) -> DataStreamId {
+        self.inner.data_streams.register(stream)
     }
 
     /// Opens a runtime-owned data stream for this service.

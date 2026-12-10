@@ -402,6 +402,21 @@ where
         self
     }
 
+    /// Registers a persistent typed reducer for files delivered by the OS.
+    ///
+    /// Read file contents through `OPEN_INCOMING_FILE` so provider URIs and
+    /// security-scope details remain owned by the native host.
+    pub fn on_incoming_file<H>(mut self, handler: H) -> Self
+    where
+        H: fission_core::registry::IntoHandler<S, fission_core::IncomingFileReceived>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.inner = self.inner.on_incoming_file(handler);
+        self
+    }
+
     /// Registers a persistent typed reducer for notification interactions.
     pub fn on_notification_response<H>(mut self, handler: H) -> Self
     where

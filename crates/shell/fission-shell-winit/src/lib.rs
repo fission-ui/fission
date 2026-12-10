@@ -160,6 +160,8 @@ use pollster::block_on;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 mod gpu_context;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod incoming_files;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "native_document_write.rs"]
 mod native_document_write_tests;
@@ -292,6 +294,10 @@ pub use volume::{MemoryVolumeHost, UnsupportedVolumeHost, VolumeHost};
 mod android_capabilities;
 #[cfg(target_os = "android")]
 mod android_file_picker;
+#[cfg(target_os = "android")]
+mod android_incoming_files;
+#[cfg(target_os = "ios")]
+mod ios_incoming_files;
 #[cfg(all(target_os = "android", feature = "filesystem"))]
 mod android_file_system;
 #[cfg(target_os = "android")]
@@ -5635,6 +5641,8 @@ where
         let (effect_result_tx, effect_result_rx) = mpsc::channel();
         let mut async_registry = AsyncRegistry::new();
         register_builtin_operation_capabilities(&mut async_registry);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        incoming_files::register_open_incoming_file(&mut async_registry);
         #[cfg(all(
             feature = "filesystem",
             not(target_arch = "wasm32"),
@@ -6134,6 +6142,24 @@ where
         self
     }
 
+    /// Registers a reducer for files delivered by the operating system.
+    ///
+    /// The action contains display metadata and an opaque file capability.
+    /// Read the contents through `OPEN_INCOMING_FILE`; native URI and security
+    /// scope details remain owned by the shell.
+    pub fn on_incoming_file<H>(mut self, handler: H) -> Self
+    where
+        H: fission_core::registry::IntoHandler<S, fission_core::IncomingFileReceived>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut registry = ActionRegistry::<S>::new();
+        registry.register(handler);
+        self.runtime.absorb_persistent_registry(registry);
+        self
+    }
+
     /// Registers a reducer handler for notification responses.
     ///
     /// `handler` receives `NotificationResponseReceived` actions when the user
@@ -6298,6 +6324,7 @@ where
                 &mut self.async_registry,
                 app,
             );
+            android_incoming_files::mark_runtime_ready(app);
         }
         #[cfg(target_os = "android")]
         if let Some(app) = android_app {
@@ -6333,6 +6360,10 @@ where
         #[cfg(target_arch = "wasm32")]
         let web_navigation_config = self.web_navigation.clone();
         let event_proxy = event_loop.create_proxy();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        incoming_files::install_event_proxy(event_proxy.clone());
+        #[cfg(target_os = "ios")]
+        ios_incoming_files::install();
         #[cfg(target_arch = "wasm32")]
         let browser_route_queue = Rc::new(RefCell::new(VecDeque::new()));
         #[cfg(target_arch = "wasm32")]
@@ -6500,6 +6531,10 @@ where
 
         for link in startup_deep_links {
             runtime.dispatch(DeepLinkReceived { link }.into(), WidgetId::from_u128(0))?;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        for received in incoming_files::drain_pending() {
+            runtime.dispatch(received.into(), WidgetId::from_u128(0))?;
         }
         for response in startup_notification_responses {
             runtime.dispatch(
@@ -8174,6 +8209,35 @@ where
                     // Mapped to a redraw before dispatch.
                     TestEvent::WebRedrawFrame => {}
                     TestEvent::Wake => {
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        {
+                            let incoming_files = incoming_files::drain_pending();
+                            let received_incoming_file = !incoming_files.is_empty();
+                            for received in incoming_files {
+                                if let Err(error) = runtime.dispatch(
+                                    received.into(),
+                                    WidgetId::from_u128(0),
+                                ) {
+                                    eprintln!(
+                                        "fission-shell-winit: incoming file dispatch failed: {error}"
+                                    );
+                                }
+                            }
+                            if received_incoming_file {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                            }
+                        }
                         #[cfg(not(any(
                             target_arch = "wasm32",
                             target_os = "android",

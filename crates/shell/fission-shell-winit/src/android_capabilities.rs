@@ -137,7 +137,7 @@ pub(crate) struct AndroidHostContext {
 }
 
 impl AndroidHostContext {
-    fn from_app(app: &AndroidApp) -> Result<Self, String> {
+    pub(crate) fn from_app(app: &AndroidApp) -> Result<Self, String> {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }
             .map_err(|error| format!("failed to access Android JavaVM: {error}"))?;
         Ok(Self {

@@ -281,6 +281,9 @@ fn android_scaffold_uses_game_activity_text_host() {
     .unwrap();
     assert!(activity.contains("extends GameActivity"));
     assert!(activity.contains("com.google.androidgamesdk.GameActivity"));
+    assert!(activity.contains("onNewIntent(Intent intent)"));
+    assert!(activity.contains("nativeIncomingFile"));
+    assert!(activity.contains("descriptor.detachFd()"));
 
     let gradle = fs::read_to_string(dir.join("platforms/android/app/build.gradle.kts")).unwrap();
     assert!(gradle.contains("abiFilters += listOf(\"arm64-v8a\")"));
@@ -309,6 +312,42 @@ fn android_scaffold_uses_game_activity_text_host() {
     }
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn incoming_file_associations_are_opt_in_for_native_targets() {
+    let project = FissionProject {
+        app: AppConfig {
+            name: "Incoming File Demo".to_string(),
+            app_id: "com.example.incoming_file".to_string(),
+            splash: None,
+        },
+        targets: BTreeSet::from([Target::Android, Target::Ios]),
+        capabilities: BTreeSet::from([PlatformCapability::IncomingFiles]),
+        native: NativeConfig::default(),
+    };
+
+    let android = render_android_manifest(&project);
+    assert!(android.contains("android.intent.action.VIEW"));
+    assert!(android.contains("android.intent.action.SEND_MULTIPLE"));
+    assert!(android.contains("android:mimeType=\"application/pdf\""));
+
+    let ios = render_ios_plist(&project, "incoming_file");
+    assert!(ios.contains("CFBundleDocumentTypes"));
+    assert!(ios.contains("com.adobe.pdf"));
+    let ios_host = render_ios_host_native_capabilities_swift();
+    assert!(ios_host.contains("sceneWillConnect(options:"));
+    assert!(ios_host.contains("sceneOpenURLContexts"));
+    assert!(ios_host.contains("fission_ios_receive_opened_file"));
+
+    let project_without_file_association = FissionProject {
+        capabilities: BTreeSet::new(),
+        ..project
+    };
+    assert!(!render_android_manifest(&project_without_file_association)
+        .contains("android.intent.action.VIEW"));
+    assert!(!render_ios_plist(&project_without_file_association, "incoming_file")
+        .contains("CFBundleDocumentTypes"));
 }
 
 #[test]

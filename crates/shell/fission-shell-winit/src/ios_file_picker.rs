@@ -513,7 +513,9 @@ async fn stage_write_source(
     }
 }
 
-fn open_coordinated_file(path: &std::path::Path) -> Result<std::fs::File, FileSystemError> {
+pub(crate) fn open_coordinated_file(
+    path: &std::path::Path,
+) -> Result<std::fs::File, FileSystemError> {
     let path_string = path.to_string_lossy().into_owned();
     let opened = Arc::new(Mutex::new(None::<Result<std::fs::File, String>>));
     let opened_for_block = opened.clone();
@@ -743,7 +745,7 @@ fn uti_for_extension(extension: &str) -> Option<&'static str> {
     }
 }
 
-fn content_type_for_name(name: &str) -> Option<String> {
+pub(crate) fn content_type_for_name(name: &str) -> Option<String> {
     match PathBuf::from(name)
         .extension()
         .and_then(|extension| extension.to_str())

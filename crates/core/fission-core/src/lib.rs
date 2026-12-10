@@ -67,6 +67,7 @@ pub mod platform_bluetooth;
 pub mod platform_camera;
 pub mod platform_clipboard;
 pub mod platform_filesystem;
+pub mod platform_incoming_files;
 pub mod platform_geolocation;
 pub mod platform_haptics;
 pub mod platform_microphone;
@@ -460,6 +461,7 @@ pub mod public {
         WindowTitle,
     };
     pub use crate::platform_filesystem::*;
+    pub use crate::platform_incoming_files::*;
     pub use crate::runtime::Runtime;
     pub use crate::selection::{
         SelectionRegionCommand, SelectionRegionController, SelectionRegionError,
@@ -692,6 +694,7 @@ pub use navigation::{
     RouteRedirectHistory,
 };
 pub use platform_filesystem::*;
+pub use platform_incoming_files::*;
 pub use runtime::Runtime;
 pub use selection::{
     SelectionRegionCommand, SelectionRegionController, SelectionRegionError, TextRegionPosition,
