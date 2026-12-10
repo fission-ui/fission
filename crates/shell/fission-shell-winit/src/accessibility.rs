@@ -937,7 +937,7 @@ mod imp {
                 node.set_label(name);
             }
             if let CustomTextSemanticRole::Heading { level } = span.role {
-                node.set_level(u32::from(level));
+                node.set_level(usize::from(level));
             }
             if let Some(hyperlink) = &span.hyperlink {
                 node.set_url(hyperlink.href.as_str());

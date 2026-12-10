@@ -8349,7 +8349,7 @@ where
                         let _ = response_tx.send(resp);
                     }
                     TestEvent::GetTree { response_tx } => {
-                        let resp = build_get_tree_response(&pipeline, runtime);
+                        let resp = build_get_tree_response(&pipeline, &runtime);
                         let _ = response_tx.send(resp);
                     }
                     TestEvent::Pump { response_tx } => {

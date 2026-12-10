@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::{
-    event::Event,
+    event::{Event, WindowEvent},
     event_loop::ActiveEventLoop,
     event_loop::EventLoopProxy,
     window::{ResizeDirection, Window, WindowId},
