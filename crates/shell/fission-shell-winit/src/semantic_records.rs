@@ -253,6 +253,7 @@ fn project_web_grid_node(
         Role::TableRow => "row",
         Role::TableCell => "gridcell",
         Role::ColumnHeader => "columnheader",
+        Role::RowHeader => "rowheader",
         _ => return None,
     };
     if record.node.visible_bounds.is_none() {
@@ -264,7 +265,10 @@ fn project_web_grid_node(
         let Some(child) = records_by_id.get(child_id.as_str()) else {
             continue;
         };
-        if matches!(child.semantics.role, Role::TableRow | Role::TableCell | Role::ColumnHeader) {
+        if matches!(
+            child.semantics.role,
+            Role::TableRow | Role::TableCell | Role::ColumnHeader | Role::RowHeader
+        ) {
             if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
                 children.push(projected);
             }
@@ -303,7 +307,10 @@ fn append_web_grid_descendants(
         let Some(child) = records_by_id.get(child_id.as_str()) else {
             continue;
         };
-        if matches!(child.semantics.role, Role::TableRow | Role::TableCell | Role::ColumnHeader) {
+        if matches!(
+            child.semantics.role,
+            Role::TableRow | Role::TableCell | Role::ColumnHeader | Role::RowHeader
+        ) {
             if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
                 output.push(projected);
             }

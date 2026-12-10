@@ -77,6 +77,7 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
     let grid = WidgetId::explicit("workbook-grid");
     let heading_row = WidgetId::explicit("heading-row");
     let row = WidgetId::explicit("data-row");
+    let row_header = WidgetId::explicit("row-header");
     let column_a = WidgetId::explicit("column-a");
     let column_b = WidgetId::explicit("column-b");
     let cell_a = WidgetId::explicit("cell-a");
@@ -131,13 +132,22 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
         Vec::new(),
     );
     ir.add_node(
+        row_header,
+        Op::Semantics(Semantics {
+            role: Role::RowHeader,
+            label: Some("1".into()),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
         row,
         Op::Semantics(Semantics {
             role: Role::TableRow,
             label: Some("1".into()),
             ..Semantics::default()
         }),
-        vec![cell_b, cell_a],
+        vec![cell_b, row_header, cell_a],
     );
     ir.add_node(
         grid,
@@ -159,8 +169,9 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
         (column_a, LayoutRect::new(0.0, 0.0, 120.0, 20.0)),
         (column_b, LayoutRect::new(120.0, 0.0, 120.0, 20.0)),
         (row, LayoutRect::new(0.0, 20.0, 240.0, 20.0)),
-        (cell_a, LayoutRect::new(0.0, 20.0, 120.0, 20.0)),
-        (cell_b, LayoutRect::new(120.0, 20.0, 120.0, 20.0)),
+        (cell_a, LayoutRect::new(40.0, 20.0, 100.0, 20.0)),
+        (cell_b, LayoutRect::new(140.0, 20.0, 100.0, 20.0)),
+        (row_header, LayoutRect::new(0.0, 20.0, 40.0, 20.0)),
     ] {
         layout.nodes.insert(
             id,
@@ -183,11 +194,22 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
     assert_eq!(grid.children[0].children.iter().map(|node| node.role).collect::<Vec<_>>(), vec!["columnheader", "columnheader"]);
     assert_eq!(grid.children[0].children[0].label.as_deref(), Some("A"));
     assert_eq!(grid.children[1].role, "row");
-    assert_eq!(grid.children[1].children.iter().map(|node| node.role).collect::<Vec<_>>(), vec!["gridcell", "gridcell"]);
-    assert_eq!(grid.children[1].children[0].label.as_deref(), Some("one; A1"));
-    assert_eq!(grid.children[1].children[1].value.as_deref(), Some("two"));
-    assert_eq!(grid.children[1].children[1].selected, Some(true));
-    assert_eq!(grid.active_descendant.as_deref(), Some(grid.children[1].children[1].dom_id.as_str()));
+    assert_eq!(
+        grid.children[1]
+            .children
+            .iter()
+            .map(|node| node.role)
+            .collect::<Vec<_>>(),
+        vec!["rowheader", "gridcell", "gridcell"]
+    );
+    assert_eq!(grid.children[1].children[0].label.as_deref(), Some("1"));
+    assert_eq!(grid.children[1].children[1].label.as_deref(), Some("one; A1"));
+    assert_eq!(grid.children[1].children[2].value.as_deref(), Some("two"));
+    assert_eq!(grid.children[1].children[2].selected, Some(true));
+    assert_eq!(
+        grid.active_descendant.as_deref(),
+        Some(grid.children[1].children[2].dom_id.as_str())
+    );
 }
 
 #[test]

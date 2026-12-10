@@ -169,6 +169,8 @@ pub enum Role {
     /// announces time-based media differently and offers transport controls
     /// for it.
     Video,
+    /// A header cell naming a row.
+    RowHeader,
 }
 
 /// The kind of popup controlled by a semantic node.
@@ -551,6 +553,7 @@ mod tests {
         assert_eq!(Role::Status as u8, 35);
         assert_eq!(Role::SpinButton as u8, 36);
         assert_eq!(Role::Video as u8, 37);
+        assert_eq!(Role::RowHeader as u8, 38);
     }
 
     #[test]

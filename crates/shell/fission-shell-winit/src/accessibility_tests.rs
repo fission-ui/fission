@@ -1172,6 +1172,16 @@ fn maps_radio_semantics_to_accesskit_radio_button() {
     assert_eq!(access_role_for(&semantics), AccessRole::RadioButton);
 }
 
+#[test]
+fn maps_row_header_semantics_to_accesskit_row_header() {
+    let semantics = Semantics {
+        role: Role::RowHeader,
+        ..Semantics::default()
+    };
+
+    assert_eq!(access_role_for(&semantics), AccessRole::RowHeader);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct UpdateRange(String);
 

@@ -1630,6 +1630,7 @@ mod imp {
             Role::TableRow => AccessRole::Row,
             Role::TableCell => AccessRole::Cell,
             Role::ColumnHeader => AccessRole::ColumnHeader,
+            Role::RowHeader => AccessRole::RowHeader,
             Role::ProgressBar => AccessRole::ProgressIndicator,
             Role::Tooltip => AccessRole::Tooltip,
             Role::Status => AccessRole::Status,

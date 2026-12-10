@@ -2306,6 +2306,7 @@ impl HtmlRenderer<'_> {
             | Role::TableRow
             | Role::TableCell
             | Role::ColumnHeader
+            | Role::RowHeader
             | Role::ProgressBar
             | Role::Tooltip
             | Role::Status
@@ -4777,6 +4778,7 @@ fn semantic_html_role(role: Role) -> Option<&'static str> {
         Role::TableRow => Some("row"),
         Role::TableCell => Some("cell"),
         Role::ColumnHeader => Some("columnheader"),
+        Role::RowHeader => Some("rowheader"),
         Role::ProgressBar => Some("progressbar"),
         Role::Tooltip => Some("tooltip"),
         Role::Status => Some("status"),
@@ -4838,7 +4840,12 @@ fn semantic_html_attrs(ir: &CoreIR, node_id: WidgetId, semantics: &Semantics) ->
     if let Some(selected) = semantics.selected.filter(|_| {
         matches!(
             semantics.role,
-            Role::Option | Role::Tab | Role::TreeItem | Role::TableRow | Role::ColumnHeader
+            Role::Option
+                | Role::Tab
+                | Role::TreeItem
+                | Role::TableRow
+                | Role::ColumnHeader
+                | Role::RowHeader
         )
     }) {
         attrs.push_str(&format!(" aria-selected=\"{selected}\""));
