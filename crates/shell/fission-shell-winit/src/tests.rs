@@ -502,6 +502,109 @@ fn live_text_pipeline(payload: Option<Vec<u8>>) -> (crate::Pipeline, WidgetId) {
     (pipeline, target)
 }
 
+#[derive(Debug)]
+struct ConfiguredTextSurfaceLowerer {
+    owner: WidgetId,
+    child: WidgetId,
+}
+
+impl fission_core::authoring::LowerWidget for ConfiguredTextSurfaceLowerer {
+    fn lower_dyn(&self, cx: &mut fission_core::authoring::LoweringContext) -> WidgetId {
+        fission_core::authoring::IrBuilder::new(
+            self.child,
+            Op::Layout(LayoutOp::Box {
+                width: Some(120.0),
+                height: Some(32.0),
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                aspect_ratio: None,
+            }),
+        )
+        .build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        Some(self.owner)
+    }
+}
+
+#[derive(Debug)]
+struct ConfiguredTextSurface;
+
+impl fission_core::authoring::CustomRenderObject for ConfiguredTextSurface {
+    fn receives_text_edit_results(&self) -> bool {
+        true
+    }
+
+    fn editing_value(&self) -> Option<fission_core::TextEditingValue> {
+        Some(fission_core::TextEditingValue::from_text("draft"))
+    }
+
+    fn text_input_semantics(&self) -> Option<Semantics> {
+        Some(Semantics {
+            role: Role::TextInput,
+            label: Some("Canvas body".into()),
+            text_field_name: Some("body".into()),
+            text_input_type: fission_core::TextInputType::EmailAddress,
+            text_input_action: fission_core::TextInputAction::Search,
+            multiline: false,
+            autocorrect: false,
+            spell_check: false,
+            ..Semantics::default()
+        })
+    }
+}
+
+#[test]
+fn focused_custom_text_surface_supplies_web_input_config_and_semantic_owner() {
+    let owner = WidgetId::explicit("configured-text-owner");
+    let child = WidgetId::explicit("configured-text-child");
+    let widget = fission_core::authoring::custom_widget_with_render_object(
+        "ConfiguredTextSurface",
+        ConfiguredTextSurfaceLowerer { owner, child },
+        ConfiguredTextSurface,
+    );
+    let env = fission_core::Env::default();
+    let runtime_state = fission_core::env::RuntimeState::default();
+    let mut lowering = fission_core::authoring::LoweringContext::new(
+        &env,
+        &runtime_state,
+        None,
+        None,
+    );
+    let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
+    lowering.set_root(root);
+    let mut ir = lowering.into_ir();
+    assert_eq!(root, owner);
+    ir.nodes.get_mut(&owner).expect("custom owner node").op = Op::Semantics(Semantics {
+        role: Role::TextInput,
+        value: Some("draft".into()),
+        text_editable: true,
+        focusable: true,
+        ..Semantics::default()
+    });
+    ir.set_root(owner);
+
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.interaction.set_focused(Some(owner));
+
+    let config = super::focused_text_input_config(&runtime, Some(&ir))
+        .expect("custom text input config");
+    assert_eq!(config.accessibility_label.as_deref(), Some("Canvas body"));
+    assert_eq!(config.name.as_deref(), Some("body"));
+    assert_eq!(config.text_input_type, fission_core::TextInputType::EmailAddress);
+    assert_eq!(config.text_input_action, fission_core::TextInputAction::Search);
+    assert!(!config.multiline);
+    assert!(!config.autocorrect);
+    let owner_id = owner.to_string();
+    assert_eq!(config.web_text_owner_id.as_deref(), Some(owner_id.as_str()));
+}
+
 #[test]
 fn initial_window_maximization_is_opt_in() {
     let default_attributes = build_window_attributes(

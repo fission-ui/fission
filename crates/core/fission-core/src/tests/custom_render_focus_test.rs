@@ -6,8 +6,10 @@ use crate::event::{
 use crate::internal::{CustomEventResult, CustomRenderObject, InternalRenderNode};
 use crate::ui::custom_render::{CustomHitResult, CustomPointerEvent, CustomPointerEventResult};
 use crate::Runtime;
-use fission_ir::{LayoutOp, Op, Role, Semantics, WidgetId};
-use fission_layout::{LayoutEngine, LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot};
+use fission_ir::{CoreIR, LayoutOp, Op, Role, Semantics, WidgetId};
+use fission_layout::{
+    LayoutEngine, LayoutNodeGeometry, LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot,
+};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -162,6 +164,7 @@ impl CustomRenderObject for RecordingTextSurface {
 struct RecordingImeHandler {
     allowed: AtomicBool,
     editing_value: Mutex<Option<crate::TextEditingValue>>,
+    cursor_area: Mutex<Option<LayoutRect>>,
 }
 
 impl ImeHandler for RecordingImeHandler {
@@ -169,7 +172,9 @@ impl ImeHandler for RecordingImeHandler {
         self.allowed.store(allowed, Ordering::Relaxed);
     }
 
-    fn set_ime_cursor_area(&self, _rect: LayoutRect) {}
+    fn set_ime_cursor_area(&self, rect: LayoutRect) {
+        *self.cursor_area.lock().unwrap() = Some(rect);
+    }
 
     fn set_editing_value(&self, value: &crate::TextEditingValue) {
         *self.editing_value.lock().unwrap() = Some(value.clone());
@@ -419,6 +424,425 @@ impl CustomRenderObject for CapturingSurface {
             CustomPointerEventResult::consumed()
         }
     }
+}
+
+#[derive(Debug)]
+struct ViewportForwardingSurface {
+    events: Arc<Mutex<Vec<RecordedPointerEvent>>>,
+}
+
+impl CustomRenderObject for ViewportForwardingSurface {
+    fn accepts_text_input(&self) -> bool {
+        true
+    }
+
+    fn hit_test(&self, local_point: LayoutPoint, node_rect: LayoutRect) -> CustomHitResult {
+        if local_point.x >= 0.0
+            && local_point.y >= 0.0
+            && local_point.x < node_rect.width()
+            && local_point.y < node_rect.height()
+        {
+            CustomHitResult::inside(Some(local_point.x as usize))
+        } else {
+            CustomHitResult::miss()
+        }
+    }
+
+    fn handle_pointer_event(
+        &self,
+        _node_id: WidgetId,
+        event: &CustomPointerEvent,
+        node_rect: LayoutRect,
+    ) -> CustomPointerEventResult {
+        self.events.lock().unwrap().push(RecordedPointerEvent {
+            event: event.event.clone(),
+            local_point: event.local_point,
+            node_rect,
+            hit: event.hit_result.hit,
+            byte_offset: event.hit_result.byte_offset,
+            captured: event.captured,
+        });
+        if matches!(event.event, PointerEvent::Down { .. }) {
+            CustomEventResult::consumed()
+                .capture_pointer()
+                .forward_touch_to_viewport()
+        } else {
+            CustomPointerEventResult::consumed()
+        }
+    }
+}
+
+fn lower_viewport_forwarding_surface(
+    surface_id: WidgetId,
+    viewport_id: WidgetId,
+    events: Arc<Mutex<Vec<RecordedPointerEvent>>>,
+) -> (fission_ir::CoreIR, LayoutSnapshot) {
+    let surface = crate::internal::custom_render_widget(InternalRenderNode {
+        debug_tag: "ViewportForwardingSurface".into(),
+        lowerer: Some(Arc::new(TextSurfaceLowerer { id: surface_id })),
+        render_object: Some(Arc::new(ViewportForwardingSurface { events })),
+    });
+    let widget: crate::Widget = crate::ui::widgets::InteractiveViewer {
+        id: Some(viewport_id),
+        semantic_label: Some("Reading area".into()),
+        child: surface,
+        pan_axis: crate::ui::widgets::ViewportPanAxis::Both,
+        ..Default::default()
+    }
+    .into();
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = widget.lower(&mut cx);
+    cx.ir.root = Some(root);
+    let layout_nodes = crate::lowering::build_layout_tree(&cx.ir, &env);
+    let mut layout_engine = LayoutEngine::new();
+    layout_engine.rebuild(&layout_nodes).unwrap();
+    let layout = layout_engine
+        .compute_layout(&layout_nodes, root, LayoutSize::new(320.0, 180.0), &|_| 0.0)
+        .unwrap();
+    (cx.ir, layout)
+}
+
+fn lower_viewport_with_secondary_child(
+    surface_id: WidgetId,
+    viewport_id: WidgetId,
+    events: Arc<Mutex<Vec<RecordedPointerEvent>>>,
+) -> (fission_ir::CoreIR, LayoutSnapshot) {
+    let surface = crate::internal::custom_render_widget(InternalRenderNode {
+        debug_tag: "ViewportForwardingSurface".into(),
+        lowerer: Some(Arc::new(TextSurfaceLowerer { id: surface_id })),
+        render_object: Some(Arc::new(ViewportForwardingSurface { events })),
+    });
+    let secondary_id = WidgetId::explicit("touch-secondary-target");
+    let secondary: crate::Widget = crate::ui::widgets::Container {
+        id: Some(secondary_id),
+        ..Default::default()
+    }
+    .size(320.0, 180.0)
+    .into();
+    let child: crate::Widget = crate::ui::widgets::Row {
+        children: vec![surface, secondary],
+        ..Default::default()
+    }
+    .into();
+    let widget: crate::Widget = crate::ui::widgets::InteractiveViewer {
+        id: Some(viewport_id),
+        semantic_label: Some("Reading area".into()),
+        child,
+        pan_axis: crate::ui::widgets::ViewportPanAxis::Both,
+        ..Default::default()
+    }
+    .into();
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = widget.lower(&mut cx);
+    cx.ir.root = Some(root);
+    let layout_nodes = crate::lowering::build_layout_tree(&cx.ir, &env);
+    let mut layout_engine = LayoutEngine::new();
+    layout_engine.rebuild(&layout_nodes).unwrap();
+    let layout = layout_engine
+        .compute_layout(&layout_nodes, root, LayoutSize::new(640.0, 180.0), &|_| 0.0)
+        .unwrap();
+    (cx.ir, layout)
+}
+
+#[test]
+fn second_non_custom_touch_claim_cancels_custom_capture_immediately() {
+    let surface_id = WidgetId::explicit("multi-touch-forwarding-surface");
+    let viewport_id = WidgetId::explicit("multi-touch-forwarding-viewport");
+    let secondary_id = WidgetId::explicit("touch-secondary-target");
+    let first_pointer = PointerId::contact(41);
+    let second_pointer = PointerId::contact(42);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (ir, layout) = lower_viewport_with_secondary_child(
+        surface_id,
+        viewport_id,
+        events.clone(),
+    );
+    let secondary_bounds = layout.get_node_rect(secondary_id).unwrap();
+    let secondary_point = LayoutPoint::new(
+        secondary_bounds.x() + secondary_bounds.width() / 2.0,
+        secondary_bounds.y() + secondary_bounds.height() / 2.0,
+    );
+    let first_point = LayoutPoint::new(40.0, 40.0);
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.viewport.reconcile(&ir);
+
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Down {
+                pointer_id: first_pointer,
+                kind: PointerKind::Touch,
+                point: first_point,
+                button: PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Down {
+                pointer_id: second_pointer,
+                kind: PointerKind::Touch,
+                point: secondary_point,
+                button: PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    {
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(matches!(recorded[0].event, PointerEvent::Down { .. }));
+        assert!(matches!(recorded[1].event, PointerEvent::Cancel { .. }));
+        assert!(recorded[1].captured);
+    }
+
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Cancel {
+                pointer_id: first_pointer,
+                kind: PointerKind::Touch,
+                point: first_point,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Up {
+                pointer_id: second_pointer,
+                kind: PointerKind::Touch,
+                point: secondary_point,
+                button: PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Down {
+                pointer_id: first_pointer,
+                kind: PointerKind::Touch,
+                point: first_point,
+                button: PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Cancel {
+                pointer_id: first_pointer,
+                kind: PointerKind::Touch,
+                point: first_point,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+
+    let recorded = events.lock().unwrap();
+    assert_eq!(recorded.len(), 4);
+    assert!(matches!(recorded[2].event, PointerEvent::Down { .. }));
+    assert!(!recorded[2].captured);
+    assert!(matches!(recorded[3].event, PointerEvent::Cancel { .. }));
+    assert!(recorded[3].captured);
+}
+
+#[test]
+fn custom_touch_tap_remains_custom_and_pan_claim_cancels_capture_until_up() {
+    let surface_id = WidgetId::explicit("touch-forwarding-surface");
+    let viewport_id = WidgetId::explicit("touch-forwarding-viewport");
+    let pointer_id = PointerId::contact(31);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (ir, layout) = lower_viewport_forwarding_surface(
+        surface_id,
+        viewport_id,
+        events.clone(),
+    );
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.viewport.reconcile(&ir);
+    let initial_transform = runtime
+        .runtime_state
+        .viewport
+        .transform(viewport_id)
+        .unwrap();
+    let down = |point| {
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    let moved = |point| {
+        InputEvent::Pointer(PointerEvent::Move {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            modifiers: 0,
+        })
+    };
+    let up = |point| {
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    let cancel = |point| {
+        InputEvent::Pointer(PointerEvent::Cancel {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            modifiers: 0,
+        })
+    };
+    let origin = LayoutPoint::new(40.0, 40.0);
+
+    runtime.handle_input(down(origin), &ir, &layout).unwrap();
+    runtime
+        .handle_input(moved(LayoutPoint::new(42.0, 42.0)), &ir, &layout)
+        .unwrap();
+    runtime
+        .handle_input(up(LayoutPoint::new(42.0, 42.0)), &ir, &layout)
+        .unwrap();
+    {
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 3);
+        assert!(matches!(recorded[0].event, PointerEvent::Down { .. }));
+        assert!(matches!(recorded[1].event, PointerEvent::Move { .. }));
+        assert!(matches!(recorded[2].event, PointerEvent::Up { .. }));
+        assert!(recorded[0].hit);
+        assert!(recorded[0].byte_offset.is_some());
+        assert!(!recorded[0].captured);
+        assert!(recorded[1].captured);
+        assert!(recorded[2].captured);
+    }
+    assert_eq!(
+        runtime
+            .runtime_state
+            .viewport
+            .transform(viewport_id)
+            .unwrap()
+            .translation,
+        initial_transform.translation
+    );
+
+    let drag_start = LayoutPoint::new(40.0, 40.0);
+    let drag_end = LayoutPoint::new(70.0, 60.0);
+    runtime.handle_input(down(drag_start), &ir, &layout).unwrap();
+    runtime.handle_input(moved(drag_end), &ir, &layout).unwrap();
+    runtime
+        .handle_input(moved(LayoutPoint::new(100.0, 90.0)), &ir, &layout)
+        .unwrap();
+    runtime.handle_input(up(LayoutPoint::new(100.0, 90.0)), &ir, &layout).unwrap();
+    runtime
+        .handle_input(down(LayoutPoint::new(70.0, 60.0)), &ir, &layout)
+        .unwrap();
+    runtime
+        .handle_input(cancel(LayoutPoint::new(70.0, 60.0)), &ir, &layout)
+        .unwrap();
+
+    let transform = runtime
+        .runtime_state
+        .viewport
+        .transform(viewport_id)
+        .unwrap();
+    assert!(transform.translation[0] > initial_transform.translation[0]);
+    assert!(transform.translation[1] > initial_transform.translation[1]);
+    let recorded = events.lock().unwrap();
+    assert_eq!(recorded.len(), 7);
+    assert!(matches!(recorded[3].event, PointerEvent::Down { .. }));
+    assert!(!recorded[3].captured);
+    assert!(matches!(recorded[4].event, PointerEvent::Cancel { .. }));
+    assert!(recorded[4].captured);
+    assert!(matches!(recorded[5].event, PointerEvent::Down { .. }));
+    assert!(!recorded[5].captured);
+    assert!(matches!(recorded[6].event, PointerEvent::Cancel { .. }));
+    assert!(recorded[6].captured);
+}
+
+#[test]
+fn custom_touch_viewport_pan_cancel_releases_custom_capture() {
+    let surface_id = WidgetId::explicit("touch-cancel-surface");
+    let viewport_id = WidgetId::explicit("touch-cancel-viewport");
+    let pointer_id = PointerId::contact(32);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (ir, layout) = lower_viewport_forwarding_surface(
+        surface_id,
+        viewport_id,
+        events.clone(),
+    );
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.viewport.reconcile(&ir);
+    let down = |point| {
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    let moved = |point| {
+        InputEvent::Pointer(PointerEvent::Move {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            modifiers: 0,
+        })
+    };
+    let cancel = |point| {
+        InputEvent::Pointer(PointerEvent::Cancel {
+            pointer_id,
+            kind: PointerKind::Touch,
+            point,
+            modifiers: 0,
+        })
+    };
+    let start = LayoutPoint::new(50.0, 50.0);
+
+    runtime.handle_input(down(start), &ir, &layout).unwrap();
+    runtime
+        .handle_input(moved(LayoutPoint::new(80.0, 70.0)), &ir, &layout)
+        .unwrap();
+    runtime
+        .handle_input(cancel(LayoutPoint::new(80.0, 70.0)), &ir, &layout)
+        .unwrap();
+    runtime
+        .handle_input(down(LayoutPoint::new(80.0, 70.0)), &ir, &layout)
+        .unwrap();
+    runtime
+        .handle_input(moved(LayoutPoint::new(82.0, 72.0)), &ir, &layout)
+        .unwrap();
+
+    let recorded = events.lock().unwrap();
+    assert_eq!(recorded.len(), 4);
+    assert!(matches!(recorded[0].event, PointerEvent::Down { .. }));
+    assert!(matches!(recorded[1].event, PointerEvent::Cancel { .. }));
+    assert!(matches!(recorded[2].event, PointerEvent::Down { .. }));
+    assert!(matches!(recorded[3].event, PointerEvent::Move { .. }));
+    assert!(recorded[1].captured);
+    assert!(!recorded[2].captured);
+    assert!(recorded[3].captured);
 }
 
 #[derive(Debug)]
@@ -732,6 +1156,192 @@ fn custom_pointer_capture_maps_nested_transforms_and_releases_on_up_or_cancel() 
     assert!(matches!(events[4].event, PointerEvent::Down { .. }));
     assert!(matches!(events[5].event, PointerEvent::Cancel { .. }));
     assert!(events[5].captured);
+}
+
+#[test]
+fn custom_render_geometry_maps_through_transforms_and_clips_at_scroll_edges() {
+    let owner = WidgetId::explicit("geometry-owner");
+    let transform = WidgetId::explicit("geometry-transform");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        owner,
+        Op::Structural(fission_ir::StructuralOp::Group { stable_hash: 1 }),
+        Vec::new(),
+    );
+    ir.add_node(
+        transform,
+        Op::Layout(LayoutOp::Transform {
+            transform: [
+                2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 40.0, 30.0,
+                0.0, 1.0,
+            ],
+        }),
+        vec![owner],
+    );
+    ir.set_root(transform);
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(240.0, 200.0));
+    for (id, rect) in [
+        (transform, LayoutRect::new(0.0, 0.0, 200.0, 160.0)),
+        (owner, LayoutRect::new(10.0, 20.0, 100.0, 50.0)),
+    ] {
+        layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+    let runtime = Runtime::default();
+    let mapped = runtime
+        .map_custom_render_local_rect(
+            &ir,
+            &layout,
+            owner,
+            LayoutRect::new(5.0, 6.0, 2.0, 12.0),
+        )
+        .unwrap();
+    assert_eq!(mapped, LayoutRect::new(70.0, 82.0, 4.0, 24.0));
+
+    let scroll = WidgetId::explicit("geometry-scroll");
+    let clipped_owner = WidgetId::explicit("geometry-clipped-owner");
+    let mut clipped_ir = CoreIR::new();
+    clipped_ir.add_node(
+        clipped_owner,
+        Op::Structural(fission_ir::StructuralOp::Group { stable_hash: 2 }),
+        Vec::new(),
+    );
+    clipped_ir.add_node(
+        scroll,
+        Op::Layout(LayoutOp::Scroll {
+            direction: fission_ir::FlexDirection::Row,
+            show_scrollbar: false,
+            width: None,
+            height: None,
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
+            padding: [0.0; 4],
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+        }),
+        vec![clipped_owner],
+    );
+    clipped_ir.set_root(scroll);
+    let mut clipped_layout = LayoutSnapshot::new(LayoutSize::new(200.0, 120.0));
+    for (id, rect) in [
+        (scroll, LayoutRect::new(20.0, 20.0, 50.0, 50.0)),
+        (clipped_owner, LayoutRect::new(60.0, 25.0, 40.0, 20.0)),
+    ] {
+        clipped_layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+    let local = LayoutRect::new(0.0, 0.0, 20.0, 10.0);
+    let mapped = runtime
+        .map_custom_render_local_rect(&clipped_ir, &clipped_layout, clipped_owner, local)
+        .unwrap();
+    let clipped = runtime
+        .clip_custom_render_geometry_rect(&clipped_ir, &clipped_layout, clipped_owner, mapped)
+        .unwrap();
+    let scroll_bounds = clipped_layout.get_node_rect(scroll).unwrap();
+    assert!(clipped.x() >= scroll_bounds.x());
+    assert!(clipped.right() <= scroll_bounds.right());
+    assert_eq!(clipped.y(), mapped.y());
+    assert!(clipped.width() < mapped.width());
+    assert_eq!(clipped.height(), mapped.height());
+    let offscreen = runtime
+        .map_custom_render_local_rect(
+            &clipped_ir,
+            &clipped_layout,
+            clipped_owner,
+            LayoutRect::new(40.0, 0.0, 10.0, 10.0),
+        )
+        .unwrap();
+    let caret = runtime
+        .clip_custom_render_geometry_rect_or_caret(
+            &clipped_ir,
+            &clipped_layout,
+            clipped_owner,
+            offscreen,
+        )
+        .unwrap();
+    assert_eq!(caret.width(), 0.0);
+    assert_eq!(caret.height(), 0.0);
+    assert_eq!(caret.x(), scroll_bounds.right());
+    assert!(caret.y() >= scroll_bounds.y());
+    assert!(caret.y() <= scroll_bounds.bottom());
+}
+
+#[derive(Debug)]
+struct RecordingCaretSurface {
+    received_node_rect: Arc<Mutex<Option<LayoutRect>>>,
+}
+
+impl CustomRenderObject for RecordingCaretSurface {
+    fn accepts_text_input(&self) -> bool {
+        true
+    }
+
+    fn ime_cursor_area(&self, node_rect: LayoutRect) -> Option<LayoutRect> {
+        *self.received_node_rect.lock().unwrap() = Some(node_rect);
+        Some(LayoutRect::new(4.0, 6.0, 1.0, 12.0))
+    }
+}
+
+#[test]
+fn custom_render_ime_caret_uses_owner_local_geometry_without_viewport_clipping() {
+    let id = WidgetId::explicit("caret-owner");
+    let semantics_id = WidgetId::explicit("caret-owner.semantics");
+    let received_node_rect = Arc::new(Mutex::new(None));
+    let surface = crate::internal::custom_render_widget(InternalRenderNode {
+        debug_tag: "CaretSurface".into(),
+        lowerer: Some(Arc::new(AutofocusTextSurfaceLowerer {
+            id,
+            semantics_id,
+            autofocus: true,
+        })),
+        render_object: Some(Arc::new(RecordingCaretSurface {
+            received_node_rect: received_node_rect.clone(),
+        })),
+    });
+    let transform: crate::Widget = crate::ui::widgets::Transform::new(
+        surface,
+        [
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 500.0, 400.0,
+            0.0, 1.0,
+        ],
+    )
+    .into();
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = transform.lower(&mut cx);
+    cx.ir.root = Some(root);
+    let layout_nodes = crate::lowering::build_layout_tree(&cx.ir, &env);
+    let mut layout_engine = LayoutEngine::new();
+    layout_engine.rebuild(&layout_nodes).unwrap();
+    let layout = layout_engine
+        .compute_layout(&layout_nodes, root, LayoutSize::new(320.0, 180.0), &|_| 0.0)
+        .unwrap();
+    let owner_rect = layout.get_node_rect(id).unwrap();
+    let transform_rect = layout.get_node_rect(root).unwrap();
+    let ime = Arc::new(RecordingImeHandler::default());
+    let mut runtime = Runtime::default().with_ime_handler(ime.clone());
+    runtime.reconcile_focus(&cx.ir).unwrap();
+    runtime.update_focused_ime_state(&cx.ir, &layout);
+
+    assert_eq!(*received_node_rect.lock().unwrap(), Some(owner_rect));
+    let caret = ime.cursor_area.lock().unwrap().unwrap();
+    let expected_x = transform_rect.x() + 2.0 * (owner_rect.x() + 4.0 - transform_rect.x()) + 500.0;
+    let expected_y = transform_rect.y() + 2.0 * (owner_rect.y() + 6.0 - transform_rect.y()) + 400.0;
+    assert_eq!(caret, LayoutRect::new(expected_x, expected_y, 2.0, 24.0));
+    assert!(caret.x() > layout.viewport_size.width);
 }
 
 #[derive(Debug)]

@@ -732,6 +732,15 @@ pub struct SemanticNode {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    /// UTF-8 byte range represented by a structural text node.
+    #[serde(default)]
+    pub text_range: Option<(usize, usize)>,
+    /// Heading level for a structural heading node.
+    #[serde(default)]
+    pub heading_level: Option<u8>,
+    /// Hyperlink destination for a structural link node.
+    #[serde(default)]
+    pub link_target: Option<String>,
     pub value_present: bool,
     pub focusable: bool,
     /// Legacy payloads omit this field and therefore default it to `true`,

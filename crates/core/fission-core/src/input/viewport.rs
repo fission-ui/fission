@@ -97,6 +97,23 @@ pub struct ViewportStateMap {
 }
 
 impl ViewportStateMap {
+    pub(crate) fn captured_viewport(&self, pointer_id: PointerId) -> Option<WidgetId> {
+        self.captures.get(&pointer_id).copied()
+    }
+
+    pub(crate) fn allow_pan_for_pointer(&mut self, pointer_id: PointerId) {
+        let Some(viewport_id) = self.captures.get(&pointer_id).copied() else {
+            return;
+        };
+        if let Some(contact) = self
+            .states
+            .get_mut(&viewport_id)
+            .and_then(|state| state.contacts.get_mut(&pointer_id))
+        {
+            contact.child_claimed = false;
+        }
+    }
+
     pub fn transform(&self, id: WidgetId) -> Option<ViewportTransform> {
         self.states.get(&id).map(|state| state.transform)
     }

@@ -211,6 +211,59 @@ fn physical_key_on_the_ime_bridge_is_applied_once() -> Result<()> {
 }
 
 #[test]
+fn current_item_dom_control_exposes_state_and_activates_from_the_keyboard() -> Result<()> {
+    let Some(url) = browser_url() else {
+        eprintln!("set FISSION_WEB_SMOKE_URL to run the browser current-item test");
+        return Ok(());
+    };
+    let client = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+    let query = SelectorQuery::semantic_identifier("web-smoke.current-section");
+    client.wait_for_visible(query.clone(), 10_000)?;
+
+    let semantic = client.resolve_selector(query.clone())?;
+    assert!(semantic.focusable);
+    assert!(semantic.sequential_focusable);
+    assert_eq!(semantic.current_item.as_deref(), Some("location"));
+    let initial_dom = client.browser_evaluate_json(
+        r#"(() => {
+            const element = document.querySelector('[data-fission-semantics="web-smoke.current-section"]');
+            return {
+                tag: element?.tagName ?? null,
+                current: element?.getAttribute('aria-current') ?? null,
+                tabIndex: element?.tabIndex ?? null,
+                accessibleName: element?.getAttribute('aria-label') ?? null,
+            };
+        })()"#,
+    )?;
+    assert_eq!(
+        initial_dom,
+        serde_json::json!({
+            "tag": "BUTTON",
+            "current": "location",
+            "tabIndex": 0,
+            "accessibleName": "Current section (Activations: 0)",
+        })
+    );
+
+    client.focus_selector(query)?;
+    assert_eq!(
+        client.browser_evaluate_json(
+            "document.activeElement?.getAttribute('data-fission-semantics') ?? null",
+        )?,
+        serde_json::json!("web-smoke.current-section")
+    );
+    client.press_key("Enter", 0)?;
+    client.wait_for_text("Activations: 1", 10_000)?;
+    assert_eq!(
+        client.browser_evaluate_json(
+            r#"document.querySelector('[data-fission-semantics="web-smoke.current-section"]')?.getAttribute('aria-current') ?? null"#,
+        )?,
+        serde_json::json!("location")
+    );
+    Ok(())
+}
+
+#[test]
 fn browser_renderer_paints_cjk_and_emoji_glyph_fallbacks() -> Result<()> {
     let Some(url) = browser_url() else {
         eprintln!("set FISSION_WEB_SMOKE_URL to run the browser font-fallback test");
@@ -498,5 +551,149 @@ fn canvas_text_adapter_reconciles_complete_browser_edits() -> Result<()> {
         changed_pixels_in_bounds(&baseline, &edited, bounds) > 100,
         "the styled TextInput accepted its value but did not paint visible glyphs"
     );
+    Ok(())
+}
+
+#[test]
+fn browser_text_structure_uses_one_ordered_browse_tree() -> Result<()> {
+    let Some(url) = browser_url() else {
+        eprintln!("set FISSION_WEB_SMOKE_URL to run the browser text-structure test");
+        return Ok(());
+    };
+    let client = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+    let initial = client.browser_evaluate_json(
+        r#"(() => {
+            const root = document.querySelector('div[data-fission-text-owner]');
+            if (!root) return { found: false };
+            const paragraph = root.querySelector('[role="paragraph"]');
+            const heading = root.querySelector('[role="heading"]');
+            const list = root.querySelector('[role="list"]');
+            const item = root.querySelector('[role="listitem"]');
+            const link = root.querySelector('a[href]:not([aria-hidden="true"])');
+            const hitAnchors = [...root.querySelectorAll('a[data-fission-text-hit-fragment]')];
+            const hitRects = hitAnchors
+                .map((element) => element.getBoundingClientRect())
+                .sort((left, right) => left.top - right.top);
+            const wrappedGapClear = hitRects.length === 2
+                && hitRects[0].bottom < hitRects[1].top
+                && hitRects[0].right > hitRects[1].right
+                && !document.elementFromPoint(
+                    (hitRects[0].right + hitRects[1].left) / 2,
+                    (hitRects[0].bottom + hitRects[1].top) / 2,
+                )?.closest('[data-fission-text-hit-fragment]');
+            const localOrigin = hitRects.length === 2
+                && Math.abs(hitRects[1].left - root.getBoundingClientRect().left) < 3;
+            const range = (element) => {
+                const value = element?.getAttribute('data-fission-text-range');
+                if (!value) return null;
+                const [start, end] = value.split(':').map(Number);
+                return Number.isInteger(start) && Number.isInteger(end) ? { start, end } : null;
+            };
+            const contained = (parent, child) => {
+                const outer = range(parent);
+                const inner = range(child);
+                return !!outer && !!inner && outer.start <= inner.start && inner.end <= outer.end;
+            };
+            const bounds = [root, paragraph, heading, list, item, link]
+                .filter(Boolean)
+                .map((element) => element.getBoundingClientRect());
+            return {
+                found: true,
+                owner: root.getAttribute('data-fission-text-owner'),
+                text: root.textContent,
+                ariaLabels: root.querySelectorAll('[aria-label]').length,
+                exposedLinks: root.querySelectorAll('a[href]:not([aria-hidden="true"])').length,
+                hitFragments: hitAnchors.length,
+                hitAnchorsHidden: hitAnchors.every((anchor) =>
+                    anchor.getAttribute('aria-hidden') === 'true' && anchor.tabIndex === -1),
+                linkText: link?.textContent ?? null,
+                localOrigin,
+                wrappedGapClear,
+                roles: {
+                    paragraph: paragraph?.getAttribute('role') ?? null,
+                    heading: heading?.getAttribute('role') ?? null,
+                    headingLevel: heading?.getAttribute('aria-level') ?? null,
+                    list: list?.getAttribute('role') ?? null,
+                    item: item?.getAttribute('role') ?? null,
+                    link: link?.tagName ?? null,
+                },
+                nested: heading?.parentElement === paragraph
+                    && list?.parentElement === paragraph
+                    && item?.parentElement === list
+                    && link?.parentElement === item
+                    && contained(paragraph, heading)
+                    && contained(paragraph, list)
+                    && contained(list, item)
+                    && contained(item, link),
+                href: link?.getAttribute('href') ?? null,
+                boundsValid: bounds.length === 6 && bounds.every((rect) => rect.width > 0 && rect.height > 0)
+                    && hitRects.every((rect) => rect.width > 0 && rect.height > 0),
+                visibleWhileInactive: root.getAttribute('aria-hidden') !== 'true',
+            };
+        })()"#,
+    )?;
+    assert_eq!(initial["found"], true);
+    assert_eq!(initial["text"], "Title 🙂 item li\nnk");
+    assert_eq!(initial["ariaLabels"], 0);
+    assert_eq!(initial["exposedLinks"], 1);
+    assert_eq!(initial["hitFragments"], 2);
+    assert_eq!(initial["hitAnchorsHidden"], true);
+    assert_eq!(initial["linkText"], "li\nnk");
+    assert_eq!(initial["localOrigin"], true);
+    assert_eq!(initial["wrappedGapClear"], true);
+    assert_eq!(initial["roles"]["paragraph"], "paragraph");
+    assert_eq!(initial["roles"]["heading"], "heading");
+    assert_eq!(initial["roles"]["headingLevel"], "2");
+    assert_eq!(initial["roles"]["list"], "list");
+    assert_eq!(initial["roles"]["item"], "listitem");
+    assert_eq!(initial["roles"]["link"], "A");
+    assert_eq!(initial["href"], "https://example.com/section");
+    assert_eq!(initial["nested"], true);
+    assert_eq!(initial["boundsValid"], true);
+    assert_eq!(initial["visibleWhileInactive"], true);
+
+    client.focus_selector(SelectorQuery::semantic_identifier(
+        "web-smoke.text.structured",
+    ))?;
+    let editing = client.browser_evaluate_json(
+        r#"(() => {
+            const root = document.querySelector('div[data-fission-text-owner]');
+            const editor = document.activeElement;
+            return {
+                tag: editor?.tagName ?? null,
+                ariaLabel: editor?.getAttribute('aria-label') ?? null,
+                value: editor?.value ?? null,
+                editorOwner: editor?.getAttribute('data-fission-text-owner') ?? null,
+                treeOwner: root?.getAttribute('data-fission-text-owner') ?? null,
+                treeHidden: root?.getAttribute('aria-hidden') === 'true',
+                treeInert: root?.hasAttribute('inert') ?? false,
+            };
+        })()"#,
+    )?;
+    assert_eq!(editing["tag"], "TEXTAREA");
+    assert_eq!(editing["ariaLabel"], "Structured draft");
+    assert_eq!(editing["value"], "Title 🙂 item li\nnk");
+    assert_eq!(editing["editorOwner"], initial["owner"]);
+    assert_eq!(editing["treeOwner"], initial["owner"]);
+    assert_eq!(editing["treeHidden"], true);
+    assert_eq!(editing["treeInert"], true);
+
+    client.focus_selector(SelectorQuery::semantic_identifier(
+        "web-smoke.text.primary",
+    ))?;
+    let browsing = client.browser_evaluate_json(
+        r#"(() => {
+            const root = document.querySelector('div[data-fission-text-owner]');
+            const editor = document.activeElement;
+            return {
+                editorOwner: editor?.getAttribute('data-fission-text-owner') ?? null,
+                treeHidden: root?.getAttribute('aria-hidden') === 'true',
+                treeInert: root?.hasAttribute('inert') ?? false,
+            };
+        })()"#,
+    )?;
+    assert_eq!(browsing["editorOwner"], Value::Null);
+    assert_eq!(browsing["treeHidden"], false);
+    assert_eq!(browsing["treeInert"], false);
     Ok(())
 }

@@ -10,9 +10,9 @@ use crate::event::{PointerEvent, PointerId};
 use crate::text_editing::{TextEditResult, TextEditingValue};
 use crate::ui::node::InternalRenderNode;
 use crate::ui::Widget;
-use fission_ir::{AnyRenderObject, Role, Semantics, WidgetId};
+use fission_ir::{AnyRenderObject, Hyperlink, Role, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
-use std::fmt::Debug;
+use std::{fmt::Debug, ops::Range};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
@@ -140,6 +140,7 @@ impl CustomEventResult {
         CustomPointerEventResult {
             result: self,
             capture_pointer: true,
+            forward_touch_to_viewport: false,
             focus_target: None,
         }
     }
@@ -162,6 +163,13 @@ pub struct CustomPointerEventResult {
     /// Capture a handled `Down` event and route its `Move`, `Up`, and `Cancel`
     /// events to this node even when they fall outside its bounds.
     pub capture_pointer: bool,
+    /// Forward captured touch lifecycle events to the nearest interactive
+    /// viewport. The viewport may claim a drag after its pan threshold; when
+    /// that happens the runtime sends this object one `Cancel` and suppresses
+    /// the remaining custom pointer events until the physical sequence ends.
+    /// This is effective only when returned for a handled touch `Down` that
+    /// also requests pointer capture.
+    pub forward_touch_to_viewport: bool,
     /// Optional enabled focus target to focus when this object handles a
     /// primary pointer down. This can point to an editable control elsewhere
     /// in the widget tree when the custom surface only supplies pointer input.
@@ -186,12 +194,148 @@ pub enum CustomTextDirection {
 /// surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CustomTextCharacterGeometry {
-    /// Character bounds in runtime window-layout coordinates, after ancestor
-    /// scrolling and transforms. The rectangle also defines the caret edges
-    /// and selection highlight area for this character.
+    /// Character bounds relative to the custom render owner's top-left before
+    /// ancestor scrolling and transforms. The rectangle also defines the caret
+    /// edges and selection highlight area for this character.
     pub bounds: LayoutRect,
     /// Logical text direction within these bounds.
     pub direction: CustomTextDirection,
+}
+
+/// Semantic role for a range of text exposed by a custom editable surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomTextSemanticRole {
+    /// A paragraph of text.
+    Paragraph,
+    /// A heading with its document outline level, from 1 through 6.
+    Heading { level: u8 },
+    /// A list container.
+    List,
+    /// One item within a list.
+    ListItem,
+    /// A link within the text.
+    Link,
+}
+
+/// A structural semantic range within a custom editable text value.
+///
+/// Ranges use UTF-8 byte offsets into the authoritative editing value. The
+/// descriptor contains no text copy: hosts derive its accessible name and
+/// bounds from the current value and [`CustomRenderObject::accessibility_text_geometry`].
+/// `parent` names another span in the same returned list, allowing nested
+/// structures such as a list item containing a link. IDs must remain stable
+/// when edits shift a span's range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomTextSemanticSpan {
+    /// Stable identity for this span, scoped to the owning editable surface.
+    pub id: WidgetId,
+    /// Optional stable identifier for accessibility tooling.
+    pub identifier: Option<String>,
+    /// Optional ID of the containing span.
+    pub parent: Option<WidgetId>,
+    /// UTF-8 byte range into the current text value.
+    pub range: Range<usize>,
+    /// Structural role and heading level, when applicable.
+    pub role: CustomTextSemanticRole,
+    /// Optional destination for a link span.
+    pub hyperlink: Option<Hyperlink>,
+}
+
+/// Checks that custom text semantic ranges are well-formed and properly nested.
+///
+/// Ranges must be non-empty UTF-8 character-boundary ranges. IDs are unique,
+/// parents must exist and contain their children, and sibling ranges may not
+/// overlap. The heading level must be in `1..=6`; hyperlink metadata is only
+/// valid on link spans. Invalid sets are ignored by host accessibility trees.
+pub fn validate_custom_text_semantic_spans(
+    text: &str,
+    spans: &[CustomTextSemanticSpan],
+) -> bool {
+    use std::collections::HashMap;
+
+    let mut by_id = HashMap::with_capacity(spans.len());
+    for (index, span) in spans.iter().enumerate() {
+        if span.range.start >= span.range.end
+            || span.range.end > text.len()
+            || !text.is_char_boundary(span.range.start)
+            || !text.is_char_boundary(span.range.end)
+            || by_id.insert(span.id, index).is_some()
+        {
+            return false;
+        }
+        match span.role {
+            CustomTextSemanticRole::Heading { level } if !(1..=6).contains(&level) => {
+                return false;
+            }
+            CustomTextSemanticRole::Heading { .. }
+            | CustomTextSemanticRole::Paragraph
+            | CustomTextSemanticRole::List
+            | CustomTextSemanticRole::ListItem
+            | CustomTextSemanticRole::Link => {}
+        }
+        if span.hyperlink.is_some() && span.role != CustomTextSemanticRole::Link {
+            return false;
+        }
+    }
+
+    let mut parent_indices = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let Some(parent_id) = span.parent {
+            let Some(parent_index) = by_id.get(&parent_id).copied() else {
+                return false;
+            };
+            let parent = &spans[parent_index];
+            if parent.range.start > span.range.start || parent.range.end < span.range.end {
+                return false;
+            }
+            if matches!(span.role, CustomTextSemanticRole::ListItem)
+                && !matches!(parent.role, CustomTextSemanticRole::List)
+            {
+                return false;
+            }
+            parent_indices.push(Some(parent_index));
+        } else if matches!(span.role, CustomTextSemanticRole::ListItem) {
+            return false;
+        } else {
+            parent_indices.push(None);
+        }
+    }
+
+    let mut state = vec![0_u8; spans.len()];
+    let mut path = Vec::new();
+    for origin in 0..spans.len() {
+        path.clear();
+        let mut current = Some(origin);
+        while let Some(index) = current {
+            match state[index] {
+                1 => return false,
+                2 => break,
+                _ => {
+                    state[index] = 1;
+                    path.push(index);
+                    current = parent_indices[index];
+                }
+            }
+        }
+        for index in path {
+            state[index] = 2;
+        }
+    }
+
+    let mut siblings = spans
+        .iter()
+        .map(|span| (span.parent, span.range.start, span.range.end))
+        .collect::<Vec<_>>();
+    siblings.sort_unstable();
+    for pair in siblings.windows(2) {
+        let (previous_parent, _, previous_end) = pair[0];
+        let (current_parent, current_start, _) = pair[1];
+        if previous_parent == current_parent && current_start < previous_end {
+            return false;
+        }
+    }
+
+    true
 }
 
 impl CustomPointerEventResult {
@@ -208,6 +352,14 @@ impl CustomPointerEventResult {
     /// Requests capture of this pointer after a handled `Down` event.
     pub fn capture_pointer(mut self) -> Self {
         self.capture_pointer = true;
+        self
+    }
+
+    /// Allows the nearest interactive viewport to claim a captured touch drag
+    /// after the viewport's normal pan threshold, while preserving custom
+    /// handling for taps and movement below that threshold.
+    pub fn forward_touch_to_viewport(mut self) -> Self {
+        self.forward_touch_to_viewport = true;
         self
     }
 
@@ -231,6 +383,7 @@ impl From<CustomEventResult> for CustomPointerEventResult {
         Self {
             result,
             capture_pointer: false,
+            forward_touch_to_viewport: false,
             focus_target: None,
         }
     }
@@ -381,9 +534,11 @@ pub trait CustomRenderObject: Send + Sync + Debug {
         CustomEventResult::ignored()
     }
 
-    /// Platform IME cursor area for this render object, in runtime window-layout
-    /// coordinates. `node_rect` is the visual, axis-aligned bounds after
-    /// ancestor scroll, transform, and viewport mapping.
+    /// Platform IME caret area for this render object, in coordinates local to
+    /// the render object's layout bounds. `node_rect` is the untransformed
+    /// layout rectangle of the owner; the runtime maps the returned rectangle
+    /// through ancestor scrolling, transforms, and viewports before sending it
+    /// to the platform. The caret is not clipped to ancestor viewports.
     fn ime_cursor_area(&self, _node_rect: LayoutRect) -> Option<LayoutRect> {
         None
     }
@@ -391,9 +546,13 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     /// Per-character geometry for an accessible custom text surface.
     ///
     /// Return one entry for each Unicode scalar in `text`, in logical text
-    /// order. The returned rectangles must be in runtime window-layout
-    /// coordinates, after ancestor scrolling and transforms. AccessKit uses
-    /// each rectangle to locate caret positions and selection highlights.
+    /// order. Each rectangle is local to the render object's layout bounds,
+    /// with its origin at the owner's top-left. Hosts map each rectangle
+    /// through ancestor scrolling, transforms, and viewports, then clip it to
+    /// visible ancestors before exposing caret positions and selection
+    /// highlights to accessibility services. The `node_rect` argument is the
+    /// untransformed layout rectangle of the owner and can be used to scale
+    /// local content coordinates to the owner's layout size.
     /// Returning `None` preserves the default geometry lookup from resolved
     /// paragraph layout. Returning `Some` with a different number of entries
     /// is ignored and also preserves that fallback.
@@ -402,6 +561,18 @@ pub trait CustomRenderObject: Send + Sync + Debug {
         _text: &str,
         _node_rect: LayoutRect,
     ) -> Option<Vec<CustomTextCharacterGeometry>> {
+        None
+    }
+
+    /// Structural semantics for UTF-8 byte ranges in a custom editable text
+    /// value. Hosts derive each range's label and bounds from `text` and the
+    /// existing per-character geometry, preserving one authoritative editable
+    /// value and the current selection/IME state. Return stable span IDs when
+    /// edits shift ranges. Invalid or overlapping ranges are ignored as a set.
+    fn accessibility_text_semantic_spans(
+        &self,
+        _text: &str,
+    ) -> Option<Vec<CustomTextSemanticSpan>> {
         None
     }
 
@@ -466,5 +637,77 @@ impl From<CustomRender> for Widget {
             lowerer: Some(widget.lowerer),
             render_object: widget.render_object,
         })
+    }
+}
+
+#[cfg(test)]
+mod text_semantic_span_tests {
+    use super::*;
+
+    #[test]
+    fn validates_nested_utf8_ranges_and_rejects_bad_boundaries_and_siblings() {
+        let paragraph_id = WidgetId::explicit("span-test-paragraph");
+        let list_id = WidgetId::explicit("span-test-list");
+        let item_id = WidgetId::explicit("span-test-item");
+        let link_id = WidgetId::explicit("span-test-link");
+        let text = "Aé🙂 link";
+        let list_start = text.find("link").unwrap_or(0);
+        let spans = vec![
+            CustomTextSemanticSpan {
+                id: paragraph_id,
+                identifier: None,
+                parent: None,
+                range: 0..text.len(),
+                role: CustomTextSemanticRole::Paragraph,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: list_id,
+                identifier: None,
+                parent: Some(paragraph_id),
+                range: list_start..text.len(),
+                role: CustomTextSemanticRole::List,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: item_id,
+                identifier: None,
+                parent: Some(list_id),
+                range: list_start..text.len(),
+                role: CustomTextSemanticRole::ListItem,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: link_id,
+                identifier: None,
+                parent: Some(item_id),
+                range: list_start..text.len(),
+                role: CustomTextSemanticRole::Link,
+                hyperlink: Some(Hyperlink::new("https://example.com")),
+            },
+        ];
+        assert!(validate_custom_text_semantic_spans(text, &spans));
+
+        let mut bad_boundary = spans.clone();
+        bad_boundary[1].range = 2..text.len();
+        assert!(!validate_custom_text_semantic_spans(text, &bad_boundary));
+
+        let mut overlapping_siblings = spans.clone();
+        overlapping_siblings.push(CustomTextSemanticSpan {
+            id: WidgetId::explicit("span-test-overlap"),
+            identifier: None,
+            parent: Some(paragraph_id),
+            range: list_start + 1..text.len(),
+            role: CustomTextSemanticRole::Heading { level: 2 },
+            hyperlink: None,
+        });
+        assert!(!validate_custom_text_semantic_spans(text, &overlapping_siblings));
+
+        let mut cycle = spans;
+        for span in &mut cycle {
+            span.range = 0..text.len();
+        }
+        cycle[0].parent = Some(link_id);
+        assert!(!validate_custom_text_semantic_spans(text, &cycle));
     }
 }

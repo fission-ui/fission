@@ -155,6 +155,7 @@ pub mod authoring {
     pub use crate::ui::custom_render::{
         CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
         CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
+        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
     };
     pub use crate::ui::traits::{Lower, LowerWidget};
 
@@ -377,6 +378,7 @@ pub mod internal {
     pub use crate::ui::custom_render::{
         downcast_render_object, CustomEventResult, CustomHitResult, CustomRender,
         CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
+        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
     };
     pub use crate::ui::node::{CustomWidget, InternalRenderNode};
     pub use crate::ui::traits::{Lower, LowerWidget};
@@ -386,6 +388,7 @@ pub mod public {
     pub use crate::ui::custom_render::{
         CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
         CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
+        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
     };
     pub mod action {
         pub use crate::action::*;

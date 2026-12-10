@@ -52,7 +52,7 @@ impl fission_core::authoring::CustomRenderObject for CustomTextGeometryProvider 
     fn accessibility_text_geometry(
         &self,
         text: &str,
-        node_rect: LayoutRect,
+        _node_rect: LayoutRect,
     ) -> Option<Vec<fission_core::authoring::CustomTextCharacterGeometry>> {
         let geometry = [
             (
@@ -82,12 +82,7 @@ impl fission_core::authoring::CustomRenderObject for CustomTextGeometryProvider 
                 .zip(geometry)
                 .map(|(_, (x, y, width, height, direction))| {
                     fission_core::authoring::CustomTextCharacterGeometry {
-                        bounds: LayoutRect::new(
-                            node_rect.x() + x,
-                            node_rect.y() + y,
-                            width,
-                            height,
-                        ),
+                        bounds: LayoutRect::new(x, y, width, height),
                         direction,
                     }
                 })
@@ -224,6 +219,300 @@ fn custom_text_geometry_exposes_character_runs_and_selection_positions() {
         .expect("custom text editing state");
     assert_eq!(editing_state.anchor, "aé".len());
     assert_eq!(editing_state.caret, "a".len());
+}
+
+#[test]
+fn custom_text_character_bounds_follow_viewport_pan_and_partial_clipping() {
+    let render_node = WidgetId::explicit("custom-text-pan-render");
+    let semantics_node = WidgetId::explicit("custom-text-pan-semantics");
+    let widget = fission_core::authoring::custom_widget_with_render_object(
+        "CustomTextGeometry",
+        CustomTextSemanticsLowerer {
+            render_node,
+            semantics_node,
+        },
+        CustomTextGeometryProvider,
+    );
+    let env = fission_core::Env::default();
+    let runtime_state = fission_core::RuntimeState::default();
+    let mut lowering =
+        fission_core::authoring::LoweringContext::new(&env, &runtime_state, None, None);
+    let content = fission_core::authoring::lower_widget(&widget, &mut lowering);
+    lowering.set_root(content);
+    let mut ir = lowering.into_ir();
+    let viewport = WidgetId::explicit("custom-text-pan-viewport");
+    ir.add_node(
+        viewport,
+        Op::Layout(LayoutOp::InteractiveViewport {
+            initial_transform: fission_ir::ViewportTransform::default(),
+            controlled_transform: None,
+            pan_axis: fission_ir::ViewportPanAxis::Both,
+            boundary: fission_ir::ViewportBoundary::Unbounded,
+            clip: fission_ir::ViewportClip::HardEdge,
+            zoom_policy: fission_ir::ViewportZoomPolicy::Disabled,
+            min_scale: 1.0,
+            max_scale: 8.0,
+            friction: 0.0,
+            on_interaction_start: None,
+            on_interaction_update: None,
+            on_interaction_end: None,
+        }),
+        vec![content],
+    );
+    ir.set_root(viewport);
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(17.0, 20.0));
+    for (id, rect) in [
+        (viewport, LayoutRect::new(0.0, 0.0, 17.0, 20.0)),
+        (render_node, LayoutRect::new(10.0, 8.0, 80.0, 24.0)),
+        (semantics_node, LayoutRect::new(10.0, 8.0, 80.0, 24.0)),
+    ] {
+        layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.viewport.reconcile(&ir);
+    runtime.runtime_state.viewport.set_transform(
+        viewport,
+        fission_ir::ViewportTransform::new(-15.0, -5.0, 1.0),
+    );
+    let built = build_tree_update(&ir, &layout, &runtime, 1.0);
+    let input = mapped_access_node(&built, semantics_node);
+    let first_run = built
+        .update
+        .nodes
+        .iter()
+        .find_map(|(id, node)| (Some(*id) == input.children().first().copied()).then_some(node))
+        .expect("first character run");
+    let bounds = first_run.bounds().expect("partially clipped character bounds");
+    assert!(bounds.x0 >= 0.0 && bounds.x1 <= 17.0);
+    assert!(bounds.y0 >= 0.0 && bounds.y1 <= 20.0);
+    assert!(bounds.x0 < bounds.x1);
+    assert!(bounds.x1 - bounds.x0 < 5.0);
+    let last_run = built
+        .update
+        .nodes
+        .iter()
+        .find_map(|(id, node)| (Some(*id) == input.children().get(2).copied()).then_some(node))
+        .expect("last character run");
+    let bounds = last_run.bounds().expect("clipped character bounds");
+    assert_eq!(bounds.x0, bounds.x1);
+    assert_eq!(bounds.y0, bounds.y1);
+    assert!(bounds.x0 >= 0.0 && bounds.x0 <= 17.0);
+    assert!(bounds.y0 >= 0.0 && bounds.y0 <= 20.0);
+}
+
+#[derive(Debug)]
+struct StructuredTextGeometryProvider;
+
+impl fission_core::authoring::CustomRenderObject for StructuredTextGeometryProvider {
+    fn accessibility_text_geometry(
+        &self,
+        text: &str,
+        _node_rect: LayoutRect,
+    ) -> Option<Vec<fission_core::authoring::CustomTextCharacterGeometry>> {
+        Some(
+            text.chars()
+                .enumerate()
+                .map(|(index, _)| fission_core::authoring::CustomTextCharacterGeometry {
+                    bounds: LayoutRect::new(index as f32 * 8.0, 2.0, 8.0, 16.0),
+                    direction: fission_core::authoring::CustomTextDirection::LeftToRight,
+                })
+                .collect(),
+        )
+    }
+
+    fn accessibility_text_semantic_spans(
+        &self,
+        text: &str,
+    ) -> Option<Vec<fission_core::authoring::CustomTextSemanticSpan>> {
+        let heading_start = text.find("Title")?;
+        let heading = heading_start..heading_start + "Title".len();
+        let list_start = text.find("item link")?;
+        let list = list_start..text.len();
+        let link_start = text.find("link")?;
+        let link = link_start..text.len();
+        let paragraph_id = WidgetId::explicit("structured-paragraph");
+        let list_id = WidgetId::explicit("structured-list");
+        let item_id = WidgetId::explicit("structured-list-item");
+        Some(vec![
+            fission_core::authoring::CustomTextSemanticSpan {
+                id: paragraph_id,
+                identifier: Some("structured.paragraph".into()),
+                parent: None,
+                range: 0..text.len(),
+                role: fission_core::authoring::CustomTextSemanticRole::Paragraph,
+                hyperlink: None,
+            },
+            fission_core::authoring::CustomTextSemanticSpan {
+                id: WidgetId::explicit("structured-heading"),
+                identifier: Some("structured.heading".into()),
+                parent: Some(paragraph_id),
+                range: heading,
+                role: fission_core::authoring::CustomTextSemanticRole::Heading { level: 2 },
+                hyperlink: None,
+            },
+            fission_core::authoring::CustomTextSemanticSpan {
+                id: list_id,
+                identifier: Some("structured.list".into()),
+                parent: Some(paragraph_id),
+                range: list.clone(),
+                role: fission_core::authoring::CustomTextSemanticRole::List,
+                hyperlink: None,
+            },
+            fission_core::authoring::CustomTextSemanticSpan {
+                id: item_id,
+                identifier: Some("structured.list-item".into()),
+                parent: Some(list_id),
+                range: list,
+                role: fission_core::authoring::CustomTextSemanticRole::ListItem,
+                hyperlink: None,
+            },
+            fission_core::authoring::CustomTextSemanticSpan {
+                id: WidgetId::explicit("structured-link"),
+                identifier: Some("structured.link".into()),
+                parent: Some(item_id),
+                range: link,
+                role: fission_core::authoring::CustomTextSemanticRole::Link,
+                hyperlink: Some(fission_ir::Hyperlink::new("https://example.com/section")),
+            },
+        ])
+    }
+}
+
+#[derive(Debug)]
+struct StructuredTextSemanticsLowerer {
+    render_node: WidgetId,
+    semantics_node: WidgetId,
+    text: String,
+}
+
+impl fission_core::authoring::LowerWidget for StructuredTextSemanticsLowerer {
+    fn lower_dyn(&self, cx: &mut fission_core::authoring::LoweringContext) -> WidgetId {
+        fission_core::authoring::IrBuilder::new(
+            self.semantics_node,
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                label: Some("Document text".into()),
+                value: Some(self.text.clone()),
+                text_selection: Some((0, 0)),
+                focusable: true,
+                text_editable: true,
+                ..Semantics::default()
+            }),
+        )
+        .build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        Some(self.render_node)
+    }
+}
+
+fn build_structured_text_accessibility(text: &str) -> (BuiltTreeUpdate, WidgetId) {
+    let render_node = WidgetId::explicit("structured-text-render");
+    let semantics_node = WidgetId::explicit("structured-text-input");
+    let widget = fission_core::authoring::custom_widget_with_render_object(
+        "StructuredText",
+        StructuredTextSemanticsLowerer {
+            render_node,
+            semantics_node,
+            text: text.to_owned(),
+        },
+        StructuredTextGeometryProvider,
+    );
+    let env = fission_core::Env::default();
+    let runtime_state = fission_core::RuntimeState::default();
+    let mut lowering =
+        fission_core::authoring::LoweringContext::new(&env, &runtime_state, None, None);
+    let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
+    lowering.set_root(root);
+    let ir = lowering.into_ir();
+    let rect = LayoutRect::new(8.0, 6.0, 240.0, 24.0);
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(320.0, 80.0));
+    for id in [render_node, semantics_node] {
+        layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+    (
+        build_tree_update(&ir, &layout, &Runtime::default(), 1.0),
+        semantics_node,
+    )
+}
+
+#[test]
+fn custom_text_semantic_ranges_group_existing_runs_and_follow_insertions() {
+    let (initial, input_id) = build_structured_text_accessibility("Title 🙂 item link");
+    let (inserted, inserted_input_id) =
+        build_structured_text_accessibility("New Title 🙂 item link");
+    assert_eq!(input_id, inserted_input_id);
+
+    let span_node = |built: &BuiltTreeUpdate, role| {
+        built
+            .update
+            .nodes
+            .iter()
+            .find_map(|(id, node)| (node.role() == role).then_some((*id, node)))
+            .expect("semantic range node")
+    };
+    let (paragraph_id, paragraph) = span_node(&initial, AccessRole::Paragraph);
+    let (heading_id, heading) = span_node(&initial, AccessRole::Heading);
+    let (list_id, list) = span_node(&initial, AccessRole::List);
+    let (item_id, item) = span_node(&initial, AccessRole::ListItem);
+    let (link_id, link) = span_node(&initial, AccessRole::Link);
+    assert!(paragraph.children().contains(&heading_id));
+    assert!(paragraph.children().contains(&list_id));
+    assert!(list.children().contains(&item_id));
+    assert!(item.children().contains(&link_id));
+    assert_eq!(heading.level(), Some(2));
+    assert_eq!(link.url(), Some("https://example.com/section"));
+
+    let heading_bounds = heading.bounds().expect("heading bounds");
+    let inserted_heading = span_node(&inserted, AccessRole::Heading);
+    let inserted_heading_bounds = inserted_heading.1.bounds().expect("updated heading bounds");
+    assert_eq!(heading_id, inserted_heading.0);
+    assert!(inserted_heading_bounds.x0 > heading_bounds.x0);
+    assert!(heading_bounds.x1 > heading_bounds.x0);
+    assert!(heading_bounds.y1 > heading_bounds.y0);
+
+    for (built, expected_characters) in [(&initial, 17), (&inserted, 21)] {
+        assert_eq!(
+            built
+                .update
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == AccessRole::TextRun)
+                .count(),
+            expected_characters
+        );
+        assert_eq!(
+            built
+                .update
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == AccessRole::TextInput)
+                .count(),
+            1
+        );
+        let input = mapped_access_node(built, input_id);
+        let selection = input.text_selection().expect("editable selection");
+        let first_run = built
+            .text_run_map
+            .iter()
+            .find_map(|(run_id, position)| (position.scalar_index == 0).then_some(*run_id))
+            .expect("first character run");
+        assert_eq!(selection.anchor.node, first_run);
+        assert_eq!(selection.focus.node, first_run);
+    }
 }
 
 #[test]
@@ -572,6 +861,60 @@ fn mapped_access_node(built: &BuiltTreeUpdate, widget_id: WidgetId) -> &Node {
         .iter()
         .find_map(|(id, node)| (*id == expected).then_some(node))
         .expect("accessibility node in update")
+}
+
+#[test]
+fn current_item_semantics_map_to_aria_current_without_marking_selection() {
+    let root = WidgetId::explicit("current-item-root");
+    let active = WidgetId::explicit("current-item-active");
+    let inactive = WidgetId::explicit("current-item-inactive");
+    let mut ir = CoreIR::new();
+    add_node(
+        &mut ir,
+        active,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Current section".into()),
+            focusable: true,
+            current_item: Some(fission_ir::semantics::CurrentItem::Location),
+            ..Semantics::default()
+        }),
+        vec![],
+    );
+    add_node(
+        &mut ir,
+        inactive,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Previous section".into()),
+            focusable: true,
+            current_item: Some(fission_ir::semantics::CurrentItem::False),
+            ..Semantics::default()
+        }),
+        vec![],
+    );
+    add_node(
+        &mut ir,
+        root,
+        Op::Structural(fission_ir::StructuralOp::Group { stable_hash: 1 }),
+        vec![active, inactive],
+    );
+    ir.root = Some(root);
+
+    let built = build_tree_update(
+        &ir,
+        &LayoutSnapshot::new(LayoutSize::new(320.0, 240.0)),
+        &text_dispatch_runtime(),
+        1.0,
+    );
+
+    let active_node = mapped_access_node(&built, active);
+    assert_eq!(active_node.aria_current(), Some(accesskit::AriaCurrent::Location));
+    assert_eq!(active_node.is_selected(), None);
+    assert_eq!(
+        mapped_access_node(&built, inactive).aria_current(),
+        Some(accesskit::AriaCurrent::False)
+    );
 }
 
 #[test]

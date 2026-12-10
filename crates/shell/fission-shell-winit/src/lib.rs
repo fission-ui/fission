@@ -3440,10 +3440,33 @@ fn patch_coalesced_text_input_ir(
 }
 
 fn focused_text_input_config(runtime: &Runtime, ir: Option<&CoreIR>) -> Option<TextInputConfig> {
-    let id = focused_text_input_id(runtime, ir)?;
+    let focused = runtime.runtime_state.interaction.focused?;
     let ir = ir?;
-    let node = ir.nodes.get(&id)?;
-    match &node.op {
+    if fission_core::hit_test::is_interaction_inert(ir, focused) {
+        return None;
+    }
+
+    let semantic_owner = focused_text_input_id(runtime, Some(ir)).map(|id| id.to_string());
+    let mut current = Some(focused);
+    while let Some(id) = current {
+        if let Some(render_object) = ir
+            .custom_render_objects
+            .get(&id)
+            .and_then(downcast_render_object)
+        {
+            if render_object.accepts_text_input() {
+                if let Some(semantics) = render_object.text_input_semantics() {
+                    let mut config = TextInputConfig::from_semantics(&semantics);
+                    config.web_text_owner_id = semantic_owner;
+                    return Some(config);
+                }
+            }
+        }
+        current = ir.nodes.get(&id).and_then(|node| node.parent);
+    }
+
+    let id = focused_text_input_id(runtime, Some(ir))?;
+    match &ir.nodes.get(&id)?.op {
         Op::Semantics(semantics) => Some(TextInputConfig::from_semantics(semantics)),
         _ => None,
     }
@@ -5043,10 +5066,10 @@ fn set_text_value_for_test(
 
 fn resolve_selector_response(
     pipeline: &Pipeline,
-    scroll: &fission_core::ScrollStateMap,
+    runtime: &Runtime,
     query: &fission_test_driver::SelectorQuery,
 ) -> fission_test_driver::TestResponse {
-    match resolve_selector_record(pipeline, scroll, query) {
+    match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => fission_test_driver::TestResponse::SelectorResolved { node: record.node },
         Err(error) => error,
     }
@@ -5059,7 +5082,7 @@ fn handle_scroll_into_view_selector(
 ) -> (fission_test_driver::TestResponse, bool) {
     let mut hidden_query = query.clone();
     hidden_query.include_hidden = true;
-    match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, &hidden_query) {
+    match resolve_selector_record_with_runtime(pipeline, runtime, &hidden_query) {
         Ok(record) => {
             let needs_scroll =
                 record.node.visibility != fission_test_driver::VisibilityState::FullyVisible;
@@ -5104,7 +5127,7 @@ fn handle_pointer_selector(
             Vec::new(),
         );
     };
-    let record = match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, query) {
+    let record = match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => record,
         Err(error) => return error,
     };
@@ -5162,7 +5185,7 @@ fn handle_activate_selector(
     runtime: &mut Runtime,
     pipeline: &Pipeline,
 ) -> fission_test_driver::TestResponse {
-    let record = match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, query) {
+    let record = match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => record,
         Err(error) => return error,
     };
@@ -5208,7 +5231,7 @@ fn handle_focus_selector(
             Vec::new(),
         );
     };
-    let record = match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, query) {
+    let record = match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => record,
         Err(error) => return error,
     };
@@ -5251,7 +5274,7 @@ fn handle_fill_text_selector(
         );
     };
     record_web_test_diagnostic(451, ir.nodes.len() as u32);
-    let record = match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, query) {
+    let record = match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => record,
         Err(error) => return error,
     };
@@ -5311,7 +5334,7 @@ fn handle_toggle_selector(
     runtime: &mut Runtime,
     pipeline: &Pipeline,
 ) -> fission_test_driver::TestResponse {
-    let record = match resolve_selector_record(pipeline, &runtime.runtime_state.scroll, query) {
+    let record = match resolve_selector_record_with_runtime(pipeline, runtime, query) {
         Ok(record) => record,
         Err(error) => return error,
     };
@@ -5430,11 +5453,11 @@ fn find_visible_text_center(
 /// Build the response for a GetTree query.
 fn build_get_tree_response(
     pipeline: &Pipeline,
-    scroll: &fission_core::ScrollStateMap,
+    runtime: &fission_core::Runtime,
 ) -> fission_test_driver::TestResponse {
     use fission_test_driver::TestResponse;
     if let (Some(ir), Some(snap)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
-        let nodes = collect_semantic_records(ir, snap, scroll)
+        let nodes = collect_semantic_records_with_runtime(ir, snap, runtime)
             .into_iter()
             .map(|record| record.node)
             .collect();
@@ -7598,7 +7621,7 @@ where
                         );
                         let resp = resolve_selector_response(
                             &pipeline,
-                            &runtime.runtime_state.scroll,
+                            &runtime,
                             &query,
                         );
                         record_web_test_diagnostic(101, 0);
@@ -8052,8 +8075,7 @@ where
                         let _ = response_tx.send(resp);
                     }
                     TestEvent::GetTree { response_tx } => {
-                        let resp =
-                            build_get_tree_response(&pipeline, &runtime.runtime_state.scroll);
+                        let resp = build_get_tree_response(&pipeline, runtime);
                         let _ = response_tx.send(resp);
                     }
                     TestEvent::Pump { response_tx } => {
@@ -10904,10 +10926,8 @@ where
                                             pipeline.prev_ir.as_ref(),
                                             pipeline.last_snapshot.as_ref(),
                                         ) {
-                                            let records = collect_semantic_records(
-                                                ir,
-                                                layout,
-                                                &runtime.runtime_state.scroll,
+                                            let records = collect_semantic_records_with_runtime(
+                                                ir, layout, runtime,
                                             );
                                             if let Err(error) = overlay.sync(
                                                 &records,
