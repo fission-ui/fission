@@ -14,6 +14,7 @@ fn generated_starter_teaches_compose_as_the_default_authoring_api() {
 fn generated_android_handoff_keeps_the_entry_symbol_out_of_the_app_crate() {
     assert!(APP_LIB.contains("pub use fission::shell::AndroidApp;"));
     assert!(APP_LIB.contains("pub fn run_with_android_app(app_handle: AndroidApp)"));
+    assert!(!APP_LIB.contains("unsafe"));
     assert!(!APP_LIB.contains("#[no_mangle]"));
     assert!(!APP_LIB.contains("#[unsafe(no_mangle)]"));
 }
@@ -302,6 +303,10 @@ fn android_scaffold_uses_game_activity_text_host() {
     let entrypoint =
         fs::read_to_string(dir.join("platforms/android/native-entry/src/lib.rs")).unwrap();
     assert!(entrypoint.contains("#[unsafe(no_mangle)]"));
+    assert!(entrypoint.contains(
+        "// SAFETY: Android activity loading requires this unique exported symbol and signature."
+    ));
+    assert!(!entrypoint.contains("unsafe {"));
     assert!(entrypoint.contains("run_with_android_app(app_handle)"));
 
     for script in ["package-apk.sh", "package-aab.sh"] {
