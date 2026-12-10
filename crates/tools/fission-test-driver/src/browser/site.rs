@@ -65,7 +65,7 @@ const SITE_COMMAND: &str = r#"(command => {
     return {
       identifier:el.getAttribute('data-fission-semantics')||el.getAttribute('data-testid')||el.getAttribute('id')||null, widget_id:el.getAttribute('data-fission-node')||el.getAttribute('id')||'', stable_node_id:nodeId(el),
       parent:parent?nodeId(parent):null, children, role:role(el), label:label(el)||null, value:value(el), value_present:value(el)!==null,
-      focusable, sequential_focusable:focusable&&el.tabIndex>=0, text_editable:editable, disabled, read_only:readOnly,
+      focusable, focused:document.activeElement===el, sequential_focusable:focusable&&el.tabIndex>=0, text_editable:editable, disabled, read_only:readOnly,
       checked:'checked' in el?Boolean(el.checked):(el.hasAttribute('aria-checked')?el.getAttribute('aria-checked')==='true':null),
       selected:'selected' in el?Boolean(el.selected):(el.hasAttribute('aria-selected')?el.getAttribute('aria-selected')==='true':null),
       current_item:el.getAttribute('aria-current'),

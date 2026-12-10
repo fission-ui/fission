@@ -227,6 +227,7 @@ fn resolved_node(visibility: VisibilityState, disabled: bool, value: Option<&str
             link_target: None,
             value_present: value.is_some(),
             focusable: true,
+            focused: false,
             sequential_focusable: true,
             text_editable: true,
             disabled,

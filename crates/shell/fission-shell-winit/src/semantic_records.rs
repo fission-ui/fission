@@ -557,7 +557,14 @@ pub(crate) fn collect_semantic_records_with_runtime(
         .into_iter()
         .filter_map(|id| {
             let children = semantic_children.remove(&id).unwrap_or_default();
-            semantic_record_for_node(ir, snap, scroll, id, children)
+            semantic_record_for_node(
+                ir,
+                snap,
+                scroll,
+                runtime.runtime_state.interaction.focused,
+                id,
+                children,
+            )
         })
         .collect::<Vec<_>>();
     update_runtime_semantic_bounds(ir, snap, runtime, &mut records);
@@ -853,6 +860,7 @@ fn custom_text_semantic_records(
             link_target,
             value_present: false,
             focusable: span_semantics.focusable,
+            focused: false,
             sequential_focusable: span_semantics.is_sequentially_focusable(),
             text_editable: false,
             disabled: false,
@@ -947,6 +955,7 @@ fn semantic_record_for_node(
     ir: &CoreIR,
     snap: &fission_layout::LayoutSnapshot,
     scroll: &fission_core::ScrollStateMap,
+    focused_widget: Option<WidgetId>,
     id: WidgetId,
     children: Vec<String>,
 ) -> Option<SemanticRecord> {
@@ -1019,6 +1028,7 @@ fn semantic_record_for_node(
         link_target: None,
         value_present,
         focusable: semantics.focusable,
+        focused: focused_widget == Some(id),
         sequential_focusable: semantics.is_sequentially_focusable(),
         text_editable: semantics.supports_text_editing(),
         disabled: semantics.disabled,
@@ -1287,6 +1297,7 @@ pub(crate) fn resolve_selector_record_with_runtime(
                 ir,
                 snap,
                 &runtime.runtime_state.scroll,
+                runtime.runtime_state.interaction.focused,
                 id,
                 semantic_children_for(ir, snap, id),
             )

@@ -45,6 +45,85 @@ fn get_tree_metadata_keeps_identifier_separate_and_masks_value() {
 }
 
 #[test]
+fn get_tree_marks_only_the_runtime_focused_semantic_node() {
+    let root = WidgetId::explicit("focus-tree-root");
+    let background = WidgetId::explicit("focus-tree-background");
+    let focused = WidgetId::explicit("focus-tree-focused");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        background,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Background action".into()),
+            identifier: Some("focus.background".into()),
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        focused,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Focused action".into()),
+            identifier: Some("focus.current".into()),
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        root,
+        Op::Semantics(Semantics {
+            role: Role::Group,
+            label: Some("Focus tree".into()),
+            ..Semantics::default()
+        }),
+        vec![background, focused],
+    );
+    ir.set_root(root);
+
+    let mut snapshot = LayoutSnapshot::new(LayoutSize::new(320.0, 100.0));
+    for (id, x, width) in [
+        (root, 0.0, 320.0),
+        (background, 0.0, 160.0),
+        (focused, 160.0, 160.0),
+    ] {
+        let rect = LayoutRect::new(x, 0.0, width, 40.0);
+        snapshot.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+
+    let mut runtime = fission_core::Runtime::default();
+    runtime.runtime_state.viewport.reconcile(&ir);
+    runtime
+        .set_focused_widget(
+            &ir,
+            Some(focused),
+            fission_core::TextEditSource::Programmatic,
+        )
+        .unwrap();
+    let records = collect_semantic_records_with_runtime(&ir, &snapshot, &runtime);
+
+    let focused_record = records
+        .iter()
+        .find(|record| record.node.identifier.as_deref() == Some("focus.current"))
+        .expect("the focused control is present in the semantic tree");
+    let background_record = records
+        .iter()
+        .find(|record| record.node.identifier.as_deref() == Some("focus.background"))
+        .expect("the other control is present in the semantic tree");
+    assert!(focused_record.node.focused);
+    assert!(!background_record.node.focused);
+    assert_eq!(records.iter().filter(|record| record.node.focused).count(), 1);
+}
+
+#[test]
 fn get_tree_preserves_current_item_value_for_browser_projection() {
     let active = WidgetId::explicit("active-heading-button");
     let mut ir = CoreIR::new();

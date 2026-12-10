@@ -743,6 +743,9 @@ pub struct SemanticNode {
     pub link_target: Option<String>,
     pub value_present: bool,
     pub focusable: bool,
+    /// Whether this node currently owns widget focus in the runtime.
+    #[serde(default)]
+    pub focused: bool,
     /// Legacy payloads omit this field and therefore default it to `true`,
     /// matching the historical behavior of focusable controls. It only has
     /// effect for an enabled, focusable node; use

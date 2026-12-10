@@ -110,6 +110,7 @@ fn populated_semantic_node() -> SemanticNode {
         link_target: None,
         value_present: true,
         focusable: true,
+        focused: false,
         sequential_focusable: false,
         text_editable: true,
         disabled: false,
@@ -150,6 +151,18 @@ fn populated_semantic_node() -> SemanticNode {
         width: 100.0,
         height: 40.0,
     }
+}
+
+#[test]
+fn semantic_node_defaults_focused_to_false_for_older_tree_payloads() {
+    let mut payload = serde_json::to_value(populated_semantic_node()).unwrap();
+    payload
+        .as_object_mut()
+        .expect("semantic node serializes as an object")
+        .remove("focused");
+
+    let decoded: SemanticNode = serde_json::from_value(payload).unwrap();
+    assert!(!decoded.focused);
 }
 
 #[test]
