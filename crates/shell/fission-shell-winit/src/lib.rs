@@ -198,7 +198,7 @@ mod platform_text_scale;
 mod window_attributes;
 mod window_controls;
 pub use pipeline::{InvalidationSet, Pipeline};
-#[cfg(target_os = "android")]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
 use window_attributes::build_window;
 #[cfg(test)]
 use window_attributes::build_window_attributes;
@@ -279,12 +279,18 @@ mod passkey;
 pub use passkey::{MemoryPasskeyHost, PasskeyHost, UnsupportedPasskeyHost};
 #[cfg(feature = "tray")]
 pub mod tray;
+#[cfg(all(not(feature = "tray"), feature = "application-menu", target_os = "macos"))]
+mod tray;
 #[cfg(feature = "tray")]
 pub use tray::{
     TrayActivateBehavior, TrayAppSwitcherPolicy, TrayConfig, TrayHostAction, TrayIconSource,
     TrayMenu, TrayMenuAction, TrayMenuBuilder, TrayMenuEntry, TrayMenuItem, WindowCloseBehavior,
     WindowMinimizeBehavior,
 };
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+mod application_menu;
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+pub use application_menu::ApplicationMenuConfig;
 pub mod test_control;
 mod wifi;
 pub use wifi::{MemoryWifiHost, UnsupportedWifiHost, WifiHost};
@@ -2228,6 +2234,11 @@ trait PlatformWindow {
 }
 
 #[cfg(target_os = "android")]
+type ActivePlatformWindow = Option<Arc<Window>>;
+#[cfg(not(target_os = "android"))]
+type ActivePlatformWindow = Arc<Window>;
+
+#[cfg(target_os = "android")]
 impl PlatformWindow for Option<Arc<Window>> {
     fn active_window(&self) -> Option<&Window> {
         self.as_deref()
@@ -2247,6 +2258,96 @@ impl PlatformWindow for Arc<Window> {
     fn active_window_arc(&self) -> Option<Arc<Window>> {
         Some(self.clone())
     }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[derive(Default)]
+struct EventLoopControlFlowAccumulator {
+    poll: bool,
+    wake_at: Option<Instant>,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+impl EventLoopControlFlowAccumulator {
+    fn record(&mut self, flow: ControlFlow) {
+        match flow {
+            ControlFlow::Poll => self.poll = true,
+            ControlFlow::Wait => {}
+            ControlFlow::WaitUntil(wake_at) => {
+                self.wake_at = Some(self.wake_at.map_or(wake_at, |current| current.min(wake_at)));
+            }
+        }
+    }
+
+    fn into_control_flow(self) -> ControlFlow {
+        if self.poll {
+            ControlFlow::Poll
+        } else if let Some(wake_at) = self.wake_at {
+            ControlFlow::WaitUntil(wake_at)
+        } else {
+            ControlFlow::Wait
+        }
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+std::thread_local! {
+    static EVENT_LOOP_CONTROL_FLOW: std::cell::RefCell<
+        Option<Arc<Mutex<EventLoopControlFlowAccumulator>>>
+    > = std::cell::RefCell::new(None);
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+struct EventLoopControlFlowGuard {
+    previous: Option<Arc<Mutex<EventLoopControlFlowAccumulator>>>,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+impl EventLoopControlFlowGuard {
+    fn install(accumulator: Arc<Mutex<EventLoopControlFlowAccumulator>>) -> Self {
+        let previous = EVENT_LOOP_CONTROL_FLOW.with(|current| current.replace(Some(accumulator)));
+        Self { previous }
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+impl Drop for EventLoopControlFlowGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        EVENT_LOOP_CONTROL_FLOW.with(|current| {
+            current.replace(previous);
+        });
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+fn request_event_loop_control_flow(elwt: &EventLoopWindowTarget, flow: ControlFlow) {
+    let accumulator = EVENT_LOOP_CONTROL_FLOW.with(|current| current.borrow().clone());
+    if let Some(accumulator) = accumulator {
+        match accumulator.lock() {
+            Ok(mut accumulator) => accumulator.record(flow),
+            Err(_) => elwt.set_control_flow(flow),
+        }
+    } else {
+        elwt.set_control_flow(flow);
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+fn request_event_loop_control_flow(elwt: &EventLoopWindowTarget, flow: ControlFlow) {
+    elwt.set_control_flow(flow);
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+fn apply_accumulated_control_flow(
+    elwt: &EventLoopWindowTarget,
+    accumulator: &Arc<Mutex<EventLoopControlFlowAccumulator>>,
+) {
+    let flow = accumulator
+        .lock()
+        .map(|mut accumulator| std::mem::take(&mut *accumulator).into_control_flow())
+        .unwrap_or(ControlFlow::Wait);
+    elwt.set_control_flow(flow);
 }
 
 fn request_redraw_once(window: &Window, frame_schedule: &mut FrameScheduleState) -> bool {
@@ -2307,7 +2408,7 @@ fn request_redraw_throttled(
         }
         RedrawRequestTiming::DeferredUntil(next) => {
             *redraw_pending = true;
-            elwt.set_control_flow(ControlFlow::WaitUntil(next));
+            request_event_loop_control_flow(elwt, ControlFlow::WaitUntil(next));
             record_web_test_diagnostic(366, 0);
         }
     }
@@ -5604,9 +5705,13 @@ where
     startup_action: Option<ActionEnvelope>,
     #[cfg(feature = "tray")]
     tray_config: Option<tray::TrayConfig<S>>,
+    #[cfg(all(feature = "application-menu", target_os = "macos"))]
+    application_menu_config: Option<application_menu::ApplicationMenuConfig>,
     deep_link_config: DeepLinkConfig,
     startup_deep_links: Vec<DeepLink>,
     startup_notification_responses: Vec<NotificationResponse>,
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    window_factory: Option<Arc<dyn Fn() -> WinitApp<S, W>>>,
     _phantom: std::marker::PhantomData<S>,
 }
 
@@ -5686,11 +5791,30 @@ where
             startup_action: None,
             #[cfg(feature = "tray")]
             tray_config: None,
+            #[cfg(all(feature = "application-menu", target_os = "macos"))]
+            application_menu_config: None,
             deep_link_config: DeepLinkConfig::default(),
             startup_deep_links: Vec::new(),
             startup_notification_responses: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+            window_factory: None,
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    /// Registers a factory that creates a fully independent app state and root
+    /// for each additional native window requested through `WindowCommand::Create`.
+    ///
+    /// The returned app contributes its own runtime, layout engine, pipeline,
+    /// focus, accessibility, and input state. Host-level event-loop services
+    /// remain shared by the shell.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    pub fn with_window_factory<F>(mut self, factory: F) -> Self
+    where
+        F: Fn() -> Self + 'static,
+    {
+        self.window_factory = Some(Arc::new(factory));
+        self
     }
 
     pub fn with_global_state(mut self, global_state: S) -> Self {
@@ -6080,6 +6204,16 @@ where
         self
     }
 
+    #[cfg(all(feature = "application-menu", target_os = "macos"))]
+    /// Installs a native application menu that dispatches app-owned actions.
+    pub fn with_application_menu(
+        mut self,
+        config: application_menu::ApplicationMenuConfig,
+    ) -> Self {
+        self.application_menu_config = Some(config);
+        self
+    }
+
     /// Installs the deep-link filter used by this shell.
     ///
     /// `config` declares accepted schemes, domains, and path prefixes. The shell
@@ -6352,6 +6486,10 @@ where
             event_loop_builder.with_activate_ignoring_other_apps(false);
             event_loop_builder.with_default_menu(false);
         }
+        #[cfg(all(feature = "application-menu", target_os = "macos"))]
+        if self.application_menu_config.is_some() {
+            event_loop_builder.with_default_menu(false);
+        }
         let event_loop = event_loop_builder
             .build()
             .map_err(|e| anyhow::anyhow!("Event loop error: {}", e))?;
@@ -6438,21 +6576,41 @@ where
                 send_wake_event(&proxy);
             })
         });
-        let mut accessibility_bridge = AccessibilityBridge::new(event_proxy.clone());
+        #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
+        let shared_tray_event_rx = Arc::new(Mutex::new({
+            #[cfg(feature = "tray")]
+            let has_tray_config = self.tray_config.is_some();
+            #[cfg(not(feature = "tray"))]
+            let has_tray_config = false;
+            #[cfg(all(feature = "application-menu", target_os = "macos"))]
+            let has_application_menu = self.application_menu_config.is_some();
+            #[cfg(not(all(feature = "application-menu", target_os = "macos")))]
+            let has_application_menu = false;
+            (has_tray_config || has_application_menu)
+                .then(|| tray::install_event_forwarders(event_proxy.clone()))
+        }));
         #[cfg(feature = "tray")]
-        let tray_event_rx = self
-            .tray_config
-            .as_ref()
-            .map(|_| tray::install_event_forwarders(event_proxy.clone()));
+        let shared_tray_config = self.tray_config.clone();
         #[cfg(feature = "tray")]
-        let tray_config = self.tray_config.clone();
+        let shared_active_tray = Arc::new(Mutex::new(None::<tray::ActiveTray<S>>));
         let window_title = self.title.clone();
+        #[cfg(all(feature = "application-menu", target_os = "macos"))]
+        let shared_active_application_menu = Arc::new(Mutex::new(
+            self.application_menu_config
+                .clone()
+                .map(|config| {
+                    application_menu::ActiveApplicationMenu::build(
+                        config,
+                        &window_title,
+                        &self.env,
+                    )
+                })
+                .transpose()?,
+        ));
         let initial_maximized = self.initial_maximized;
         let decorations = self.decorations;
-        let web_mount_selector = self.web_mount_selector;
+        let web_mount_selector = self.web_mount_selector.clone();
         let browser_defaults = self.browser_defaults;
-        let ime_handler = Arc::new(DesktopImeHandler::default());
-        self.runtime = self.runtime.with_ime_handler(ime_handler.clone());
 
         #[cfg(not(target_os = "android"))]
         let platform_window = build_window_before_run(
@@ -6465,16 +6623,91 @@ where
             web_mount_selector.as_deref(),
             browser_defaults,
         )?;
-        #[cfg(not(target_os = "android"))]
-        ime_handler.set_window(Some(platform_window.clone()));
-        #[cfg(target_arch = "wasm32")]
-        let mut web_link_overlay = platform_window
-            .canvas()
-            .map(web_links::WebLinkOverlay::new)
-            .transpose()
-            .map_err(anyhow::Error::msg)?;
         #[cfg(target_os = "android")]
         let mut platform_window: Option<Arc<Window>> = None;
+
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        let root_factory = self.window_factory.clone();
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        let shared_create_window_requests: window_controls::CreateWindowQueue =
+            Arc::new(Mutex::new(Vec::new()));
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        let dispatcher_create_window_requests = shared_create_window_requests.clone();
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        let shared_active_window = Arc::new(Mutex::new(None::<WindowId>));
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        let dispatcher_active_window = shared_active_window.clone();
+
+        let context_event_proxy = event_proxy.clone();
+        let mut build_context = move |mut app: Self,
+                                      platform_window: ActivePlatformWindow,
+                                      _is_initial: bool|
+              -> Result<(
+            ActivePlatformWindow,
+            Box<dyn FnMut(Event<TestEvent>, &EventLoopWindowTarget)>,
+            Arc<std::sync::atomic::AtomicBool>,
+        )> {
+            let event_proxy = context_event_proxy.clone();
+            #[cfg(target_os = "android")]
+            let mut platform_window = platform_window;
+            #[cfg(not(target_os = "android"))]
+            let platform_window = platform_window;
+            #[cfg(all(
+                feature = "store-sqlite-native",
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            if !_is_initial {
+                fission_shell::store_host::register_default_native_store(
+                    &mut app.async_registry,
+                    &app.title,
+                )?;
+            }
+            #[cfg(target_os = "macos")]
+            let notification_response_queue = notification_response_queue.clone();
+            let close_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let context_window = platform_window.clone();
+            #[cfg(all(
+                any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            let context_window_id = platform_window.active_window_id();
+            #[cfg(all(
+                any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            let shared_active_window = shared_active_window.clone();
+            let mut accessibility_bridge = AccessibilityBridge::new(event_proxy.clone());
+            #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
+            let tray_event_rx = shared_tray_event_rx.clone();
+            #[cfg(feature = "tray")]
+            let tray_config = shared_tray_config.clone();
+            #[cfg(feature = "tray")]
+            let active_tray = shared_active_tray.clone();
+            #[cfg(all(feature = "application-menu", target_os = "macos"))]
+            let active_application_menu = shared_active_application_menu.clone();
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+            let create_window_requests = shared_create_window_requests.clone();
+            let window_title = app.title.clone();
+            let initial_maximized = app.initial_maximized;
+            let decorations = app.decorations;
+            let web_mount_selector = app.web_mount_selector.clone();
+            let browser_defaults = app.browser_defaults;
+            let ime_handler = Arc::new(DesktopImeHandler::default());
+            app.runtime = app.runtime.with_ime_handler(ime_handler.clone());
+            #[cfg(not(target_os = "android"))]
+            ime_handler.set_window(Some(platform_window.clone()));
+            #[cfg(target_arch = "wasm32")]
+            let mut web_link_overlay = platform_window
+                .canvas()
+                .map(web_links::WebLinkOverlay::new)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
 
         // Rendering state is created lazily so Android can wait for a valid
         // native surface after the first resume event.
@@ -6504,8 +6737,8 @@ where
         #[cfg(target_arch = "wasm32")]
         let mut webgpu_queue_backpressure = WebGpuQueueBackpressure::default();
 
-        let mut runtime = self.runtime;
-        let mut env = self.env;
+        let mut runtime = app.runtime;
+        let mut env = app.env;
         #[cfg(target_arch = "wasm32")]
         {
             env.current_route = initial_browser_route.clone();
@@ -6525,9 +6758,9 @@ where
             .into(),
             WidgetId::from_u128(0),
         )?;
-        let mut startup_deep_links = self.startup_deep_links.clone();
-        startup_deep_links.extend(collect_startup_deep_links(&self.deep_link_config));
-        let startup_notification_responses = self.startup_notification_responses.clone();
+        let mut startup_deep_links = app.startup_deep_links.clone();
+        startup_deep_links.extend(collect_startup_deep_links(&app.deep_link_config));
+        let startup_notification_responses = app.startup_notification_responses.clone();
 
         for link in startup_deep_links {
             runtime.dispatch(DeepLinkReceived { link }.into(), WidgetId::from_u128(0))?;
@@ -6542,25 +6775,28 @@ where
                 WidgetId::from_u128(0),
             )?;
         }
-        let mut layout_engine = self.layout_engine;
-        let root_widget = self.root_widget;
-        let root_widget_id = self.root_widget_id;
+        let mut layout_engine = app.layout_engine;
+        let root_widget = app.root_widget;
+        let root_widget_id = app.root_widget_id;
         env.window.title = fission_core::WindowTitle::plain(window_title.clone());
         let mut applied_window_title = window_title.clone();
-        let mut pipeline = self.pipeline;
-        let mut native_surface_handlers = self.native_surface_handlers;
-        let measurer = self.measurer;
-        let effect_result_tx = self.effect_result_tx;
-        let effect_result_rx = self.effect_result_rx;
-        let mut async_registry = self.async_registry;
+        let mut pipeline = app.pipeline;
+        let mut native_surface_handlers = app.native_surface_handlers;
+        let measurer = app.measurer;
+        let effect_result_tx = app.effect_result_tx;
+        let effect_result_rx = app.effect_result_rx;
+        let mut async_registry = app.async_registry;
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-        let window_controls =
-            window_controls::WindowControls::new(&mut async_registry, event_proxy.clone());
+        let window_controls = window_controls::WindowControls::new(
+            &mut async_registry,
+            event_proxy.clone(),
+            create_window_requests.clone(),
+        );
         #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
         window_controls::register_unsupported(&mut async_registry);
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         let mut window_drag = window_controls::WindowDragState::default();
-        let startup_action = self.startup_action;
+        let startup_action = app.startup_action;
         let mut startup_dispatched = false;
         let mut next_service_instance_id = 1_u64;
         let mut active_services: HashMap<ServiceKey, ActiveServiceHandle> = HashMap::new();
@@ -6653,11 +6889,15 @@ where
         // events carry per-command response channels, so a timed-out command
         // cannot poison the next command with a stale response.
         #[cfg(not(target_arch = "wasm32"))]
-        let test_control_port = self.test_control_port.or_else(|| {
-            std::env::var("FISSION_TEST_CONTROL_PORT")
-                .ok()
-                .and_then(|v| v.parse::<u16>().ok())
-        });
+        let test_control_port = if _is_initial {
+            app.test_control_port.or_else(|| {
+                std::env::var("FISSION_TEST_CONTROL_PORT")
+                    .ok()
+                    .and_then(|v| v.parse::<u16>().ok())
+            })
+        } else {
+            None
+        };
         #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
         let pending_test_events = test_control::create_pending_event_queue();
         #[cfg(not(target_arch = "wasm32"))]
@@ -6670,7 +6910,7 @@ where
                 };
                 #[cfg(not(target_os = "android"))]
                 let injector = test_control::EventInjector::Proxy(event_proxy.clone());
-                test_control::spawn_server(port, self.test_control_token.clone(), injector);
+                test_control::spawn_server(port, app.test_control_token.clone(), injector);
                 true
             })
             .unwrap_or(false);
@@ -6695,8 +6935,6 @@ where
         let mut pending_capture_settle = false;
         let mut last_built_viewport: Option<LayoutSize> = None;
         let mut live_resize = LiveResizeController::new(resize_settle_delay);
-        #[cfg(feature = "tray")]
-        let mut active_tray: Option<tray::ActiveTray<S>> = None;
         let mut invalidations = InvalidationSet {
             build: true,
             layout: true,
@@ -6715,6 +6953,7 @@ where
         #[cfg(not(target_arch = "wasm32"))]
         let mut navigation_history = navigation::NavigationHistory::new(env.current_route.clone());
 
+        let close_signal = close_requested.clone();
         let event_handler = move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| {
             #[cfg(target_arch = "wasm32")]
             let _keep_navigation_listeners_alive = &web_navigation_listeners;
@@ -6733,7 +6972,7 @@ where
                     _ => 0,
                 },
             );
-            elwt.set_control_flow(ControlFlow::Wait);
+            request_event_loop_control_flow(elwt, ControlFlow::Wait);
             // A covered window receives no redraws, so live test commands waiting on a frame run
             // one through this event instead.
             let event = match event {
@@ -7114,7 +7353,7 @@ where
                             &mut next_text_trace_seq,
                             presented_frames,
                             &mut last_blink_toggle,
-                            self.key_handler.as_ref(),
+                            app.key_handler.as_ref(),
                             &mut frame_trace,
                             &mut invalidations,
                         );
@@ -7280,7 +7519,7 @@ where
                                         &mut next_text_trace_seq,
                                         presented_frames,
                                         &mut last_blink_toggle,
-                                        self.key_handler.as_ref(),
+                                        app.key_handler.as_ref(),
                                         &mut frame_trace,
                                         &mut invalidations,
                                     );
@@ -8143,7 +8382,7 @@ where
                         // Pump is a synchronization point for application work as
                         // well as rendering. Run the hook now so a no-op hook does
                         // not force a capture frame merely because one is installed.
-                        let frame_hook_wants_redraw = self
+                        let frame_hook_wants_redraw = app
                             .frame_hook
                             .as_ref()
                             .and_then(|hook| {
@@ -8250,12 +8489,35 @@ where
                                 window.request_redraw();
                             }
                             if outcome.close {
-                                window_controls::request_close(
-                                    window,
-                                    elwt,
-                                    #[cfg(feature = "tray")]
-                                    active_tray.as_ref(),
-                                );
+                                #[cfg(feature = "tray")]
+                                let hidden = active_tray
+                                    .lock()
+                                    .ok()
+                                    .is_some_and(|active| {
+                                        window_controls::hide_to_tray(
+                                            window,
+                                            active.as_ref(),
+                                        )
+                                    });
+                                #[cfg(not(feature = "tray"))]
+                                let hidden = window_controls::hide_to_tray(window);
+                                if !hidden {
+                                    #[cfg(all(
+                                        not(target_arch = "wasm32"),
+                                        not(target_os = "android"),
+                                        not(target_os = "ios")
+                                    ))]
+                                    close_signal.store(
+                                        true,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    #[cfg(any(
+                                        target_arch = "wasm32",
+                                        target_os = "android",
+                                        target_os = "ios"
+                                    ))]
+                                    elwt.exit();
+                                }
                             }
                         }
                         #[cfg(target_arch = "wasm32")]
@@ -8409,14 +8671,16 @@ where
             match event {
                 #[cfg(feature = "tray")]
                 Event::NewEvents(StartCause::Init) => {
-                    if active_tray.is_none() {
-                        if let Some(config) = tray_config.clone() {
-                            match tray::ActiveTray::build(config) {
-                                Ok(tray) => {
-                                    active_tray = Some(tray);
-                                }
-                                Err(error) => {
-                                    eprintln!("Fission tray setup error: {error:?}");
+                    if let Ok(mut active_tray) = active_tray.lock() {
+                        if active_tray.is_none() {
+                            if let Some(config) = tray_config.clone() {
+                                match tray::ActiveTray::build(config) {
+                                    Ok(tray) => {
+                                        *active_tray = Some(tray);
+                                    }
+                                    Err(error) => {
+                                        eprintln!("Fission tray setup error: {error:?}");
+                                    }
                                 }
                             }
                         }
@@ -8648,7 +8912,7 @@ where
                         handle_test_event(TestEvent::CaptureScreenshot { response_tx });
                     }
                     let Some(window) = platform_window.active_window() else {
-                        elwt.set_control_flow(ControlFlow::Wait);
+                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
                         #[cfg(target_arch = "wasm32")]
                         if release_web_wake_gate_after_event_cycle(
                             &mut web_wake_dispatched_in_cycle,
@@ -8672,12 +8936,14 @@ where
                         let _ = event_proxy.send_event(TestEvent::HeadlessFrame);
                     }
                     #[cfg(feature = "tray")]
-                    if let Some(tray) = active_tray.as_ref() {
-                        if tray.minimize_behavior() == tray::WindowMinimizeBehavior::HideToTray
-                            && window.is_visible().unwrap_or(true)
-                            && window.is_minimized() == Some(true)
-                        {
-                            tray::hide_window_to_tray(window, tray.app_switcher_policy());
+                    if let Ok(active_tray) = active_tray.lock() {
+                        if let Some(tray) = active_tray.as_ref() {
+                            if tray.minimize_behavior() == tray::WindowMinimizeBehavior::HideToTray
+                                && window.is_visible().unwrap_or(true)
+                                && window.is_minimized() == Some(true)
+                            {
+                                tray::hide_window_to_tray(window, tray.app_switcher_policy());
+                            }
                         }
                     }
                     for command in runtime.take_pending_navigation() {
@@ -8749,45 +9015,88 @@ where
                         }
                     }
                     record_web_test_diagnostic(361, 0);
-                    #[cfg(feature = "tray")]
-                    if let (Some(rx), Some(active)) = (tray_event_rx.as_ref(), active_tray.as_ref())
-                    {
-                        while let Ok(event) = rx.try_recv() {
-                            match active.handle_event(event, window, &mut runtime) {
-                                Ok(outcome) => {
-                                    if outcome.quit {
-                                        elwt.exit();
-                                        return;
-                                    }
-                                    if outcome.redraw {
-                                        invalidations.mark_build();
-                                        if process_pending_effects(
-                                            &mut runtime,
-                                            &effect_result_tx,
-                                            &event_proxy,
-                                            &async_registry,
-                                            &mut active_services,
-                                            &mut service_bindings,
-                                            &mut next_service_instance_id,
-                                        ) {
-                                            invalidations.mark_build();
+                    #[cfg(all(
+                        any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                        not(target_arch = "wasm32"),
+                        not(target_os = "android"),
+                        not(target_os = "ios")
+                    ))]
+                    let is_active_context = shared_active_window
+                        .lock()
+                        .ok()
+                        .is_some_and(|active| *active == context_window_id);
+                    #[cfg(all(
+                        any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                        any(target_arch = "wasm32", target_os = "android", target_os = "ios")
+                    ))]
+                    let is_active_context = true;
+                    #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
+                    if is_active_context {
+                        if let Ok(receiver) = tray_event_rx.lock() {
+                            if let Some(rx) = receiver.as_ref() {
+                            while let Ok(event) = rx.try_recv() {
+                                let mut redraw = false;
+                                #[cfg(all(feature = "application-menu", target_os = "macos"))]
+                                if let tray::TrayRuntimeEvent::Menu(menu_event) = &event {
+                                    let action = active_application_menu
+                                        .lock()
+                                        .ok()
+                                        .and_then(|menu| {
+                                            menu.as_ref()
+                                                .and_then(|menu| menu.action_for_event(menu_event))
+                                        });
+                                    if let Some(action) = action {
+                                        match runtime.dispatch(action, WidgetId::from_u128(0)) {
+                                            Ok(()) => redraw = true,
+                                            Err(error) => {
+                                                eprintln!("native menu action failed: {error}");
+                                            }
                                         }
-                                        request_redraw_logged(
-                                            window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            &mut frame_trace,
-                                            "tray_menu_action",
-                                        );
                                     }
                                 }
-                                Err(error) => {
-                                    eprintln!("Fission tray event error: {error:?}");
+                                #[cfg(feature = "tray")]
+                                if let Ok(mut active_tray) = active_tray.lock() {
+                                    if let Some(active) = active_tray.as_mut() {
+                                        match active.handle_event(event, window, &mut runtime) {
+                                            Ok(outcome) => {
+                                                if outcome.quit {
+                                                    elwt.exit();
+                                                    return;
+                                                }
+                                                redraw |= outcome.redraw;
+                                            }
+                                            Err(error) => {
+                                                eprintln!("native tray event failed: {error:?}");
+                                            }
+                                        }
+                                    }
+                                }
+                                if redraw {
+                                    invalidations.mark_build();
+                                    if process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    ) {
+                                        invalidations.mark_build();
+                                    }
+                                    request_redraw_logged(
+                                        window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        "application_menu_action",
+                                    );
                                 }
                             }
                         }
+                    }
                     }
                     let now = Instant::now();
 
@@ -9113,7 +9422,7 @@ where
                     }
 
                     // Application frame hook (e.g. LSP polling).
-                    let frame_hook_wants_redraw = if let Some(ref hook) = self.frame_hook {
+                    let frame_hook_wants_redraw = if let Some(ref hook) = app.frame_hook {
                         let hook = hook.clone();
                         if let Some(state) = runtime.get_global_state_mut::<S>() {
                             hook(state)
@@ -9178,7 +9487,7 @@ where
                     // wakes at least every 2 seconds so the hook fires even
                     // when no user input or animation is happening (e.g. for
                     // asynchronous LSP diagnostics).
-                    let frame_hook_wake_at = if self.frame_hook.is_some() {
+                    let frame_hook_wake_at = if app.frame_hook.is_some() {
                         Some(now + Duration::from_secs(2))
                     } else {
                         None
@@ -9273,7 +9582,7 @@ where
                                 presented_frames.try_into().unwrap_or(u32::MAX),
                             );
                         }
-                        elwt.set_control_flow(ControlFlow::Wait);
+                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
                         return;
                     }
 
@@ -9349,7 +9658,7 @@ where
                                 timer_wake_at,
                             ],
                         );
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if let Some(animation_frame) = animation_frame {
                         request_redraw_logged(
                             &window,
@@ -9390,13 +9699,13 @@ where
                                 timer_wake_at,
                             ],
                         );
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if image_cache_pending {
                         let wake_at = earliest_wake_at(
                             now + Duration::from_millis(50),
                             [long_press_wake_at, timer_wake_at],
                         );
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if let Some(blink_at) = blink_wake_at {
                         let reasons = frame_trace.take_redraw_reasons();
                         frame_trace.emit(
@@ -9411,7 +9720,7 @@ where
                             blink_at,
                             [frame_hook_wake_at, long_press_wake_at, timer_wake_at],
                         );
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if let Some(hook_at) = frame_hook_wake_at {
                         let reasons = frame_trace.take_redraw_reasons();
                         frame_trace.emit(
@@ -9424,10 +9733,10 @@ where
                             );
                         let wake_at =
                             earliest_wake_at(hook_at, [long_press_wake_at, timer_wake_at]);
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if let Some(long_press_at) = long_press_wake_at {
                         let wake_at = earliest_wake_at(long_press_at, [timer_wake_at]);
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(wake_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
                     } else if let Some(timer_at) = timer_wake_at {
                         let reasons = frame_trace.take_redraw_reasons();
                         frame_trace.emit(
@@ -9438,7 +9747,7 @@ where
                             &reasons,
                             "schedule=timer_wait pending_resize=false redraw_pending=false highest=none",
                         );
-                        elwt.set_control_flow(frame_trace.wait_for_redraw_or_deadline(timer_at));
+                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(timer_at));
                     } else {
                         let reasons = frame_trace.take_redraw_reasons();
                         frame_trace.emit(
@@ -9451,21 +9760,21 @@ where
                         );
                         #[cfg(target_os = "android")]
                         if test_control_enabled {
-                            elwt.set_control_flow(ControlFlow::Poll);
+                            request_event_loop_control_flow(elwt, ControlFlow::Poll);
                         } else {
-                            elwt.set_control_flow(ControlFlow::WaitUntil(
+                            request_event_loop_control_flow(elwt, ControlFlow::WaitUntil(
                                 now + Duration::from_millis(16),
                             ));
                         }
                         #[cfg(not(target_os = "android"))]
-                        elwt.set_control_flow(ControlFlow::Wait);
+                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
                     }
                     // LiveTest uses EventLoopProxy from browser tasks. Keep its event loop on a
                     // timer cadence so queued user events are drained even when requestAnimationFrame
                     // is throttled or paused by the browser's responsive/headless capture state.
                     #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
                     if test_control_enabled {
-                        elwt.set_control_flow(web_live_test_event_loop_wait_until(now));
+                        request_event_loop_control_flow(elwt, web_live_test_event_loop_wait_until(now));
                         record_web_test_diagnostic(479, 1);
                     }
                     record_web_test_diagnostic(365, redraw_pending as u32);
@@ -10084,7 +10393,7 @@ where
                             }
                             env.text_scaler = platform_text_scale::current(elwt);
 
-                            if let Some(sync) = &self.sync_env {
+                            if let Some(sync) = &app.sync_env {
                                 let state = runtime.get_global_state::<S>().unwrap();
                                 sync(state, &mut env);
                             }
@@ -10209,13 +10518,21 @@ where
                                 };
 
                                 #[cfg(feature = "tray")]
-                                let tray_registry = if let Some(tray) = active_tray.as_mut() {
-                                    match tray.refresh_menu(&runtime, &env, &pipeline) {
-                                        Ok(registry) => Some(registry),
-                                        Err(err) => {
-                                            eprintln!("Runtime tray menu rebuild error: {:?}", err);
+                                let tray_registry = if is_active_context {
+                                    if let Ok(mut active_tray) = active_tray.lock() {
+                                        if let Some(tray) = active_tray.as_mut() {
+                                            match tray.refresh_menu(&runtime, &env, &pipeline) {
+                                                Ok(registry) => Some(registry),
+                                                Err(err) => {
+                                                    eprintln!("Runtime tray menu rebuild error: {:?}", err);
+                                                    None
+                                                }
+                                            }
+                                        } else {
                                             None
                                         }
+                                    } else {
+                                        None
                                     }
                                 } else {
                                     None
@@ -11475,7 +11792,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                             surface_texture,
                                             is_linux_wayland_event_loop(elwt),
                                         );
-                                        if let Some(hook) = &self.presented_frame_hook {
+                                        if let Some(hook) = &app.presented_frame_hook {
                                             hook();
                                         }
                                         let surface_present_ms =
@@ -11572,12 +11889,32 @@ fission_render_vello::cpu::render_to_rgba8(
                             }
                         }
                         WindowEvent::CloseRequested => {
-                            window_controls::request_close(
-                                window,
-                                elwt,
-                                #[cfg(feature = "tray")]
-                                active_tray.as_ref(),
-                            );
+                            #[cfg(feature = "tray")]
+                            let hidden = active_tray
+                                .lock()
+                                .ok()
+                                .is_some_and(|active| {
+                                    window_controls::hide_to_tray(window, active.as_ref())
+                                });
+                            #[cfg(not(feature = "tray"))]
+                            let hidden = window_controls::hide_to_tray(window);
+                            if !hidden {
+                                #[cfg(all(
+                                    not(target_arch = "wasm32"),
+                                    not(target_os = "android"),
+                                    not(target_os = "ios")
+                                ))]
+                                close_signal.store(
+                                    true,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                                #[cfg(any(
+                                    target_arch = "wasm32",
+                                    target_os = "android",
+                                    target_os = "ios"
+                                ))]
+                                elwt.exit();
+                            }
                         }
                         // Input Handling — delegates to the same extracted functions
                         // that TestEvent handlers use.
@@ -12091,7 +12428,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut next_text_trace_seq,
                                         presented_frames,
                                         &mut last_blink_toggle,
-                                        self.key_handler.as_ref(),
+                                        app.key_handler.as_ref(),
                                         &mut frame_trace,
                                         &mut invalidations,
                                     );
@@ -12166,7 +12503,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         ),
                                     };
                                     if !matches!(event.action, WebClipboardAction::Paste) {
-                                        self.clipboard.set_text("");
+                                        app.clipboard.set_text("");
                                     }
                                     Some(InputEvent::Editing(command))
                                 }
@@ -12245,7 +12582,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                 if let WebInputEvent::Clipboard(event) = web_input {
                                     if !matches!(event.action, WebClipboardAction::Paste) {
                                         event.set_text(
-                                            self.clipboard.get_text().unwrap_or_default(),
+                                            app.clipboard.get_text().unwrap_or_default(),
                                         );
                                     }
                                 }
@@ -12429,13 +12766,224 @@ fission_render_vello::cpu::render_to_rgba8(
             }
         };
 
+            Ok((context_window, Box::new(event_handler), close_requested))
+        };
+
+        let (context_window, event_handler, close_requested) =
+            build_context(self, platform_window, true)?;
+
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
+        {
+            let Some(window) = context_window.active_window_arc() else {
+                anyhow::bail!("native window context has no window");
+            };
+            let window_id = window.id();
+            let mut contexts = window_controls::WindowContextMap::default();
+            contexts.insert(
+                window_id,
+                window_controls::WinitWindowContext {
+                    window,
+                    handler: event_handler,
+                    close_requested,
+                },
+            );
+            if let Ok(mut active_window) = dispatcher_active_window.lock() {
+                *active_window = Some(window_id);
+            }
+            let mut build_context = build_context;
+            let root_factory = root_factory;
+            let create_window_requests = dispatcher_create_window_requests;
+            let shared_active_window = dispatcher_active_window;
+            let mut event_handler = move |event: Event<TestEvent>,
+                                          elwt: &EventLoopWindowTarget| {
+                match event {
+                    Event::WindowEvent {
+                        window_id,
+                        event,
+                    } => {
+                        let close_requested = matches!(&event, WindowEvent::CloseRequested);
+                        contexts.dispatch_window_event(
+                            Event::WindowEvent { window_id, event },
+                            elwt,
+                        );
+                        if let Ok(mut active_window) = shared_active_window.lock() {
+                            *active_window = contexts.active_id();
+                        }
+                        if close_requested && contexts.is_close_requested(window_id) {
+                            if let Some((_, last_window)) = contexts.remove(window_id) {
+                                if let Ok(mut active_window) = shared_active_window.lock() {
+                                    *active_window = contexts.active_id();
+                                }
+                                if last_window {
+                                    elwt.exit();
+                                }
+                            }
+                        }
+                    }
+                    Event::AboutToWait => {
+                        if let Ok(mut active_window) = shared_active_window.lock() {
+                            *active_window = contexts.active_id();
+                        }
+                        let control_flow = Arc::new(Mutex::new(
+                            EventLoopControlFlowAccumulator::default(),
+                        ));
+                        let control_flow_guard =
+                            EventLoopControlFlowGuard::install(control_flow.clone());
+                        contexts.with_active_mut(|context| {
+                            (context.handler)(Event::AboutToWait, elwt)
+                        });
+                        contexts.for_each_inactive_mut(|_, context| {
+                            (context.handler)(Event::AboutToWait, elwt)
+                        });
+
+                        let requests = create_window_requests
+                            .lock()
+                            .map(|mut requests| std::mem::take(&mut *requests))
+                            .unwrap_or_default();
+                        for request in requests {
+                            let Some(factory) = root_factory.as_ref() else {
+                                request.complete(Err(fission_core::WindowControlError::Unsupported));
+                                continue;
+                            };
+                            let app = factory();
+                            let new_window = match build_window(
+                                &app.title,
+                                app.initial_maximized,
+                                app.decorations,
+                                background_test_mode,
+                                tray_skip_taskbar,
+                                elwt,
+                                app.web_mount_selector.as_deref(),
+                                app.browser_defaults,
+                            ) {
+                                Ok(window) => window,
+                                Err(error) => {
+                                    eprintln!("window creation failed: {error}");
+                                    request.complete(Err(fission_core::WindowControlError::Unavailable));
+                                    continue;
+                                }
+                            };
+                            let new_window_id = new_window.id();
+                            match build_context(app, new_window, false) {
+                                Ok((new_context_window, handler, close_requested)) => {
+                                    let Some(window) = new_context_window.active_window_arc() else {
+                                        request.complete(Err(
+                                            fission_core::WindowControlError::Unavailable,
+                                        ));
+                                        continue;
+                                    };
+                                    let mut context = window_controls::WinitWindowContext {
+                                        window,
+                                        handler,
+                                        close_requested,
+                                    };
+                                    (context.handler)(Event::Resumed, elwt);
+                                    contexts.insert(
+                                        new_window_id,
+                                        context,
+                                    );
+                                    if let Ok(mut active_window) = shared_active_window.lock() {
+                                        *active_window = contexts.active_id();
+                                    }
+                                    request.complete(Ok(()));
+                                }
+                                Err(error) => {
+                                    eprintln!("window context setup failed: {error}");
+                                    request.complete(Err(
+                                        fission_core::WindowControlError::Unavailable,
+                                    ));
+                                }
+                            }
+                        }
+
+                        let mut closing_windows = Vec::new();
+                        contexts.for_each_mut(|window_id, context| {
+                            if context
+                                .close_requested
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                closing_windows.push(window_id);
+                            }
+                        });
+                        for window_id in closing_windows {
+                            if let Some((_, last_window)) = contexts.remove(window_id) {
+                                if let Ok(mut active_window) = shared_active_window.lock() {
+                                    *active_window = contexts.active_id();
+                                }
+                                if last_window {
+                                    elwt.exit();
+                                }
+                            }
+                        }
+                        if contexts.is_empty() {
+                            elwt.exit();
+                        }
+                        drop(control_flow_guard);
+                        apply_accumulated_control_flow(elwt, &control_flow);
+                    }
+                    Event::Resumed => {
+                        let control_flow = Arc::new(Mutex::new(
+                            EventLoopControlFlowAccumulator::default(),
+                        ));
+                        let control_flow_guard =
+                            EventLoopControlFlowGuard::install(control_flow.clone());
+                        contexts.for_each_mut(|_, context| {
+                            (context.handler)(Event::Resumed, elwt)
+                        });
+                        drop(control_flow_guard);
+                        apply_accumulated_control_flow(elwt, &control_flow);
+                    }
+                    Event::Suspended => {
+                        let control_flow = Arc::new(Mutex::new(
+                            EventLoopControlFlowAccumulator::default(),
+                        ));
+                        let control_flow_guard =
+                            EventLoopControlFlowGuard::install(control_flow.clone());
+                        contexts.for_each_mut(|_, context| {
+                            (context.handler)(Event::Suspended, elwt)
+                        });
+                        drop(control_flow_guard);
+                        apply_accumulated_control_flow(elwt, &control_flow);
+                    }
+                    Event::LoopExiting => contexts.for_each_mut(|_, context| {
+                        (context.handler)(Event::LoopExiting, elwt)
+                    }),
+                    Event::UserEvent(TestEvent::Wake) => {
+                        let control_flow = Arc::new(Mutex::new(
+                            EventLoopControlFlowAccumulator::default(),
+                        ));
+                        let control_flow_guard =
+                            EventLoopControlFlowGuard::install(control_flow.clone());
+                        contexts.for_each_mut(|_, context| {
+                            (context.handler)(Event::UserEvent(TestEvent::Wake), elwt)
+                        });
+                        drop(control_flow_guard);
+                        apply_accumulated_control_flow(elwt, &control_flow);
+                    }
+                    event @ Event::NewEvents(_) | event @ Event::UserEvent(_) => {
+                        contexts.dispatch_active_event(event, elwt);
+                    }
+                    event => {
+                        contexts.dispatch_active_event(event, elwt);
+                    }
+                }
+            };
+            #[allow(deprecated)]
+            event_loop
+                .run(event_handler)
+                .map_err(|error| anyhow::anyhow!("Event loop error: {}", error))
+        }
         #[cfg(target_arch = "wasm32")]
         {
             #[allow(deprecated)]
             event_loop.spawn(event_handler);
             Ok(())
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             #[allow(deprecated)]
             event_loop

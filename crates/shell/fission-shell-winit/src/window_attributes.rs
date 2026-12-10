@@ -30,6 +30,36 @@ pub(super) fn build_window(
     )?))
 }
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+pub(super) fn build_window(
+    title: &str,
+    initial_maximized: bool,
+    decorations: bool,
+    background_test_mode: bool,
+    tray_skip_taskbar: bool,
+    target: &EventLoopWindowTarget,
+    web_mount_selector: Option<&str>,
+    browser_defaults: BrowserDefaults,
+) -> anyhow::Result<Arc<Window>> {
+    let window_attributes = build_window_attributes(
+        title,
+        initial_maximized,
+        decorations,
+        background_test_mode,
+        tray_skip_taskbar,
+        web_mount_selector,
+        browser_defaults,
+        None,
+    )?;
+    Ok(Arc::new(target.create_window(window_attributes).map_err(
+        |error| anyhow::anyhow!("Window build error: {}", error),
+    )?))
+}
+
 #[cfg(not(target_os = "android"))]
 pub(super) fn build_window_before_run(
     title: &str,

@@ -46,6 +46,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use wgpu::PresentMode;
 
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+use super::EventLoopControlFlowAccumulator;
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[test]
+fn shared_window_scheduling_keeps_the_earliest_deadline() {
+    let now = Instant::now();
+    let earlier = now + std::time::Duration::from_millis(5);
+    let later = now + std::time::Duration::from_millis(20);
+    let mut schedule = EventLoopControlFlowAccumulator::default();
+    schedule.record(ControlFlow::WaitUntil(later));
+    schedule.record(ControlFlow::Wait);
+    schedule.record(ControlFlow::WaitUntil(earlier));
+
+    assert!(matches!(
+        schedule.into_control_flow(),
+        ControlFlow::WaitUntil(deadline) if deadline == earlier
+    ));
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[test]
+fn shared_window_poll_request_dominates_wait_deadlines() {
+    let mut schedule = EventLoopControlFlowAccumulator::default();
+    schedule.record(ControlFlow::WaitUntil(Instant::now()));
+    schedule.record(ControlFlow::Poll);
+
+    assert!(matches!(schedule.into_control_flow(), ControlFlow::Poll));
+}
+
 #[derive(Debug, Default, Clone)]
 struct TimerWakeState {
     ticks: u32,

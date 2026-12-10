@@ -29,6 +29,8 @@ pub use fission_shell_winit::{
     TrayMenu, TrayMenuAction, TrayMenuBuilder, TrayMenuEntry, TrayMenuItem, WindowCloseBehavior,
     WindowMinimizeBehavior,
 };
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+pub use fission_shell_winit::ApplicationMenuConfig;
 
 /// Stateful Fission application hosted in a native desktop window.
 pub struct DesktopApp<S: GlobalState, W>
@@ -66,6 +68,17 @@ where
     /// Sets the stable identity from which implicit descendant IDs derive.
     pub fn with_root_id(mut self, root_id: WidgetId) -> Self {
         self.inner = self.inner.with_root_id(root_id);
+        self
+    }
+
+    /// Registers a factory that creates an independent app state and root for
+    /// each additional native window requested through `WindowCommand::Create`.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    pub fn with_window_factory<F>(mut self, factory: F) -> Self
+    where
+        F: Fn() -> Self + 'static,
+    {
+        self.inner = self.inner.with_window_factory(move || factory().inner);
         self
     }
 
@@ -361,6 +374,13 @@ where
     /// Installs the desktop tray menu and window-lifecycle policy.
     pub fn with_tray(mut self, config: TrayConfig<S>) -> Self {
         self.inner = self.inner.with_tray(config);
+        self
+    }
+
+    #[cfg(all(feature = "application-menu", target_os = "macos"))]
+    /// Installs the native application menu with app-owned About and Quit actions.
+    pub fn with_application_menu(mut self, config: ApplicationMenuConfig) -> Self {
+        self.inner = self.inner.with_application_menu(config);
         self
     }
 

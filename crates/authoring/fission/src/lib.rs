@@ -492,6 +492,8 @@ pub use fission_shell_desktop::{
     UnsupportedMicrophoneHost, UnsupportedNfcHost, UnsupportedNotificationHost,
     UnsupportedPasskeyHost, UnsupportedVolumeHost, UnsupportedWifiHost, VolumeHost, WifiHost,
 };
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+pub use fission_shell_desktop::ApplicationMenuConfig;
 #[cfg(all(
     feature = "desktop-tray",
     not(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))
@@ -818,6 +820,8 @@ pub mod prelude {
         UnsupportedNotificationHost, UnsupportedPasskeyHost, UnsupportedVolumeHost,
         UnsupportedWifiHost, VolumeHost, WifiHost,
     };
+    #[cfg(all(feature = "application-menu", target_os = "macos"))]
+    pub use fission_shell_desktop::ApplicationMenuConfig;
     #[cfg(all(
         any(feature = "android", feature = "mobile", feature = "platform-shells"),
         target_os = "android"
