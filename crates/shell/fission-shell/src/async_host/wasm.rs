@@ -1,8 +1,8 @@
 use fission_core::{
-    ActionEnvelope, CapabilityCtx, CapabilityType, DataStreamRegistry, InlineJob,
-    DownloadFileRequest, DownloadFileResult, FileSystemError, FileWriteSource,
-    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability,
-    ResourceExecutionContext, ServiceCtx, ServiceRunner, ServiceSpec, ServiceType, DOWNLOAD_FILE,
+    ActionEnvelope, CapabilityCtx, CapabilityType, DataStreamRegistry, DownloadFileRequest,
+    DownloadFileResult, FileSystemError, FileWriteSource, InlineJob, JobCancellationToken, JobCtx,
+    JobRef, JobSpec, OperationCapability, ResourceExecutionContext, ServiceCtx, ServiceRunner,
+    ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use futures_channel::mpsc as async_mpsc;
 use futures_util::StreamExt;
@@ -219,7 +219,7 @@ impl AsyncRegistry {
         F: Fn(C::Request, CapabilityCtx) -> Fut + 'static,
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
-        if self.has_operation_capability(capability) {
+        if self.operations.contains_key(capability.name) {
             return false;
         }
         self.register_operation_capability(capability, handler);

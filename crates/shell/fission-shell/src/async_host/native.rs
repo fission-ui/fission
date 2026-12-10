@@ -1,8 +1,8 @@
 use fission_core::{
-    ActionEnvelope, BoxFuture, CapabilityCtx, CapabilityType, DataStreamRegistry, InlineJob,
-    DownloadFileRequest, DownloadFileResult, FileSystemError, FileWriteSource,
-    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability,
-    ResourceExecutionContext, ServiceCtx, ServiceRunner, ServiceSpec, ServiceType, DOWNLOAD_FILE,
+    ActionEnvelope, BoxFuture, CapabilityCtx, CapabilityType, DataStreamRegistry,
+    DownloadFileRequest, DownloadFileResult, FileSystemError, FileWriteSource, InlineJob,
+    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability, ResourceExecutionContext,
+    ServiceCtx, ServiceRunner, ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -205,7 +205,7 @@ impl AsyncRegistry {
         F: Fn(C::Request, CapabilityCtx) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<C::Ok, C::Err>> + Send + 'static,
     {
-        if self.has_operation_capability(capability) {
+        if self.operations.contains_key(capability.name) {
             return false;
         }
         self.register_operation_capability(capability, handler);
