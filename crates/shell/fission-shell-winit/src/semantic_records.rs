@@ -99,12 +99,15 @@ pub(crate) struct WebTextSemanticNode {
 /// A visible table node projected into the browser accessibility tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WebGridSemanticNode {
+    pub(crate) widget_id: WidgetId,
     pub(crate) dom_id: String,
     pub(crate) role: &'static str,
     pub(crate) label: Option<String>,
     pub(crate) value: Option<String>,
     pub(crate) selected: Option<bool>,
     pub(crate) disabled: bool,
+    pub(crate) described_by: Vec<String>,
+    pub(crate) default_action: bool,
     pub(crate) active_descendant: Option<String>,
     pub(crate) children: Vec<WebGridSemanticNode>,
 }
@@ -286,12 +289,40 @@ fn project_web_grid_node(
     });
 
     Some(WebGridSemanticNode {
+        widget_id: record.id,
         dom_id: web_grid_dom_id(record.id),
         role,
         label: record.accessible_name.clone().or_else(|| record.node.label.clone()),
         value: record.node.value.clone(),
         selected: record.node.selected,
         disabled: record.node.disabled,
+        described_by: record
+            .semantics
+            .described_by
+            .iter()
+            .filter(|id| {
+                records_by_dom_id
+                    .get(&id.as_u128())
+                    .is_some_and(|record| {
+                        record.node.visible_bounds.is_some()
+                            && matches!(
+                                record.semantics.role,
+                                Role::Table
+                                    | Role::TableRow
+                                    | Role::TableCell
+                                    | Role::ColumnHeader
+                                    | Role::RowHeader
+                            )
+                    })
+            })
+            .map(|id| web_grid_dom_id(*id))
+            .collect(),
+        default_action: record
+            .semantics
+            .actions
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.trigger, fission_ir::semantics::ActionTrigger::Default)),
         active_descendant: None,
         children,
     })

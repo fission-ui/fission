@@ -205,6 +205,14 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
             role: Role::TableCell,
             label: Some("two; B1; Active cell; Selected".into()),
             value: Some("two".into()),
+            described_by: vec![row_header, column_b],
+            actions: fission_ir::semantics::ActionSet {
+                entries: vec![fission_ir::semantics::ActionEntry {
+                    trigger: fission_ir::semantics::ActionTrigger::Default,
+                    action_id: 7,
+                    payload_data: None,
+                }],
+            },
             selected: Some(true),
             ..Semantics::default()
         }),
@@ -285,6 +293,16 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
     assert_eq!(grid.children[1].children[1].label.as_deref(), Some("one; A1"));
     assert_eq!(grid.children[1].children[2].value.as_deref(), Some("two"));
     assert_eq!(grid.children[1].children[2].selected, Some(true));
+    assert_eq!(grid.children[1].children[2].widget_id, cell_b);
+    assert_eq!(
+        grid.children[1].children[2].described_by,
+        vec![
+            format!("fission-grid-{:032x}", row_header.as_u128()),
+            format!("fission-grid-{:032x}", column_b.as_u128()),
+        ]
+    );
+    assert!(grid.children[1].children[2].default_action);
+    assert!(!grid.children[1].children[1].default_action);
     assert_eq!(
         grid.active_descendant.as_deref(),
         Some(grid.children[1].children[2].dom_id.as_str())
@@ -301,12 +319,15 @@ fn web_canvas_owns_rows_from_only_the_first_grid_with_a_valid_active_cell() {
                 role: &'static str,
                 active_descendant: Option<&str>,
                 children: Vec<WebGridSemanticNode>| WebGridSemanticNode {
+        widget_id: WidgetId::explicit(dom_id),
         dom_id: dom_id.into(),
         role,
         label: Some(dom_id.into()),
         value: None,
         selected: None,
         disabled: false,
+        described_by: Vec::new(),
+        default_action: false,
         active_descendant: active_descendant.map(|value| value.to_owned()),
         children,
     };

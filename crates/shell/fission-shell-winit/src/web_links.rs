@@ -28,6 +28,7 @@ pub(crate) struct WebLinkOverlay {
     root: HtmlElement,
     accessibility_root: HtmlElement,
     last_grid_semantics: Vec<WebGridSemanticNode>,
+    grid_click_handlers: Vec<Closure<dyn FnMut(MouseEvent)>>,
     click_handlers: Vec<Closure<dyn FnMut(MouseEvent)>>,
 }
 
@@ -126,6 +127,7 @@ impl WebLinkOverlay {
             root,
             accessibility_root,
             last_grid_semantics: Vec::new(),
+            grid_click_handlers: Vec::new(),
             click_handlers: Vec::new(),
         })
     }
@@ -149,6 +151,7 @@ impl WebLinkOverlay {
         let canvas_grid = web_grid_canvas_semantics(&grid_semantics);
         if self.last_grid_semantics != grid_semantics {
             self.accessibility_root.set_text_content(None);
+            self.grid_click_handlers.clear();
             for grid in &grid_semantics {
                 if let Some(active) = canvas_grid
                     .as_ref()
@@ -163,6 +166,9 @@ impl WebLinkOverlay {
                             &document,
                             &self.accessibility_root,
                             row,
+                            activations,
+                            proxy,
+                            &mut self.grid_click_handlers,
                         )?;
                     }
                 } else {
@@ -170,6 +176,9 @@ impl WebLinkOverlay {
                         &document,
                         &self.accessibility_root,
                         grid,
+                        activations,
+                        proxy,
+                        &mut self.grid_click_handlers,
                     )?;
                 }
             }
@@ -510,6 +519,9 @@ fn append_web_grid_semantic_node(
     document: &Document,
     parent: &HtmlElement,
     node: &WebGridSemanticNode,
+    activations: &Rc<RefCell<VecDeque<WidgetId>>>,
+    proxy: &EventLoopProxy<TestEvent>,
+    click_handlers: &mut Vec<Closure<dyn FnMut(MouseEvent)>>,
 ) -> Result<(), String> {
     let element = document
         .create_element("div")
@@ -538,16 +550,43 @@ fn append_web_grid_semantic_node(
             .set_attribute("aria-disabled", "true")
             .map_err(crate::js_error_to_string)?;
     }
+    if !node.described_by.is_empty() {
+        element
+            .set_attribute("aria-describedby", &node.described_by.join(" "))
+            .map_err(crate::js_error_to_string)?;
+    }
     if let Some(active_descendant) = &node.active_descendant {
         element
             .set_attribute("aria-activedescendant", active_descendant)
             .map_err(crate::js_error_to_string)?;
     }
+    if node.default_action && !node.disabled {
+        let target = node.widget_id;
+        let activations = activations.clone();
+        let proxy = proxy.clone();
+        let handler = Closure::wrap(Box::new(move |event: MouseEvent| {
+            event.prevent_default();
+            event.stop_propagation();
+            activations.borrow_mut().push_back(target);
+            crate::send_wake_event(&proxy);
+        }) as Box<dyn FnMut(_)>);
+        element
+            .add_event_listener_with_callback("click", handler.as_ref().unchecked_ref())
+            .map_err(crate::js_error_to_string)?;
+        click_handlers.push(handler);
+    }
     parent
         .append_child(&element)
         .map_err(crate::js_error_to_string)?;
     for child in &node.children {
-        append_web_grid_semantic_node(document, &element, child)?;
+        append_web_grid_semantic_node(
+            document,
+            &element,
+            child,
+            activations,
+            proxy,
+            click_handlers,
+        )?;
     }
     Ok(())
 }
