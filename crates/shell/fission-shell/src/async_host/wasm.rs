@@ -207,6 +207,25 @@ impl AsyncRegistry {
         self.operations.contains_key(capability.name)
     }
 
+    /// Registers a host capability only when no provider is already present.
+    /// Returns `true` when this call installs the provider.
+    pub fn register_operation_capability_if_absent<C, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        handler: F,
+    ) -> bool
+    where
+        C: OperationCapability,
+        F: Fn(C::Request, CapabilityCtx) -> Fut + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
+        if self.has_operation_capability(capability) {
+            return false;
+        }
+        self.register_operation_capability(capability, handler);
+        true
+    }
+
     pub fn register_operation_capability<C, F, Fut>(
         &mut self,
         capability: CapabilityType<C>,
