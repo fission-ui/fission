@@ -10,8 +10,9 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::SemanticRecord;
 use crate::semantic_records::{
-    web_text_semantic_children, web_text_semantic_role, WebTextSemanticChild,
-    WebTextSemanticNode,
+    web_grid_canvas_semantics, web_grid_semantics, WebCanvasAccessibilityAttributes,
+    WebGridCanvasSemantics, WebGridSemanticNode, web_text_semantic_children,
+    web_text_semantic_role, WebTextSemanticChild, WebTextSemanticNode,
 };
 
 /// Projects canvas semantics into genuine, transparent browser anchors.
@@ -21,12 +22,63 @@ use crate::semantic_records::{
 /// standards-based href/target/download/popover behavior.
 pub(crate) struct WebLinkOverlay {
     canvas: HtmlCanvasElement,
+    original_canvas_accessibility: WebCanvasAccessibilityAttributes,
+    canvas_accessibility_overridden: bool,
+    last_canvas_grid: Option<WebGridCanvasSemantics>,
     root: HtmlElement,
+    accessibility_root: HtmlElement,
+    last_grid_semantics: Vec<WebGridSemanticNode>,
     click_handlers: Vec<Closure<dyn FnMut(MouseEvent)>>,
+}
+
+fn set_optional_attribute(
+    element: &HtmlCanvasElement,
+    name: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
+    match value {
+        Some(value) => element.set_attribute(name, value),
+        None => element.remove_attribute(name),
+    }
+    .map_err(crate::js_error_to_string)
+}
+
+fn canvas_accessibility_attributes(
+    canvas: &HtmlCanvasElement,
+) -> WebCanvasAccessibilityAttributes {
+    WebCanvasAccessibilityAttributes {
+        role: canvas.get_attribute("role"),
+        label: canvas.get_attribute("aria-label"),
+        labelled_by: canvas.get_attribute("aria-labelledby"),
+        disabled: canvas.get_attribute("aria-disabled"),
+        owns: canvas.get_attribute("aria-owns"),
+        active_descendant: canvas.get_attribute("aria-activedescendant"),
+    }
+}
+
+fn apply_canvas_accessibility_attributes(
+    canvas: &HtmlCanvasElement,
+    attributes: &WebCanvasAccessibilityAttributes,
+) -> Result<(), String> {
+    set_optional_attribute(canvas, "role", attributes.role.as_deref())?;
+    set_optional_attribute(canvas, "aria-label", attributes.label.as_deref())?;
+    set_optional_attribute(
+        canvas,
+        "aria-labelledby",
+        attributes.labelled_by.as_deref(),
+    )?;
+    set_optional_attribute(canvas, "aria-disabled", attributes.disabled.as_deref())?;
+    set_optional_attribute(canvas, "aria-owns", attributes.owns.as_deref())?;
+    set_optional_attribute(
+        canvas,
+        "aria-activedescendant",
+        attributes.active_descendant.as_deref(),
+    )
 }
 
 impl WebLinkOverlay {
     pub(crate) fn new(canvas: HtmlCanvasElement) -> Result<Self, String> {
+        let original_canvas_accessibility = canvas_accessibility_attributes(&canvas);
         let document = canvas
             .owner_document()
             .ok_or_else(|| "web canvas has no owner document".to_string())?;
@@ -47,9 +99,33 @@ impl WebLinkOverlay {
             .ok_or_else(|| "browser document has no body".to_string())?
             .append_child(&root)
             .map_err(crate::js_error_to_string)?;
+        let accessibility_root = document
+            .create_element("div")
+            .map_err(crate::js_error_to_string)?
+            .dyn_into::<HtmlElement>()
+            .map_err(|_| "browser created a non-HTML accessibility overlay".to_string())?;
+        accessibility_root
+            .set_attribute("data-fission-accessibility-overlay", "")
+            .map_err(crate::js_error_to_string)?;
+        accessibility_root
+            .set_attribute(
+                "style",
+                "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none;",
+            )
+            .map_err(crate::js_error_to_string)?;
+        document
+            .body()
+            .ok_or_else(|| "browser document has no body".to_string())?
+            .append_child(&accessibility_root)
+            .map_err(crate::js_error_to_string)?;
         Ok(Self {
             canvas,
+            original_canvas_accessibility,
+            canvas_accessibility_overridden: false,
+            last_canvas_grid: None,
             root,
+            accessibility_root,
+            last_grid_semantics: Vec::new(),
             click_handlers: Vec::new(),
         })
     }
@@ -69,6 +145,57 @@ impl WebLinkOverlay {
         let active_overlay_widget_id = active_element
             .as_ref()
             .and_then(|element| element.get_attribute("data-fission-widget-id"));
+        let grid_semantics = web_grid_semantics(records);
+        let canvas_grid = web_grid_canvas_semantics(&grid_semantics);
+        if self.last_grid_semantics != grid_semantics {
+            self.accessibility_root.set_text_content(None);
+            for grid in &grid_semantics {
+                if let Some(active) = canvas_grid
+                    .as_ref()
+                    .filter(|active| active.grid_dom_id == grid.dom_id)
+                {
+                    for row in grid
+                        .children
+                        .iter()
+                        .filter(|child| active.owned_rows.contains(&child.dom_id))
+                    {
+                        append_web_grid_semantic_node(
+                            &document,
+                            &self.accessibility_root,
+                            row,
+                        )?;
+                    }
+                } else {
+                    append_web_grid_semantic_node(
+                        &document,
+                        &self.accessibility_root,
+                        grid,
+                    )?;
+                }
+            }
+            self.last_grid_semantics = grid_semantics;
+        }
+        if self.last_canvas_grid != canvas_grid
+            || (canvas_grid.is_none() && self.canvas_accessibility_overridden)
+        {
+            if canvas_grid.is_some() {
+                self.canvas_accessibility_overridden = true;
+                let canvas_accessibility = self
+                    .original_canvas_accessibility
+                    .for_grid(canvas_grid.as_ref());
+                apply_canvas_accessibility_attributes(
+                    &self.canvas,
+                    &canvas_accessibility,
+                )?;
+            } else if self.canvas_accessibility_overridden {
+                apply_canvas_accessibility_attributes(
+                    &self.canvas,
+                    &self.original_canvas_accessibility,
+                )?;
+                self.canvas_accessibility_overridden = false;
+            }
+            self.last_canvas_grid = canvas_grid;
+        }
         self.root.set_text_content(None);
         self.click_handlers.clear();
         if viewport.width <= 0.0 || viewport.height <= 0.0 {
@@ -379,6 +506,52 @@ impl WebLinkOverlay {
     }
 }
 
+fn append_web_grid_semantic_node(
+    document: &Document,
+    parent: &HtmlElement,
+    node: &WebGridSemanticNode,
+) -> Result<(), String> {
+    let element = document
+        .create_element("div")
+        .map_err(crate::js_error_to_string)?
+        .dyn_into::<HtmlElement>()
+        .map_err(|_| "browser created a non-HTML grid semantic node".to_string())?;
+    element
+        .set_attribute("id", &node.dom_id)
+        .map_err(crate::js_error_to_string)?;
+    element
+        .set_attribute("role", node.role)
+        .map_err(crate::js_error_to_string)?;
+    if let Some(label) = &node.label {
+        element
+            .set_attribute("aria-label", label)
+            .map_err(crate::js_error_to_string)?;
+    }
+    element.set_text_content(node.value.as_deref());
+    if let Some(selected) = node.selected {
+        element
+            .set_attribute("aria-selected", if selected { "true" } else { "false" })
+            .map_err(crate::js_error_to_string)?;
+    }
+    if node.disabled {
+        element
+            .set_attribute("aria-disabled", "true")
+            .map_err(crate::js_error_to_string)?;
+    }
+    if let Some(active_descendant) = &node.active_descendant {
+        element
+            .set_attribute("aria-activedescendant", active_descendant)
+            .map_err(crate::js_error_to_string)?;
+    }
+    parent
+        .append_child(&element)
+        .map_err(crate::js_error_to_string)?;
+    for child in &node.children {
+        append_web_grid_semantic_node(document, &element, child)?;
+    }
+    Ok(())
+}
+
 fn append_text_semantic_children(
     document: &Document,
     parent: &HtmlElement,
@@ -607,8 +780,17 @@ fn attach_link_activation(
 
 impl Drop for WebLinkOverlay {
     fn drop(&mut self) {
+        if self.canvas_accessibility_overridden {
+            let _ = apply_canvas_accessibility_attributes(
+                &self.canvas,
+                &self.original_canvas_accessibility,
+            );
+        }
         if let Some(parent) = self.root.parent_node() {
             let _ = parent.remove_child(&self.root);
+        }
+        if let Some(parent) = self.accessibility_root.parent_node() {
+            let _ = parent.remove_child(&self.accessibility_root);
         }
     }
 }

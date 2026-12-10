@@ -73,6 +73,210 @@ fn get_tree_preserves_current_item_value_for_browser_projection() {
 }
 
 #[test]
+fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
+    let grid = WidgetId::explicit("workbook-grid");
+    let heading_row = WidgetId::explicit("heading-row");
+    let row = WidgetId::explicit("data-row");
+    let column_a = WidgetId::explicit("column-a");
+    let column_b = WidgetId::explicit("column-b");
+    let cell_a = WidgetId::explicit("cell-a");
+    let cell_b = WidgetId::explicit("cell-b");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        column_a,
+        Op::Semantics(Semantics {
+            role: Role::ColumnHeader,
+            label: Some("A".into()),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        column_b,
+        Op::Semantics(Semantics {
+            role: Role::ColumnHeader,
+            label: Some("B".into()),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        heading_row,
+        Op::Semantics(Semantics {
+            role: Role::TableRow,
+            label: Some("Column headings".into()),
+            ..Semantics::default()
+        }),
+        vec![column_b, column_a],
+    );
+    ir.add_node(
+        cell_a,
+        Op::Semantics(Semantics {
+            role: Role::TableCell,
+            label: Some("one; A1".into()),
+            value: Some("one".into()),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        cell_b,
+        Op::Semantics(Semantics {
+            role: Role::TableCell,
+            label: Some("two; B1; Active cell; Selected".into()),
+            value: Some("two".into()),
+            selected: Some(true),
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        row,
+        Op::Semantics(Semantics {
+            role: Role::TableRow,
+            label: Some("1".into()),
+            ..Semantics::default()
+        }),
+        vec![cell_b, cell_a],
+    );
+    ir.add_node(
+        grid,
+        Op::Semantics(Semantics {
+            role: Role::Table,
+            label: Some("Worksheet".into()),
+            active_descendant: Some(cell_b),
+            focusable: true,
+            ..Semantics::default()
+        }),
+        vec![row, heading_row],
+    );
+    ir.set_root(grid);
+
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(240.0, 60.0));
+    for (id, rect) in [
+        (grid, LayoutRect::new(0.0, 0.0, 240.0, 60.0)),
+        (heading_row, LayoutRect::new(0.0, 0.0, 240.0, 20.0)),
+        (column_a, LayoutRect::new(0.0, 0.0, 120.0, 20.0)),
+        (column_b, LayoutRect::new(120.0, 0.0, 120.0, 20.0)),
+        (row, LayoutRect::new(0.0, 20.0, 240.0, 20.0)),
+        (cell_a, LayoutRect::new(0.0, 20.0, 120.0, 20.0)),
+        (cell_b, LayoutRect::new(120.0, 20.0, 120.0, 20.0)),
+    ] {
+        layout.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: LayoutSize::new(rect.width(), rect.height()),
+            },
+        );
+    }
+
+    let records = collect_semantic_records(&ir, &layout, &ScrollStateMap::default());
+    let grids = crate::semantic_records::web_grid_semantics(&records);
+
+    assert_eq!(grids.len(), 1);
+    let grid = &grids[0];
+    assert_eq!(grid.role, "grid");
+    assert_eq!(grid.label.as_deref(), Some("Worksheet"));
+    assert_eq!(grid.children.len(), 2);
+    assert_eq!(grid.children[0].role, "row");
+    assert_eq!(grid.children[0].children.iter().map(|node| node.role).collect::<Vec<_>>(), vec!["columnheader", "columnheader"]);
+    assert_eq!(grid.children[0].children[0].label.as_deref(), Some("A"));
+    assert_eq!(grid.children[1].role, "row");
+    assert_eq!(grid.children[1].children.iter().map(|node| node.role).collect::<Vec<_>>(), vec!["gridcell", "gridcell"]);
+    assert_eq!(grid.children[1].children[0].label.as_deref(), Some("one; A1"));
+    assert_eq!(grid.children[1].children[1].value.as_deref(), Some("two"));
+    assert_eq!(grid.children[1].children[1].selected, Some(true));
+    assert_eq!(grid.active_descendant.as_deref(), Some(grid.children[1].children[1].dom_id.as_str()));
+}
+
+#[test]
+fn web_canvas_owns_rows_from_only_the_first_grid_with_a_valid_active_cell() {
+    use crate::semantic_records::{
+        web_grid_canvas_semantics, WebCanvasAccessibilityAttributes, WebGridSemanticNode,
+    };
+
+    let node = |dom_id: &str,
+                role: &'static str,
+                active_descendant: Option<&str>,
+                children: Vec<WebGridSemanticNode>| WebGridSemanticNode {
+        dom_id: dom_id.into(),
+        role,
+        label: Some(dom_id.into()),
+        value: None,
+        selected: None,
+        disabled: false,
+        active_descendant: active_descendant.map(|value| value.to_owned()),
+        children,
+    };
+    let invalid_grid = node(
+        "invalid-grid",
+        "grid",
+        Some("missing-cell"),
+        vec![node(
+            "invalid-row",
+            "row",
+            None,
+            vec![node("other-cell", "gridcell", None, Vec::new())],
+        )],
+    );
+    let active_grid = node(
+        "active-grid",
+        "grid",
+        Some("active-cell"),
+        vec![node(
+            "active-row",
+            "row",
+            None,
+            vec![node("active-cell", "gridcell", None, Vec::new())],
+        )],
+    );
+    let later_active_grid = node(
+        "later-grid",
+        "grid",
+        Some("later-cell"),
+        vec![node(
+            "later-row",
+            "row",
+            None,
+            vec![node("later-cell", "gridcell", None, Vec::new())],
+        )],
+    );
+
+    let selected = web_grid_canvas_semantics(&[
+        invalid_grid,
+        active_grid,
+        later_active_grid,
+    ])
+    .expect("one grid has an active descendant in an owned row");
+
+    assert_eq!(selected.grid_dom_id, "active-grid");
+    assert_eq!(selected.label.as_deref(), Some("active-grid"));
+    assert_eq!(selected.owned_rows, vec![String::from("active-row")]);
+    assert_eq!(selected.active_descendant, "active-cell");
+
+    let host_attributes = WebCanvasAccessibilityAttributes {
+        role: Some("application".into()),
+        label: Some("Host label".into()),
+        labelled_by: Some("host-label-id".into()),
+        disabled: Some("true".into()),
+        owns: Some("host-owned-node".into()),
+        active_descendant: Some("host-active-node".into()),
+    };
+    let projected_attributes = host_attributes.for_grid(Some(&selected));
+    assert_eq!(projected_attributes.role.as_deref(), Some("grid"));
+    assert_eq!(projected_attributes.label.as_deref(), Some("active-grid"));
+    assert_eq!(projected_attributes.labelled_by, None);
+    assert_eq!(projected_attributes.disabled, None);
+    assert_eq!(projected_attributes.owns.as_deref(), Some("active-row"));
+    assert_eq!(
+        projected_attributes.active_descendant.as_deref(),
+        Some("active-cell")
+    );
+    assert_eq!(host_attributes.for_grid(None), host_attributes);
+}
+
+#[test]
 fn get_tree_excludes_semantics_from_inactive_responsive_branches() {
     let root = WidgetId::explicit("responsive-root");
     let compact_branch = WidgetId::explicit("compact-branch");

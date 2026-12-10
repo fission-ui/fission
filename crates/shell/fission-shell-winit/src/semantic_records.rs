@@ -96,6 +96,248 @@ pub(crate) struct WebTextSemanticNode {
     pub(crate) children: Vec<WebTextSemanticChild>,
 }
 
+/// A visible table node projected into the browser accessibility tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WebGridSemanticNode {
+    pub(crate) dom_id: String,
+    pub(crate) role: &'static str,
+    pub(crate) label: Option<String>,
+    pub(crate) value: Option<String>,
+    pub(crate) selected: Option<bool>,
+    pub(crate) disabled: bool,
+    pub(crate) active_descendant: Option<String>,
+    pub(crate) children: Vec<WebGridSemanticNode>,
+}
+
+/// The single grid that should be exposed as the canvas's active composite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WebGridCanvasSemantics {
+    pub(crate) grid_dom_id: String,
+    pub(crate) label: Option<String>,
+    pub(crate) disabled: bool,
+    pub(crate) owned_rows: Vec<String>,
+    pub(crate) active_descendant: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WebCanvasAccessibilityAttributes {
+    pub(crate) role: Option<String>,
+    pub(crate) label: Option<String>,
+    pub(crate) labelled_by: Option<String>,
+    pub(crate) disabled: Option<String>,
+    pub(crate) owns: Option<String>,
+    pub(crate) active_descendant: Option<String>,
+}
+
+impl WebCanvasAccessibilityAttributes {
+    pub(crate) fn for_grid(&self, grid: Option<&WebGridCanvasSemantics>) -> Self {
+        let Some(grid) = grid else {
+            return self.clone();
+        };
+        let (label, labelled_by) = if let Some(label) = &grid.label {
+            (Some(label.clone()), None)
+        } else {
+            (self.label.clone(), self.labelled_by.clone())
+        };
+        Self {
+            role: Some("grid".into()),
+            label,
+            labelled_by,
+            disabled: grid.disabled.then(|| "true".into()),
+            owns: Some(grid.owned_rows.join(" ")),
+            active_descendant: Some(grid.active_descendant.clone()),
+        }
+    }
+}
+
+pub(crate) fn web_grid_canvas_semantics(
+    grids: &[WebGridSemanticNode],
+) -> Option<WebGridCanvasSemantics> {
+    grids.iter().find_map(|grid| {
+        let active_descendant = grid.active_descendant.as_deref()?;
+        if grid.role != "grid" {
+            return None;
+        }
+        let owned_rows = grid
+            .children
+            .iter()
+            .filter(|child| child.role == "row")
+            .collect::<Vec<_>>();
+        if !owned_rows.iter().any(|row| {
+            web_grid_has_role(row, active_descendant, "gridcell")
+        })
+        {
+            return None;
+        }
+
+        Some(WebGridCanvasSemantics {
+            grid_dom_id: grid.dom_id.clone(),
+            label: grid.label.clone(),
+            disabled: grid.disabled,
+            owned_rows: owned_rows
+                .into_iter()
+                .map(|row| row.dom_id.clone())
+                .collect(),
+            active_descendant: active_descendant.to_owned(),
+        })
+    })
+}
+
+/// Builds the visible table and grid-cell tree for the Web accessibility layer.
+pub(crate) fn web_grid_semantics(records: &[SemanticRecord]) -> Vec<WebGridSemanticNode> {
+    let records_by_id = records
+        .iter()
+        .filter(|record| record.node.text_range.is_none())
+        .map(|record| (record.node.widget_id.as_str(), record))
+        .collect::<HashMap<_, _>>();
+    let records_by_dom_id = records_by_id
+        .iter()
+        .map(|(_, record)| (record.id.as_u128(), *record))
+        .collect::<HashMap<_, _>>();
+
+    let mut grids = records
+        .iter()
+        .filter(|record| record.semantics.role == Role::Table)
+        .filter_map(|record| project_web_grid_node(record, &records_by_id, &records_by_dom_id))
+        .collect::<Vec<_>>();
+    for grid in &mut grids {
+        let Some(record) = records_by_dom_id.get(&web_grid_dom_id_number(&grid.dom_id)) else {
+            continue;
+        };
+        grid.active_descendant = record
+            .node
+            .active_descendant
+            .as_deref()
+            .and_then(|widget_id| records_by_id.get(widget_id))
+            .map(|record| web_grid_dom_id(record.id))
+            .filter(|active_id| {
+                grid.children
+                    .iter()
+                    .any(|child| web_grid_contains_dom_id(child, active_id))
+            });
+    }
+    grids.sort_by(|left, right| {
+        let left_record = records_by_dom_id.get(&web_grid_dom_id_number(&left.dom_id));
+        let right_record = records_by_dom_id.get(&web_grid_dom_id_number(&right.dom_id));
+        let left_bounds = left_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        let right_bounds = right_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        compare_web_grid_bounds(left_bounds, right_bounds)
+            .then_with(|| left.dom_id.cmp(&right.dom_id))
+    });
+    grids
+}
+
+fn web_grid_contains_dom_id(node: &WebGridSemanticNode, dom_id: &str) -> bool {
+    node.dom_id == dom_id
+        || node
+            .children
+            .iter()
+            .any(|child| web_grid_contains_dom_id(child, dom_id))
+}
+
+fn web_grid_has_role(node: &WebGridSemanticNode, dom_id: &str, role: &str) -> bool {
+    (node.dom_id == dom_id && node.role == role)
+        || node
+            .children
+            .iter()
+            .any(|child| web_grid_has_role(child, dom_id, role))
+}
+
+fn project_web_grid_node(
+    record: &SemanticRecord,
+    records_by_id: &HashMap<&str, &SemanticRecord>,
+    records_by_dom_id: &HashMap<u128, &SemanticRecord>,
+) -> Option<WebGridSemanticNode> {
+    let role = match record.semantics.role {
+        Role::Table => "grid",
+        Role::TableRow => "row",
+        Role::TableCell => "gridcell",
+        Role::ColumnHeader => "columnheader",
+        _ => return None,
+    };
+    if record.node.visible_bounds.is_none() {
+        return None;
+    }
+
+    let mut children = Vec::new();
+    for child_id in &record.node.children {
+        let Some(child) = records_by_id.get(child_id.as_str()) else {
+            continue;
+        };
+        if matches!(child.semantics.role, Role::TableRow | Role::TableCell | Role::ColumnHeader) {
+            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
+                children.push(projected);
+            }
+        } else {
+            append_web_grid_descendants(child, records_by_id, records_by_dom_id, &mut children);
+        }
+    }
+    children.sort_by(|left, right| {
+        let left_record = records_by_dom_id.get(&web_grid_dom_id_number(&left.dom_id));
+        let right_record = records_by_dom_id.get(&web_grid_dom_id_number(&right.dom_id));
+        let left_bounds = left_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        let right_bounds = right_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        compare_web_grid_bounds(left_bounds, right_bounds)
+            .then_with(|| left.dom_id.cmp(&right.dom_id))
+    });
+
+    Some(WebGridSemanticNode {
+        dom_id: web_grid_dom_id(record.id),
+        role,
+        label: record.accessible_name.clone().or_else(|| record.node.label.clone()),
+        value: record.node.value.clone(),
+        selected: record.node.selected,
+        disabled: record.node.disabled,
+        active_descendant: None,
+        children,
+    })
+}
+
+fn append_web_grid_descendants(
+    record: &SemanticRecord,
+    records_by_id: &HashMap<&str, &SemanticRecord>,
+    records_by_dom_id: &HashMap<u128, &SemanticRecord>,
+    output: &mut Vec<WebGridSemanticNode>,
+) {
+    for child_id in &record.node.children {
+        let Some(child) = records_by_id.get(child_id.as_str()) else {
+            continue;
+        };
+        if matches!(child.semantics.role, Role::TableRow | Role::TableCell | Role::ColumnHeader) {
+            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
+                output.push(projected);
+            }
+        } else {
+            append_web_grid_descendants(child, records_by_id, records_by_dom_id, output);
+        }
+    }
+}
+
+fn web_grid_dom_id(id: WidgetId) -> String {
+    format!("fission-grid-{:032x}", id.as_u128())
+}
+
+fn web_grid_dom_id_number(id: &str) -> u128 {
+    id.strip_prefix("fission-grid-")
+        .and_then(|suffix| u128::from_str_radix(suffix, 16).ok())
+        .unwrap_or_default()
+}
+
+fn compare_web_grid_bounds(
+    left: Option<fission_test_driver::Bounds>,
+    right: Option<fission_test_driver::Bounds>,
+) -> std::cmp::Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left
+            .y
+            .total_cmp(&right.y)
+            .then_with(|| left.x.total_cmp(&right.x)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
 pub(crate) fn web_text_semantic_role(role: &str) -> &'static str {
     match role {
         "Paragraph" => "paragraph",
