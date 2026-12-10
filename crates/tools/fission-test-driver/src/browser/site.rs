@@ -39,6 +39,7 @@ const SITE_COMMAND: &str = r#"(command => {
   };
   const value = el => {
     if(!el.matches('input,textarea,select,option,button,output,meter,progress'))return null;
+    if(el.matches('input[type="password"]'))return null;
     const raw=el.value;
     return typeof raw==='string'||typeof raw==='number'?`${raw}`:null;
   };
