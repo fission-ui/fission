@@ -331,7 +331,7 @@ pub fn validate_custom_text_semantic_spans(
                 }
             }
         }
-        for index in path {
+        for index in path.iter().copied() {
             state[index] = 2;
         }
     }
