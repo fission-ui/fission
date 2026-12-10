@@ -1,7 +1,8 @@
 use fission_core::{
     ActionEnvelope, BoxFuture, CapabilityCtx, CapabilityType, DataStreamRegistry, InlineJob,
-    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability, ResourceExecutionContext,
-    ServiceCtx, ServiceRunner, ServiceSpec, ServiceType,
+    DownloadFileRequest, DownloadFileResult, FileSystemError, FileWriteSource,
+    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability,
+    ResourceExecutionContext, ServiceCtx, ServiceRunner, ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -155,19 +156,34 @@ pub struct AsyncRegistry {
 
 impl Default for AsyncRegistry {
     fn default() -> Self {
-        Self {
+        let mut registry = Self {
             jobs: HashMap::new(),
             services: HashMap::new(),
             operations: HashMap::new(),
             data_streams: DataStreamRegistry::new(),
             job_cancellations: Mutex::new(HashMap::new()),
-        }
+        };
+        registry.register_operation_capability(
+            DOWNLOAD_FILE,
+            |request: DownloadFileRequest, ctx| async move {
+                if let FileWriteSource::Stream(id) = request.source {
+                    ctx.release_data_stream(id);
+                }
+                Err::<DownloadFileResult, _>(FileSystemError::unsupported("download_file"))
+            },
+        );
+        registry
     }
 }
 
 impl AsyncRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Releases a runtime-owned stream that a host will not consume.
+    pub fn release_data_stream(&self, id: fission_core::DataStreamId) -> bool {
+        self.data_streams.release(id)
     }
 
     pub fn has_operation_capability<C: OperationCapability>(

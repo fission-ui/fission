@@ -2,8 +2,9 @@
 
 use fission_core::{
     collect_data_stream, single_chunk_data_stream, AppEffect, BoxFuture, CapabilityCtx,
-    CapabilityType, DataStreamId, InlineJob, JobCtx, JobRef, JobSpec, OperationCapability,
-    ServiceCtx, ServiceRunner, ServiceSlot, ServiceSpec, ServiceType,
+    CapabilityType, DataStreamId, DownloadFileRequest, FileSystemError, FileWriteSource,
+    InlineJob, JobCtx, JobRef, JobSpec, OperationCapability, ServiceCtx, ServiceRunner,
+    ServiceSlot, ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use fission_shell::async_host::{AsyncMessage, AsyncRegistry, ServiceControlMessage};
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,40 @@ impl JobSpec for CancellableJob {
 }
 
 const CANCELLABLE_JOB: JobRef<CancellableJob> = JobRef::new("cancellable-job");
+
+#[test]
+fn unavailable_download_capability_returns_a_typed_error() {
+    let registry = AsyncRegistry::new();
+    assert!(registry.has_operation_capability(DOWNLOAD_FILE));
+    let (tx, rx) = mpsc::channel();
+    assert!(registry.spawn_capability(
+        DOWNLOAD_FILE.name,
+        1,
+        serde_json::to_vec(&DownloadFileRequest {
+            filename: "report.txt".into(),
+            content_type: "text/plain".into(),
+            source: FileWriteSource::Bytes(b"text".to_vec()),
+        })
+        .unwrap(),
+        None,
+        None,
+        None,
+        &tx,
+        Arc::new(|| {}),
+    ));
+
+    let message = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let AsyncMessage::CapabilityErr {
+        payload: Some(payload),
+        ..
+    } = message
+    else {
+        panic!("an unsupported download must return a typed capability error");
+    };
+    let error: FileSystemError = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(error.code, "unsupported");
+    assert!(error.message.contains("download_file"));
+}
 
 #[derive(Debug)]
 struct SyncService;

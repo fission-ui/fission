@@ -220,6 +220,9 @@ mod web_console;
 mod web_data_stream;
 #[cfg(target_arch = "wasm32")]
 mod web_file_picker;
+mod file_download;
+#[cfg(target_arch = "wasm32")]
+mod web_file_download;
 #[cfg(all(target_arch = "wasm32", feature = "filesystem"))]
 mod web_file_system;
 mod web_input;
@@ -438,6 +441,7 @@ fn register_builtin_operation_capabilities(async_registry: &mut AsyncRegistry) {
     );
     #[cfg(target_arch = "wasm32")]
     {
+        web_file_download::register_web_download_file_capability(async_registry);
         web_capabilities::register_web_operation_capabilities(async_registry);
         web_file_picker::register_web_file_picker(async_registry);
         web_print::register_web_print_capability(async_registry);
