@@ -102,6 +102,24 @@ fn typed_clipboard_items(
     items
 }
 
+pub(crate) fn require_supported_clipboard_content(
+    items: Vec<ClipboardHostItem>,
+) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
+    if items.is_empty() {
+        return Err(ClipboardError::unsupported(
+            "read_content_no_supported_mime:text/plain,text/html",
+        ));
+    }
+    Ok(items)
+}
+
+fn desktop_clipboard_read_content(
+    html: Option<String>,
+    plain_text: Option<String>,
+) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
+    require_supported_clipboard_content(typed_clipboard_items(html, plain_text))
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 use arboard::Clipboard as Arboard;
 
@@ -377,10 +395,10 @@ impl ClipboardHost for DesktopClipboard {
                 .lock()
                 .map_err(|_| ClipboardError::new("lock_poisoned", "clipboard lock was poisoned"))?;
             if let Some(clipboard) = lock.as_mut() {
-                return Ok(typed_clipboard_items(
+                return desktop_clipboard_read_content(
                     clipboard.get().html().ok(),
                     clipboard.get_text().ok(),
-                ));
+                );
             }
         }
 
@@ -389,11 +407,7 @@ impl ClipboardHost for DesktopClipboard {
             .lock()
             .map_err(|_| ClipboardError::new("lock_poisoned", "clipboard lock was poisoned"))?
             .clone();
-        Ok(if text.is_empty() {
-            Vec::new()
-        } else {
-            typed_clipboard_items(None, Some(text))
-        })
+        desktop_clipboard_read_content(None, (!text.is_empty()).then_some(text))
     }
 
     fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {
@@ -635,6 +649,24 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.code, "invalid_content");
+    }
+
+    #[test]
+    fn desktop_clipboard_read_rejects_content_without_supported_mime_types() {
+        let error = desktop_clipboard_read_content(None, None).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/plain"));
+        assert!(error.message.contains("text/html"));
+    }
+
+    #[test]
+    fn desktop_clipboard_read_accepts_an_empty_supported_text_item() {
+        let items = desktop_clipboard_read_content(None, Some(String::new())).unwrap();
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].content_type, "text/plain");
+        assert!(items[0].bytes.is_empty());
     }
 
     #[test]

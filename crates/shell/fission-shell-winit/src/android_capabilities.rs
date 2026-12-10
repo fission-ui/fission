@@ -1,4 +1,4 @@
-use crate::clipboard::ClipboardHostItem;
+use crate::clipboard::{require_supported_clipboard_content, ClipboardHostItem};
 use crate::{
     barcode, barcode_decode, biometric, bluetooth, camera, clipboard, geolocation, haptics,
     microphone, nfc, notifications, volume, wifi, BarcodeScannerHost, BiometricHost, BluetoothHost,
@@ -379,7 +379,7 @@ impl ClipboardHost for AndroidClipboardHost {
                         });
                     }
                 }
-                Ok(content)
+                android_clipboard_read_result(content, item_count > 0)
             })
             .map_err(clipboard_host_error)
     }
@@ -436,6 +436,17 @@ impl ClipboardHost for AndroidClipboardHost {
 
 fn clipboard_mime_type(content_type: &str) -> &str {
     content_type.split(';').next().unwrap_or_default().trim()
+}
+
+fn android_clipboard_read_result(
+    items: Vec<ClipboardHostItem>,
+    clip_has_items: bool,
+) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
+    if clip_has_items {
+        require_supported_clipboard_content(items)
+    } else {
+        Ok(items)
+    }
 }
 
 fn android_clipboard_text_content(
@@ -2437,5 +2448,21 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.code, "unsupported");
+    }
+
+    #[test]
+    fn android_clipboard_read_rejects_items_without_supported_mime_types() {
+        let error = android_clipboard_read_result(Vec::new(), true).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/plain"));
+        assert!(error.message.contains("text/html"));
+    }
+
+    #[test]
+    fn android_clipboard_read_keeps_an_empty_clip_empty() {
+        assert!(android_clipboard_read_result(Vec::new(), false)
+            .unwrap()
+            .is_empty());
     }
 }
