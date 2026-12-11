@@ -108,7 +108,7 @@ fn sidebar_scroll_reaches_lower_entries() {
     client.screenshot(&before).expect("before screenshot");
 
     for _ in 0..10 {
-        if client.assert_text_visible("Liquidfill").is_ok() {
+        if client.assert_text_visible("Dynamic").is_ok() {
             break;
         }
         client
@@ -120,8 +120,15 @@ fn sidebar_scroll_reaches_lower_entries() {
     client.screenshot(&after).expect("after screenshot");
 
     client
+        .assert_text_visible("Dynamic")
+        .expect("scrolling the sidebar should reveal lower category entries");
+    client
+        .tap_semantic_identifier("chart-gallery.category.4")
+        .expect("select the dynamic chart category");
+    client.wait(200).expect("wait for category selection");
+    client
         .assert_text_visible("Liquidfill")
-        .expect("scrolling the sidebar should reveal lower navigation entries");
+        .expect("selecting a category should reveal its chart entries");
 
     client.quit().expect("quit");
     let _ = child.wait();
