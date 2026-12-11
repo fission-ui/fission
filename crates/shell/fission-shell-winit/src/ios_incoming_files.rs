@@ -230,7 +230,10 @@ unsafe fn receive_file_url(url: *mut Object, cold_start: bool) -> bool {
             let file = match opened {
                 Ok(file) => file,
                 Err(error) => {
-                    eprintln!("fission-shell-winit: could not read the iOS file: {error}");
+                    eprintln!(
+                        "fission-shell-winit: could not read the iOS file ({}): {}",
+                        error.code, error.message
+                    );
                     return;
                 }
             };
