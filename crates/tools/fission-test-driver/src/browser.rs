@@ -524,7 +524,13 @@ impl BrowserController {
 
     fn press_dom_key(&mut self, key: &str, modifiers: u8) -> Result<TestResponse> {
         let cdp_modifiers = cdp_modifiers(modifiers);
-        let description = cdp_key_description(key, modifiers);
+        let Some(description) = cdp_key_description(key, modifiers) else {
+            return Ok(TestResponse::Error {
+                message: format!(
+                    "unsupported PressKey name {key:?}; pass a character or a documented key name"
+                ),
+            });
+        };
         let down_type = if description.text.is_empty() {
             "rawKeyDown"
         } else {
@@ -1074,7 +1080,7 @@ struct CdpKeyDescription {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
+fn cdp_key_description(key: &str, modifiers: u8) -> Option<CdpKeyDescription> {
     let named = match key {
         "Shift" | "ShiftLeft" => Some(("Shift", "ShiftLeft", "", 16)),
         "ShiftRight" => Some(("Shift", "ShiftRight", "", 16)),
@@ -1087,10 +1093,11 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
         "PageDown" => Some(("PageDown", "PageDown", "", 34)),
         "End" => Some(("End", "End", "", 35)),
         "Home" => Some(("Home", "Home", "", 36)),
-        "Left" => Some(("ArrowLeft", "ArrowLeft", "", 37)),
-        "Up" => Some(("ArrowUp", "ArrowUp", "", 38)),
-        "Right" => Some(("ArrowRight", "ArrowRight", "", 39)),
-        "Down" => Some(("ArrowDown", "ArrowDown", "", 40)),
+        "Left" | "ArrowLeft" => Some(("ArrowLeft", "ArrowLeft", "", 37)),
+        "Up" | "ArrowUp" => Some(("ArrowUp", "ArrowUp", "", 38)),
+        "Right" | "ArrowRight" => Some(("ArrowRight", "ArrowRight", "", 39)),
+        "Down" | "ArrowDown" => Some(("ArrowDown", "ArrowDown", "", 40)),
+        "Insert" => Some(("Insert", "Insert", "", 45)),
         "Delete" => Some(("Delete", "Delete", "", 46)),
         // CDP uses Windows virtual-key codes for special keys regardless of
         // the host OS. VK_F1 .. VK_F24 are contiguous starting at 0x70.
@@ -1102,7 +1109,7 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
             .map(|number| (key, key, "", 0x6f + number)),
     };
     if let Some((dom_key, code, text, key_code)) = named {
-        return CdpKeyDescription {
+        return Some(CdpKeyDescription {
             key: dom_key.to_owned(),
             code: code.to_owned(),
             text: if modifiers & !1 == 0 {
@@ -1116,7 +1123,7 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
                 "ShiftRight" => 2,
                 _ => 0,
             },
-        };
+        });
     }
     let mut chars = key.chars();
     if let (Some(ch), None) = (chars.next(), chars.next()) {
@@ -1130,7 +1137,7 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
         } else {
             (String::new(), ch as u32)
         };
-        CdpKeyDescription {
+        Some(CdpKeyDescription {
             key: ch.to_string(),
             code,
             text: if modifiers & !1 == 0 {
@@ -1140,15 +1147,9 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
             },
             key_code,
             location: 0,
-        }
+        })
     } else {
-        CdpKeyDescription {
-            key: key.to_owned(),
-            code: key.to_owned(),
-            text: String::new(),
-            key_code: 0,
-            location: 0,
-        }
+        None
     }
 }
 

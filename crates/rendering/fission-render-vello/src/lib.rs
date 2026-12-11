@@ -142,10 +142,11 @@ fn map_color(c: &fission_render::Color) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a).into()
 }
 
-use crate::text::ParleyBrush;
+use crate::text::RichParleyBrush;
 use fission_render::image_cache_store::ImageCacheStore;
 use lazy_static::lazy_static;
 use parley::layout::{Alignment as ParleyAlignment, AlignmentOptions, PositionedLayoutItem};
+use parley::style::Brush;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -310,7 +311,7 @@ fn prepare_paragraph_layout(
     };
 
     if let Some(direction_mark) =
-        direction_mark.filter(|_| !text.is_empty() || !inline_boxes.is_empty())
+        direction_mark.filter(|_| !text.is_empty() || inline_boxes.iter().any(|item| !item.overlay))
     {
         let prefix_len = direction_mark.len();
         text_byte_offset = prefix_len;
@@ -336,8 +337,8 @@ fn prepare_paragraph_layout(
     }
 }
 
-fn paragraph_line_trim(
-    line: &parley::layout::Line<'_, ParleyBrush>,
+fn paragraph_line_trim<B: Brush>(
+    line: &parley::layout::Line<'_, B>,
     behavior: TextHeightBehavior,
     is_first_visible_line: bool,
     is_last_visible_line: bool,
@@ -356,8 +357,8 @@ fn paragraph_line_trim(
     (top_trim, bottom_trim)
 }
 
-fn paragraph_y_offset(
-    line: Option<&parley::layout::Line<'_, ParleyBrush>>,
+fn paragraph_y_offset<B: Brush>(
+    line: Option<&parley::layout::Line<'_, B>>,
     behavior: TextHeightBehavior,
     is_last_visible_line: bool,
 ) -> f32 {
@@ -385,7 +386,7 @@ fn paragraph_alignment_options(text_align: TextAlign) -> AlignmentOptions {
 }
 
 fn paragraph_alignment_width(
-    layout: &parley::layout::Layout<ParleyBrush>,
+    layout: &parley::layout::Layout<RichParleyBrush>,
     bounds: fission_render::LayoutRect,
     paragraph: TextParagraphStyle,
 ) -> Option<f32> {
@@ -397,8 +398,8 @@ fn paragraph_alignment_width(
     (width.is_finite() && width > 0.0).then_some(width)
 }
 
-fn paragraph_line_visual_bounds(
-    line: &parley::layout::Line<'_, ParleyBrush>,
+fn paragraph_line_visual_bounds<B: Brush>(
+    line: &parley::layout::Line<'_, B>,
 ) -> Option<ParagraphLineVisualBounds> {
     let mut left = f32::INFINITY;
     let mut right = f32::NEG_INFINITY;
@@ -1335,7 +1336,7 @@ impl<'a> VelloRenderer<'a> {
         paragraph: TextParagraphStyle,
         inline_boxes: &[crate::text::RichInlineBox],
         styles: &[(std::ops::Range<usize>, RenderTextStyle)],
-    ) -> parley::layout::Layout<ParleyBrush> {
+    ) -> parley::layout::Layout<RichParleyBrush> {
         let prepared =
             prepare_paragraph_layout(text, base_style, paragraph, inline_boxes, styles, None);
         self.paragraph_layout_from_prepared(&prepared, wrap, bounds, bounds, paragraph)
@@ -1352,7 +1353,7 @@ impl<'a> VelloRenderer<'a> {
         bounds: fission_render::LayoutRect,
         alignment_bounds: fission_render::LayoutRect,
         paragraph: TextParagraphStyle,
-    ) -> parley::layout::Layout<ParleyBrush> {
+    ) -> parley::layout::Layout<RichParleyBrush> {
         let mut layout = (*self.measurer.layout_rich(
             &prepared.text,
             prepared.base_style.font_size,
@@ -1552,7 +1553,7 @@ impl<'a> VelloRenderer<'a> {
 
     fn draw_paragraph_line(
         &mut self,
-        line: &parley::layout::Line<'_, ParleyBrush>,
+        line: &parley::layout::Line<'_, RichParleyBrush>,
         _text: &str,
         position: fission_render::LayoutPoint,
         top_y: f32,
@@ -1581,12 +1582,12 @@ impl<'a> VelloRenderer<'a> {
                 let run = glyph_run.run();
                 let font = run.font();
                 let font_size = run.font_size();
-                let brush_data = style.brush.clone();
+                let brush_data = style.brush;
                 let color = Color::from_rgba8(
-                    brush_data.0[0],
-                    brush_data.0[1],
-                    brush_data.0[2],
-                    brush_data.0[3],
+                    brush_data.rgba[0],
+                    brush_data.rgba[1],
+                    brush_data.rgba[2],
+                    brush_data.rgba[3],
                 );
                 let glyph_text_range = text::glyph_run_text_range(&glyph_run);
                 let rich_style = styles.iter().find_map(|(range, style)| {
@@ -1702,7 +1703,7 @@ impl<'a> VelloRenderer<'a> {
                         glyph_run.advance(),
                         metrics.ascent,
                         metrics.descent,
-                        brush_data.0,
+                        brush_data.rgba,
                         &family,
                         weight,
                         italic,
@@ -1724,7 +1725,7 @@ impl<'a> VelloRenderer<'a> {
                     if let Some(rich_style) = rich_style {
                         for shadow in &rich_style.typography.shadows {
                             for (dx, dy, color) in text_effects::shadow_samples(*shadow) {
-                                self.painter.fill_glyphs(
+                                self.painter.fill_variable_glyphs(
                                     self.current_transform
                                         * Affine::translate((
                                             position.x as f64 + dx,
@@ -1735,6 +1736,7 @@ impl<'a> VelloRenderer<'a> {
                                     )),
                                     font,
                                     font_size,
+                                    run.normalized_coords(),
                                     &glyphs,
                                 );
                             }
@@ -1742,12 +1744,13 @@ impl<'a> VelloRenderer<'a> {
                     }
 
                     let paint = foreground.unwrap_or_else(|| PaintType::from(color));
-                    self.painter.fill_glyphs(
+                    self.painter.fill_variable_glyphs(
                         self.current_transform
                             * Affine::translate((position.x as f64, position.y as f64)),
                         paint,
                         font,
                         font_size,
+                        run.normalized_coords(),
                         &glyphs,
                     );
                 }
@@ -1755,12 +1758,12 @@ impl<'a> VelloRenderer<'a> {
                 if let Some(decoration) = &style.underline {
                     let offset = decoration.offset.unwrap_or(metrics.underline_offset);
                     let size = decoration.size.unwrap_or(metrics.underline_size).max(1.0);
-                    let deco_brush = decoration.brush.clone();
+                    let deco_brush = decoration.brush;
                     let deco_color = Color::from_rgba8(
-                        deco_brush.0[0],
-                        deco_brush.0[1],
-                        deco_brush.0[2],
-                        deco_brush.0[3],
+                        deco_brush.rgba[0],
+                        deco_brush.rgba[1],
+                        deco_brush.rgba[2],
+                        deco_brush.rgba[3],
                     );
 
                     let x0 = clip.map(|clip| run_left.max(clip.left)).unwrap_or(run_left);
@@ -1771,9 +1774,7 @@ impl<'a> VelloRenderer<'a> {
                         continue;
                     }
                     self.draw_text_decoration(
-                        rich_style
-                            .map(|style| style.typography.decoration.style)
-                            .unwrap_or_default(),
+                        brush_data.decoration_style,
                         position.x as f64 + x0 as f64,
                         position.x as f64 + x1 as f64,
                         position.y as f64
@@ -1789,16 +1790,14 @@ impl<'a> VelloRenderer<'a> {
                         .size
                         .unwrap_or(metrics.strikethrough_size)
                         .max(1.0);
-                    let deco_brush = decoration.brush.clone();
+                    let deco_brush = decoration.brush;
                     let x0 = clip.map(|clip| run_left.max(clip.left)).unwrap_or(run_left);
                     let x1 = clip
                         .map(|clip| run_right.min(clip.right))
                         .unwrap_or(run_right);
                     if x1 > x0 {
                         self.draw_text_decoration(
-                            rich_style
-                                .map(|style| style.typography.decoration.style)
-                                .unwrap_or_default(),
+                            brush_data.decoration_style,
                             position.x as f64 + x0 as f64,
                             position.x as f64 + x1 as f64,
                             position.y as f64
@@ -1806,35 +1805,24 @@ impl<'a> VelloRenderer<'a> {
                                     as f64,
                             size as f64,
                             Color::from_rgba8(
-                                deco_brush.0[0],
-                                deco_brush.0[1],
-                                deco_brush.0[2],
-                                deco_brush.0[3],
+                                deco_brush.rgba[0],
+                                deco_brush.rgba[1],
+                                deco_brush.rgba[2],
+                                deco_brush.rgba[3],
                             ),
                         );
                     }
                 }
-                if let Some(rich_style) =
-                    rich_style.filter(|style| style.typography.decoration.lines.overline)
-                {
+                if let Some((color, thickness)) = brush_data.overline {
                     let x0 = clip.map(|clip| run_left.max(clip.left)).unwrap_or(run_left);
                     let x1 = clip
                         .map(|clip| run_right.min(clip.right))
                         .unwrap_or(run_right);
                     if x1 > x0 {
-                        let thickness = rich_style
-                            .typography
-                            .decoration
-                            .thickness
-                            .unwrap_or(1.0)
-                            .max(1.0);
-                        let color = rich_style
-                            .typography
-                            .decoration
-                            .color
-                            .unwrap_or(fission_ir::op::Color::BLACK);
+                        let thickness = thickness.unwrap_or(1.0).max(1.0);
+                        let color = color.unwrap_or(fission_ir::op::Color::BLACK);
                         self.draw_text_decoration(
-                            rich_style.typography.decoration.style,
+                            brush_data.decoration_style,
                             position.x as f64 + x0 as f64,
                             position.x as f64 + x1 as f64,
                             position.y as f64 + top_y as f64 + baseline_shift as f64,
@@ -1849,7 +1837,7 @@ impl<'a> VelloRenderer<'a> {
 
     fn draw_paragraph_line_backgrounds(
         &mut self,
-        line: &parley::layout::Line<'_, ParleyBrush>,
+        line: &parley::layout::Line<'_, RichParleyBrush>,
         position: fission_render::LayoutPoint,
         top_y: f32,
         line_height: f32,
@@ -1909,7 +1897,7 @@ impl<'a> VelloRenderer<'a> {
 
     fn draw_paragraph_line_with_fade(
         &mut self,
-        line: &parley::layout::Line<'_, ParleyBrush>,
+        line: &parley::layout::Line<'_, RichParleyBrush>,
         text: &str,
         position: fission_render::LayoutPoint,
         bounds: fission_render::LayoutRect,
@@ -2457,12 +2445,13 @@ impl<'a> VelloRenderer<'a> {
                         let used_browser_fallback = false;
 
                         if !used_browser_fallback {
-                            self.painter.fill_glyphs(
+                            self.painter.fill_variable_glyphs(
                                 self.current_transform
                                     * Affine::translate((position.x as f64, position.y as f64)),
                                 PaintType::from(color),
                                 font,
                                 font_size,
+                                run.normalized_coords(),
                                 &glyphs,
                             );
                         }
@@ -2658,9 +2647,9 @@ impl<'a> VelloRenderer<'a> {
         true
     }
 
-    fn draw_caret(
+    fn draw_caret<B: Brush>(
         &mut self,
-        layout: &parley::layout::Layout<ParleyBrush>,
+        layout: &parley::layout::Layout<B>,
         idx: usize,
         position: fission_render::LayoutPoint,
         text: &str,
@@ -3173,6 +3162,7 @@ impl<'a> VelloRenderer<'a> {
                                         index: inline_box.index - segment.shape_byte_range.start,
                                         width: inline_box.width,
                                         height: inline_box.height,
+                                        overlay: inline_box.overlay,
                                     })
                                     .collect::<Vec<_>>();
                                 let segment_height = resolved_segment_height.unwrap_or_else(|| {

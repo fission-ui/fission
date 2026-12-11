@@ -56,10 +56,14 @@ use paragraph_cache::{ResolvedParagraphCache, ResolvedParagraphCacheKey};
 use rich_text_slicer::RichTextRunSlicer;
 use spotlight::spotlight_regions;
 
+mod flex_sizing;
 mod flyout;
 mod grid_tracks;
 mod layout_direction;
 
+use flex_sizing::{
+    axis_extent, axis_limits, can_grow, distribute_growth, distribute_shrink, tight_axis, GrowShare,
+};
 use flyout::{
     absolute_overrides as flyout_absolute_overrides, root_position as flyout_root_position,
 };
@@ -1170,6 +1174,13 @@ pub trait TextMeasurer: Send + Sync {
     /// If `available_width` is `Some`, the text should be wrapped at that width.
     /// If `None`, the text is measured as a single unwrapped line.
     fn measure(&self, text: &str, font_size: f32, available_width: Option<f32>) -> (f32, f32);
+
+    /// Returns the natural ascent plus descent for a font style, in logical
+    /// pixels, before any explicit line height or extra leading is applied.
+    /// Hosts without font-face metrics leave this unset.
+    fn natural_font_line_height(&self, _style: &fission_ir::op::TextStyle) -> Option<f32> {
+        None
+    }
 
     /// Returns the byte index of the character closest to the point `(x, y)`,
     /// relative to the text's origin. Used for click-to-cursor in text fields.
@@ -3129,36 +3140,29 @@ impl LayoutEngine {
                     let mut max_line_main = 0.0f32;
 
                     for child_id in &flow_children {
-                        let has_explicit_main = self
-                            .graph_state
-                            .node(*child_id)
-                            .is_some_and(|child| has_explicit_main_axis_size(child, is_row));
-                        // Measure wrapped children at their intrinsic main-axis size.
-                        // Giving every auto-sized child the full line width makes legacy
-                        // Box-backed controls (buttons, switches, tags) expand to one
-                        // item per line instead of wrapping like CSS flex items.
+                        let Some(child) = self.graph_state.node(*child_id) else {
+                            continue;
+                        };
+                        let bounds = axis_limits(
+                            child,
+                            is_row,
+                            inner,
+                            self.active_viewport,
+                            self.layout_direction,
+                        );
+                        // Pack by intrinsic size as before. In particular, an
+                        // auto control must not fill all available space just
+                        // because the line itself is bounded.
+                        let basis_limit =
+                            if main_bounded && has_explicit_main_axis_size(child, is_row) {
+                                max_main.max(bounds.preferred.unwrap_or(0.0))
+                            } else {
+                                f32::INFINITY
+                            };
                         let mut child_constraints = if is_row {
-                            BoxConstraints {
-                                min_w: 0.0,
-                                max_w: if main_bounded && has_explicit_main {
-                                    max_main
-                                } else {
-                                    f32::INFINITY
-                                },
-                                min_h: 0.0,
-                                max_h: max_cross,
-                            }
+                            BoxConstraints::loose(basis_limit, max_cross)
                         } else {
-                            BoxConstraints {
-                                min_w: 0.0,
-                                max_w: max_cross,
-                                min_h: 0.0,
-                                max_h: if main_bounded && has_explicit_main {
-                                    max_main
-                                } else {
-                                    f32::INFINITY
-                                },
-                            }
+                            BoxConstraints::loose(max_cross, basis_limit)
                         };
                         let mut child_size = self.layout_node_constraints(
                             *child_id,
@@ -3171,17 +3175,10 @@ impl LayoutEngine {
                             false,
                             depth + 1,
                         )?;
-                        let mut child_main = if is_row {
-                            child_size.width
-                        } else {
-                            child_size.height
-                        };
-                        if main_bounded && child_main > max_main {
-                            if is_row {
-                                child_constraints.max_w = max_main;
-                            } else {
-                                child_constraints.max_h = max_main;
-                            }
+                        let measured_main = axis_extent(child_size, is_row);
+                        let child_main = bounds.clamp(measured_main);
+                        if child_main != measured_main {
+                            child_constraints = tight_axis(child_constraints, is_row, child_main);
                             child_size = self.layout_node_constraints(
                                 *child_id,
                                 child_constraints,
@@ -3193,12 +3190,8 @@ impl LayoutEngine {
                                 false,
                                 depth + 1,
                             )?;
-                            child_main = if is_row {
-                                child_size.width
-                            } else {
-                                child_size.height
-                            };
                         }
+                        let child_main = axis_extent(child_size, is_row);
                         let child_cross = if is_row {
                             child_size.height
                         } else {
@@ -3229,6 +3222,130 @@ impl LayoutEngine {
                     if !line_children.is_empty() {
                         max_line_main = max_line_main.max(line_main);
                         lines.push((line_children, line_main, line_cross));
+                    }
+
+                    if main_bounded {
+                        let has_grower = lines.iter().any(|(children, _, _)| {
+                            children.iter().any(|(id, _, _)| {
+                                self.graph_state
+                                    .node(*id)
+                                    .is_some_and(|node| can_grow(node.flex_grow))
+                            })
+                        });
+                        let line_limit = if *flex_grow > 0.0 || has_grower {
+                            max_main
+                        } else {
+                            max_line_main.max(min_main).min(max_main)
+                        };
+
+                        // Membership is greedy and independent of flexing.
+                        // Solve each group and remeasure changed sizes before
+                        // computing line cross sizes or placing later lines.
+                        for (children, line_main, line_cross) in &mut lines {
+                            let gaps = gap * children.len().saturating_sub(1) as f32;
+                            if *line_main > line_limit {
+                                let mut shrink_targets: Vec<_> = children
+                                    .iter()
+                                    .map(|(id, size, _)| {
+                                        let main = axis_extent(*size, is_row);
+                                        let Some(node) = self.graph_state.node(*id) else {
+                                            return (main, 0.0, main);
+                                        };
+                                        let shrink = node.flex_shrink;
+                                        let bounds = axis_limits(
+                                            node,
+                                            is_row,
+                                            inner,
+                                            self.active_viewport,
+                                            self.layout_direction,
+                                        );
+                                        let own_overflow = matches!(
+                                            node.op,
+                                            LayoutOp::Scroll { .. } | LayoutOp::Clip { .. }
+                                        );
+                                        let content_min =
+                                            if is_row || own_overflow { 0.0 } else { main };
+                                        let floor = bounds
+                                            .minimum
+                                            .or(bounds.preferred)
+                                            .unwrap_or(content_min)
+                                            .min(main);
+                                        let weight =
+                                            if can_grow(shrink) { main * shrink } else { 0.0 };
+                                        (main, weight, floor)
+                                    })
+                                    .collect();
+                                distribute_shrink(&mut shrink_targets, *line_main - line_limit);
+                                for ((_, size, constraints), (extent, _, _)) in
+                                    children.iter_mut().zip(shrink_targets)
+                                {
+                                    if extent != axis_extent(*size, is_row) {
+                                        *constraints = tight_axis(*constraints, is_row, extent);
+                                    }
+                                }
+                            } else if has_grower {
+                                let mut fixed = gaps;
+                                let mut growth = Vec::new();
+                                for (id, size, _) in children.iter() {
+                                    if let Some(node) = self
+                                        .graph_state
+                                        .node(*id)
+                                        .filter(|node| can_grow(node.flex_grow))
+                                    {
+                                        let bounds = axis_limits(
+                                            node,
+                                            is_row,
+                                            inner,
+                                            self.active_viewport,
+                                            self.layout_direction,
+                                        );
+                                        growth.push(GrowShare::new(node.flex_grow, bounds));
+                                    } else {
+                                        fixed += axis_extent(*size, is_row);
+                                    }
+                                }
+                                distribute_growth(&mut growth, line_limit - fixed);
+                                let growers = children.iter_mut().filter(|(id, _, _)| {
+                                    self.graph_state
+                                        .node(*id)
+                                        .is_some_and(|node| can_grow(node.flex_grow))
+                                });
+                                for ((_, size, constraints), share) in growers.zip(growth) {
+                                    if share.extent() != axis_extent(*size, is_row) {
+                                        *constraints =
+                                            tight_axis(*constraints, is_row, share.extent());
+                                    }
+                                }
+                            }
+
+                            *line_main = gaps;
+                            *line_cross = 0.0;
+                            for (id, size, constraints) in children {
+                                // An unchanged loose or already correctly measured
+                                // tight axis can reuse the intrinsic result.
+                                let target = if is_row {
+                                    (constraints.min_w, constraints.max_w)
+                                } else {
+                                    (constraints.min_h, constraints.max_h)
+                                };
+                                if target.0 == target.1 && target.0 != axis_extent(*size, is_row) {
+                                    *size = self.layout_node_constraints(
+                                        *id,
+                                        *constraints,
+                                        LayoutPoint::ZERO,
+                                        out,
+                                        constraints_out,
+                                        measure_cache,
+                                        scroll_source,
+                                        false,
+                                        depth + 1,
+                                    )?;
+                                }
+                                *line_main += axis_extent(*size, is_row);
+                                *line_cross = (*line_cross).max(axis_extent(*size, !is_row));
+                            }
+                        }
+                        max_line_main = lines.iter().map(|(_, main, _)| *main).fold(0.0, f32::max);
                     }
 
                     let mut container_main = if main_bounded && *flex_grow > 0.0 {
@@ -3333,13 +3450,23 @@ impl LayoutEngine {
                             if matches!(align_items, fission_ir::op::AlignItems::Stretch)
                                 && !has_explicit_cross
                             {
-                                if is_row {
-                                    child_constraints.min_h = line_cross;
-                                    child_constraints.max_h = line_cross;
-                                } else {
-                                    child_constraints.min_w = line_cross;
-                                    child_constraints.max_w = line_cross;
-                                }
+                                let bounds = self.graph_state.node(child_id).map_or_else(
+                                    Default::default,
+                                    |node| {
+                                        axis_limits(
+                                            node,
+                                            !is_row,
+                                            inner,
+                                            self.active_viewport,
+                                            self.layout_direction,
+                                        )
+                                    },
+                                );
+                                child_constraints = tight_axis(
+                                    child_constraints,
+                                    !is_row,
+                                    bounds.clamp(line_cross),
+                                );
                             }
                             let cross_offset = match align_items {
                                 fission_ir::op::AlignItems::Start
@@ -3401,13 +3528,12 @@ impl LayoutEngine {
                 } else {
                     struct FlexChildEntry {
                         id: WidgetId,
-                        flex: f32,
                         size: LayoutSize,
                         constraints: BoxConstraints,
                         is_flex: bool,
                     }
                     let mut measured: Vec<FlexChildEntry> = Vec::new();
-                    let mut total_flex = 0.0f32;
+                    let mut growth = Vec::new();
                     let mut nonflex_main = 0.0f32;
                     let mut max_child_cross = 0.0f32;
                     let treat_flex_as_nonflex = !main_bounded;
@@ -3420,11 +3546,17 @@ impl LayoutEngine {
                         let has_explicit_cross = has_explicit_cross_axis_size(child, is_row);
                         let has_explicit_main = has_explicit_main_axis_size(child, is_row);
                         let flex = child.flex_grow;
-                        if flex > 0.0 && !treat_flex_as_nonflex {
-                            total_flex += flex;
+                        if can_grow(flex) && !treat_flex_as_nonflex {
+                            let bounds = axis_limits(
+                                child,
+                                is_row,
+                                inner,
+                                self.active_viewport,
+                                self.layout_direction,
+                            );
+                            growth.push(GrowShare::new(flex, bounds));
                             measured.push(FlexChildEntry {
                                 id: *child_id,
-                                flex,
                                 size: LayoutSize::ZERO,
                                 constraints: BoxConstraints::loose(0.0, 0.0),
                                 is_flex: true,
@@ -3533,7 +3665,6 @@ impl LayoutEngine {
                         max_child_cross = max_child_cross.max(child_cross);
                         measured.push(FlexChildEntry {
                             id: *child_id,
-                            flex,
                             size: child_size,
                             constraints: child_constraints,
                             is_flex: false,
@@ -3547,60 +3678,38 @@ impl LayoutEngine {
                         0.0
                     };
 
-                    for entry in measured.iter_mut().filter(|e| e.is_flex) {
-                        let flex = entry.flex;
-                        let has_explicit_cross = self
-                            .graph_state
-                            .node(entry.id)
-                            .is_some_and(|child| has_explicit_cross_axis_size(child, is_row));
-                        let allocated = if main_bounded && total_flex > 0.0 {
-                            remaining * (flex / total_flex)
+                    distribute_growth(&mut growth, remaining);
+                    for (entry, share) in measured
+                        .iter_mut()
+                        .filter(|entry| entry.is_flex)
+                        .zip(growth)
+                    {
+                        let allocated = share.extent();
+                        let mut child_constraints = if is_row {
+                            BoxConstraints::loose(allocated, max_cross)
                         } else {
-                            0.0
+                            BoxConstraints::loose(max_cross, allocated)
                         };
-                        let child_constraints = if is_row {
-                            let cross =
-                                if matches!(align_items, fission_ir::op::AlignItems::Stretch)
-                                    && cross_bounded
-                                    && !has_explicit_cross
-                                {
-                                    BoxConstraints {
-                                        min_w: allocated,
-                                        max_w: allocated,
-                                        min_h: max_cross,
-                                        max_h: max_cross,
-                                    }
-                                } else {
-                                    BoxConstraints {
-                                        min_w: allocated,
-                                        max_w: allocated,
-                                        min_h: 0.0,
-                                        max_h: max_cross,
-                                    }
-                                };
-                            cross
-                        } else {
-                            let cross =
-                                if matches!(align_items, fission_ir::op::AlignItems::Stretch)
-                                    && cross_bounded
-                                    && !has_explicit_cross
-                                {
-                                    BoxConstraints {
-                                        min_w: max_cross,
-                                        max_w: max_cross,
-                                        min_h: allocated,
-                                        max_h: allocated,
-                                    }
-                                } else {
-                                    BoxConstraints {
-                                        min_w: 0.0,
-                                        max_w: max_cross,
-                                        min_h: allocated,
-                                        max_h: allocated,
-                                    }
-                                };
-                            cross
-                        };
+                        child_constraints = tight_axis(child_constraints, is_row, allocated);
+                        let child = self.graph_state.node(entry.id);
+                        let has_explicit_cross =
+                            child.is_some_and(|child| has_explicit_cross_axis_size(child, is_row));
+                        if matches!(align_items, fission_ir::op::AlignItems::Stretch)
+                            && cross_bounded
+                            && !has_explicit_cross
+                        {
+                            let bounds = child.map_or_else(Default::default, |node| {
+                                axis_limits(
+                                    node,
+                                    !is_row,
+                                    inner,
+                                    self.active_viewport,
+                                    self.layout_direction,
+                                )
+                            });
+                            child_constraints =
+                                tight_axis(child_constraints, !is_row, bounds.clamp(max_cross));
+                        }
                         let child_size = self.layout_node_constraints(
                             entry.id,
                             child_constraints,
@@ -3731,32 +3840,10 @@ impl LayoutEngine {
                             shrink_targets.push((main_size, main_size * shrink, floor));
                         }
 
-                        let mut remaining_overflow = (final_children_main + gap_total) - max_main;
-                        while remaining_overflow > f32::EPSILON {
-                            let total_weight: f32 = shrink_targets
-                                .iter()
-                                .filter(|(target, weight, floor)| *weight > 0.0 && *target > *floor)
-                                .map(|(_, weight, _)| *weight)
-                                .sum();
-                            if total_weight <= f32::EPSILON {
-                                break;
-                            }
-
-                            let mut reduced = 0.0;
-                            for (target, weight, floor) in &mut shrink_targets {
-                                if *weight <= 0.0 || *target <= *floor {
-                                    continue;
-                                }
-                                let share = remaining_overflow * *weight / total_weight;
-                                let amount = share.min(*target - *floor);
-                                *target -= amount;
-                                reduced += amount;
-                            }
-                            if reduced <= f32::EPSILON {
-                                break;
-                            }
-                            remaining_overflow = (remaining_overflow - reduced).max(0.0);
-                        }
+                        distribute_shrink(
+                            &mut shrink_targets,
+                            final_children_main + gap_total - max_main,
+                        );
 
                         for (entry, (new_main, _, _)) in measured.iter_mut().zip(shrink_targets) {
                             let current_main = if is_row {
@@ -3912,13 +3999,20 @@ impl LayoutEngine {
                                     )
                             });
                             if !has_explicit_cross && !is_measured_text {
-                                if is_row {
-                                    child_constraints.min_h = inner_cross;
-                                    child_constraints.max_h = inner_cross;
-                                } else {
-                                    child_constraints.min_w = inner_cross;
-                                    child_constraints.max_w = inner_cross;
-                                }
+                                let bounds = child_node.map_or_else(Default::default, |node| {
+                                    axis_limits(
+                                        node,
+                                        !is_row,
+                                        inner,
+                                        self.active_viewport,
+                                        self.layout_direction,
+                                    )
+                                });
+                                child_constraints = tight_axis(
+                                    child_constraints,
+                                    !is_row,
+                                    bounds.clamp(inner_cross),
+                                );
                             }
                         }
 

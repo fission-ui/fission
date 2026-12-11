@@ -5,12 +5,19 @@
 //! now thin, takes its colours from the theme, and only brings the rail
 //! forward for the scroll view the pointer is in or the thumb being dragged.
 
+use fission_core::authoring::LoweringContext;
+use fission_core::env::ScrollStateMap;
 use fission_core::event::PointerId;
+use fission_core::internal::{build_layout_tree, lower_widget};
 use fission_core::scrollbar::{
-    active_scrollbar_nodes, ScrollbarDragState, ScrollbarPalette, ScrollbarStyle,
-    SCROLLBAR_HIT_SLOP, SCROLLBAR_THICKNESS,
+    active_scrollbar_nodes, scrollbar_geometry_for_node, scrollbar_hit_test, ScrollbarDragState,
+    ScrollbarHitKind, ScrollbarPalette, ScrollbarStyle, SCROLLBAR_HIT_SLOP, SCROLLBAR_INSET,
+    SCROLLBAR_THICKNESS,
 };
+use fission_core::ui::{Container, Scroll, Widget};
+use fission_core::{Env, Length, RuntimeState};
 use fission_ir::{CompositeStyle, CoreIR, CoreNode, FlexDirection, LayoutOp, Op, WidgetId};
+use fission_layout::{LayoutEngine, LayoutPoint, LayoutSize};
 use fission_theme::{DesignMode, DesignSystem, FissionDefaultDesignSystem, Tokens};
 
 #[test]
@@ -158,4 +165,82 @@ fn dragging_a_thumb_keeps_its_own_bar_forward() {
         }),
     );
     assert!(active.contains(&scroll));
+}
+
+#[test]
+fn overlay_scrollbar_uses_the_full_scroll_cross_axis_and_keeps_its_thumb() {
+    let scroll_id = WidgetId::explicit("scroll.overlay.viewport");
+    let child_id = WidgetId::explicit("scroll.overlay.content");
+    let runtime = RuntimeState::default();
+    let env = Env::default();
+
+    for direction in [FlexDirection::Column, FlexDirection::Row] {
+        let vertical = direction == FlexDirection::Column;
+        let mut reference_thumb = None;
+        for (overlay, shown) in [(false, true), (true, true), (true, false)] {
+            let child = Container {
+                id: Some(child_id),
+                ..if vertical {
+                    Container::default()
+                        .width_length(Length::percent(100.0))
+                        .height(200.0)
+                } else {
+                    Container::default()
+                        .height_length(Length::percent(100.0))
+                        .width(200.0)
+                }
+            };
+            let widget: Widget = Scroll {
+                id: Some(scroll_id),
+                child: Some(child.into()),
+                direction,
+                width: Some(100.0),
+                height: Some(100.0),
+                show_scrollbar: shown,
+                ..Default::default()
+            }
+            .overlay_scrollbar(overlay)
+            .into();
+
+            let mut lowering = LoweringContext::new(&env, &runtime, None, None);
+            let root = lower_widget(&widget, &mut lowering);
+            lowering.set_root(root);
+            let input = build_layout_tree(lowering.ir(), &env);
+            let layout = LayoutEngine::new()
+                .compute_layout(&input, root, LayoutSize::new(100.0, 100.0), &|_| 0.0)
+                .expect("scroll layout");
+            let child_rect = layout.get_node_rect(child_id).expect("scroll content");
+            let cross_size = if vertical {
+                child_rect.width()
+            } else {
+                child_rect.height()
+            };
+            let gutter = if shown && !overlay {
+                SCROLLBAR_THICKNESS + 2.0 * SCROLLBAR_INSET
+            } else {
+                0.0
+            };
+            assert_eq!(cross_size, 100.0 - gutter);
+
+            let ir = lowering.ir();
+            let scroll_map = ScrollStateMap::default();
+            let geometry = scrollbar_geometry_for_node(ir, &layout, &scroll_map, scroll_id);
+            assert_eq!(geometry.is_some(), shown);
+            if let Some(geometry) = geometry {
+                if let Some(reference) = reference_thumb {
+                    assert_eq!(geometry.thumb_rect, reference);
+                } else {
+                    reference_thumb = Some(geometry.thumb_rect);
+                }
+                let point = LayoutPoint::new(
+                    geometry.thumb_rect.x() + geometry.thumb_rect.width() / 2.0,
+                    geometry.thumb_rect.y() + geometry.thumb_rect.height() / 2.0,
+                );
+                let hit =
+                    scrollbar_hit_test(ir, &layout, &scroll_map, point).expect("draggable thumb");
+                assert_eq!(hit.kind, ScrollbarHitKind::Thumb);
+                assert_eq!(hit.geometry.node_id, scroll_id);
+            }
+        }
+    }
 }

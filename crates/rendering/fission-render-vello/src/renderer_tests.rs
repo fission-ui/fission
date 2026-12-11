@@ -26,9 +26,11 @@ use vello_cpu::{Glyph, ImageSource, PaintType, Pixmap, Tint};
 struct RecordingPainter {
     glyphs: usize,
     glyph_positions: Vec<(f32, f32)>,
+    glyph_variations: Vec<Vec<i16>>,
     /// Distinct baselines glyphs were drawn on, one per painted line of text.
     glyph_rows: Vec<f32>,
     paths: usize,
+    path_bounds: Vec<Rect>,
     rects: usize,
     clip_layers: usize,
     layers: Vec<(Option<Rect>, BlendMode, f32)>,
@@ -39,8 +41,9 @@ struct RecordingPainter {
 }
 
 impl Painter for RecordingPainter {
-    fn fill_path(&mut self, _: Affine, _: PaintType, _: &BezPath) {
+    fn fill_path(&mut self, _: Affine, _: PaintType, path: &BezPath) {
         self.paths += 1;
+        self.path_bounds.push(path.bounding_box());
     }
     fn fill_rect(&mut self, _: Affine, _: PaintType, _: &Rect) {
         self.rects += 1;
@@ -48,8 +51,9 @@ impl Painter for RecordingPainter {
     fn fill_image_rect(&mut self, _: Affine, _: PaintType, _: Option<Tint>, _: &Rect) {
         self.rects += 1;
     }
-    fn stroke_path(&mut self, _: Affine, _: &Stroke, _: PaintType, _: &BezPath) {
+    fn stroke_path(&mut self, _: Affine, _: &Stroke, _: PaintType, path: &BezPath) {
         self.paths += 1;
+        self.path_bounds.push(path.bounding_box());
     }
     fn fill_blurred_rounded_rect(
         &mut self,
@@ -92,6 +96,19 @@ impl Painter for RecordingPainter {
             }
         }
     }
+    fn fill_variable_glyphs(
+        &mut self,
+        transform: Affine,
+        paint: PaintType,
+        font: &FontData,
+        size: f32,
+        coords: &[i16],
+        glyphs: &[Glyph],
+    ) {
+        self.glyph_variations.push(coords.to_vec());
+        self.fill_glyphs(transform, paint, font, size, glyphs);
+    }
+
     fn image_source(&mut self, image: &Arc<Pixmap>) -> ImageSource {
         ImageSource::Pixmap(Arc::clone(image))
     }
@@ -802,6 +819,104 @@ fn simple_text_rendering_culls_glyphs_outside_bounds() {
 }
 
 #[test]
+fn packaged_font_axis_defaults_reach_the_shaper_and_painter() {
+    use fission_ir::op::FontVariation;
+    use parley::fontique::{Blob, FontInfoOverride, FontWeight};
+
+    let data = Blob::new(Arc::new(
+        include_bytes!("../../../core/fission-theme/fonts/Inter/Inter-VariableFont_opsz,wght.ttf")
+            .as_slice(),
+    ));
+    const BASE: &str = "Fission Test Variable Inter";
+    const PINNED: &str = "Fission Test Pinned Inter";
+    let mut font_context = FontContext::new();
+    let font = font_context.collection.register_fonts(
+        data.clone(),
+        Some(FontInfoOverride {
+            family_name: Some(BASE),
+            weight: Some(FontWeight::NORMAL),
+            ..Default::default()
+        }),
+    );
+    let wght = font[0].1[0]
+        .axes()
+        .iter()
+        .find(|axis| axis.tag.to_be_bytes() == *b"wght")
+        .expect("bundled variable Inter has a real weight axis")
+        .tag;
+    let measurer = Arc::new(VelloTextMeasurer::new_with_default_family(
+        Arc::new(Mutex::new(font_context)),
+        PINNED,
+    ));
+    measurer.register_font_data(
+        data,
+        FontInfoOverride {
+            family_name: Some(PINNED),
+            weight: Some(FontWeight::NORMAL),
+            axes: Some(&[(wght, 700.0)]),
+            ..Default::default()
+        },
+    );
+
+    let draw = |family: Option<&str>, weight: Option<f32>| {
+        let text = "Hamburg";
+        let mut style = test_style();
+        style.font_family = family.map(str::to_owned);
+        if let Some(value) = weight {
+            style.typography.font_variations.push(FontVariation {
+                axis: "wght".into(),
+                value,
+            });
+        }
+        let font_size = style.font_size;
+        let color = style.color;
+        let ranges = vec![(0..text.len(), style)];
+        let mut painter = RecordingPainter::default();
+        let mut renderer = VelloRenderer::new(&mut painter, measurer.clone(), 1.0);
+        renderer.render_text(
+            text,
+            font_size,
+            color,
+            false,
+            false,
+            LayoutPoint::new(0.0, 0.0),
+            LayoutRect::new(0.0, 0.0, 360.0, 48.0),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            family.map_or(&[] as &[_], |_| ranges.as_slice()),
+        );
+        drop(renderer);
+        assert!(painter.glyphs > 0);
+        (painter.glyph_variations, painter.glyph_positions)
+    };
+
+    let explicit_regular = draw(Some(BASE), Some(400.0));
+    let explicit_bold = draw(Some(BASE), Some(700.0));
+    assert_ne!(
+        explicit_regular.0, explicit_bold.0,
+        "real distinct outlines"
+    );
+    assert!(explicit_bold
+        .0
+        .iter()
+        .flatten()
+        .any(|coordinate| *coordinate != 0));
+    assert_eq!(draw(Some(PINNED), None), explicit_bold);
+    assert_eq!(
+        draw(None, None).0,
+        explicit_bold.0,
+        "simple layout default family"
+    );
+    assert_eq!(draw(Some(PINNED), Some(400.0)), explicit_regular);
+}
+
+#[test]
 fn rich_text_effects_are_encoded_through_the_normal_vello_path() {
     let text = "effects";
     let mut style = test_style();
@@ -849,6 +964,66 @@ fn rich_text_effects_are_encoded_through_the_normal_vello_path() {
         painter.paths > 0,
         "wavy decoration must contribute path geometry"
     );
+}
+
+#[test]
+fn same_color_wavy_underline_stays_on_its_own_run() {
+    use fission_ir::op::TextDecorationStyle;
+
+    let first = "left words ";
+    let text = "left words last phrase";
+    for wavy_first in [false, true] {
+        let mut straight = test_style();
+        straight.typography.decoration.lines.underline = true;
+        let mut wavy = straight.clone();
+        wavy.typography.decoration.style = TextDecorationStyle::Wavy;
+        let (left, right) = if wavy_first {
+            (wavy, straight)
+        } else {
+            (straight, wavy)
+        };
+        let font_size = left.font_size;
+        let color = left.color;
+        let styles = [(0..first.len(), left), (first.len()..text.len(), right)];
+        let mut painter = RecordingPainter::default();
+        let mut renderer = test_renderer(&mut painter);
+        renderer.render_text(
+            text,
+            font_size,
+            color,
+            false,
+            false,
+            LayoutPoint::new(0.0, 0.0),
+            LayoutRect::new(0.0, 0.0, 360.0, 48.0),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &styles,
+        );
+        drop(renderer);
+
+        assert!(
+            !painter.path_bounds.is_empty(),
+            "expected actual wavy path geometry"
+        );
+        let boundary = painter.glyph_positions[first.chars().count()].0 as f64;
+        if wavy_first {
+            assert!(painter
+                .path_bounds
+                .iter()
+                .all(|path| path.x1 <= boundary + 0.5));
+        } else {
+            assert!(painter
+                .path_bounds
+                .iter()
+                .all(|path| path.x0 >= boundary - 0.5));
+        }
+    }
 }
 
 #[test]

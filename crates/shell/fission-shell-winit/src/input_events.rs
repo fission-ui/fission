@@ -838,9 +838,9 @@ pub(super) fn handle_cursor_left(
     }
 }
 
-/// Parse a key name string into a `KeyCode`.
-pub(super) fn parse_key_code(key: &str) -> KeyCode {
-    match key {
+/// Parse a LiveTest key name without guessing when the caller supplied a typo.
+pub(super) fn parse_key_code(key: &str) -> Option<KeyCode> {
+    Some(match key {
         "Shift" | "ShiftLeft" | "ShiftRight" => KeyCode::Shift,
         "Enter" => KeyCode::Enter,
         "Escape" => KeyCode::Escape,
@@ -857,13 +857,28 @@ pub(super) fn parse_key_code(key: &str) -> KeyCode {
         "PageDown" => KeyCode::PageDown,
         "Insert" => KeyCode::Insert,
         "Space" => KeyCode::Space,
-        s if s.len() == 1 => KeyCode::Char(s.chars().next().unwrap()),
-        _ => key
-            .strip_prefix('F')
-            .filter(|number| !number.starts_with('0') && number.bytes().all(|c| c.is_ascii_digit()))
-            .and_then(|number| number.parse().ok())
-            .and_then(KeyCode::from_function_number)
-            .unwrap_or(KeyCode::Space),
+        _ => {
+            let mut chars = key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(character), None) => KeyCode::Char(character),
+                _ => key
+                    .strip_prefix('F')
+                    .filter(|number| {
+                        !number.starts_with('0') && number.bytes().all(|c| c.is_ascii_digit())
+                    })
+                    .and_then(|number| number.parse().ok())
+                    .and_then(KeyCode::from_function_number)?,
+            }
+        }
+    })
+}
+
+#[cfg(any(not(target_arch = "wasm32"), fission_web_test_control))]
+pub(super) fn unsupported_live_test_key(key: &str) -> fission_test_driver::TestResponse {
+    fission_test_driver::TestResponse::Error {
+        message: format!(
+            "unsupported PressKey name {key:?}; pass a character or a documented key name"
+        ),
     }
 }
 
@@ -1060,6 +1075,19 @@ pub(super) fn fission_key_down_event(
                 })
             },
         )
+}
+
+/// The LiveTest spelling is already the logical character, not a physical key
+/// position. Do not invent text for a shortcut or simulate a keyboard layout.
+pub(super) fn live_test_keyboard_text<'a>(
+    key: &KeyCode,
+    logical_name: &'a str,
+    modifiers: u8,
+) -> Option<&'a str> {
+    use fission_core::event::{MOD_ALT, MOD_CTRL, MOD_SUPER};
+
+    (matches!(key, KeyCode::Char(_)) && modifiers & (MOD_ALT | MOD_CTRL | MOD_SUPER) == 0)
+        .then_some(logical_name)
 }
 
 /// Handle a key press from a native window, LiveTest key down or LiveTest text

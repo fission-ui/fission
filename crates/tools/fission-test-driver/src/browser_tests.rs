@@ -455,7 +455,7 @@ fn browser_primary_shortcuts_request_native_editing_commands() {
 #[test]
 fn browser_key_events_use_dom_key_names() {
     assert_eq!(
-        cdp_key_description("Shift", 0),
+        cdp_key_description("Shift", 0).unwrap(),
         CdpKeyDescription {
             key: "Shift".into(),
             code: "ShiftLeft".into(),
@@ -465,7 +465,7 @@ fn browser_key_events_use_dom_key_names() {
         }
     );
     assert_eq!(
-        cdp_key_description("Left", 0),
+        cdp_key_description("Left", 0).unwrap(),
         CdpKeyDescription {
             key: "ArrowLeft".into(),
             code: "ArrowLeft".into(),
@@ -475,7 +475,7 @@ fn browser_key_events_use_dom_key_names() {
         }
     );
     assert_eq!(
-        cdp_key_description("Enter", 0),
+        cdp_key_description("Enter", 0).unwrap(),
         CdpKeyDescription {
             key: "Enter".into(),
             code: "Enter".into(),
@@ -485,7 +485,7 @@ fn browser_key_events_use_dom_key_names() {
         }
     );
     assert_eq!(
-        cdp_key_description("a", 0),
+        cdp_key_description("a", 0).unwrap(),
         CdpKeyDescription {
             key: "a".into(),
             code: "KeyA".into(),
@@ -494,7 +494,31 @@ fn browser_key_events_use_dom_key_names() {
             location: 0,
         }
     );
-    assert_eq!(cdp_key_description("7", 4).text, "");
+    assert_eq!(cdp_key_description("7", 4).unwrap().text, "");
+    assert_eq!(
+        cdp_key_description("ArrowLeft", 0),
+        cdp_key_description("Left", 0)
+    );
+    assert_eq!(
+        cdp_key_description("Esc", 0),
+        cdp_key_description("Escape", 0)
+    );
+    assert_eq!(cdp_key_description("Insert", 0).unwrap().key_code, 45);
+}
+
+#[test]
+fn browser_logical_key_accepts_one_unicode_scalar() {
+    for name in ["é", "中", "😀"] {
+        let plain = cdp_key_description(name, 0).expect("one scalar is a logical key");
+        assert_eq!(plain.key, name);
+        assert_eq!(plain.text, name);
+        let shortcut = cdp_key_description(name, 4).expect("Control-modified logical key");
+        assert_eq!(shortcut.key, name);
+        assert!(shortcut.text.is_empty());
+    }
+    for name in ["", "ab", "e\u{301}", "🇨🇦"] {
+        assert!(cdp_key_description(name, 0).is_none());
+    }
 }
 
 #[test]
@@ -503,7 +527,7 @@ fn browser_function_keys_have_vk_codes_and_do_not_produce_text() {
         let name = format!("F{number}");
         for modifiers in [0, 1] {
             assert_eq!(
-                cdp_key_description(&name, modifiers),
+                cdp_key_description(&name, modifiers).unwrap(),
                 CdpKeyDescription {
                     key: name.clone(),
                     code: name.clone(),
@@ -515,6 +539,13 @@ fn browser_function_keys_have_vk_codes_and_do_not_produce_text() {
         }
     }
     for unsupported in ["F0", "F01", "F+3", "F25"] {
-        assert_eq!(cdp_key_description(unsupported, 0).key_code, 0);
+        assert!(cdp_key_description(unsupported, 0).is_none());
+    }
+}
+
+#[test]
+fn browser_rejects_unknown_key_names_instead_of_dispatching_a_dummy_key() {
+    for unsupported in ["", "Digit1", "KeyK", "UnkownKey"] {
+        assert!(cdp_key_description(unsupported, 0).is_none());
     }
 }

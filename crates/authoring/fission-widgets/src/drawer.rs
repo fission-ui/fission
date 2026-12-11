@@ -4,8 +4,9 @@ use crate::motion_support::{
 };
 use fission_core::motion::{MotionTrack, Presence};
 use fission_core::op::{BoxShadow, Color, CornerRadii};
-use fission_core::ui::{Container, SemanticsRegion, Widget, ZStack};
+use fission_core::ui::{Container, Positioned, SemanticsRegion, Widget, ZStack};
 use fission_core::{ActionEnvelope, WidgetId};
+use fission_theme::Tokens;
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
 
@@ -207,6 +208,7 @@ impl DrawerMotionPlan {
 /// When `is_open` is `true`, the drawer renders as a portal overlay with a
 /// semi-transparent backdrop and a fixed-width panel positioned against the
 /// specified `side`. Tapping the backdrop dispatches `on_dismiss`.
+/// Use [`Drawer::inline`] instead to put a non-modal panel beside other content.
 ///
 /// # Fields
 ///
@@ -216,7 +218,8 @@ impl DrawerMotionPlan {
 /// * `on_dismiss` - Action dispatched when the backdrop is tapped.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Drawer {
-    /// Stable identity used for portal registration and motion slots.
+    /// Stable identity used for portal registration and motion slots, or for
+    /// the in-flow panel when using [`Drawer::inline`].
     pub id: WidgetId,
     /// Viewport edge from which the panel appears.
     pub side: DrawerSide,
@@ -249,6 +252,69 @@ impl Default for Drawer {
             motion: None,
         }
     }
+}
+
+impl Drawer {
+    /// Renders the panel as part of the parent layout, without a scrim or a
+    /// focus barrier. Put it before or after its sibling in a row to choose
+    /// its placement. `side` determines which edge of the panel is rounded.
+    ///
+    /// Closing removes the panel from the parent's flow. Dismissal and
+    /// visibility are controlled by the app; the modal portal's
+    /// `on_dismiss`, `dismiss_semantics_identifier` and `motion` are not used.
+    pub fn inline(self) -> Widget {
+        let id = (self.id != WidgetId::from_u128(0))
+            .then_some(self.id)
+            .or_else(fission_core::build::current_widget_id);
+        if !self.is_open {
+            // Keep a stable widget identity with no content, hit area or
+            // place in the row. A zero-width *flow* item still adds a gap.
+            return Positioned {
+                id,
+                width: Some(0.0),
+                height: Some(0.0),
+                ..Default::default()
+            }
+            .into();
+        }
+
+        let (_, view) = fission_core::build::current::<()>();
+        Container {
+            id,
+            ..drawer_panel(
+                self.content,
+                self.side,
+                self.width.unwrap_or(300.0),
+                &view.env().theme.tokens,
+            )
+        }
+        .into()
+    }
+}
+
+fn drawer_panel(content: Widget, side: DrawerSide, width: f32, tokens: &Tokens) -> Container {
+    // Round the edge that faces the rest of the app, not the docked side.
+    let panel_radii = match side {
+        DrawerSide::Left => CornerRadii::right(tokens.radii.large),
+        DrawerSide::Right => CornerRadii::left(tokens.radii.large),
+    };
+    Container::new(content)
+        .bg(tokens.colors.surface)
+        .border_radii(panel_radii)
+        .width(width)
+        .shadow(tokens.elevations.level3.unwrap_or(BoxShadow {
+            spread_radius: 0.0,
+            inset: false,
+            color: Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 60,
+            },
+            blur_radius: 16.0,
+            offset: (0.0, 0.0),
+        }))
+        .padding_all(0.0)
 }
 
 impl From<Drawer> for Widget {
@@ -313,34 +379,7 @@ impl From<Drawer> for Widget {
             .into();
         }
 
-        // Drawer Content
-        // Rounded along the edge the drawer slides away from, square against the
-        // one it is docked to -- the shape every platform's drawer uses, and one
-        // a single corner radius could not express until the IR grew per-corner
-        // radii.
-        let panel_radii = match this.side {
-            DrawerSide::Left => CornerRadii::right(tokens.radii.large),
-            DrawerSide::Right => CornerRadii::left(tokens.radii.large),
-        };
-        let panel_surface: Widget = Container::new(this.content.clone())
-            .bg(tokens.colors.surface)
-            .border_radii(panel_radii)
-            .width(width)
-            // Height fills parent (Positioned top/bottom 0)
-            .shadow(tokens.elevations.level3.unwrap_or(BoxShadow {
-                spread_radius: 0.0,
-                inset: false,
-                color: Color {
-                    r: 0,
-                    g: 0,
-                    b: 0,
-                    a: 60,
-                },
-                blur_radius: 16.0,
-                offset: (0.0, 0.0),
-            }))
-            .padding_all(0.0)
-            .into();
+        let panel_surface = drawer_panel(this.content.clone(), this.side, width, tokens);
         let mut panel_semantics = fission_core::ui::SemanticsRegion::new(panel_surface)
             .role(fission_ir::Role::Dialog)
             .modal(true)

@@ -66,7 +66,10 @@ pub struct Container {
     pub flex_grow: f32,
     /// Flex shrink factor (how much this container shrinks when space is tight).
     pub flex_shrink: f32,
-    /// Declarative sizing, padding, aspect ratio, and overflow.
+    /// Declarative sizing, padding, alignment, aspect ratio, and overflow.
+    ///
+    /// The default box style aligns the child at `BoxAlignment::Start`.
+    /// See [`Container::new`] for the constructor's stretch behavior.
     #[serde(default)]
     pub box_style: BoxStyle,
     /// Outer spacing `[left, right, top, bottom]`.
@@ -138,6 +141,12 @@ impl Default for Container {
     }
 }
 impl Container {
+    /// Wraps a child and stretches it across the available content area on
+    /// axes where the child does not have an explicit size.
+    ///
+    /// `Container { child: Some(...), ..Default::default() }` instead uses
+    /// `BoxAlignment::Start`. Use [`Self::align_child`] to choose alignment
+    /// explicitly when it matters to the layout.
     pub fn new(child: impl Into<Widget>) -> Self {
         let mut container = Self {
             child: Some(child.into()),

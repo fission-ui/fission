@@ -78,6 +78,29 @@ impl TextInputController {
             return false;
         };
         let semantics = &semantics;
+        let submit_on_enter = key_code == KeyCode::Enter
+            && !semantics.disabled
+            && ctx
+                .ir
+                .custom_render_objects
+                .get(&focused_id)
+                .and_then(downcast_text_input_runtime_config)
+                .is_some_and(|config| config.submit_on_enter);
+        if submit_on_enter {
+            // Some hosts forward key events during composition. Enter here belongs to
+            // the IME; keep the composing value intact until its commit event.
+            if ctx
+                .text_edit
+                .get(focused_id)
+                .is_some_and(|state| state.preedit.is_some() || state.platform_composing.is_some())
+            {
+                return true;
+            }
+            // Preserve any host/application handling of modified Return shortcuts.
+            if modifiers != 0 && modifiers != MOD_SHIFT {
+                return false;
+            }
+        }
 
         let (value, mut caret, mut anchor) =
             Self::resolve_editing_value(ctx, focused_id, semantics.value.as_deref().unwrap_or(""));
@@ -350,7 +373,7 @@ impl TextInputController {
                 handled = true;
             }
             KeyCode::Enter => {
-                if semantics.multiline {
+                if semantics.multiline && (!submit_on_enter || shift) {
                     handled = true;
                     if !read_only {
                         let insert_str = if semantics.auto_indent {
@@ -372,7 +395,9 @@ impl TextInputController {
                             next_edit = Some((s..e, inserted));
                         }
                     }
-                } else if Self::dispatch_submit(ctx, semantics, focused_id, &value) {
+                } else if Self::dispatch_submit(ctx, semantics, focused_id, &value)
+                    || submit_on_enter
+                {
                     return true;
                 }
             }

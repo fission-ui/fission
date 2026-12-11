@@ -1111,18 +1111,23 @@ impl Default for RippleLayer {
     }
 }
 
-impl From<Motion> for Widget {
-    fn from(component: Motion) -> Self {
+impl Motion {
+    pub(crate) fn into_composite(self) -> Composite {
         crate::build::try_register_motion(MotionDeclaration {
-            id: component.id,
+            id: self.id,
             kind: MotionDeclarationKind::Tracks {
-                tracks: component.tracks.clone(),
+                tracks: self.tracks.clone(),
             },
         });
-        let style = composite_style_for_tracks(component.id, component.child, &component.tracks)
-            .clip_to_bounds(component.clip_to_bounds)
-            .repaint_boundary(component.repaint_boundary);
-        style.into()
+        composite_style_for_tracks(self.id, self.child, &self.tracks)
+            .clip_to_bounds(self.clip_to_bounds)
+            .repaint_boundary(self.repaint_boundary)
+    }
+}
+
+impl From<Motion> for Widget {
+    fn from(component: Motion) -> Self {
+        component.into_composite().into()
     }
 }
 

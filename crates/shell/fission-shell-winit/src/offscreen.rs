@@ -106,13 +106,14 @@ impl OffscreenRenderer {
     /// Adds the app's packaged fonts to the shared layout and paint font set.
     pub fn with_fonts(extra: &'static [PackagedFont]) -> Self {
         let font_context = Arc::new(Mutex::new(crate::build_font_context()));
-        crate::register_packaged_fonts(&font_context, fonts::default_font_faces());
-        crate::register_packaged_fonts(&font_context, extra);
+        let measurer = Arc::new(VelloTextMeasurer::new_with_default_family(
+            font_context,
+            fonts::DEFAULT_FONT_FAMILY,
+        ));
+        crate::register_packaged_fonts(&measurer, fonts::default_font_faces());
+        crate::register_packaged_fonts(&measurer, extra);
         Self {
-            measurer: Arc::new(VelloTextMeasurer::new_with_default_family(
-                font_context,
-                fonts::DEFAULT_FONT_FAMILY,
-            )),
+            measurer,
             renderer: CpuRenderer::new(),
         }
     }

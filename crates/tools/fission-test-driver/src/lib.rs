@@ -1105,6 +1105,8 @@ impl LiveTestClient {
         }))
     }
 
+    /// Clicks the point. Mouse hover is not cleared automatically; move the
+    /// pointer to an unused spot and call `pump` before a hover-free capture.
     pub fn tap(&self, x: f32, y: f32) -> Result<()> {
         let (x, y) = self.translated_point(x, y)?;
         self.send(TestCommand::Tap { x, y })?;
@@ -1124,7 +1126,11 @@ impl LiveTestClient {
                         .into_iter()
                         .find(|item| item.text.contains(text))
                 })
-                .ok_or_else(|| anyhow!("text `{text}` was not found in the test surface"))?;
+                .ok_or_else(|| {
+                    anyhow!(
+                        "no visible match for text {text:?} in the test surface; it may be hidden or off-screen"
+                    )
+                })?;
             self.tap(item.x + item.width / 2.0, item.y + item.height / 2.0)?;
             self.pump()?;
             return Ok(());
@@ -1727,7 +1733,8 @@ impl LiveTestClient {
 
     // --- NEW: simulate real winit-level events ---
 
-    /// Simulate a mouse move to (x, y) — goes through the real CursorMoved path.
+    /// Moves the test mouse to logical coordinates in the current surface.
+    /// Use a visible, non-interactive point to clear hover from a control.
     pub fn simulate_mouse_move(&self, x: f32, y: f32) -> Result<()> {
         let (x, y) = self.translated_point(x, y)?;
         self.send(TestCommand::SimulateMouseMove { x, y })?;

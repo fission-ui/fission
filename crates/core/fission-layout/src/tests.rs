@@ -1,3 +1,4 @@
+mod flex_sizing;
 mod paragraph_cache;
 use super::{
     flyout_root_position, resolve_length, resolve_position_length, split_text_display_segments,

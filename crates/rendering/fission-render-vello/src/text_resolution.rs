@@ -165,10 +165,9 @@ fn remove_direction_prefix(resolved: &mut ResolvedParagraphLayout, prefix_len: u
 
 pub(super) fn resolve_layout(
     rich: &RichLayoutInput,
-    layout: &Layout<ParleyBrush>,
+    layout: &Layout<RichParleyBrush>,
     available_width: Option<f32>,
 ) -> ResolvedParagraphLayout {
-    let mut inline_boxes = Vec::new();
     let mut lines = Vec::new();
     let mut clusters = Vec::new();
     let mut glyphs = Vec::new();
@@ -256,17 +255,6 @@ pub(super) fn resolve_layout(
                 }
             }
         }
-        for item in line.items() {
-            if let PositionedLayoutItem::InlineBox(inline_box) = item {
-                inline_boxes.push(RichTextInlineBox {
-                    id: inline_box.id,
-                    x: inline_box.x,
-                    y: inline_box.y,
-                    width: inline_box.width,
-                    height: inline_box.height,
-                });
-            }
-        }
     }
     caret_indices.sort_unstable();
     caret_indices.dedup();
@@ -309,7 +297,7 @@ pub(super) fn resolve_layout(
         constraint_width: available_width,
         size: fission_layout::LayoutSize::new(width, height),
         lines,
-        inline_boxes,
+        inline_boxes: rich_inline_placements(layout, &rich.inline_boxes),
         clusters,
         glyphs,
         caret_stops,

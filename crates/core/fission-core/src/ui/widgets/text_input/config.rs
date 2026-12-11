@@ -140,6 +140,7 @@ pub struct TextInputRuntimeConfig {
     /// Marks a selection supplied by the app as authoritative during IR
     /// reconciliation, rather than only for the current painted frame.
     pub controlled_selection: bool,
+    pub submit_on_enter: bool,
     pub scroll_policy: TextScrollPolicy,
     pub scroll_physics: TextScrollPhysics,
     pub form_id: Option<String>,

@@ -92,8 +92,9 @@ where
         self
     }
 
-    /// Registers an app-wide key handler before widget routing; return `true`
-    /// to consume the key.
+    /// Registers a handler for keys delivered to this app before widget
+    /// routing; return `true` to consume the key. It is not a system-wide
+    /// hotkey or input monitor and never receives keys sent to other apps.
     pub fn with_key_handler<F>(mut self, handler: F) -> Self
     where
         F: Fn(&mut S, &fission_core::KeyCode, u8) -> bool + Send + Sync + 'static,

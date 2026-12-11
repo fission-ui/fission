@@ -976,6 +976,27 @@ fn rich_text_annotations_keep_inline_widgets_in_text_order() {
 }
 
 #[test]
+fn rich_text_overlay_uses_a_non_atomic_inline_anchor() {
+    let rendered = render_test_widget(RichText::from_span(RichTextSpan::new("inter").children(
+        vec![
+            RichTextChild::from(WidgetSpan::new(Text::new("marker"), 24.0, 6.0).overlay()),
+            RichTextChild::from(RichTextSpan::new("national")),
+        ],
+    )));
+    let html = rendered.body_html;
+    let start = html.find(">inter<").expect("text before insertion");
+    let anchor = html
+        .find("position:relative;font-size:0;line-height:0;vertical-align:baseline")
+        .expect("non-atomic inline anchor");
+    let child = html
+        .find("position:absolute;left:0;bottom:0;width:24px;height:6px;")
+        .expect("out of flow overlay with declared dimensions");
+    let after = html.find(">national<").expect("rest of the same word");
+    assert!(start < anchor && anchor < child && child < after);
+    assert!(!html[anchor..child].contains("inline-block"));
+}
+
+#[test]
 fn nested_rich_text_annotations_keep_parent_semantics_outermost() {
     let rendered = render_test_widget(RichText::from_span(
         RichTextSpan::new("")
@@ -1108,6 +1129,39 @@ fn responsive_css_preserves_first_match_precedence() {
         later_case < first_case,
         "the first case must be emitted last so equal-specificity CSS wins"
     );
+}
+
+#[test]
+fn scoped_responsive_ids_are_unique_in_the_same_html_document() {
+    use fission_core::ui::Responsive;
+
+    let root = WidgetId::explicit("responsive.editor");
+    let wide = WidgetId::scoped(root.as_u128(), "wide");
+    let compact = WidgetId::scoped(root.as_u128(), "compact");
+    let wide_id = WidgetId::scoped(wide.as_u128(), "editor");
+    let compact_id = WidgetId::scoped(compact.as_u128(), "editor");
+    let editor = |id, label| {
+        SemanticsRegion::new(Text::new(label))
+            .id(id)
+            .identifier("document.editor")
+            .role(Role::Group)
+    };
+
+    let html = render_test_widget(
+        Responsive::new_with_id(root, || editor(wide_id, "Wide editor"))
+            .case_max_width_with(600.0, || editor(compact_id, "Compact editor")),
+    )
+    .body_html;
+
+    for id in [wide_id, compact_id] {
+        assert_eq!(
+            html.matches(&format!(" id=\"fission-semantic-{}\"", id.as_u128()))
+                .count(),
+            1,
+            "each branch keeps its authored id in SSR/static HTML"
+        );
+    }
+    assert!(html.contains("Wide editor") && html.contains("Compact editor"));
 }
 
 #[test]

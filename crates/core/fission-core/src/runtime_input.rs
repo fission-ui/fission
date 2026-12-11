@@ -211,15 +211,7 @@ impl Runtime {
         // focused text editor explicitly opts into handling it (for example,
         // to commit a spreadsheet cell and move to its neighbour).
         let declared_key = match &event {
-            InputEvent::Keyboard(KeyEvent::Down {
-                key_code,
-                modifiers,
-            }) => Some((key_code, *modifiers, None)),
-            InputEvent::Keyboard(KeyEvent::DownWithText {
-                key_code,
-                modifiers,
-                text,
-            }) => Some((key_code, *modifiers, Some(text.as_str()))),
+            InputEvent::Keyboard(key) => key.as_press(),
             _ => None,
         };
         if let Some((key_code, modifiers, text)) = declared_key {

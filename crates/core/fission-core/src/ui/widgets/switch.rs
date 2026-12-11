@@ -37,6 +37,15 @@ pub struct Switch {
     /// dispatch its toggle action.
     #[serde(default)]
     pub disabled: bool,
+    /// Track colour while checked and enabled. Defaults to the theme accent.
+    #[serde(default)]
+    pub on_track_color: Option<Color>,
+    /// Track colour while unchecked and enabled. Defaults to the theme border.
+    #[serde(default)]
+    pub off_track_color: Option<Color>,
+    /// Thumb colour while enabled. Defaults to the theme's on-accent colour.
+    #[serde(default)]
+    pub thumb_color: Option<Color>,
 }
 
 impl Switch {
@@ -51,6 +60,29 @@ impl Switch {
         self.disabled = disabled;
         self
     }
+
+    /// Overrides enabled track colours without changing disabled styling.
+    pub fn track_colors(mut self, off: Color, on: Color) -> Self {
+        self.off_track_color = Some(off);
+        self.on_track_color = Some(on);
+        self
+    }
+
+    /// Overrides the enabled thumb colour.
+    pub fn thumb_color(mut self, color: Color) -> Self {
+        self.thumb_color = Some(color);
+        self
+    }
+
+    fn track_color(&self, tokens: &fission_theme::ColorTokens) -> Color {
+        if self.disabled {
+            tokens.surface_sunken
+        } else if self.checked {
+            self.on_track_color.unwrap_or(tokens.accent)
+        } else {
+            self.off_track_color.unwrap_or(tokens.border)
+        }
+    }
 }
 
 impl Lower for Switch {
@@ -64,27 +96,26 @@ impl Lower for Switch {
             let thumb_size = geometry.thumb;
             let padding = geometry.padding;
 
+            let track_color = self.track_color(&tokens.colors);
+            // A disabled control must not sample a formerly enabled track
+            // while its motion declarations catch up with the current state.
             let track_color = if self.disabled {
-                tokens.colors.surface_sunken
-            } else if self.checked {
-                tokens.colors.accent
+                track_color
             } else {
-                tokens.colors.border
-            };
-            // The track colour eases between states when widget motion is on.
-            let track_color = match cx
-                .runtime_state
-                .motion
-                .values
-                .get(&(id, crate::motion::MotionPropertyId::BackgroundColor))
-            {
-                Some(crate::motion::MotionValue::Color(color)) => *color,
-                _ => track_color,
+                match cx
+                    .runtime_state
+                    .motion
+                    .values
+                    .get(&(id, crate::motion::MotionPropertyId::BackgroundColor))
+                {
+                    Some(crate::motion::MotionValue::Color(color)) => *color,
+                    _ => track_color,
+                }
             };
             let thumb_color = if self.disabled {
                 tokens.colors.text_muted
             } else {
-                tokens.colors.on_accent
+                self.thumb_color.unwrap_or(tokens.colors.on_accent)
             };
 
             // Track
@@ -268,13 +299,11 @@ impl Switch {
         let Some(transition) = toggle_transition(env) else {
             return;
         };
-        let colors = &env.theme.tokens.colors;
-        let track = if self.disabled {
-            colors.surface_sunken
-        } else if self.checked {
-            colors.accent
+        let track = self.track_color(&env.theme.tokens.colors);
+        let track_transition = if self.disabled {
+            crate::motion::MotionTransition::Instant
         } else {
-            colors.border
+            transition.clone()
         };
         register_tracks(
             id,
@@ -283,7 +312,7 @@ impl Switch {
                 crate::motion::MotionStartValue::Current,
                 crate::motion::color(track),
             )
-            .transition(transition.clone())],
+            .transition(track_transition)],
         );
         register_tracks(
             WidgetId::derived(id.as_u128(), &[THUMB_MOTION_PATH]),

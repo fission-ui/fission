@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use fission_core::env::Clipboard;
-use fission_core::event::{EditingCommand, InputEvent};
+use fission_core::event::{EditingCommand, InputEvent, KeyCode, MOD_SHIFT};
 use fission_core::ui::{Column, TextInput, Widget};
 use fission_core::{
     GlobalState, ReducerContext, TextAffinity, TextEditBoundary, TextEditCommand,
@@ -96,11 +96,14 @@ fn complete_field(state: &mut State, action: CompleteField, context: &mut Reduce
     }
 }
 
-#[derive(Clone)]
-struct TextConformanceApp;
+#[derive(Clone, Default)]
+struct TextConformanceApp {
+    multiline_submits: bool,
+    multiline_submit_handler: bool,
+}
 
 impl From<TextConformanceApp> for Widget {
-    fn from(_: TextConformanceApp) -> Self {
+    fn from(app: TextConformanceApp) -> Self {
         let (context, view) = fission_core::build::current::<State>();
         let state = view.state();
         Column {
@@ -144,9 +147,16 @@ impl From<TextConformanceApp> for Widget {
                         EditField(MULTILINE.into()),
                         fission_core::reduce!(edit_field),
                     )),
+                    on_submit: app.multiline_submit_handler.then(|| {
+                        context.bind(
+                            SubmitField(MULTILINE.into()),
+                            fission_core::reduce!(submit_field),
+                        )
+                    }),
                     width: Some(320.0),
                     height: Some(88.0),
                     multiline: true,
+                    submit_on_enter: app.multiline_submits,
                     max_lines: Some(4),
                     ..Default::default()
                 }
@@ -195,8 +205,8 @@ impl Clipboard for TestClipboard {
 
 fn driver() -> (TestDriver<State>, Arc<TestClipboard>) {
     let clipboard = Arc::new(TestClipboard::default());
-    let mut harness =
-        TestHarness::new_with_mock_measurer(State::default()).with_root_widget(TextConformanceApp);
+    let mut harness = TestHarness::new_with_mock_measurer(State::default())
+        .with_root_widget(TextConformanceApp::default());
     harness.runtime.clipboard_backend = Some(clipboard.clone());
     (TestDriver::new(harness), clipboard)
 }
@@ -436,11 +446,73 @@ fn composition_commit_and_complete_value_replacement_are_atomic() -> Result<()> 
 }
 
 #[test]
+fn multiline_enter_can_submit_without_disabling_wrap_or_composition() -> Result<()> {
+    for (submit_on_enter, submit_handler) in [(false, true), (true, false), (true, true)] {
+        let app = TextConformanceApp {
+            multiline_submits: submit_on_enter,
+            multiline_submit_handler: submit_handler,
+        };
+        let mut driver = TestDriver::new(TestHarness::new(State::default()).with_root_widget(app));
+        driver.set_viewport(420.0, 280.0);
+        driver.pump()?;
+        focus(&mut driver, MULTILINE);
+        driver.pump()?;
+        let text = "This support message keeps wrapping when the author wants Enter to send it.";
+        driver.type_text(text)?;
+
+        let ir = driver.harness.last_ir.as_ref().expect("text input IR");
+        let node = ir
+            .nodes
+            .get(&IrWidgetId::explicit(MULTILINE))
+            .expect("multiline control");
+        assert!(matches!(&node.op, Op::Semantics(semantics) if semantics.multiline));
+        assert!(ir.nodes.values().any(|node| {
+            matches!(
+                &node.op,
+                Op::Paint(fission_ir::PaintOp::DrawRichText { runs, wrap: true, .. })
+                    if runs.iter().map(|run| run.text.as_str()).collect::<String>() == text
+            )
+        }));
+
+        if submit_on_enter {
+            let at_end = TextRange::collapsed(TextPosition::at_end(text));
+            driver.start_or_update_composition(at_end)?;
+            driver.press_key(KeyCode::Enter, 0)?;
+            assert_eq!(editing_value(&driver, MULTILINE).composing, Some(at_end));
+            assert!(app_state(&driver).submissions.is_empty());
+            driver.cancel_composition()?;
+        }
+
+        driver.press_key(KeyCode::Enter, 0)?;
+        if submit_on_enter {
+            let state = app_state(&driver);
+            assert_eq!(state.multiline, text, "Enter must not insert a newline");
+            assert_eq!(state.submissions.len(), usize::from(submit_handler));
+            if let Some(submission) = state.submissions.first() {
+                assert_eq!(submission.field, MULTILINE);
+                assert_eq!(submission.phase, TextEditPhase::Submitted);
+                assert_eq!(submission.new_value.text, text);
+            }
+            driver.press_key(KeyCode::Enter, MOD_SHIFT)?;
+            assert_eq!(
+                app_state(&driver).submissions.len(),
+                usize::from(submit_handler)
+            );
+        } else {
+            assert!(app_state(&driver).submissions.is_empty());
+        }
+        assert_eq!(app_state(&driver).multiline, format!("{text}\n"));
+    }
+    Ok(())
+}
+
+#[test]
 fn multiline_complete_value_scrolls_the_caret_into_view() -> Result<()> {
     // This assertion exercises caret geometry, so use Fission's production
     // paragraph measurer rather than the intentionally approximate mock.
-    let mut driver =
-        TestDriver::new(TestHarness::new(State::default()).with_root_widget(TextConformanceApp));
+    let mut driver = TestDriver::new(
+        TestHarness::new(State::default()).with_root_widget(TextConformanceApp::default()),
+    );
     driver.set_viewport(420.0, 280.0);
     driver.pump()?;
     focus(&mut driver, MULTILINE);

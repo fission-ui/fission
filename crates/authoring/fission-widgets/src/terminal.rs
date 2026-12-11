@@ -1,7 +1,9 @@
 use anyhow::{Context, Result};
 use arboard::Clipboard;
 use fission_core::authoring::{IrBuilder, LowerWidget, LoweringContext};
-use fission_core::event::{ImeEvent, InputEvent, KeyCode, KeyEvent, PointerEvent};
+use fission_core::event::{
+    ImeEvent, InputEvent, KeyCode, KeyEvent, PointerEvent, MOD_ALT, MOD_CTRL, MOD_SUPER,
+};
 use fission_core::internal::{
     CustomEventResult, CustomHitResult, CustomRenderObject, InternalRenderNode,
 };
@@ -1013,10 +1015,34 @@ impl CustomRenderObject for TerminalRenderNode {
                 }
                 CustomEventResult::consumed()
             }
-            InputEvent::Keyboard(KeyEvent::Down {
+            InputEvent::Keyboard(KeyEvent::DownWithText {
                 key_code,
+                text,
                 modifiers,
-            }) => {
+            }) if *modifiers & (MOD_ALT | MOD_CTRL | MOD_SUPER) == 0
+                && !text.is_empty()
+                && !matches!(key_code, KeyCode::Char(key) if text.chars().eq([*key])) =>
+            {
+                // A remap or multiple scalars cannot go through one logical
+                // key. A matching single character still uses the emulator's
+                // negotiated key encoder. IME commits are separate events.
+                if self.session.send_text(text).is_ok() {
+                    CustomEventResult::consumed()
+                } else {
+                    CustomEventResult::ignored()
+                }
+            }
+            InputEvent::Keyboard(
+                KeyEvent::Down {
+                    key_code,
+                    modifiers,
+                }
+                | KeyEvent::DownWithText {
+                    key_code,
+                    modifiers,
+                    ..
+                },
+            ) => {
                 if is_primary_shortcut(*modifiers) {
                     match key_code {
                         KeyCode::Char('c') | KeyCode::Char('C') => {
@@ -1659,6 +1685,10 @@ fn flush_run(
         },
     });
 }
+
+#[cfg(test)]
+#[path = "terminal/keyboard_tests.rs"]
+mod keyboard_tests;
 
 #[cfg(test)]
 mod tests {

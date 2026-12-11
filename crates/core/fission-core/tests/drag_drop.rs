@@ -146,6 +146,126 @@ fn state(runtime: &Runtime) -> &DragState {
 }
 
 #[test]
+fn rendered_transparent_divider_tracks_pointer_motion_during_layout_updates() -> Result<()> {
+    use fission_core::authoring::LoweringContext;
+    use fission_core::internal::{build_layout_tree, lower_widget};
+    use fission_core::ui::{Align, Container, GestureDetector, Row, SemanticsRegion, Spacer};
+    use fission_core::{ActionEnvelope, Env, PointerId, PointerKind};
+    use fission_ir::op::Color;
+    use fission_layout::LayoutEngine;
+
+    let mut runtime = runtime()?;
+    let env = Env::default();
+    let pane = WidgetId::explicit("divider.first-pane");
+    let lower = |runtime: &Runtime| {
+        let delta: f32 = state(runtime).update_deltas.iter().sum();
+        let detector = GestureDetector {
+            on_drag_update: Some(ActionEnvelope {
+                id: RecordDrag::static_id(),
+                payload: RecordDrag {
+                    event: "update".into(),
+                }
+                .encode(),
+            }),
+            ..GestureDetector::new(
+                Container::new(Align::new(
+                    Container::new(Spacer::default())
+                        .width(1.0)
+                        .height(220.0)
+                        .bg(Color::BLUE),
+                ))
+                .width(8.0)
+                .height(220.0)
+                .bg(Color::TRANSPARENT),
+            )
+            .semantics_identifier("divider.drag")
+        };
+        let widget = Row::default().children(vec![
+            Container {
+                id: Some(pane),
+                ..Container::new(Spacer::default())
+                    .width(331.5 + delta)
+                    .height(220.0)
+                    .bg(Color::WHITE)
+            }
+            .into(),
+            Container::new(
+                SemanticsRegion::new(detector)
+                    .identifier("divider")
+                    .role(Role::Separator),
+            )
+            .width(8.0)
+            .height(220.0)
+            .flex_shrink(0.0)
+            .into(),
+            Container::new(Spacer::default())
+                .height(220.0)
+                .flex_grow(1.0)
+                .bg(Color::WHITE)
+                .into(),
+        ]);
+        let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+        let root = lower_widget(&widget.into(), &mut cx);
+        cx.set_root(root);
+        let tree = build_layout_tree(cx.ir(), &env);
+        let layout = LayoutEngine::new()
+            .compute_layout(&tree, root, LayoutSize::new(720.0, 220.0), &|_| 0.0)
+            .expect("divider layout");
+        (cx.into_ir(), layout)
+    };
+
+    let (mut ir, mut layout) = lower(&runtime);
+    let detector = ir
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| match &node.op {
+            Op::Semantics(value) if value.identifier.as_deref() == Some("divider.drag") => Some(id),
+            _ => None,
+        })
+        .expect("drag action target");
+    let rect = layout.get_node_rect(detector).expect("drag action bounds");
+    assert_eq!(rect.width(), 8.0);
+    let start = LayoutPoint::new(
+        rect.x() + rect.width() / 2.0,
+        rect.y() + rect.height() / 2.0,
+    );
+    let pointer_id = PointerId::MOUSE;
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id,
+            kind: PointerKind::Mouse,
+            point: start,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    for step in 1..=12 {
+        runtime.handle_input(
+            InputEvent::Pointer(PointerEvent::Move {
+                pointer_id,
+                kind: PointerKind::Mouse,
+                point: LayoutPoint::new(start.x + 80.0 * step as f32 / 12.0, start.y),
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )?;
+        (ir, layout) = lower(&runtime);
+        runtime.reconcile_ir(&ir);
+    }
+
+    let width = layout.get_node_rect(pane).expect("resized pane").width();
+    assert_eq!(state(&runtime).update_deltas.len(), 12);
+    assert!(
+        (width - 411.5).abs() < 0.01,
+        "drag left the pane at {width}"
+    );
+    Ok(())
+}
+
+#[test]
 fn thin_divider_keeps_drag_owner_when_pressed_paint_is_replaced() -> Result<()> {
     let (mut ir, mut layout, root, source, _) = drag_tree();
     let Op::Semantics(source_semantics) = &mut ir.nodes.get_mut(&source).unwrap().op else {

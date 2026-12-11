@@ -37,6 +37,12 @@ pub struct Scroll {
     pub height: Option<f32>,
     /// Whether to render a scrollbar indicator.
     pub show_scrollbar: bool,
+    /// Let the scrollbar overlap content instead of reserving an inset.
+    ///
+    /// Defaults to `false`. This does not control any additional gutter
+    /// reserved by the browser's own scrollbar on Static site or SSR.
+    #[serde(default)]
+    pub overlay_scrollbar: bool,
     /// Flex grow factor.
     pub flex_grow: f32,
     /// Flex shrink factor.
@@ -49,6 +55,15 @@ pub struct Scroll {
 }
 
 impl Scroll {
+    /// Sets whether the scrollbar overlaps content instead of reserving an inset.
+    ///
+    /// This does not hide the scrollbar. Use `show_scrollbar: false`
+    /// to hide the Fission-drawn scrollbar altogether.
+    pub fn overlay_scrollbar(mut self, overlay: bool) -> Self {
+        self.overlay_scrollbar = overlay;
+        self
+    }
+
     /// Names this scroll region for assistive technology.
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
         self.semantic_label = Some(label.into());
@@ -65,6 +80,7 @@ impl Default for Scroll {
             width: None,
             height: None,
             show_scrollbar: true,
+            overlay_scrollbar: false,
             flex_grow: 0.0,
             flex_shrink: 0.0,
             semantic_label: None,
@@ -95,11 +111,12 @@ impl Lower for Scroll {
             );
             if let Some(child) = &self.child {
                 // Wrap content in a non-shrinking Box to ensure it overflows the viewport
-                // allowing scrolling to work. The scrollbar is drawn over the viewport's end edge,
-                // so a scroll that shows one keeps that strip clear of content.
+                // allowing scrolling to work. By default, keep the strip
+                // beneath the painted scrollbar clear; overlay mode uses it.
                 let gutter =
                     crate::scrollbar::SCROLLBAR_THICKNESS + crate::scrollbar::SCROLLBAR_INSET * 2.0;
-                let content_padding = match (self.show_scrollbar, self.direction) {
+                let reserve_gutter = self.show_scrollbar && !self.overlay_scrollbar;
+                let content_padding = match (reserve_gutter, self.direction) {
                     (false, _) => [0.0; 4],
                     (true, FlexDirection::Row) => [0.0, 0.0, 0.0, gutter],
                     (true, FlexDirection::Column) => [0.0, gutter, 0.0, 0.0],

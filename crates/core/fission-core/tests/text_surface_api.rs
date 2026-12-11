@@ -272,6 +272,8 @@ fn rich_text_widget_lowers_multiple_runs() {
     );
 }
 
+#[path = "text_surface_api/design_system.rs"]
+mod design_system;
 #[path = "text_surface_api/paragraph_projection.rs"]
 mod paragraph_projection;
 
@@ -1496,6 +1498,79 @@ Second item";
         semantics.text_selection,
         Some((accepted_model_value.len(), accepted_model_value.len()))
     );
+}
+
+#[test]
+fn text_input_keeps_styled_decorations_with_an_active_selection() {
+    use fission_core::{TextAffinity, TextPosition, TextSelection};
+    use fission_ir::op::{FontStyle, TextDecorationStyle, TextRun, TextStyle};
+
+    let input_id = fission_ir::WidgetId::explicit("text-input-decorated-selection");
+    let mut runtime = RuntimeState::default();
+    runtime.interaction.set_focused(Some(input_id));
+    let text = "plain wrong";
+    let plain = TextStyle {
+        font_size: 16.0,
+        color: Color::BLACK,
+        underline: false,
+        font_family: None,
+        locale: None,
+        font_weight: 400,
+        font_style: FontStyle::Normal,
+        line_height: None,
+        letter_spacing: 0.0,
+        background_color: None,
+        typography: TextTypography::default(),
+    };
+    let mut wavy = plain.clone();
+    wavy.typography.decoration.style = TextDecorationStyle::Wavy;
+    wavy.typography.decoration.lines.underline = true;
+    let selected_color = Color::RED;
+    let ir = lower_node_with_runtime(
+        TextInput {
+            id: Some(input_id.into()),
+            value: text.into(),
+            selection: Some(TextSelection {
+                base: TextPosition::at_end("plain wr"),
+                extent: TextPosition::at_end(text),
+                affinity: TextAffinity::Downstream,
+            }),
+            styled_runs: Some(vec![
+                TextRun {
+                    text: "plain ".into(),
+                    style: plain,
+                },
+                TextRun {
+                    text: "wrong".into(),
+                    style: wavy,
+                },
+            ]),
+            selection_text_color: Some(selected_color),
+            ..Default::default()
+        }
+        .into(),
+        runtime,
+    );
+    let runs = paint_ops(&ir)
+        .find_map(|op| match op {
+            PaintOp::DrawRichText { runs, .. } => Some(runs),
+            _ => None,
+        })
+        .expect("editor text runs");
+    assert_eq!(
+        runs.iter().map(|run| run.text.as_str()).collect::<Vec<_>>(),
+        ["plain ", "wr", "ong"]
+    );
+    assert_eq!(
+        runs[1].style.typography.decoration.style,
+        TextDecorationStyle::Wavy
+    );
+    assert_eq!(
+        runs[2].style.typography.decoration.style,
+        TextDecorationStyle::Wavy
+    );
+    assert_eq!(runs[2].style.color, selected_color);
+    assert!(runs[2].style.background_color.is_some());
 }
 
 #[test]

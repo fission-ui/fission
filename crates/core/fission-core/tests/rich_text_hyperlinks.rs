@@ -3,12 +3,15 @@ use std::sync::Arc;
 use fission_core::authoring::LoweringContext;
 use fission_core::env::{Env, RuntimeState};
 use fission_core::event::{InputEvent, KeyCode, KeyEvent, PointerButton, PointerEvent};
-use fission_core::ui::{RichText, RichTextRun};
+use fission_core::ui::widgets::text::{
+    rich_text_link_rects, InlineWidgetSpan, RichTextChild, RichTextSpan,
+};
+use fission_core::ui::{RichText, RichTextRun, Spacer};
 use fission_core::{NavigationCommand, Runtime};
 use fission_ir::{CoreIR, CoreNode, LayoutOp, Op, Role, Semantics, WidgetId};
 use fission_layout::{
     LayoutEngine, LayoutNodeGeometry, LayoutPoint, LayoutRect, LayoutSize, LineMetric,
-    ParagraphSelectionBox, ResolvedParagraphLayout, TextMeasurer,
+    ParagraphSelectionBox, ResolvedParagraphLayout, RichTextInlineBox, TextMeasurer,
 };
 
 const LINK_URL: &str = "https://example.com/guide";
@@ -26,7 +29,24 @@ impl TextMeasurer for LinkTextMeasurer {
         runs: &[fission_ir::op::TextRun],
         available_width: Option<f32>,
     ) -> ResolvedParagraphLayout {
-        let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+        let mut inline_boxes = Vec::new();
+        let mut text = String::new();
+        for run in runs {
+            if run.text.is_empty() {
+                if let Some(marker) =
+                    fission_ir::op::decode_inline_widget_marker(run.style.font_family.as_deref())
+                {
+                    inline_boxes.push(RichTextInlineBox {
+                        id: marker.id,
+                        x: text.len() as f32 * 10.0,
+                        y: 15.0 - marker.height,
+                        width: marker.width,
+                        height: marker.height,
+                    });
+                }
+            }
+            text.push_str(&run.text);
+        }
         let selection_boxes = text
             .char_indices()
             .map(|(start, character)| ParagraphSelectionBox {
@@ -47,7 +67,7 @@ impl TextMeasurer for LinkTextMeasurer {
                 height: 20.0,
                 width: text.chars().count() as f32 * 10.0,
             }],
-            inline_boxes: Vec::new(),
+            inline_boxes,
             clusters: Vec::new(),
             glyphs: Vec::new(),
             caret_stops: Vec::new(),
@@ -123,6 +143,65 @@ fn link_semantics_id(ir: &CoreIR) -> WidgetId {
             _ => None,
         })
         .expect("lowered link semantics")
+}
+
+#[test]
+fn inline_overlays_do_not_turn_virtual_link_semantics_into_layout_children() {
+    for selection in [None, Some((1, 11))] {
+        let env = Env::default();
+        let runtime_state = RuntimeState::default();
+        let measurer: Arc<dyn TextMeasurer> = Arc::new(LinkTextMeasurer);
+        let rich_text = RichText::from_spans(vec![
+            RichTextChild::from(RichTextSpan::new("Read ")),
+            RichTextChild::from(InlineWidgetSpan::new(Spacer::default(), 12.0, 24.0).overlay()),
+            RichTextChild::from(RichTextSpan::new("the ")),
+            RichTextChild::from(
+                RichTextSpan::new("guide")
+                    .semantics_identifier("rich-text-guide")
+                    .hyperlink(fission_ir::Hyperlink::new(LINK_URL)),
+            ),
+        ]);
+        let rich_text = if let Some(range) = selection {
+            rich_text.selection_range(range)
+        } else {
+            rich_text
+        };
+        let mut cx = LoweringContext::new(&env, &runtime_state, Some(&measurer), None);
+        let root = fission_core::internal::lower_widget(&rich_text.into(), &mut cx);
+        cx.set_root(root);
+        let ir = cx.into_ir();
+        let input = fission_core::internal::build_layout_tree(&ir, &env);
+
+        let (paint_id, paint) = ir
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                matches!(node.op, Op::Paint(fission_ir::PaintOp::DrawRichText { .. }))
+            })
+            .expect("paragraph paint");
+        let hyperlink = link_semantics_id(&ir);
+        assert_eq!(paint.children.len(), 2);
+        assert_eq!(paint.children[1], hyperlink, "link remains in the IR tree");
+        let embedded_widget = paint.children[0];
+        let paragraph = input.iter().find(|node| node.id == *paint_id).unwrap();
+        assert_eq!(paragraph.children_ids, [embedded_widget]);
+
+        let layout = LayoutEngine::new()
+            .with_measurer(measurer)
+            .compute_layout(&input, root, LayoutSize::new(220.0, 40.0), &|_| 0.0)
+            .expect("layout of paragraph with a hyperlink and embedded widget");
+        assert_eq!(
+            layout.get_node_rect(embedded_widget),
+            Some(LayoutRect::new(50.0, -9.0, 12.0, 24.0)),
+            "use the generated position, letting the overlay extend outside the line box"
+        );
+        assert!(layout.get_node_rect(hyperlink).is_none());
+        assert_eq!(
+            rich_text_link_rects(&ir, &layout, hyperlink),
+            Some((*paint_id, vec![LayoutRect::new(90.0, 0.0, 50.0, 20.0)])),
+            "native/browser semantics consumers can still project the link from text"
+        );
+    }
 }
 
 fn linked_text_overlay_frame_with_text_input() -> (
