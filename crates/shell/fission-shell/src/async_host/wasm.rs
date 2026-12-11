@@ -216,7 +216,7 @@ impl AsyncRegistry {
     ) -> bool
     where
         C: OperationCapability,
-        F: Fn(C::Request, CapabilityCtx) -> Fut + 'static,
+        F: Fn(C::Request, CapabilityCtx) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
         if self.operations.contains_key(capability.name) {
