@@ -117,31 +117,20 @@ impl TextInputController {
                         semantics.value.as_deref().unwrap_or(""),
                     );
                     ctx.interaction.clear_active_descendant(focused_id);
-                    let (old_value, new_value, phase) = {
+                    let (anchor, caret) = {
                         let state = ctx.text_edit.get_mut_or_default(focused_id);
-                        let old_value = state.editing_value();
-                        let phase = match (old_value.composing.is_some(), text.is_empty()) {
-                            (true, true) => crate::TextEditPhase::CompositionCancelled,
-                            (true, false) => crate::TextEditPhase::CompositionUpdated,
-                            (false, true) => return true,
-                            (false, false) => crate::TextEditPhase::CompositionStarted,
-                        };
-                        state.set_preedit(text.clone(), *cursor);
-                        (old_value, state.editing_value(), phase)
+                        if text.is_empty() {
+                            if state.preedit.is_none() && state.platform_composing.is_none() {
+                                return true;
+                            }
+                            state.clear_preedit();
+                            (state.anchor, state.caret)
+                        } else {
+                            state.set_preedit(text.clone(), *cursor);
+                            let selection = state.editing_value().selection;
+                            (selection.base.utf8_offset(), selection.extent.utf8_offset())
+                        }
                     };
-                    let caret = new_value.selection.extent.utf8_offset();
-                    let anchor = new_value.selection.base.utf8_offset();
-                    self.dispatch_edit_result(
-                        ctx,
-                        &semantics,
-                        focused_id,
-                        crate::TextEditResult {
-                            old_value,
-                            new_value,
-                            source: crate::TextEditSource::Ime,
-                            phase,
-                        },
-                    );
                     Self::dispatch_cursor_change(ctx, &semantics, focused_id, caret, anchor);
                     Self::auto_scroll_textinput(ctx, focused_id);
                     return true;
@@ -174,25 +163,11 @@ impl TextInputController {
                         focused_id,
                         semantics.value.as_deref().unwrap_or(""),
                     );
-                    let (old_value, new_value) = {
+                    let (caret, anchor) = {
                         let state = ctx.text_edit.get_mut_or_default(focused_id);
-                        let old_value = state.editing_value();
                         state.clear_preedit();
-                        (old_value, state.editing_value())
+                        (state.caret, state.anchor)
                     };
-                    let caret = new_value.selection.extent.utf8_offset();
-                    let anchor = new_value.selection.base.utf8_offset();
-                    self.dispatch_edit_result(
-                        ctx,
-                        &semantics,
-                        focused_id,
-                        crate::TextEditResult {
-                            old_value,
-                            new_value,
-                            source: crate::TextEditSource::Ime,
-                            phase: crate::TextEditPhase::CompositionCancelled,
-                        },
-                    );
                     Self::dispatch_cursor_change(ctx, &semantics, focused_id, caret, anchor);
                     Self::auto_scroll_textinput(ctx, focused_id);
                     return true;
@@ -308,13 +283,13 @@ mod tests {
         SelectableTextStateMap, TextEditStateMap,
     };
     use crate::input::viewport::ViewportStateMap;
-    use crate::{ActionInput, TextEditPhase, UpdateTextInput};
     use fission_ir::{
         ActionEntry, ActionSet, ActionTrigger, CoreIR, Op, Role, Semantics, WidgetId,
     };
     use fission_layout::{LayoutSize, LayoutSnapshot};
 
-    fn run_ime_events(events: &[crate::event::ImeEvent]) -> Vec<UpdateTextInput> {
+    #[test]
+    fn legacy_ime_projects_preedit_and_restores_committed_value_without_on_input() {
         let input_id = WidgetId::explicit("ime-lifecycle.input");
         let mut ir = CoreIR::default();
         ir.add_node(
@@ -366,47 +341,43 @@ mod tests {
             dispatched_actions: Vec::new(),
         };
 
-        for event in events {
-            assert!(TextInputController.handle_ime(&mut ctx, event));
+        use crate::event::ImeEvent;
+        let steps = [
+            (
+                ImeEvent::Preedit {
+                    text: "候補".into(),
+                    cursor: Some((0, 6)),
+                },
+                "ab候補",
+                (2, 8),
+                Some((2, 8)),
+            ),
+            (
+                ImeEvent::Preedit {
+                    text: "候補X".into(),
+                    cursor: Some((0, 7)),
+                },
+                "ab候補X",
+                (2, 9),
+                Some((2, 9)),
+            ),
+            (ImeEvent::Cancel, "ab", (2, 2), None),
+        ];
+        for (event, text, (anchor, caret), composing) in steps {
+            assert!(TextInputController.handle_ime(&mut ctx, &event));
+            assert!(ctx.dispatched_actions.is_empty(), "on_input for {event:?}");
+            let state = ctx.text_edit.get(input_id).unwrap();
+            assert_eq!(state.committed_text(), "ab");
+            let value = state.editing_value();
+            assert_eq!(value.text, text);
+            assert_eq!(value.selection.base.utf8_offset(), anchor);
+            assert_eq!(value.selection.extent.utf8_offset(), caret);
+            assert_eq!(
+                value
+                    .composing
+                    .map(|range| (range.start.utf8_offset(), range.end.utf8_offset())),
+                composing,
+            );
         }
-        ctx.dispatched_actions
-            .into_iter()
-            .filter_map(|(_, _, input)| match input {
-                ActionInput::TextChanged(update) => Some(update),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn legacy_ime_preedit_updates_and_cancel_dispatch_complete_values() {
-        let updates = run_ime_events(&[
-            crate::event::ImeEvent::Preedit {
-                text: "候補".into(),
-                cursor: Some((0, 6)),
-            },
-            crate::event::ImeEvent::Preedit {
-                text: "候補X".into(),
-                cursor: Some((0, 7)),
-            },
-            crate::event::ImeEvent::Cancel,
-        ]);
-
-        assert_eq!(updates.len(), 3);
-        assert_eq!(updates[0].phase, TextEditPhase::CompositionStarted);
-        assert_eq!(updates[0].old_value.text, "ab");
-        assert_eq!(updates[0].new_value.text, "ab候補");
-        assert!(updates[0].new_value.composing.is_some());
-
-        assert_eq!(updates[1].phase, TextEditPhase::CompositionUpdated);
-        assert_eq!(updates[1].old_value.text, "ab候補");
-        assert_eq!(updates[1].new_value.text, "ab候補X");
-        assert!(updates[1].new_value.composing.is_some());
-
-        assert_eq!(updates[2].phase, TextEditPhase::CompositionCancelled);
-        assert_eq!(updates[2].old_value.text, "ab候補X");
-        assert_eq!(updates[2].new_value.text, "ab");
-        assert!(updates[2].old_value.composing.is_some());
-        assert!(updates[2].new_value.composing.is_none());
     }
 }

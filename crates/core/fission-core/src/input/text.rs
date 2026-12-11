@@ -1385,6 +1385,15 @@ impl TextInputController {
             }
             return true;
         }
+        // A regular TextInput's on_input binding edits the application model.
+        // Selection and provisional IME values remain in the editing session;
+        // a custom surface explicitly subscribes to those results above.
+        if !matches!(
+            result.phase,
+            crate::TextEditPhase::Committed | crate::TextEditPhase::CompositionCommitted
+        ) {
+            return false;
+        }
         if let Some((envelope, input)) =
             crate::input::prepare_scoped_text_input_edit(ctx.ir, semantics, node_id, result)
         {
@@ -1692,9 +1701,7 @@ mod tests {
     };
     use crate::input::{viewport::ViewportStateMap, TextEditingConvention};
     use crate::ActionInput;
-    use crate::{
-        TextEditCommand, TextEditingValue, TextPosition, TextRange, TextSelection, UpdateTextInput,
-    };
+    use crate::{TextEditCommand, TextEditingValue, TextPosition, TextRange, TextSelection};
     use fission_ir::{ActionEntry, ActionSet, ActionTrigger, CoreIR, Op, Role, Semantics};
     use fission_layout::{LayoutSize, LayoutSnapshot};
 
@@ -1702,7 +1709,7 @@ mod tests {
         model_text: &str,
         initial_value: TextEditingValue,
         command: TextEditCommand,
-    ) -> Vec<UpdateTextInput> {
+    ) -> (TextEditingValue, Vec<ActionInput>) {
         let input_id = WidgetId::explicit("composition-cancel.input");
         let mut ir = CoreIR::default();
         ir.add_node(
@@ -1766,13 +1773,13 @@ mod tests {
         };
 
         assert!(TextInputController.handle_text_edit_command_for(&mut ctx, input_id, command));
-        ctx.dispatched_actions
+        let value = ctx.text_edit.get(input_id).unwrap().editing_value();
+        let actions = ctx
+            .dispatched_actions
             .into_iter()
-            .filter_map(|(_, _, input)| match input {
-                ActionInput::TextChanged(update) => Some(update),
-                _ => None,
-            })
-            .collect()
+            .map(|(_, _, input)| input)
+            .collect();
+        (value, actions)
     }
 
     fn composition_value(text: &str, start: usize, end: usize, caret: usize) -> TextEditingValue {
@@ -1785,25 +1792,20 @@ mod tests {
     }
 
     #[test]
-    fn composition_cancel_dispatches_when_the_cursor_is_unchanged() {
-        let updates = run_composition_command(
-            "ab",
-            composition_value("aXb", 1, 2, 2),
-            TextEditCommand::CancelComposition,
-        );
-        assert_eq!(updates.len(), 1);
-        let update = &updates[0];
-        assert_eq!(update.phase, crate::TextEditPhase::CompositionCancelled);
-        assert_eq!(update.new_caret, update.new_anchor);
-        assert_eq!(update.old_value.selection, update.new_value.selection);
-        assert!(update.old_value.composing.is_some());
-        assert!(update.new_value.composing.is_none());
-        assert_eq!(update.new_value.text, "ab");
+    fn composition_cancel_restores_the_model_value_without_on_input() {
+        let provisional = composition_value("aXb", 1, 2, 2);
+        let expected_selection = provisional.selection;
+        let (restored, actions) =
+            run_composition_command("ab", provisional, TextEditCommand::CancelComposition);
+        assert!(actions.is_empty());
+        assert_eq!(restored.selection, expected_selection);
+        assert!(restored.composing.is_none());
+        assert_eq!(restored.text, "ab");
     }
 
     #[test]
     fn composition_commit_dispatches_when_text_and_cursor_are_unchanged() {
-        let updates = run_composition_command(
+        let (committed, actions) = run_composition_command(
             "ab",
             composition_value("ab", 2, 2, 2),
             TextEditCommand::CommitComposition {
@@ -1811,30 +1813,33 @@ mod tests {
                 source: crate::TextEditSource::Ime,
             },
         );
-        assert_eq!(updates.len(), 1);
-        let update = &updates[0];
+        let [ActionInput::TextChanged(update)] = actions.as_slice() else {
+            panic!("expected one committed edit, got {actions:?}");
+        };
         assert_eq!(update.phase, crate::TextEditPhase::CompositionCommitted);
         assert_eq!(update.old_value.text, update.new_value.text);
         assert_eq!(update.old_value.selection, update.new_value.selection);
         assert!(update.old_value.composing.is_some());
         assert!(update.new_value.composing.is_none());
+        assert_eq!(update.new_value, committed);
     }
 
     #[test]
-    fn composition_range_update_dispatches_without_text_or_selection_changes() {
+    fn composition_range_updates_remain_in_the_editing_session() {
         let text = "aXb";
-        let updates = run_composition_command(
+        let provisional = composition_value(text, 1, 2, 2);
+        let expected_selection = provisional.selection;
+        let expected_range = TextRange::new(text, 0, 1).unwrap();
+        let (updated, actions) = run_composition_command(
             "ab",
-            composition_value(text, 1, 2, 2),
+            provisional,
             TextEditCommand::SetComposing {
-                range: TextRange::new(text, 0, 1).unwrap(),
+                range: expected_range,
             },
         );
-        assert_eq!(updates.len(), 1);
-        let update = &updates[0];
-        assert_eq!(update.phase, crate::TextEditPhase::CompositionUpdated);
-        assert_eq!(update.old_value.text, update.new_value.text);
-        assert_eq!(update.old_value.selection, update.new_value.selection);
-        assert_ne!(update.old_value.composing, update.new_value.composing);
+        assert!(actions.is_empty());
+        assert_eq!(updated.text, text);
+        assert_eq!(updated.selection, expected_selection);
+        assert_eq!(updated.composing, Some(expected_range));
     }
 }
