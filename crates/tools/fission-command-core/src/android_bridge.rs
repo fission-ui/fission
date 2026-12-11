@@ -6,7 +6,7 @@ use std::path::Path;
 
 const HELPER: &str = "platforms/android/java/rs/fission/runtime/FissionAndroidCapabilities.java";
 const MARKER: &str = "platforms/android/.fission-capabilities.sha1";
-const API_VERSION: &str = "public static final int FISSION_BRIDGE_API_VERSION = 1;";
+const API_VERSION: &str = "public static final int FISSION_BRIDGE_API_VERSION = 2;";
 // These identify public, unmodified generated templates, not a security boundary.
 const LEGACY_GENERATED: &[&str] = &[
     "52c5592ac2fb0cbc1485a54b1a50d66f9882347d", // Before document pickers/printing.
@@ -53,6 +53,12 @@ fn prepare(root: &Path, generated: &str, legacy: &[&str]) -> Result<()> {
     let required = [
         API_VERSION,
         "public static void beginPickFile(",
+        "boolean retainReference,",
+        "String[] persistentReferenceErrors,",
+        "public static String[] metadataForUri(",
+        "public static String persistOpenFileReference(",
+        "public static String resolveOpenFileReference(",
+        "public static boolean forgetOpenFileReference(",
         "public static int openPickedFileRead(",
         "public static int openPickedFileWrite(",
         "public static String printPdf(",

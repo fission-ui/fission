@@ -69,7 +69,7 @@ pub(crate) fn text_input_toolbar_button_id(
     WidgetId::derived(input_id.as_u128(), &[901, suffix])
 }
 
-fn text_input_text_node_id(input_id: WidgetId) -> WidgetId {
+pub(crate) fn text_input_text_node_id(input_id: WidgetId) -> WidgetId {
     // Keep paragraph identity independent of focus-dependent decoration nodes;
     // the layout engine caches resolved text by this ID and its width.
     WidgetId::derived(input_id.as_u128(), &[902])

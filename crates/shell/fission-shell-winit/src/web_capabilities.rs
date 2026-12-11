@@ -7,8 +7,7 @@ use fission_core::{
     BluetoothReadRequest, BluetoothReadResult, BluetoothScanRequest, BluetoothScanResult,
     BluetoothStopAdvertiseRequest, BluetoothWriteRequest, Bytes, CameraAvailability, CameraCapture,
     CameraCaptureRequest, CameraDevice, CameraError, CameraFacing, CameraFlashlightRequest,
-    CameraImageFormat, CameraPermission, CameraPermissionRequest, ClipboardContent, ClipboardError,
-    ClipboardItem, ClipboardText, ClipboardWriteTextRequest, GeolocationError,
+    CameraImageFormat, CameraPermission, CameraPermissionRequest, GeolocationError,
     GeolocationPermission, GeolocationPermissionRequest, GeolocationPosition,
     GeolocationPositionRequest, HapticError, HapticImpactRequest, HapticImpactStyle,
     HapticNotificationRequest, HapticPatternRequest, HapticPatternStep, MicrophoneAvailability,
@@ -25,27 +24,28 @@ use fission_core::{
     WifiPermission, ADJUST_VOLUME_LEVEL, AUTHENTICATE_BIOMETRIC, AUTHENTICATE_PASSKEY,
     CANCEL_ALL_NOTIFICATIONS, CANCEL_BARCODE_SCAN, CANCEL_BIOMETRIC_AUTHENTICATION,
     CANCEL_CAMERA_CAPTURE, CANCEL_MICROPHONE_CAPTURE, CANCEL_NFC_SESSION, CANCEL_NOTIFICATION,
-    CANCEL_PASSKEY_OPERATION, CAPTURE_MICROPHONE_AUDIO, CAPTURE_PHOTO, CLEAR_CLIPBOARD,
-    CONNECT_BLUETOOTH_DEVICE, CONNECT_WIFI_NETWORK, DECODE_BARCODE_IMAGE,
-    DISCONNECT_BLUETOOTH_DEVICE, DISCONNECT_WIFI_NETWORK, EMULATE_NFC_TAG,
-    GET_BIOMETRIC_AVAILABILITY, GET_BLUETOOTH_AVAILABILITY, GET_CAMERA_AVAILABILITY,
-    GET_CURRENT_POSITION, GET_GEOLOCATION_PERMISSION, GET_MICROPHONE_AVAILABILITY,
-    GET_NFC_AVAILABILITY, GET_NOTIFICATION_SETTINGS, GET_PASSKEY_AVAILABILITY, GET_VOLUME_LEVEL,
-    GET_WIFI_AVAILABILITY, HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN, HAPTIC_SELECTION,
-    READ_BLUETOOTH_CHARACTERISTIC, READ_CLIPBOARD_CONTENT, READ_CLIPBOARD_TEXT, REGISTER_PASSKEY,
-    REGISTER_PUSH_NOTIFICATIONS, REQUEST_BLUETOOTH_PERMISSION, REQUEST_CAMERA_PERMISSION,
-    REQUEST_GEOLOCATION_PERMISSION, REQUEST_MICROPHONE_PERMISSION, REQUEST_NOTIFICATION_PERMISSION,
-    REQUEST_WIFI_PERMISSION, SCAN_BARCODE, SCAN_BLUETOOTH_DEVICES, SCAN_NFC_TAG,
-    SCAN_WIFI_NETWORKS, SCHEDULE_NOTIFICATION, SET_BADGE_COUNT, SET_CAMERA_FLASHLIGHT,
-    SET_VOLUME_LEVEL, SHOW_NOTIFICATION, START_BLUETOOTH_ADVERTISING, STOP_BLUETOOTH_ADVERTISING,
-    UNREGISTER_PUSH_NOTIFICATIONS, WRITE_BLUETOOTH_CHARACTERISTIC, WRITE_CLIPBOARD_CONTENT,
-    WRITE_CLIPBOARD_TEXT, WRITE_NFC_TAG,
+    CANCEL_PASSKEY_OPERATION, CAPTURE_MICROPHONE_AUDIO, CAPTURE_PHOTO, CONNECT_BLUETOOTH_DEVICE,
+    CONNECT_WIFI_NETWORK, DECODE_BARCODE_IMAGE, DISCONNECT_BLUETOOTH_DEVICE,
+    DISCONNECT_WIFI_NETWORK, EMULATE_NFC_TAG, GET_BIOMETRIC_AVAILABILITY,
+    GET_BLUETOOTH_AVAILABILITY, GET_CAMERA_AVAILABILITY, GET_CURRENT_POSITION,
+    GET_GEOLOCATION_PERMISSION, GET_MICROPHONE_AVAILABILITY, GET_NFC_AVAILABILITY,
+    GET_NOTIFICATION_SETTINGS, GET_PASSKEY_AVAILABILITY, GET_VOLUME_LEVEL, GET_WIFI_AVAILABILITY,
+    HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN, HAPTIC_SELECTION,
+    READ_BLUETOOTH_CHARACTERISTIC, REGISTER_PASSKEY, REGISTER_PUSH_NOTIFICATIONS,
+    REQUEST_BLUETOOTH_PERMISSION, REQUEST_CAMERA_PERMISSION, REQUEST_GEOLOCATION_PERMISSION,
+    REQUEST_MICROPHONE_PERMISSION, REQUEST_NOTIFICATION_PERMISSION, REQUEST_WIFI_PERMISSION,
+    SCAN_BARCODE, SCAN_BLUETOOTH_DEVICES, SCAN_NFC_TAG, SCAN_WIFI_NETWORKS, SCHEDULE_NOTIFICATION,
+    SET_BADGE_COUNT, SET_CAMERA_FLASHLIGHT, SET_VOLUME_LEVEL, SHOW_NOTIFICATION,
+    START_BLUETOOTH_ADVERTISING, STOP_BLUETOOTH_ADVERTISING, UNREGISTER_PUSH_NOTIFICATIONS,
+    WRITE_BLUETOOTH_CHARACTERISTIC, WRITE_NFC_TAG,
 };
 use fission_core::{BiometricAvailability, BiometricError};
 use fission_shell::async_host::AsyncRegistry;
-use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Array, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+
+mod clipboard;
 
 #[wasm_bindgen(inline_js = r#"
 const fissionBluetoothDevices = new Map();
@@ -895,7 +895,7 @@ extern "C" {
 
 pub(crate) fn register_web_operation_capabilities(async_registry: &mut AsyncRegistry) {
     register_notifications(async_registry);
-    register_clipboard(async_registry);
+    clipboard::register_clipboard(async_registry);
     register_geolocation(async_registry);
     register_haptics(async_registry);
     register_camera(async_registry);
@@ -1033,135 +1033,9 @@ fn notification_delay_ms(schedule: &NotificationSchedule) -> u64 {
     }
 }
 
-fn register_clipboard(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(READ_CLIPBOARD_TEXT, move |(), _| async {
-        let value = await_promise(fissionClipboardReadText())
-            .await
-            .map_err(clipboard_error)?;
-        Ok(ClipboardText {
-            text: value.as_string(),
-        })
-    });
-
-    async_registry.register_operation_capability(
-        WRITE_CLIPBOARD_TEXT,
-        move |request, _| async move {
-            await_promise(fissionClipboardWriteText(&request.text))
-                .await
-                .map_err(clipboard_error)?;
-            Ok(())
-        },
-    );
-
-    async_registry.register_operation_capability(
-        READ_CLIPBOARD_CONTENT,
-        move |(), ctx| async move {
-            let value = await_promise(fissionClipboardReadContent())
-                .await
-                .map_err(clipboard_error)?;
-            let entries = Array::from(&value);
-            let mut items = Vec::with_capacity(entries.length() as usize);
-            for entry in entries.iter() {
-                let raw_content_type = string_prop(&entry, "contentType").ok_or_else(|| {
-                    ClipboardError::new(
-                        "invalid_clipboard_content",
-                        "clipboard item has no content type",
-                    )
-                })?;
-                let content_type =
-                    supported_clipboard_content_type(&raw_content_type).ok_or_else(|| {
-                        ClipboardError::unsupported(format!("read_content_mime:{raw_content_type}"))
-                    })?;
-                let value =
-                    Reflect::get(&entry, &JsValue::from_str("bytes")).map_err(clipboard_error)?;
-                let bytes = Uint8Array::new(&value).to_vec();
-                let byte_len = bytes.len() as u64;
-                items.push(ClipboardItem {
-                    content_type: content_type.into(),
-                    byte_len: Some(byte_len),
-                    stream: ctx.register_data_stream(single_chunk_data_stream(Bytes::from(bytes))),
-                    suggested_name: None,
-                });
-            }
-            Ok(ClipboardContent { items })
-        },
-    );
-
-    async_registry.register_operation_capability(
-        WRITE_CLIPBOARD_CONTENT,
-        move |request, ctx| async move {
-            let mut requested_items = Vec::with_capacity(request.items.len());
-            for item in request.items {
-                let stream = ctx.open_data_stream(item.stream).map_err(|error| {
-                    ClipboardError::new("stream_open_failed", error.to_string())
-                })?;
-                let bytes = collect_data_stream(stream).await.map_err(|error| {
-                    ClipboardError::new("stream_read_failed", error.to_string())
-                })?;
-                requested_items.push((item.content_type, bytes));
-            }
-
-            let payload = Array::new();
-            let mut seen_types = Vec::with_capacity(requested_items.len());
-            for (raw_content_type, bytes) in requested_items {
-                let Some(content_type) = supported_clipboard_content_type(&raw_content_type) else {
-                    return Err(ClipboardError::unsupported(format!(
-                        "write_content_mime:{}",
-                        raw_content_type
-                    )));
-                };
-                if seen_types.contains(&content_type) {
-                    return Err(ClipboardError::unsupported(format!(
-                        "write_content_duplicate_mime:{content_type}"
-                    )));
-                }
-                seen_types.push(content_type);
-
-                let browser_item = Object::new();
-                Reflect::set(
-                    browser_item.as_ref(),
-                    &JsValue::from_str("contentType"),
-                    &JsValue::from_str(content_type),
-                )
-                .map_err(clipboard_error)?;
-                let bytes = Uint8Array::from(bytes.as_ref());
-                Reflect::set(
-                    browser_item.as_ref(),
-                    &JsValue::from_str("bytes"),
-                    bytes.as_ref(),
-                )
-                .map_err(clipboard_error)?;
-                payload.push(browser_item.as_ref());
-            }
-            await_promise(fissionClipboardWriteContent(&payload))
-                .await
-                .map_err(clipboard_error)?;
-            Ok(())
-        },
-    );
-
-    async_registry.register_operation_capability(CLEAR_CLIPBOARD, move |(), _| async {
-        await_promise(fissionClipboardWriteText(""))
-            .await
-            .map_err(clipboard_error)?;
-        Ok(())
-    });
-}
-
-fn supported_clipboard_content_type(content_type: &str) -> Option<&'static str> {
-    let mime_type = content_type.split(';').next().unwrap_or_default().trim();
-    if mime_type.eq_ignore_ascii_case("text/plain") {
-        Some("text/plain")
-    } else if mime_type.eq_ignore_ascii_case("text/html") {
-        Some("text/html")
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod clipboard_content_tests {
-    use super::supported_clipboard_content_type;
+    use super::clipboard::supported_clipboard_content_type;
 
     #[test]
     fn clipboard_content_type_accepts_plain_and_html_mime_types() {
@@ -1819,11 +1693,6 @@ fn js_error(value: JsValue) -> (String, String) {
 fn notification_error(value: JsValue) -> NotificationError {
     let (code, message) = js_error(value);
     NotificationError::new(code, message)
-}
-
-fn clipboard_error(value: JsValue) -> ClipboardError {
-    let (code, message) = js_error(value);
-    ClipboardError::new(code, message)
 }
 
 fn geolocation_error(value: JsValue) -> GeolocationError {

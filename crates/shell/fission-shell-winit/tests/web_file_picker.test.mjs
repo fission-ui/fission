@@ -4,8 +4,10 @@ import test from "node:test";
 import {
   fissionAbortPickedFileWriter,
   fissionClosePickedFileWriter,
+  fissionPickOpenFiles,
   fissionOpenPickedFileWriter,
   fissionPickSaveFile,
+  fissionReleasePickedFile,
   fissionReleaseWritableFile,
   fissionWritableFilePermission,
   fissionWritePickedFileChunk,
@@ -123,8 +125,9 @@ test("a failed permission check does not retain an unreturned writable handle", 
   }
 });
 
-test("a Web save handle restores from IndexedDB with its current permission", async () => {
+test("Web open and save references restore independently with their current permissions", async () => {
   const pickerDescriptor = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker");
+  const openPickerDescriptor = Object.getOwnPropertyDescriptor(globalThis, "showOpenFilePicker");
   const indexedDbDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
   const records = new Map();
   const databaseKey = (key) => JSON.stringify(key);
@@ -216,7 +219,34 @@ test("a Web save handle restores from IndexedDB with its current permission", as
       "existing-directory-grant",
     );
 
+    let openPermission = "granted";
+    const openHandle = {
+      async queryPermission({ mode }) {
+        assert.equal(mode, "read");
+        return openPermission;
+      },
+      async getFile() {
+        return new File(["ok"], "selected.txt", { type: "text/plain" });
+      },
+    };
+    globalThis.showOpenFilePicker = async () => [openHandle];
+    const [opened] = await firstSession.fissionPickOpenFiles(false, "text/plain", "[]", true);
+    assert.equal(opened.persistentReference.status, "available");
+    const token = opened.persistentReference.token;
+    assert.match(token, /^web-file:v1:[0-9a-f]{32}$/);
+    assert.equal(records.get(databaseKey(["fission.open-file", token])), openHandle);
+    firstSession.fissionReleasePickedFile(opened.fileId);
+
     const restoredSession = await import(`../src/web_file_picker.mjs?session=${Date.now()}-restore`);
+    const reopened = await restoredSession.fissionOpenPersistentFile(token);
+    assert.equal(reopened.name, "selected.txt");
+    assert.equal(reopened.byteLen, 2);
+    restoredSession.fissionReleasePickedFile(reopened.fileId);
+    openPermission = "denied";
+    await assert.rejects(restoredSession.fissionOpenPersistentFile(token), { name: "permission_denied" });
+    await restoredSession.fissionForgetPersistentFile(token);
+    await assert.rejects(restoredSession.fissionOpenPersistentFile(token), { name: "stale_reference" });
+
     const restored = await restoredSession.fissionRestoreSaveFile("monthly-report");
     assert.equal(restored.name, "report.txt");
     assert.equal(restored.permission, "prompt");
@@ -260,7 +290,44 @@ test("a Web save handle restores from IndexedDB with its current permission", as
   } finally {
     if (pickerDescriptor) Object.defineProperty(globalThis, "showSaveFilePicker", pickerDescriptor);
     else delete globalThis.showSaveFilePicker;
+    if (openPickerDescriptor) Object.defineProperty(globalThis, "showOpenFilePicker", openPickerDescriptor);
+    else delete globalThis.showOpenFilePicker;
     if (indexedDbDescriptor) Object.defineProperty(globalThis, "indexedDB", indexedDbDescriptor);
     else delete globalThis.indexedDB;
+  }
+});
+
+test("session-only and unsupported persistent opens still return readable file selections", async () => {
+  const pickerDescriptor = Object.getOwnPropertyDescriptor(globalThis, "showOpenFilePicker");
+  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+  try {
+    globalThis.showOpenFilePicker = () => { throw new Error("must not be used by the session-only picker"); };
+    globalThis.document = {
+      body: { appendChild() {} },
+      createElement() {
+        return {
+          style: {},
+          files: [new File(["ok"], "selected.txt", { type: "text/plain" })],
+          remove() {},
+          click() { this.onchange(); },
+        };
+      },
+    };
+    const [normal] = await fissionPickOpenFiles(false, "text/plain", "[]", false);
+    assert.equal(normal.name, "selected.txt");
+    assert.equal(normal.persistentReference.status, "not_requested");
+    fissionReleasePickedFile(normal.fileId);
+
+    delete globalThis.showOpenFilePicker;
+    const [fallback] = await fissionPickOpenFiles(false, "text/plain", "[]", true);
+    assert.equal(fallback.name, "selected.txt");
+    assert.equal(fallback.persistentReference.status, "unavailable");
+    assert.equal(fallback.persistentReference.code, "unsupported");
+    fissionReleasePickedFile(fallback.fileId);
+  } finally {
+    if (pickerDescriptor) Object.defineProperty(globalThis, "showOpenFilePicker", pickerDescriptor);
+    else delete globalThis.showOpenFilePicker;
+    if (documentDescriptor) Object.defineProperty(globalThis, "document", documentDescriptor);
+    else delete globalThis.document;
   }
 });

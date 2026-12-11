@@ -233,22 +233,38 @@ impl<C> WindowContextMap<C> {
         }
     }
 
-    /// Removes one context and reports whether the caller should stop the event loop.
-    pub(crate) fn remove(&mut self, window_id: WindowId) -> Option<(C, bool)> {
-        let context = self.contexts.remove(&window_id)?;
+    /// Tears down the removed context while it still owns its window. Reports
+    /// whether there are no remaining windows.
+    fn close_with(&mut self, window_id: WindowId, teardown: impl FnOnce(&mut C)) -> Option<bool> {
+        let mut context = self.contexts.remove(&window_id)?;
         self.order.retain(|candidate| *candidate != window_id);
         if self.active == Some(window_id) {
             self.active = self.order.last().copied();
         }
-        Some((context, self.contexts.is_empty()))
+        teardown(&mut context);
+        Some(self.contexts.is_empty())
     }
 }
 
 impl WindowContextMap<WinitWindowContext> {
+    pub(crate) fn close_window(
+        &mut self,
+        window_id: WindowId,
+        event_loop: &ActiveEventLoop,
+    ) -> Option<bool> {
+        self.close_with(window_id, |context| {
+            // This handler will not see the event loop's final exit after
+            // removal. Run its teardown now, before the native window drops.
+            (context.handler)(Event::LoopExiting, event_loop);
+        })
+    }
+
     pub(crate) fn is_close_requested(&self, window_id: WindowId) -> bool {
-        self.contexts
-            .get(&window_id)
-            .is_some_and(|context| context.close_requested.load(std::sync::atomic::Ordering::Relaxed))
+        self.contexts.get(&window_id).is_some_and(|context| {
+            context
+                .close_requested
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
     pub(crate) fn dispatch_window_event(

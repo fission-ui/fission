@@ -1570,6 +1570,14 @@ fn button_state_track<T: Clone + PartialEq>(
     })
 }
 
+impl Button {
+    /// Stable paint identity shared with the retained animation pipeline.
+    #[doc(hidden)]
+    pub fn background_paint_node_id(button: WidgetId) -> WidgetId {
+        WidgetId::derived(button.as_u128(), &[0xBC05])
+    }
+}
+
 impl Lower for Button {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let mut semantics_op = self.build_semantics();
@@ -1699,7 +1707,7 @@ impl Lower for Button {
             }
 
             let background_id = IrBuilder::new(
-                cx.next_node_id(),
+                Self::background_paint_node_id(final_id),
                 Op::Paint(PaintOp::DrawRect {
                     fill: resolved_style.background_fill.clone(),
                     stroke: resolved_style.stroke.clone(),

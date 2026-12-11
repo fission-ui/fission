@@ -19,15 +19,16 @@ use fission_core::{
 use fission_ir::{semantics::ActionTrigger, CoreIR, Op};
 use fission_layout::LayoutSize;
 use fission_shell_site::{
-    generated_stylesheet_href, packaged_font_asset_path, packaged_font_content_type,
-    packaged_font_css, render_ir_to_html_with_styles, site_base_css, site_enhancement_js,
-    theme_variables_css, CssVariableMap, HtmlRenderOptions, SitePageElement,
+    generated_stylesheet_href, is_html_form_control, packaged_font_asset_path,
+    packaged_font_content_type, packaged_font_css, render_ir_to_html_with_styles, site_base_css,
+    site_enhancement_js, theme_variables_css, CssVariableMap, HtmlRenderOptions, SitePageElement,
     SitePageElementPlacement, StyleRegistry,
 };
 use fission_theme::DesignMode;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -217,6 +218,7 @@ pub struct ServerRenderer {
     action_signer: ServerActionSigner,
     allowed_action_origins: BTreeSet<String>,
     render_pass_limit: usize,
+    scoped_thread_stack_size_bytes: Option<NonZeroUsize>,
     viewport_size: LayoutSize,
     default_locale: String,
     http_config: ServerHttpConfig,
@@ -241,6 +243,7 @@ impl ServerRenderer {
             action_signer: ServerActionSigner::development(),
             allowed_action_origins: BTreeSet::new(),
             render_pass_limit: 4,
+            scoped_thread_stack_size_bytes: None,
             viewport_size: LayoutSize::new(1280.0, 900.0),
             default_locale,
             http_config: ServerHttpConfig::default(),
@@ -269,6 +272,7 @@ impl ServerRenderer {
         if let Some(limit) = config.render_pass_limit {
             renderer = renderer.with_render_pass_limit(limit);
         }
+        renderer.scoped_thread_stack_size_bytes = config.scoped_thread_stack_size_bytes;
         renderer.default_locale = config.default_locale;
         renderer.http_config = config.http;
         renderer.session_signing_key = session_signing_key(&config.sessions)?;
@@ -371,6 +375,41 @@ impl ServerRenderer {
         self
     }
 
+    /// Overrides the stack size, in bytes, of scoped threads for the route
+    /// renderer, footer renderer, and HTTP handlers when a Tokio runtime is
+    /// active. This does not change Tokio worker stacks.
+    ///
+    /// The unset default preserves Rust's default stack size and
+    /// `RUST_MIN_STACK`. The OS may enforce a larger minimum.
+    pub fn with_scoped_thread_stack_size(mut self, stack_size_bytes: usize) -> Result<Self> {
+        self.scoped_thread_stack_size_bytes = Some(
+            NonZeroUsize::new(stack_size_bytes)
+                .context("scoped thread stack size must be greater than zero bytes")?,
+        );
+        Ok(self)
+    }
+
+    fn run_callback<T: Send>(
+        &self,
+        name: &'static str,
+        callback: impl FnOnce() -> Result<T> + Send,
+    ) -> Result<T> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return callback();
+        }
+        std::thread::scope(|scope| {
+            let mut builder = std::thread::Builder::new();
+            if let Some(size) = self.scoped_thread_stack_size_bytes {
+                builder = builder.stack_size(size.get());
+            }
+            builder
+                .spawn_scoped(scope, callback)
+                .with_context(|| format!("failed to spawn {name} thread"))?
+                .join()
+                .map_err(|_| anyhow!("{name} panicked"))?
+        })
+    }
+
     /// Signs an application action for one route and widget node.
     pub fn sign_action<A: fission_core::Action>(
         &self,
@@ -448,17 +487,8 @@ impl ServerRenderer {
                 session: &session,
                 route_params,
             };
-            let response = if tokio::runtime::Handle::try_current().is_ok() {
-                std::thread::scope(|scope| {
-                    scope
-                        .spawn(|| (handler.handler)(&ctx))
-                        .join()
-                        .map_err(|_| anyhow!("server HTTP handler panicked"))?
-                })
-            } else {
-                (handler.handler)(&ctx)
-            };
-            let mut response = response?;
+            let mut response =
+                self.run_callback("server HTTP handler", || (handler.handler)(&ctx))?;
             self.attach_session_cookie(&mut response, &session);
             return Ok(response);
         }
@@ -666,27 +696,9 @@ impl ServerRenderer {
             env: &env,
             response_status: &response_status,
         };
-        let mut rendered = if tokio::runtime::Handle::try_current().is_ok() {
-            std::thread::scope(|scope| {
-                scope
-                    .spawn(|| (route.render)(&ctx))
-                    .join()
-                    .map_err(|_| anyhow!("server route renderer panicked"))?
-            })
-        } else {
-            (route.render)(&ctx)
-        }?;
+        let mut rendered = self.run_callback("server route renderer", || (route.render)(&ctx))?;
         if let Some(render_footer) = &self.app.footer {
-            let footer = if tokio::runtime::Handle::try_current().is_ok() {
-                std::thread::scope(|scope| {
-                    scope
-                        .spawn(|| render_footer(&ctx))
-                        .join()
-                        .map_err(|_| anyhow!("server footer renderer panicked"))?
-                })
-            } else {
-                render_footer(&ctx)
-            }?;
+            let footer = self.run_callback("server footer renderer", || render_footer(&ctx))?;
             rendered.node = append_server_footer(rendered.node, footer.node);
             rendered.resources.extend(footer.resources);
             rendered
@@ -1870,6 +1882,11 @@ fn collect_server_action_tokens(
                 if form_id.is_empty() {
                     anyhow::bail!("server action form ids cannot be empty");
                 }
+                // Membership does not turn a control's native activation into
+                // the form's signed submit action.
+                if is_html_form_control(semantics) {
+                    continue;
+                }
                 if !form_ids.insert(form_id) {
                     anyhow::bail!(
                         "server action form id `{form_id}` belongs to more than one submit action"
@@ -2012,6 +2029,9 @@ fn html_escape_attr(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod callback_scope;
+    mod signed_form_controls;
     use crate::{
         CacheError, CacheTag, InvalidationReport, MokaCache, ProgressiveWorker, RevalidationPolicy,
         ServerFormField, ServerFormSchema, WasmIsland, WebRouteMode,

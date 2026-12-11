@@ -1299,6 +1299,14 @@ pub trait TextMeasurer: Send + Sync {
         )
     }
 
+    /// Internal opt-in: the backend uses the default multi-paragraph composer
+    /// and supports reusing geometry for each independently shaped segment.
+    /// Backends that replace whole-paragraph resolution keep their override.
+    #[doc(hidden)]
+    fn supports_paragraph_segment_cache(&self) -> bool {
+        false
+    }
+
     /// Resolves rich text using paragraph-local alignment and direction.
     /// The segment composer already subtracts indentation from `available_width`
     /// and applies the leading inset to this method's returned geometry.
@@ -2451,6 +2459,25 @@ impl LayoutEngine {
         };
         let mut paragraph_cache = self.resolved_paragraph_cache.lock().unwrap();
         if let Some(paragraph) = paragraph_cache.get(key) {
+            return paragraph;
+        }
+
+        if (display_breaks.is_empty() && paragraph_styles.is_empty())
+            || !measurer.supports_paragraph_segment_cache()
+        {
+            // External measurers can override the existing whole-value path.
+            // Don't hold the cache lock while calling their implementation.
+            drop(paragraph_cache);
+            let paragraph = Arc::new(measurer.resolve_rich_text_with_paragraph_styles(
+                runs,
+                available_width,
+                display_breaks,
+                paragraph_styles,
+            ));
+            self.resolved_paragraph_cache
+                .lock()
+                .unwrap()
+                .insert(key, paragraph.clone());
             return paragraph;
         }
 

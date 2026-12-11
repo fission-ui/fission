@@ -1,3 +1,4 @@
+use super::config::TextInputPlaceholder;
 use super::*;
 
 fn text_chunks_match<'a>(text: &str, chunks: impl IntoIterator<Item = &'a str>) -> bool {
@@ -36,19 +37,13 @@ impl Lower for TextInput {
             .as_ref()
             .map(|value| value.text.as_str())
             .unwrap_or(self.value.as_str());
-        let controlled_selection = self
-            .selection
-            .or_else(|| self.editing_value.as_ref().map(|value| value.selection))
-            .map(|selection| {
-                (
-                    clamp_text_offset(model_text, selection.extent.utf8_offset()),
-                    clamp_text_offset(model_text, selection.base.utf8_offset()),
-                )
-            });
         let session = cx.runtime_state.text_edit.get(input_id);
+        let is_composing = |state: &crate::env::TextEditState| {
+            state.preedit.is_some() || state.platform_composing.is_some()
+        };
         let pending_model_transform = session.is_some_and(|state| {
             state.pending_model_sync
-                && state.preedit.is_none()
+                && !is_composing(state)
                 && state.committed_text() != model_text
                 && state.last_model_text != model_text
         });
@@ -57,7 +52,7 @@ impl Lower for TextInput {
                 (state.pending_model_sync
                     && (state.committed_text() == model_text
                         || state.last_model_text == model_text))
-                    || state.preedit.is_some()
+                    || is_composing(state)
                     || (self.restoration_id.is_some() && model_text.is_empty())
                     || state.committed_text() == model_text
             })
@@ -65,6 +60,21 @@ impl Lower for TextInput {
             None
         };
         let session_display = retained_session.map(|state| state.display_text());
+        let semantic_value = retained_session
+            .map(|state| state.committed_text())
+            .unwrap_or_else(|| model_text.to_string());
+        // Selection offsets from the app describe its model, not a newer
+        // retained edit or the IME's in-progress projection of that model.
+        let controlled_selection = self
+            .selection
+            .or_else(|| self.editing_value.as_ref().map(|value| value.selection))
+            .filter(|_| semantic_value == model_text && !retained_session.is_some_and(is_composing))
+            .map(|selection| {
+                (
+                    clamp_text_offset(&semantic_value, selection.extent.utf8_offset()),
+                    clamp_text_offset(&semantic_value, selection.base.utf8_offset()),
+                )
+            });
         // A collapsed caret cannot be carried across a model transform: the
         // offset was measured against the local edit, and the model may have
         // inserted or removed text anywhere before it. Move it to the end of
@@ -73,23 +83,18 @@ impl Lower for TextInput {
         // This applies whether or not the session was retained. A transform is
         // precisely the case where it is not retained, so checking it only on
         // the retained path left the rule unreachable.
-        let selection_for = |state: &crate::env::TextEditState| {
-            if pending_model_transform && state.caret == state.anchor {
-                (model_text.len(), model_text.len())
-            } else {
-                (
-                    clamp_text_offset(model_text, state.caret),
-                    clamp_text_offset(model_text, state.anchor),
-                )
-            }
-        };
-        let model_selection = controlled_selection
-            .or_else(|| retained_session.map(selection_for))
-            .or_else(|| session.map(selection_for))
-            .unwrap_or((model_text.len(), model_text.len()));
-        let semantic_value = retained_session
-            .map(|state| state.committed_text())
-            .unwrap_or_else(|| model_text.to_string());
+        let committed_selection = controlled_selection
+            .or_else(|| {
+                let state = session?;
+                if pending_model_transform && state.caret == state.anchor {
+                    return None;
+                }
+                Some((
+                    clamp_text_offset(&semantic_value, state.caret),
+                    clamp_text_offset(&semantic_value, state.anchor),
+                ))
+            })
+            .unwrap_or((semantic_value.len(), semantic_value.len()));
         let live_value = self
             .editing_value
             .clone()
@@ -393,56 +398,49 @@ impl Lower for TextInput {
 
         // 2. Text Preparation
         let displayed_preedit_range = session_display.as_ref().and_then(|(_, range)| *range);
-        let (display_text, preedit_range, preedit_cursor_range, caret, anchor) =
-            if self.obscure_text {
-                let mut combined = model_text.to_string();
-                if let Some((display, _)) = &session_display {
-                    combined = display.clone();
+        let (display_text, preedit_range, preedit_cursor_range, caret, anchor) = if self
+            .obscure_text
+        {
+            let mut combined = model_text.to_string();
+            if let Some((display, _)) = &session_display {
+                combined = display.clone();
+            }
+            let (caret, anchor) = committed_selection;
+            let masked = Self::mask_text(&combined, self.obscuring_character);
+            let mapped_caret =
+                Self::masked_byte_offset(&combined, &masked, clamp_text_offset(&combined, caret));
+            let mapped_anchor =
+                Self::masked_byte_offset(&combined, &masked, clamp_text_offset(&combined, anchor));
+            (masked, None, None, mapped_caret, mapped_anchor)
+        } else {
+            match session_display.as_ref() {
+                Some((combined, preedit_range)) => {
+                    let (caret, anchor) = committed_selection;
+                    let cursor_range =
+                        retained_session.and_then(|state| state.display_preedit_cursor_range());
+                    let preedit_range = (*preedit_range).or_else(|| {
+                        retained_session.and_then(|state| {
+                            state
+                                .platform_composing
+                                .map(|range| (range.start.utf8_offset(), range.end.utf8_offset()))
+                        })
+                    });
+                    (combined.clone(), preedit_range, cursor_range, caret, anchor)
                 }
-                let (caret, anchor) = if controlled_selection.is_some() {
-                    model_selection
-                } else {
-                    retained_session
-                        .map(|state| (state.caret, state.anchor))
-                        .unwrap_or(model_selection)
-                };
-                let masked = Self::mask_text(&combined, self.obscuring_character);
-                let mapped_caret = Self::masked_byte_offset(&combined, &masked, caret);
-                let mapped_anchor = Self::masked_byte_offset(&combined, &masked, anchor);
-                (masked, None, None, mapped_caret, mapped_anchor)
-            } else {
-                match session_display.as_ref() {
-                    Some((combined, preedit_range)) => {
-                        let (caret, anchor) = if controlled_selection.is_some() {
-                            model_selection
-                        } else {
-                            retained_session
-                                .map(|state| (state.caret, state.anchor))
-                                .unwrap_or(model_selection)
-                        };
-                        let cursor_range =
-                            retained_session.and_then(|state| state.display_preedit_cursor_range());
-                        let preedit_range = (*preedit_range).or_else(|| {
-                            retained_session.and_then(|state| {
-                                state.platform_composing.map(|range| {
-                                    (range.start.utf8_offset(), range.end.utf8_offset())
-                                })
-                            })
-                        });
-                        (combined.clone(), preedit_range, cursor_range, caret, anchor)
-                    }
-                    None => (
-                        model_text.to_string(),
-                        self.editing_value
-                            .as_ref()
-                            .and_then(|value| value.composing)
-                            .map(|range| (range.start.utf8_offset(), range.end.utf8_offset())),
-                        None,
-                        model_selection.0,
-                        model_selection.1,
-                    ),
-                }
-            };
+                None => (
+                    model_text.to_string(),
+                    self.editing_value
+                        .as_ref()
+                        .and_then(|value| value.composing)
+                        .map(|range| (range.start.utf8_offset(), range.end.utf8_offset())),
+                    None,
+                    committed_selection.0,
+                    committed_selection.1,
+                ),
+            }
+        };
+        let caret = clamp_text_offset(&display_text, caret);
+        let anchor = clamp_text_offset(&display_text, anchor);
         let display_breaks_for_paint = if self.obscure_text {
             Vec::new()
         } else {
@@ -528,9 +526,6 @@ impl Lower for TextInput {
             } else {
                 (anchor, caret)
             };
-            let s = s.min(display_text.len());
-            let e = e.min(display_text.len());
-
             if s > 0 {
                 runs.push(fission_ir::op::TextRun {
                     text: display_text[..s].to_string(),
@@ -675,12 +670,10 @@ impl Lower for TextInput {
                 .copied()
                 .unwrap_or(true);
             if show {
-                Some(
-                    preedit_range
-                        .map(|(_, end)| end)
-                        .unwrap_or(caret)
-                        .min(display_text.len()),
-                )
+                Some(clamp_text_offset(
+                    &display_text,
+                    preedit_range.map_or(caret, |(_, end)| end),
+                ))
             } else {
                 None
             }
@@ -1128,8 +1121,18 @@ impl Lower for TextInput {
             semantics.role = Role::TextInput;
         }
         semantics.text_editable = true;
+        let is_accessible_name_fallback = semantics.label.is_none() && resolved_label.is_none();
         if semantics.label.is_none() {
-            semantics.label = resolved_label.clone().or(resolved_placeholder.clone());
+            semantics.label = resolved_label.or_else(|| resolved_placeholder.clone());
+        }
+        if let Some(text) = resolved_placeholder {
+            cx.set_render_object(
+                text_id,
+                Arc::new(TextInputPlaceholder {
+                    text,
+                    is_accessible_name_fallback,
+                }),
+            );
         }
         if let Some(identifier) = &self.semantics_identifier {
             semantics.identifier = Some(identifier.clone());
@@ -1143,7 +1146,7 @@ impl Lower for TextInput {
         semantics.input_mask = self.mask.clone();
         semantics.ime_preedit_range = preedit_range;
         semantics.ime_preedit_cursor_range = preedit_cursor_range;
-        semantics.text_selection = Some((anchor, caret));
+        semantics.text_selection = Some((committed_selection.1, committed_selection.0));
         semantics.context_menu = self.context_menu.enabled && self.enabled;
         semantics.disabled = !self.enabled;
         semantics.read_only = self.read_only;
@@ -1289,7 +1292,7 @@ impl Lower for TextInput {
                 spell_check_configuration: self.spell_check_configuration.clone(),
                 custom_input_formatters: self.custom_input_formatters.clone(),
                 select_all_on_focus: self.select_all_on_focus,
-                controlled_selection: self.selection.is_some() || self.editing_value.is_some(),
+                controlled_selection: controlled_selection.is_some(),
                 scroll_policy: self.scroll_policy,
                 scroll_physics: self.scroll_physics,
                 form_id: self.form_id.clone(),
@@ -1302,7 +1305,147 @@ impl Lower for TextInput {
 
 #[cfg(test)]
 mod tests {
-    use super::text_chunks_match;
+    use super::*;
+    use crate::{Env, Runtime, TextAffinity, TextPosition, TextRange, TextSelection};
+    use fission_ir::CoreIR;
+
+    fn focused_input(runtime: &Runtime, input: TextInput) -> CoreIR {
+        let env = Env::default();
+        let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+        let root = input.lower(&mut cx);
+        cx.set_root(root);
+        cx.into_ir()
+    }
+
+    fn lowered_text_control(
+        ir: &CoreIR,
+        input_id: WidgetId,
+    ) -> (&Semantics, &TextInputRuntimeConfig) {
+        let Op::Semantics(semantics) = &ir.nodes[&input_id].op else {
+            panic!("expected lowered text input semantics");
+        };
+        let config = downcast_text_input_runtime_config(&ir.custom_render_objects[&input_id])
+            .expect("expected text input runtime config");
+        (semantics, config)
+    }
+
+    #[test]
+    fn stale_ascii_selection_cannot_replace_the_selection_of_a_newer_unicode_edit() {
+        let id = WidgetId::explicit("pending-controlled-text");
+        let model = "old";
+        let replacement = "é😀";
+        let mut runtime = Runtime::default();
+        runtime.runtime_state.interaction.set_focused(Some(id));
+        let edits = &mut runtime.runtime_state.text_edit;
+        edits.sync_from_runtime(id, model, None, None, false);
+        edits.get_mut_or_default(id).apply_edit(
+            0..model.len(),
+            replacement,
+            replacement.len(),
+            "é".len(),
+        );
+
+        let ir = focused_input(
+            &runtime,
+            TextInput {
+                id: Some(id),
+                value: model.into(),
+                selection: Some(TextSelection::new(model, 1, 3, TextAffinity::Downstream).unwrap()),
+                ..Default::default()
+            },
+        );
+        let (semantics, config) = lowered_text_control(&ir, id);
+        assert_eq!(semantics.value.as_deref(), Some(replacement));
+        assert_eq!(
+            semantics.text_selection,
+            Some(("é".len(), replacement.len()))
+        );
+        assert!(!config.controlled_selection);
+        let Op::Paint(PaintOp::DrawRichText { runs, .. }) =
+            &ir.nodes[&text_input_text_node_id(id)].op
+        else {
+            panic!("expected editor paint");
+        };
+        assert_eq!(runs[0].text, "é");
+        assert_eq!(runs[1].text, "😀");
+        runtime.reconcile_ir(&ir);
+        let retained = runtime.runtime_state.text_edit.get(id).unwrap();
+        assert_eq!(
+            (retained.anchor, retained.caret),
+            ("é".len(), replacement.len())
+        );
+        assert!(retained.pending_model_sync);
+
+        let acknowledged = focused_input(
+            &runtime,
+            TextInput {
+                id: Some(id),
+                value: replacement.into(),
+                selection: Some(TextSelection::collapsed(
+                    TextPosition::from_utf8(replacement, 0).unwrap(),
+                )),
+                ..Default::default()
+            },
+        );
+        assert!(
+            lowered_text_control(&acknowledged, id)
+                .1
+                .controlled_selection
+        );
+        runtime.reconcile_ir(&acknowledged);
+        let retained = runtime.runtime_state.text_edit.get(id).unwrap();
+        assert_eq!((retained.anchor, retained.caret), (0, 0));
+    }
+
+    #[test]
+    fn authored_selection_does_not_replace_active_composition_selection() {
+        let id = WidgetId::explicit("composing-controlled-text");
+        let model = "abc";
+        for platform in [false, true] {
+            let mut runtime = Runtime::default();
+            runtime.runtime_state.interaction.set_focused(Some(id));
+            let edits = &mut runtime.runtime_state.text_edit;
+            edits.sync_from_runtime(id, model, None, None, false);
+            let state = edits.get_mut_or_default(id);
+            state.anchor = 0;
+            state.caret = 1;
+            if platform {
+                state.sync_composing_value(
+                    crate::TextEditingValue::new(
+                        model,
+                        TextSelection::new(model, 0, 1, TextAffinity::Downstream).unwrap(),
+                        Some(TextRange::new(model, 0, 1).unwrap()),
+                    )
+                    .unwrap(),
+                );
+            } else {
+                // The old selected end is still byte 1 in the committed
+                // buffer, but it is inside a code point in the painted text.
+                state.set_preedit("é".into(), Some((0, "é".len())));
+            }
+            let ir = focused_input(
+                &runtime,
+                TextInput {
+                    id: Some(id),
+                    value: model.into(),
+                    selection: Some(TextSelection::collapsed(TextPosition::at_end(model))),
+                    ..Default::default()
+                },
+            );
+            let (semantics, config) = lowered_text_control(&ir, id);
+            assert_eq!(semantics.text_selection, Some((0, 1)));
+            assert!(!config.controlled_selection);
+            assert_eq!(
+                semantics.ime_preedit_range,
+                Some((0, if platform { 1 } else { "é".len() }))
+            );
+            runtime.reconcile_ir(&ir);
+            let retained = runtime.runtime_state.text_edit.get(id).unwrap();
+            assert_eq!((retained.anchor, retained.caret), (0, 1));
+            assert_eq!(retained.platform_composing.is_some(), platform);
+            assert_eq!(retained.preedit.is_some(), !platform);
+        }
+    }
 
     #[test]
     fn text_chunks_match_without_joining_and_respect_utf8_boundaries() {

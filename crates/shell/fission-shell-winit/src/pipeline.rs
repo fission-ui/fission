@@ -315,16 +315,17 @@ impl Pipeline {
         }
 
         if rebuild_layout_tree {
-            if self.prev_ir.is_none() {
-                self.layout_input_nodes = build_layout_tree(&next_ir, env);
-            } else {
+            if let Some(prev_ir) = self.prev_ir.as_ref() {
                 let updated_nodes = update_layout_tree(
+                    prev_ir,
                     &next_ir,
                     &mut self.layout_input_nodes,
                     &changed_layout_nodes,
                     env,
                 );
                 self.pending_layout_dirty_nodes.extend(updated_nodes);
+            } else {
+                self.layout_input_nodes = build_layout_tree(&next_ir, env);
             }
         }
 
@@ -2167,12 +2168,14 @@ fn patch_render_scene_paints(
     fn patch_nodes(
         nodes: &mut [RenderNode],
         paint_updates: &mut HashMap<WidgetId, Option<DisplayList>>,
-    ) {
+    ) -> std::result::Result<bool, ()> {
+        let mut subtree_changed = false;
         for node in nodes {
             let RenderNode::Layer(layer) = node else {
                 continue;
             };
 
+            let mut layer_changed = false;
             if let Some(node_id) = layer.node_id {
                 if let Some(paint) = paint_updates.remove(&node_id) {
                     let paint_index = layer
@@ -2182,29 +2185,35 @@ fn patch_render_scene_paints(
                     match (paint_index, paint) {
                         (Some(index), Some(paint)) => {
                             layer.children[index] = RenderNode::Paint(paint);
-                        }
-                        (Some(index), None) => {
-                            layer.children.remove(index);
-                        }
-                        (None, Some(paint)) => {
-                            layer.children.insert(0, RenderNode::Paint(paint));
+                            layer_changed = true;
                         }
                         (None, None) => {}
+                        // Dynamic layer and scrollbar bindings refer to child
+                        // paths; insertion/removal requires re-recording them.
+                        _ => return Err(()),
                     }
                 }
             }
 
             if !paint_updates.is_empty() {
-                patch_nodes(&mut layer.children, paint_updates);
+                layer_changed |= patch_nodes(&mut layer.children, paint_updates)?;
+            }
+            if layer_changed {
+                // Both the scene renderer and compositor may have cached
+                // this layer's old pixels. Unchanged siblings keep their keys;
+                // the affected textures are keyed by the new plan contents.
+                layer.style.cache_key = None;
+                layer.style.content_cache_key = None;
+                subtree_changed = true;
             }
             if paint_updates.is_empty() {
-                return;
+                break;
             }
         }
+        Ok(subtree_changed)
     }
 
-    patch_nodes(&mut scene.roots, paint_updates);
-    paint_updates.is_empty()
+    patch_nodes(&mut scene.roots, paint_updates).is_ok() && paint_updates.is_empty()
 }
 
 fn push_video_surface(

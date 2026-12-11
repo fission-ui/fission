@@ -30,6 +30,7 @@ pub(super) struct RichTextRunView<'a> {
 pub(super) struct RichTextRunSegment<'a> {
     runs: &'a [TextRun],
     cursor: RichTextRunCursor,
+    boundary_cursor: Option<RichTextRunCursor>,
     range: Range<usize>,
     include_end: bool,
     finished: bool,
@@ -59,6 +60,7 @@ impl<'a> RichTextRunSlicer<'a> {
                 run_index: self.run_index,
                 run_start: self.run_start,
             },
+            boundary_cursor: None,
             range,
             include_end,
             finished: false,
@@ -129,7 +131,7 @@ impl RichTextRunSegment<'_> {
             }
             None => 0u8.hash(&mut hasher),
         }
-        (hasher.finish(), self.cursor)
+        (hasher.finish(), self.boundary_cursor.unwrap_or(self.cursor))
     }
 
     /// Verify a hash candidate against the normalized layout signature. This
@@ -181,7 +183,7 @@ impl RichTextRunSegment<'_> {
                 style: run.style.clone(),
             });
         }
-        (runs, self.cursor)
+        (runs, self.boundary_cursor.unwrap_or(self.cursor))
     }
 }
 
@@ -304,10 +306,11 @@ impl<'a> Iterator for RichTextRunSegment<'a> {
                 }
                 if run_start < self.range.end || (self.include_end && run_start == self.range.end) {
                     if run_start == self.range.end {
-                        self.finished = true;
-                    } else {
-                        self.advance();
+                        // Emit every marker at this boundary, but let the
+                        // following slice revisit them at its leading edge.
+                        self.boundary_cursor.get_or_insert(self.cursor);
                     }
+                    self.advance();
                     return Some(RichTextRunView {
                         text: &run.text,
                         style: &run.style,
@@ -394,14 +397,13 @@ mod tests {
         let runs = vec![
             text_run("ab\n", 16.0),
             text_run("", 17.0),
-            text_run("cd", 18.0),
-            text_run("", 19.0),
+            text_run("", 18.0),
+            text_run("cd", 19.0),
+            text_run("", 20.0),
+            text_run("", 21.0),
         ];
         let ranges = [(0..3, true), (3..5, true)];
-        let expected_segments = [
-            vec![runs[0].clone(), runs[1].clone()],
-            vec![runs[1].clone(), runs[2].clone(), runs[3].clone()],
-        ];
+        let expected_segments = [runs[..3].to_vec(), runs[1..].to_vec()];
         let mut owned_slicer = RichTextRunSlicer::new(&runs);
         let mut borrowed_slicer = RichTextRunSlicer::new(&runs);
 

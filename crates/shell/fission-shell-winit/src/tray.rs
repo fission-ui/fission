@@ -4,7 +4,6 @@ use fission_core::{
     ActionEnvelope, ActionRegistry, BuildCtxHandle, Env, GlobalState, Runtime, View, ViewHandle,
     WidgetId,
 };
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItemBuilder, PredefinedMenuItem};
@@ -14,6 +13,8 @@ use winit::window::Window;
 
 use crate::Pipeline;
 use fission_test_driver::TestEvent;
+
+const TRAY_MENU_ITEM_PREFIX: &str = "fission-tray-menu-";
 
 /// What the desktop shell should do when the main window receives a close request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -211,6 +212,32 @@ impl TrayMenu {
         self.entries.is_empty()
     }
 
+    fn same_presentation(&self, other: &Self) -> bool {
+        self.entries.len() == other.entries.len()
+            && self
+                .entries
+                .iter()
+                .zip(&other.entries)
+                .all(|(before, after)| match (before, after) {
+                    (TrayMenuEntry::Item(before), TrayMenuEntry::Item(after)) => {
+                        before.label == after.label && before.enabled == after.enabled
+                    }
+                    (TrayMenuEntry::Separator, TrayMenuEntry::Separator) => true,
+                    _ => false,
+                })
+    }
+
+    fn action_for_native_id(&self, id: &str) -> Option<&TrayMenuAction> {
+        let index = id
+            .strip_prefix(TRAY_MENU_ITEM_PREFIX)?
+            .parse::<usize>()
+            .ok()?;
+        match self.entries.get(index)? {
+            TrayMenuEntry::Item(item) if item.enabled => Some(&item.action),
+            _ => None,
+        }
+    }
+
     fn with_default_quit(mut self) -> Self {
         if !self.entries.is_empty() {
             self.entries.push(TrayMenuEntry::Separator);
@@ -355,6 +382,33 @@ pub(crate) enum TrayRuntimeEvent {
     Menu(MenuEvent),
 }
 
+pub(crate) enum NativeMenuEvent {
+    Tray(TrayRuntimeEvent),
+    Application(MenuEvent),
+}
+
+/// One native event source, with separate delivery ownership for tray events
+/// (primary window) and application menu actions (currently active window).
+pub(crate) struct NativeMenuEvents {
+    receiver: std::sync::mpsc::Receiver<NativeMenuEvent>,
+    pending: Vec<NativeMenuEvent>,
+}
+
+impl NativeMenuEvents {
+    pub(crate) fn for_window(&mut self, primary: bool, active: bool) -> Vec<NativeMenuEvent> {
+        if !primary && !active {
+            return Vec::new();
+        }
+        self.pending.extend(self.receiver.try_iter());
+        self.pending
+            .extract_if(.., |event| match event {
+                NativeMenuEvent::Tray(_) => primary,
+                NativeMenuEvent::Application(_) => active,
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TrayEventOutcome {
     pub(crate) redraw: bool,
@@ -365,7 +419,7 @@ pub(crate) struct ActiveTray<S: GlobalState> {
     config: TrayConfig<S>,
     _tray_icon: TrayIcon,
     _menu: Menu,
-    actions_by_menu_id: HashMap<String, TrayMenuAction>,
+    tray_menu: TrayMenu,
 }
 
 impl<S: GlobalState> ActiveTray<S> {
@@ -385,7 +439,7 @@ impl<S: GlobalState> ActiveTray<S> {
         initialise_native_tray_runtime()?;
         let icon = load_icon(&config.icon)?;
         let tray_menu = fallback_tray_menu(&config);
-        let (menu, actions_by_menu_id) = native_menu_from_tray_menu(&tray_menu)?;
+        let menu = native_menu_from_tray_menu(&tray_menu)?;
         let mut builder = TrayIconBuilder::new()
             .with_icon(icon)
             .with_menu(Box::new(menu.clone()))
@@ -405,7 +459,7 @@ impl<S: GlobalState> ActiveTray<S> {
             config,
             _tray_icon: tray_icon,
             _menu: menu,
-            actions_by_menu_id,
+            tray_menu,
         })
     }
 
@@ -416,10 +470,12 @@ impl<S: GlobalState> ActiveTray<S> {
         pipeline: &Pipeline,
     ) -> Result<ActionRegistry<S>> {
         let (tray_menu, registry) = build_tray_menu(&self.config, runtime, env, pipeline)?;
-        let (menu, actions_by_menu_id) = native_menu_from_tray_menu(&tray_menu)?;
-        self._tray_icon.set_menu(Some(Box::new(menu.clone())));
-        self._menu = menu;
-        self.actions_by_menu_id = actions_by_menu_id;
+        refresh_native_menu(&mut self.tray_menu, tray_menu, |next| {
+            let menu = native_menu_from_tray_menu(next)?;
+            self._tray_icon.set_menu(Some(Box::new(menu.clone())));
+            self._menu = menu;
+            Ok(())
+        })?;
         Ok(registry)
     }
 
@@ -441,7 +497,11 @@ impl<S: GlobalState> ActiveTray<S> {
                 Ok(TrayEventOutcome::default())
             }
             TrayRuntimeEvent::Menu(event) => {
-                let Some(action) = self.actions_by_menu_id.get(event.id.as_ref()).cloned() else {
+                let Some(action) = self
+                    .tray_menu
+                    .action_for_native_id(event.id.as_ref())
+                    .cloned()
+                else {
                     return Ok(TrayEventOutcome::default());
                 };
                 match action {
@@ -480,25 +540,42 @@ fn initialise_native_tray_runtime() -> Result<()> {
 
 pub(crate) fn install_event_forwarders(
     proxy: EventLoopProxy<TestEvent>,
-) -> std::sync::mpsc::Receiver<TrayRuntimeEvent> {
+    has_tray: bool,
+    has_application_menu: bool,
+) -> NativeMenuEvents {
     let (tx, rx) = std::sync::mpsc::channel();
     let proxy = Arc::new(std::sync::Mutex::new(proxy));
     let tray_tx = tx.clone();
     let tray_proxy = proxy.clone();
     TrayIconEvent::set_event_handler(Some(move |event| {
-        let _ = tray_tx.send(TrayRuntimeEvent::TrayIcon(event));
-        if let Ok(proxy) = tray_proxy.lock() {
-            crate::send_wake_event(&proxy);
+        if has_tray {
+            let _ = tray_tx.send(NativeMenuEvent::Tray(TrayRuntimeEvent::TrayIcon(event)));
+            if let Ok(proxy) = tray_proxy.lock() {
+                crate::send_wake_event(&proxy);
+            }
         }
     }));
     let menu_tx = tx;
     tray_icon::menu::MenuEvent::set_event_handler(Some(move |event| {
-        let _ = menu_tx.send(TrayRuntimeEvent::Menu(event));
+        let event = if event.id.as_ref().starts_with(TRAY_MENU_ITEM_PREFIX) {
+            if !has_tray {
+                return;
+            }
+            NativeMenuEvent::Tray(TrayRuntimeEvent::Menu(event))
+        } else if has_application_menu {
+            NativeMenuEvent::Application(event)
+        } else {
+            return;
+        };
+        let _ = menu_tx.send(event);
         if let Ok(proxy) = proxy.lock() {
             crate::send_wake_event(&proxy);
         }
     }));
-    rx
+    NativeMenuEvents {
+        receiver: rx,
+        pending: Vec::new(),
+    }
 }
 
 pub(crate) fn hide_window_to_tray(window: &Window, policy: TrayAppSwitcherPolicy) {
@@ -649,30 +726,39 @@ fn fallback_tray_menu<S: GlobalState>(config: &TrayConfig<S>) -> TrayMenu {
     }
 }
 
-fn native_menu_from_tray_menu(
-    tray_menu: &TrayMenu,
-) -> Result<(Menu, HashMap<String, TrayMenuAction>)> {
+fn refresh_native_menu(
+    current: &mut TrayMenu,
+    next: TrayMenu,
+    replace_menu: impl FnOnce(&TrayMenu) -> Result<()>,
+) -> Result<()> {
+    // Replacing an open native menu closes it. Keep the menu for action-only
+    // changes, but dispatch against the latest menu description on every build.
+    if !current.same_presentation(&next) {
+        replace_menu(&next)?;
+    }
+    *current = next;
+    Ok(())
+}
+
+fn native_menu_from_tray_menu(tray_menu: &TrayMenu) -> Result<Menu> {
     let menu = Menu::new();
 
-    let mut actions = HashMap::new();
     for (idx, entry) in tray_menu.entries().iter().enumerate() {
         match entry {
             TrayMenuEntry::Separator => {
                 menu.append(&PredefinedMenuItem::separator())?;
             }
             TrayMenuEntry::Item(item) => {
-                let id = MenuId::new(format!("fission-tray-menu-{idx}"));
                 let native_item = MenuItemBuilder::new()
-                    .id(id.clone())
+                    .id(MenuId::new(format!("{TRAY_MENU_ITEM_PREFIX}{idx}")))
                     .text(&item.label)
                     .enabled(item.enabled)
                     .build();
                 menu.append(&native_item)?;
-                actions.insert(id.as_ref().to_string(), item.action.clone());
             }
         }
     }
-    Ok((menu, actions))
+    Ok(menu)
 }
 
 fn load_icon(source: &TrayIconSource) -> Result<Icon> {
@@ -706,6 +792,47 @@ mod tests {
     use super::*;
     use fission_core::{Action, ActionId};
     use serde::{Deserialize, Serialize};
+
+    #[test]
+    fn tray_and_application_menu_events_go_to_their_owning_windows() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut events = NativeMenuEvents {
+            receiver,
+            pending: Vec::new(),
+        };
+        let tray = || {
+            NativeMenuEvent::Tray(TrayRuntimeEvent::Menu(MenuEvent {
+                id: MenuId::new(format!("{TRAY_MENU_ITEM_PREFIX}0")),
+            }))
+        };
+        let app = || {
+            NativeMenuEvent::Application(MenuEvent {
+                id: MenuId::new("application-menu.about"),
+            })
+        };
+
+        assert!(sender.send(tray()).is_ok());
+        assert!(sender.send(app()).is_ok());
+        assert!(events.for_window(false, false).is_empty());
+        // A foreground secondary window consumes the application menu action
+        // but cannot steal "show main window" from the primary.
+        assert!(matches!(
+            events.for_window(false, true).as_slice(),
+            [NativeMenuEvent::Application(_)]
+        ));
+        assert!(matches!(
+            events.for_window(true, false).as_slice(),
+            [NativeMenuEvent::Tray(_)]
+        ));
+        assert!(events.for_window(true, true).is_empty());
+
+        assert!(sender.send(app()).is_ok());
+        assert!(sender.send(tray()).is_ok());
+        assert!(matches!(
+            events.for_window(true, true).as_slice(),
+            [NativeMenuEvent::Application(_), NativeMenuEvent::Tray(_)]
+        ));
+    }
 
     #[derive(Default, Debug)]
     struct TrayTestState {
@@ -745,6 +872,56 @@ mod tests {
                 TrayMenuAction::app(refresh),
             )
         }
+    }
+
+    #[test]
+    fn action_only_refresh_preserves_the_native_tray_menu() {
+        let mut current = TrayMenu::new()
+            .item(
+                "Window",
+                TrayMenuAction::host(TrayHostAction::ShowMainWindow),
+            )
+            .separator()
+            .disabled_item("Exit", TrayMenuAction::host(TrayHostAction::QuitApp));
+        let next = TrayMenu::new()
+            .item(
+                "Window",
+                TrayMenuAction::host(TrayHostAction::HideMainWindow),
+            )
+            .separator()
+            .disabled_item("Exit", TrayMenuAction::host(TrayHostAction::QuitApp));
+
+        refresh_native_menu(&mut current, next, |_| panic!("menu should stay open")).unwrap();
+
+        assert_eq!(
+            current.action_for_native_id("fission-tray-menu-0"),
+            Some(&TrayMenuAction::host(TrayHostAction::HideMainWindow))
+        );
+        assert_eq!(current.action_for_native_id("fission-tray-menu-1"), None);
+        assert_eq!(current.action_for_native_id("fission-tray-menu-2"), None);
+        assert_eq!(
+            current.action_for_native_id("fission-application-menu-0"),
+            None
+        );
+    }
+
+    #[test]
+    fn presentation_changes_replace_the_native_tray_menu() {
+        let open = TrayMenuAction::host(TrayHostAction::ShowMainWindow);
+        let mut current = TrayMenu::new().item("Open", open.clone());
+        let mut replacements = 0;
+        for next in [
+            TrayMenu::new().item("Show", open.clone()),
+            TrayMenu::new().disabled_item("Show", open.clone()),
+            TrayMenu::new().separator().disabled_item("Show", open),
+        ] {
+            refresh_native_menu(&mut current, next, |_| {
+                replacements += 1;
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(replacements, 3);
     }
 
     #[test]

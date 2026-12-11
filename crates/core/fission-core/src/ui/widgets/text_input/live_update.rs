@@ -11,8 +11,8 @@ use std::hash::{Hash, Hasher};
 ///
 /// This deliberately declines unsupported cases so the shell can fall back to
 /// a complete authored-tree rebuild. In particular, placeholder display and
-/// IME composition need widget configuration that is not represented by the
-/// current paint node alone.
+/// IME composition and range highlights need widget configuration that is not
+/// represented by the current paint node alone.
 pub(crate) fn patch_live_text_input(
     ir: &mut CoreIR,
     input_id: WidgetId,
@@ -31,7 +31,13 @@ pub(crate) fn patch_live_text_input(
     let Op::Semantics(semantics) = &semantics_node.op else {
         return false;
     };
-    if semantics.masked {
+    let previous_selection = semantics.text_selection.unwrap_or_default();
+    if semantics.masked
+        || state.anchor != state.caret
+        || previous_selection.0 != previous_selection.1
+    {
+        // Selection color is written into the runs by normal TextInput
+        // lowering. Don't reuse it when a range appears or is collapsed.
         return false;
     }
     let old_text = semantics.value.as_deref().unwrap_or_default();
@@ -59,10 +65,6 @@ pub(crate) fn patch_live_text_input(
     let previous_caret = match &text_node.op {
         Op::Paint(PaintOp::DrawRichText { caret_index, .. }) => *caret_index,
         _ => None,
-    };
-    let previous_selection = match &semantics_node.op {
-        Op::Semantics(semantics) => semantics.text_selection.unwrap_or_default(),
-        _ => (0, 0),
     };
     let append_suffix = appended_suffix(old_text, previous_selection, state, !runs.is_empty());
     let buffer_matches_old_text =
@@ -644,6 +646,54 @@ mod tests {
         };
         assert_eq!(runs[0].text, "dog!");
         assert_eq!(*caret_index, Some(4));
+    }
+
+    #[test]
+    fn range_selection_changes_use_the_normal_paint_projection() {
+        let input_id = WidgetId::from_u128(23);
+        let text_id = super::text_input_text_node_id(input_id);
+        let mut ir = CoreIR::new();
+        ir.coalesced_text_inputs.insert(input_id);
+        ir.add_node(
+            text_id,
+            Op::Paint(PaintOp::DrawRichText {
+                runs: vec![TextRun {
+                    text: "cat".into(),
+                    style: text_style(Color::BLACK),
+                }],
+                display_breaks: vec![],
+                paragraph_styles: vec![],
+                wrap: true,
+                caret_index: Some(3),
+                caret_color: None,
+                caret_width: None,
+                caret_height: None,
+                caret_radius: None,
+                paragraph_style: None,
+            }),
+            vec![],
+        );
+        ir.add_node(
+            input_id,
+            Op::Semantics(Semantics {
+                value: Some("cat".into()),
+                text_selection: Some((3, 3)),
+                ..Default::default()
+            }),
+            vec![text_id],
+        );
+        let mut state = TextEditState::default();
+        state.sync_from_model("cat");
+        state.anchor = 1;
+        state.caret = 3;
+        assert!(!patch_live_text_input(&mut ir, input_id, &state));
+
+        let Op::Semantics(semantics) = &mut ir.nodes.get_mut(&input_id).unwrap().op else {
+            panic!("expected input semantics");
+        };
+        semantics.text_selection = Some((1, 3));
+        state.anchor = 3;
+        assert!(!patch_live_text_input(&mut ir, input_id, &state));
     }
 
     #[test]

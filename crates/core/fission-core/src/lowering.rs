@@ -342,6 +342,7 @@ fn layout_node_debug_name(id: WidgetId, op: &Op) -> String {
 /// layout dependencies whose derived input can change when a parent or child
 /// changes (inherited box constraints and semantic wrapper sizing).
 pub fn update_layout_tree(
+    previous_ir: &CoreIR,
     ir: &CoreIR,
     input_nodes: &mut Vec<LayoutInputNode>,
     changed_ids: &HashSet<WidgetId>,
@@ -349,22 +350,25 @@ pub fn update_layout_tree(
 ) -> HashSet<WidgetId> {
     let mut affected_ids = changed_ids.clone();
     for changed_id in changed_ids {
-        let Some(node) = ir.nodes.get(changed_id) else {
-            continue;
-        };
-
-        if let Some(parent_id) = node.parent {
-            if ir
-                .nodes
-                .get(&parent_id)
-                .is_some_and(|parent| matches!(&parent.op, Op::Semantics(_)))
-            {
-                affected_ids.insert(parent_id);
+        for tree in [previous_ir, ir] {
+            let Some(node) = tree.nodes.get(changed_id) else {
+                continue;
+            };
+            if let Some(parent_id) = node.parent {
+                if tree
+                    .nodes
+                    .get(&parent_id)
+                    .is_some_and(|parent| matches!(&parent.op, Op::Semantics(_)))
+                {
+                    affected_ids.insert(parent_id);
+                }
             }
-        }
 
-        if matches!(&node.op, Op::Layout(LayoutOp::Box { .. })) && node.children.len() == 1 {
-            affected_ids.insert(node.children[0]);
+            // Removing single-child sizing is a dependency too: the old
+            // child may survive unchanged when a second child is inserted.
+            if matches!(&node.op, Op::Layout(LayoutOp::Box { .. })) && node.children.len() == 1 {
+                affected_ids.insert(node.children[0]);
+            }
         }
     }
 

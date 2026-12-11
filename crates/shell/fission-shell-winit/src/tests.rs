@@ -14,8 +14,7 @@ use super::{
     present_frame_with_winit_coordination, rect_visible_in_scroll_ancestors,
     repeating_animation_redraw_interval, resize_is_unsettled, resolve_build_viewport,
     resolve_selector_record, runtime_timer_wake_at, scroll_build_dependency_offsets,
-    scroll_build_dependency_offsets_changed, should_defer_pending_build_for_text_input,
-    should_defer_text_input_pointer_build, should_defer_timer_action_build,
+    scroll_build_dependency_offsets_changed, should_defer_text_input_pointer_build,
     should_defer_webgpu_redraw, should_present_startup_clear_frame, surface_acquire_recovery,
     sync_tracked_target_texture_size_to_surface, take_one, test_pump_can_ack_current_frame,
     text_input_blink_enabled, texture_plans_fit_device_limits, visual_rect_for_node,
@@ -46,10 +45,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use wgpu::PresentMode;
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use super::EventLoopControlFlowAccumulator;
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 #[test]
 fn shared_window_scheduling_keeps_the_earliest_deadline() {
     let now = Instant::now();
@@ -66,7 +73,11 @@ fn shared_window_scheduling_keeps_the_earliest_deadline() {
     ));
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 #[test]
 fn shared_window_poll_request_dominates_wait_deadlines() {
     let mut schedule = EventLoopControlFlowAccumulator::default();
@@ -252,6 +263,7 @@ fn key_release_schedules_a_frame_for_custom_handling_or_state_changes() {
     assert!(super::key_up_requires_build(
         &Ok(InputOutcome {
             custom_render_object_handled: true,
+            ..Default::default()
         }),
         false,
         false,
@@ -601,12 +613,8 @@ fn focused_custom_text_surface_supplies_web_input_config_and_semantic_owner() {
     );
     let env = fission_core::Env::default();
     let runtime_state = fission_core::env::RuntimeState::default();
-    let mut lowering = fission_core::authoring::LoweringContext::new(
-        &env,
-        &runtime_state,
-        None,
-        None,
-    );
+    let mut lowering =
+        fission_core::authoring::LoweringContext::new(&env, &runtime_state, None, None);
     let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
     lowering.set_root(root);
     let mut ir = lowering.into_ir();
@@ -623,12 +631,18 @@ fn focused_custom_text_surface_supplies_web_input_config_and_semantic_owner() {
     let mut runtime = Runtime::default();
     runtime.runtime_state.interaction.set_focused(Some(owner));
 
-    let config = super::focused_text_input_config(&runtime, Some(&ir))
-        .expect("custom text input config");
+    let config =
+        super::focused_text_input_config(&runtime, Some(&ir)).expect("custom text input config");
     assert_eq!(config.accessibility_label.as_deref(), Some("Canvas body"));
     assert_eq!(config.name.as_deref(), Some("body"));
-    assert_eq!(config.text_input_type, fission_core::TextInputType::EmailAddress);
-    assert_eq!(config.text_input_action, fission_core::TextInputAction::Search);
+    assert_eq!(
+        config.text_input_type,
+        fission_core::TextInputType::EmailAddress
+    );
+    assert_eq!(
+        config.text_input_action,
+        fission_core::TextInputAction::Search
+    );
     assert!(!config.multiline);
     assert!(!config.autocorrect);
     let owner_id = owner.to_string();
@@ -794,20 +808,6 @@ fn opted_in_text_input_click_patches_selection_after_its_custom_renderer_handles
 }
 
 #[test]
-fn timer_actions_wait_for_the_pending_coalesced_text_rebuild() {
-    let now = Instant::now();
-    assert!(!should_defer_timer_action_build(None, now));
-    assert!(should_defer_timer_action_build(
-        Some(now + std::time::Duration::from_millis(100)),
-        now,
-    ));
-    assert!(!should_defer_timer_action_build(
-        Some(now - std::time::Duration::from_millis(1)),
-        now,
-    ));
-}
-
-#[test]
 fn coalesced_text_input_rebuilds_once_per_burst_and_after_switching_inputs() {
     let first_input = WidgetId::explicit("first-editor-input");
     let second_input = WidgetId::explicit("second-editor-input");
@@ -823,18 +823,6 @@ fn coalesced_text_input_rebuilds_once_per_burst_and_after_switching_inputs() {
     assert!(super::coalesced_text_input_needs_state_build(
         Some(first_input),
         second_input,
-    ));
-}
-
-#[test]
-fn opted_in_text_input_paint_defers_an_existing_build_only_after_a_safe_patch() {
-    assert!(should_defer_pending_build_for_text_input(true, true, false));
-    assert!(!should_defer_pending_build_for_text_input(true, true, true));
-    assert!(!should_defer_pending_build_for_text_input(
-        true, false, false
-    ));
-    assert!(!should_defer_pending_build_for_text_input(
-        false, true, false
     ));
 }
 

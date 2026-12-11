@@ -1,7 +1,8 @@
 use super::{InvalidationSet, Pipeline};
+use fission_core::ui::widgets::Button;
 use fission_core::{MotionPropertyId, MotionStateMap, MotionValue};
 use fission_ir::op::{Color, Fill, PaintOp};
-use fission_ir::{CoreIR, Op, Role, WidgetId};
+use fission_ir::{CoreIR, Op, WidgetId};
 use std::hash::{Hash, Hasher};
 
 impl Pipeline {
@@ -36,7 +37,7 @@ impl Pipeline {
                 patched_paint = true;
                 invalidation.mark_paint();
             } else {
-                // Only an unambiguous Button background paint node can use this
+                // Only the background paint node emitted by Button can use this
                 // path. Other widgets retain the normal lowering behavior.
                 invalidation.mark_build();
             }
@@ -80,37 +81,14 @@ fn patch_button_background_color(ir: &mut CoreIR, target: WidgetId, color: Color
 }
 
 fn button_background_paint_node(ir: &CoreIR, target: WidgetId) -> Option<WidgetId> {
-    let semantic = ir.nodes.get(&target)?;
-    let Op::Semantics(semantics) = &semantic.op else {
-        return None;
-    };
-    if semantics.role != Role::Button {
-        return None;
-    }
-
-    let mut button_layout = semantic
-        .children
-        .iter()
-        .filter_map(|child_id| ir.nodes.get(child_id))
-        .filter(|node| matches!(node.op, Op::Layout(_)));
-    let layout = button_layout.next()?;
-    if button_layout.next().is_some() {
-        return None;
-    }
-
-    let mut backgrounds = layout.children.iter().filter_map(|child_id| {
-        let node = ir.nodes.get(child_id)?;
-        match &node.op {
-            Op::Paint(PaintOp::DrawRect {
-                fill: Some(Fill::Solid(_)),
-                shadow: None,
-                ..
-            }) => Some(*child_id),
-            _ => None,
-        }
-    });
-    let background = backgrounds.next()?;
-    backgrounds.next().is_none().then_some(background)
+    let paint = Button::background_paint_node_id(target);
+    let layout_id = ir.nodes.get(&paint)?.parent?;
+    let layout = ir.nodes.get(&layout_id)?;
+    (matches!(layout.op, Op::Layout(_))
+        && (layout_id == target
+            || (layout.parent == Some(target)
+                && matches!(ir.nodes.get(&target)?.op, Op::Semantics(_)))))
+    .then_some(paint)
 }
 
 fn ancestor_path_to_root(ir: &CoreIR, start: WidgetId) -> Option<Vec<WidgetId>> {

@@ -1,5 +1,9 @@
 use fission::prelude::*;
 
+#[path = "pdf_print_probe.rs"]
+mod pdf_print_probe;
+use pdf_print_probe::PdfPrintProbe;
+
 const CONTENT_MIN_WIDTH: f32 = 240.0;
 const CONTENT_MAX_WIDTH: f32 = 420.0;
 
@@ -25,6 +29,8 @@ pub struct CounterState {
     pub current_item_activations: usize,
     pub primary_edits: usize,
     pub secondary_edits: usize,
+    print_pending: bool,
+    print_status: Option<String>,
 }
 
 impl GlobalState for CounterState {}
@@ -91,6 +97,7 @@ fission_component! {
                         StructuredTextSample(),
                         PerformanceRows(),
                         ScrolledCounterButton(),
+                        PdfPrintProbe(),
                     ],
                 ),
             )
@@ -283,10 +290,7 @@ impl CustomRenderObject for StructuredTextSurface {
         )
     }
 
-    fn accessibility_text_semantic_spans(
-        &self,
-        text: &str,
-    ) -> Option<Vec<CustomTextSemanticSpan>> {
+    fn accessibility_text_semantic_spans(&self, text: &str) -> Option<Vec<CustomTextSemanticSpan>> {
         let heading_start = text.find("Title")?;
         let list_start = text.find("item li\nnk")?;
         let link_start = text.find("li\nnk")?;

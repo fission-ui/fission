@@ -1,14 +1,18 @@
 use crate::web_data_stream::{browser_data_stream, BrowserDataStream, BrowserDataStreamSink};
 use fission_core::{
-    Bytes, FileSystemError, FileSystemPermission, FileWriteSource, FissionDataStreamError,
-    FissionDataStreamErrorKind, ForgetSaveFileRequest, PickOpenFilesError, PickOpenFilesRequest,
-    PickOpenFilesResult, PickSaveFileRequest, PickSaveFileResult, PickedFile,
-    ReadPickedFileRequest, ReadPickedFileResult, ReleaseWritableFileRequest,
-    RestoreSaveFileRequest, RestoreSaveFileResult, SaveFileDestination, WritableFileHandle,
-    WritableFileHandleId, WritableFilePermissionRequest, WritableFilePermissionResult,
-    WritePickedFileRequest, WritePickedFileResult, FORGET_SAVE_FILE, PICK_OPEN_FILES,
-    PICK_SAVE_FILE, READ_PICKED_FILE, RELEASE_WRITABLE_FILE, RESTORE_SAVE_FILE,
-    WRITABLE_FILE_PERMISSION, WRITE_PICKED_FILE,
+    Bytes, CapabilityCtx, FileSystemError, FileSystemPermission, FileWriteSource,
+    FissionDataStreamError, FissionDataStreamErrorKind, ForgetPersistentFileRequest,
+    ForgetSaveFileRequest, OpenPersistentFileRequest, OpenPersistentFileResult,
+    PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+    PersistentFileReferenceState, PickOpenFilesError, PickOpenFilesRequest, PickOpenFilesResult,
+    PickOpenFilesWithReferencesResult, PickSaveFileRequest, PickSaveFileResult, PickedFile,
+    PickedFileWithReference, ReadPickedFileRequest, ReadPickedFileResult,
+    ReleaseWritableFileRequest, RestoreSaveFileRequest, RestoreSaveFileResult, SaveFileDestination,
+    WritableFileHandle, WritableFileHandleId, WritableFilePermissionRequest,
+    WritableFilePermissionResult, WritePickedFileRequest, WritePickedFileResult,
+    FORGET_PERSISTENT_FILE, FORGET_SAVE_FILE, OPEN_PERSISTENT_FILE, PICK_OPEN_FILES,
+    PICK_OPEN_FILES_WITH_REFERENCES, PICK_SAVE_FILE, READ_PICKED_FILE, RELEASE_WRITABLE_FILE,
+    RESTORE_SAVE_FILE, WRITABLE_FILE_PERMISSION, WRITE_PICKED_FILE,
 };
 use fission_shell::async_host::AsyncRegistry;
 use futures_core::Stream;
@@ -22,7 +26,16 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 #[wasm_bindgen(module = "/src/web_file_picker.mjs")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    fn fissionPickOpenFiles(allow_multiple: bool, accept: &str) -> Result<Promise, JsValue>;
+    fn fissionPickOpenFiles(
+        allow_multiple: bool,
+        accept: &str,
+        serialized_types: &str,
+        retain_reference: bool,
+    ) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionOpenPersistentFile(token: &str) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionForgetPersistentFile(token: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionPickSaveFile(
         suggested_name: &str,
@@ -61,13 +74,54 @@ extern "C" {
 
 pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(
+        OPEN_PERSISTENT_FILE,
+        |request: OpenPersistentFileRequest, ctx| async move {
+            let value = await_promise(fissionOpenPersistentFile(request.reference.host_token()))
+                .await
+                .map_err(persistent_file_error)?;
+            let file_id = f64_prop(&value, "fileId")
+                .filter(|value| value.is_finite() && *value >= 1.0 && *value <= u32::MAX as f64)
+                .map(|value| value as u32)
+                .ok_or_else(|| {
+                    PersistentFileOperationError::new(
+                        "invalid_result",
+                        "browser did not return a valid stream handle for the reopened file",
+                    )
+                })?;
+            let byte_len = f64_prop(&value, "byteLen")
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value as u64);
+            Ok(OpenPersistentFileResult {
+                name: string_prop(&value, "name").unwrap_or_else(|| "selected-file".into()),
+                content_type: string_prop(&value, "contentType").filter(|value| !value.is_empty()),
+                byte_len,
+                stream: ctx.register_data_stream(Box::pin(BrowserPickedFileStream::new(
+                    file_id,
+                    request.preferred_chunk_bytes,
+                ))),
+            })
+        },
+    );
+    async_registry.register_operation_capability(
+        FORGET_PERSISTENT_FILE,
+        |request: ForgetPersistentFileRequest, _| async move {
+            await_promise(fissionForgetPersistentFile(request.reference.host_token()))
+                .await
+                .map_err(persistent_file_error)?;
+            Ok(())
+        },
+    );
+    async_registry.register_operation_capability(
         PICK_SAVE_FILE,
         |request: PickSaveFileRequest, _| async move {
             if let Some(key) = request.persistence_key.as_deref() {
                 require_save_file_key(key)?;
             }
-            let types = serde_json::to_string(&browser_save_file_types(&request))
-                .map_err(|error| FileSystemError::new("invalid_request", error.to_string()))?;
+            let types = serde_json::to_string(&browser_file_types(
+                &request.extensions,
+                &request.mime_types,
+            ))
+            .map_err(|error| FileSystemError::new("invalid_request", error.to_string()))?;
             let value = await_promise(fissionPickSaveFile(
                 &request.suggested_name,
                 &types,
@@ -188,43 +242,109 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
             Err::<ReadPickedFileResult, _>(FileSystemError::unsupported("read_picked_file"))
         },
     );
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_with_sync_preflight(
         PICK_OPEN_FILES,
-        move |request: PickOpenFilesRequest, ctx| async move {
-            let accept = request
-                .mime_types
-                .iter()
-                .cloned()
-                .chain(request.extensions.iter().filter_map(|extension| {
-                    let extension = extension.trim().trim_start_matches('.');
-                    (!extension.is_empty()).then(|| format!(".{extension}"))
-                }))
-                .collect::<Vec<_>>()
-                .join(",");
-            let value = await_promise(fissionPickOpenFiles(request.allow_multiple, &accept))
-                .await
-                .map_err(file_picker_error)?;
-            let values = value.dyn_into::<Array>().map_err(|_| {
+        |request| begin_open_picker(request, false),
+        |request, picker, ctx| async move {
+            let files = finish_open_picker(request, picker, false, &ctx).await?;
+            Ok(PickOpenFilesResult {
+                files: files.into_iter().map(|selected| selected.file).collect(),
+            })
+        },
+    );
+    async_registry.register_operation_capability_with_sync_preflight(
+        PICK_OPEN_FILES_WITH_REFERENCES,
+        |request| begin_open_picker(request, true),
+        |request, picker, ctx| async move {
+            let files = finish_open_picker(request, picker, true, &ctx).await?;
+            Ok(PickOpenFilesWithReferencesResult { files })
+        },
+    );
+}
+
+fn begin_open_picker(
+    request: &PickOpenFilesRequest,
+    retain_reference: bool,
+) -> Result<Promise, PickOpenFilesError> {
+    let accept = request
+        .mime_types
+        .iter()
+        .cloned()
+        .chain(request.extensions.iter().filter_map(|extension| {
+            let extension = extension.trim().trim_start_matches('.');
+            (!extension.is_empty()).then(|| format!(".{extension}"))
+        }))
+        .collect::<Vec<_>>()
+        .join(",");
+    let types = if retain_reference {
+        browser_file_types(&request.extensions, &request.mime_types)
+    } else {
+        Vec::new()
+    };
+    let serialized_types = serde_json::to_string(&types)
+        .map_err(|error| PickOpenFilesError::new("invalid_request", error.to_string()))?;
+    // Browser picker entry points require the transient click activation.
+    fissionPickOpenFiles(
+        request.allow_multiple,
+        &accept,
+        &serialized_types,
+        retain_reference,
+    )
+    .map_err(file_picker_error)
+}
+
+async fn finish_open_picker(
+    request: PickOpenFilesRequest,
+    picker: Promise,
+    retain_reference: bool,
+    ctx: &CapabilityCtx,
+) -> Result<Vec<PickedFileWithReference>, PickOpenFilesError> {
+    let value = JsFuture::from(picker).await.map_err(file_picker_error)?;
+    let values = value.dyn_into::<Array>().map_err(|_| {
+        PickOpenFilesError::new(
+            "invalid_result",
+            "browser file picker returned a non-array result",
+        )
+    })?;
+    let parsed = values
+        .iter()
+        .map(|value| {
+            let file_id = picked_file_id(&value).ok_or_else(|| {
                 PickOpenFilesError::new(
                     "invalid_result",
-                    "browser file picker returned a non-array result",
+                    "selected browser file did not contain a valid handle",
                 )
             })?;
-            let mut files = Vec::with_capacity(values.length() as usize);
+            let reference = persistent_reference_state(&value, retain_reference)?;
+            Ok((value, file_id, reference))
+        })
+        .collect::<Result<Vec<_>, PickOpenFilesError>>();
+
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => {
             for value in values.iter() {
-                let file_id = f64_prop(&value, "fileId")
-                    .filter(|value| value.is_finite() && *value >= 1.0 && *value <= u32::MAX as f64)
-                    .map(|value| value as u32)
-                    .ok_or_else(|| {
-                        PickOpenFilesError::new(
-                            "invalid_result",
-                            "selected browser file did not contain a valid handle",
-                        )
-                    })?;
-                let byte_len = f64_prop(&value, "byteLen")
-                    .filter(|value| value.is_finite() && *value >= 0.0)
-                    .map(|value| value as u64);
-                files.push(PickedFile {
+                if let Some(id) = picked_file_id(&value) {
+                    fissionReleasePickedFile(id);
+                }
+                if let Ok(PersistentFileReferenceState::Available { reference }) =
+                    persistent_reference_state(&value, retain_reference)
+                {
+                    let _ =
+                        await_promise(fissionForgetPersistentFile(reference.host_token())).await;
+                }
+            }
+            return Err(error);
+        }
+    };
+    Ok(parsed
+        .into_iter()
+        .map(|(value, file_id, persistent_reference)| {
+            let byte_len = f64_prop(&value, "byteLen")
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value as u64);
+            PickedFileWithReference {
+                file: PickedFile {
                     name: string_prop(&value, "name").unwrap_or_else(|| "selected-file".into()),
                     content_type: string_prop(&value, "contentType")
                         .filter(|value| !value.is_empty()),
@@ -233,11 +353,17 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                         file_id,
                         request.preferred_chunk_bytes,
                     ))),
-                });
+                },
+                persistent_reference,
             }
-            Ok(PickOpenFilesResult { files })
-        },
-    );
+        })
+        .collect())
+}
+
+fn picked_file_id(value: &JsValue) -> Option<u32> {
+    f64_prop(value, "fileId")
+        .filter(|id| id.fract() == 0.0 && *id >= 1.0 && *id <= u32::MAX as f64)
+        .map(|id| id as u32)
 }
 
 struct BrowserPickedFileStream {
@@ -435,11 +561,72 @@ fn file_system_error(value: JsValue) -> FileSystemError {
     FileSystemError::new(code, message)
 }
 
-fn browser_save_file_types(
-    request: &PickSaveFileRequest,
+fn persistent_file_error(value: JsValue) -> PersistentFileOperationError {
+    let (code, message) = js_error(value);
+    PersistentFileOperationError::new(code, message)
+}
+
+fn persistent_reference_state(
+    file: &JsValue,
+    requested: bool,
+) -> Result<PersistentFileReferenceState, PickOpenFilesError> {
+    if !requested {
+        return Ok(PersistentFileReferenceState::NotRequested);
+    }
+    let status =
+        Reflect::get(file, &JsValue::from_str("persistentReference")).map_err(|error| {
+            let (code, message) = js_error(error);
+            PickOpenFilesError::new(code, message)
+        })?;
+    let kind = string_prop(&status, "status").ok_or_else(|| {
+        PickOpenFilesError::new(
+            "invalid_result",
+            "browser did not report whether the file reference can be retained",
+        )
+    })?;
+    match kind.as_str() {
+        "available" => {
+            let token = string_prop(&status, "token")
+                .filter(|token| valid_web_reference_token(token))
+                .ok_or_else(|| {
+                    PickOpenFilesError::new(
+                        "invalid_result",
+                        "browser returned a malformed persistent file reference",
+                    )
+                })?;
+            Ok(PersistentFileReferenceState::Available {
+                reference: PersistentFileReference::from_host_token(token),
+            })
+        }
+        "unavailable" => Ok(PersistentFileReferenceState::Unavailable {
+            error: PersistentFileReferenceError::new(
+                string_prop(&status, "code").unwrap_or_else(|| "reference_unavailable".into()),
+                string_prop(&status, "message")
+                    .unwrap_or_else(|| "browser could not retain this file reference".into()),
+            ),
+        }),
+        _ => Err(PickOpenFilesError::new(
+            "invalid_result",
+            "browser returned an unknown persistent file reference status",
+        )),
+    }
+}
+
+fn valid_web_reference_token(token: &str) -> bool {
+    let Some(suffix) = token.strip_prefix("web-file:v1:") else {
+        return false;
+    };
+    suffix.len() == 32
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn browser_file_types(
+    requested_extensions: &[String],
+    mime_types: &[String],
 ) -> Vec<(String, std::collections::BTreeMap<String, Vec<String>>)> {
-    let mut extensions = request
-        .extensions
+    let mut extensions = requested_extensions
         .iter()
         .map(|extension| {
             extension
@@ -450,7 +637,7 @@ fn browser_save_file_types(
         .filter(|extension| !extension.is_empty())
         .collect::<Vec<_>>();
     if extensions.is_empty() {
-        for mime in &request.mime_types {
+        for mime in mime_types {
             extensions.extend(
                 extensions_for_mime(mime)
                     .iter()
@@ -467,7 +654,7 @@ fn browser_save_file_types(
     let mut accept = std::collections::BTreeMap::<String, Vec<String>>::new();
     for extension in extensions {
         let inferred = mime_for_extension(&extension);
-        let requested = request.mime_types.iter().find(|mime| {
+        let requested = mime_types.iter().find(|mime| {
             inferred.is_some_and(|inferred| {
                 mime.as_str() == inferred
                     || mime
@@ -479,8 +666,7 @@ fn browser_save_file_types(
             .cloned()
             .or_else(|| inferred.map(str::to_string))
             .or_else(|| {
-                request
-                    .mime_types
+                mime_types
                     .iter()
                     .find(|mime| !mime.ends_with("/*"))
                     .cloned()
@@ -546,15 +732,15 @@ mod save_file_type_tests {
         let mut registry = AsyncRegistry::new();
         register_web_file_picker(&mut registry);
         assert!(registry.has_operation_capability(RELEASE_WRITABLE_FILE));
+        assert!(registry.has_operation_capability(PICK_OPEN_FILES_WITH_REFERENCES));
     }
 
     #[test]
     fn browser_save_filter_groups_extensions_by_concrete_mime_type() {
-        let types = browser_save_file_types(&PickSaveFileRequest {
-            suggested_name: "report.pdf".into(),
-            extensions: vec![".pdf".into(), "csv".into()],
-            mime_types: vec!["application/pdf".into(), "text/csv".into()],
-        });
+        let types = browser_file_types(
+            &[".pdf".into(), "csv".into()],
+            &["application/pdf".into(), "text/csv".into()],
+        );
 
         let expected = [(
             "Allowed files".into(),
@@ -570,10 +756,7 @@ mod save_file_type_tests {
 
     #[test]
     fn browser_save_filter_expands_mime_patterns_and_keeps_suggested_name_unfiltered() {
-        let types = browser_save_file_types(&PickSaveFileRequest {
-            mime_types: vec!["image/*".into()],
-            ..Default::default()
-        });
+        let types = browser_file_types(&[], &["image/*".into()]);
         assert_eq!(types.len(), 1);
         let accepted = &types[0].1;
         assert_eq!(accepted.get("image/png"), Some(&vec![".png".into()]));
@@ -582,10 +765,6 @@ mod save_file_type_tests {
             Some(&vec![".jpg".into(), ".jpeg".into()])
         );
 
-        assert!(browser_save_file_types(&PickSaveFileRequest {
-            suggested_name: "backup.custom".into(),
-            ..Default::default()
-        })
-        .is_empty());
+        assert!(browser_file_types(&[], &[]).is_empty());
     }
 }

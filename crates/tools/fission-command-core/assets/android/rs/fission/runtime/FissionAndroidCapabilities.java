@@ -6,6 +6,7 @@ import android.app.Fragment;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.bluetooth.BluetoothAdapter;
@@ -66,7 +67,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class FissionAndroidCapabilities {
-    public static final int FISSION_BRIDGE_API_VERSION = 1;
+    public static final int FISSION_BRIDGE_API_VERSION = 2;
     private static final Executor PRINT_WRITER = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(4),
             runnable -> {
@@ -84,6 +85,7 @@ public final class FissionAndroidCapabilities {
             String[] names,
             String[] mimeTypes,
             String[] sizes,
+            String[] persistentReferenceErrors,
             String errorCode,
             String errorMessage);
 
@@ -92,6 +94,7 @@ public final class FissionAndroidCapabilities {
             long requestId,
             boolean save,
             boolean allowMultiple,
+            boolean retainReference,
             String suggestedName,
             String[] mimeTypes) {
         activity.runOnUiThread(() -> {
@@ -101,6 +104,7 @@ public final class FissionAndroidCapabilities {
                 arguments.putLong("requestId", requestId);
                 arguments.putBoolean("save", save);
                 arguments.putBoolean("allowMultiple", allowMultiple);
+                arguments.putBoolean("retainReference", retainReference);
                 arguments.putString("suggestedName", suggestedName == null ? "" : suggestedName);
                 arguments.putStringArray("mimeTypes", mimeTypes == null ? new String[0] : mimeTypes);
                 fragment.setArguments(arguments);
@@ -111,6 +115,7 @@ public final class FissionAndroidCapabilities {
             } catch (Throwable error) {
                 nativeFilePickerResult(
                         requestId, new String[0], new String[0], new String[0], new String[0],
+                        new String[0],
                         "picker_failed", message(error));
             }
         });
@@ -122,6 +127,39 @@ public final class FissionAndroidCapabilities {
 
     public static int openPickedFileWrite(Activity activity, String uriValue) throws Exception {
         return openPickedFile(activity, uriValue, "wt");
+    }
+
+    public static String[] metadataForUri(Activity activity, String uriValue) {
+        return metadata(activity, Uri.parse(uriValue));
+    }
+
+    private static SharedPreferences fileReferenceStore(Activity activity) {
+        return activity.getSharedPreferences("rs.fission.runtime.open-file-references.v1", Context.MODE_PRIVATE);
+    }
+
+    public static String persistOpenFileReference(Activity activity, String uriValue) {
+        Uri uri = Uri.parse(uriValue);
+        if (!"content".equals(uri.getScheme())) return null;
+        if (!hasPersistedReadPermission(activity, uri)) {
+            activity.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        if (!hasPersistedReadPermission(activity, uri)) return null;
+        String id = UUID.randomUUID().toString();
+        return fileReferenceStore(activity).edit().putString(id, uriValue).commit() ? id : null;
+    }
+
+    public static String resolveOpenFileReference(Activity activity, String id) {
+        String uriValue = fileReferenceStore(activity).getString(id, null);
+        if (uriValue == null) return null;
+        Uri uri = Uri.parse(uriValue);
+        return "content".equals(uri.getScheme()) && hasPersistedReadPermission(activity, uri)
+                ? uriValue : null;
+    }
+
+    public static boolean forgetOpenFileReference(Activity activity, String id) {
+        // Android grants are owned by the UID, not by an individual reference.
+        // Other open/save/directory capabilities may still depend on this grant.
+        return fileReferenceStore(activity).edit().remove(id).commit();
     }
 
     private static int openPickedFile(Activity activity, String uriValue, String mode) throws Exception {
@@ -191,6 +229,7 @@ public final class FissionAndroidCapabilities {
             } catch (Throwable error) {
                 nativeFilePickerResult(
                         requestId, new String[0], new String[0], new String[0], new String[0],
+                        new String[0],
                         "picker_failed", message(error));
                 removeSelf();
             }
@@ -205,7 +244,8 @@ public final class FissionAndroidCapabilities {
             try {
                 if (resultCode != Activity.RESULT_OK || data == null) {
                     nativeFilePickerResult(
-                            requestId, new String[0], new String[0], new String[0], new String[0], null, null);
+                            requestId, new String[0], new String[0], new String[0], new String[0],
+                            new String[0], null, null);
                     return;
                 }
                 List<Uri> selected = new ArrayList<>();
@@ -220,10 +260,13 @@ public final class FissionAndroidCapabilities {
                 if (single != null && !selected.contains(single)) selected.add(single);
                 if (selected.isEmpty()) {
                     nativeFilePickerResult(
-                            requestId, new String[0], new String[0], new String[0], new String[0], null, null);
+                            requestId, new String[0], new String[0], new String[0], new String[0],
+                            new String[0], null, null);
                     return;
                 }
-                if (arguments != null && arguments.getBoolean("save")) {
+                boolean save = arguments != null && arguments.getBoolean("save");
+                boolean retainReference = arguments != null && arguments.getBoolean("retainReference");
+                if (save) {
                     int flags = data.getFlags()
                             & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     if ((flags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == 0) {
@@ -235,17 +278,26 @@ public final class FissionAndroidCapabilities {
                 String[] names = new String[selected.size()];
                 String[] mimeTypes = new String[selected.size()];
                 String[] sizes = new String[selected.size()];
+                String[] persistentReferenceErrors = new String[selected.size()];
+                int readFlags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
                 for (int index = 0; index < selected.size(); index++) {
+                    // Report what the picker grants; Rust attempts to keep it
+                    // only after it has opened every selected document.
+                    persistentReferenceErrors[index] = !save && retainReference && readFlags == 0
+                            ? "Android did not grant read permission for keeping this document"
+                            : "";
                     String[] row = metadata(getActivity(), selected.get(index));
                     uris[index] = row[0];
                     names[index] = row[1];
                     mimeTypes[index] = row[2];
                     sizes[index] = row[3];
                 }
-                nativeFilePickerResult(requestId, uris, names, mimeTypes, sizes, null, null);
+                nativeFilePickerResult(
+                        requestId, uris, names, mimeTypes, sizes, persistentReferenceErrors, null, null);
             } catch (Throwable error) {
                 nativeFilePickerResult(
                         requestId, new String[0], new String[0], new String[0], new String[0],
+                        new String[0],
                         error instanceof SecurityException ? "permission_denied" : "picker_failed",
                         message(error));
             } finally {
@@ -258,6 +310,14 @@ public final class FissionAndroidCapabilities {
                 getActivity().getFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
             }
         }
+    }
+
+    private static boolean hasPersistedReadPermission(Activity activity, Uri uri) {
+        for (android.content.UriPermission permission
+                : activity.getContentResolver().getPersistedUriPermissions()) {
+            if (uri.equals(permission.getUri()) && permission.isReadPermission()) return true;
+        }
+        return false;
     }
 
     public static String[] scanBluetoothDevices(

@@ -231,10 +231,15 @@ pub enum DiagEventKind {
         screenshot_ms: f64,
         #[serde(default)]
         surface_present_ms: f64,
+        #[serde(default)]
         software_render_ms: f64,
+        #[serde(default)]
         software_scene_recording_ms: f64,
+        #[serde(default)]
         software_rasterization_ms: f64,
+        #[serde(default)]
         software_output_copy_ms: f64,
+        #[serde(default)]
         software_upload_ms: f64,
         total_ms: f64,
         rebuilt: bool,
@@ -763,11 +768,6 @@ mod tests {
                 "post_layout_ms": 4.0,
                 "prepare_ms": 5.0,
                 "render_present_ms": 6.0,
-                "software_render_ms": 7.0,
-                "software_scene_recording_ms": 8.0,
-                "software_rasterization_ms": 9.0,
-                "software_output_copy_ms": 10.0,
-                "software_upload_ms": 11.0,
                 "total_ms": 12.0,
                 "rebuilt": true,
                 "nodes": 13,
@@ -789,6 +789,11 @@ mod tests {
             surface_submit_ms,
             screenshot_ms,
             surface_present_ms,
+            software_render_ms,
+            software_scene_recording_ms,
+            software_rasterization_ms,
+            software_output_copy_ms,
+            software_upload_ms,
             ..
         } = event
         else {
@@ -804,5 +809,10 @@ mod tests {
         assert_eq!(surface_submit_ms, 0.0);
         assert_eq!(screenshot_ms, 0.0);
         assert_eq!(surface_present_ms, 0.0);
+        assert_eq!(software_render_ms, 0.0);
+        assert_eq!(software_scene_recording_ms, 0.0);
+        assert_eq!(software_rasterization_ms, 0.0);
+        assert_eq!(software_output_copy_ms, 0.0);
+        assert_eq!(software_upload_ms, 0.0);
     }
 }

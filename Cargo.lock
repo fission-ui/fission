@@ -3129,7 +3129,7 @@ dependencies = [
 [[package]]
 name = "fission-glifo"
 version = "0.3.0-fission.1"
-source = "git+https://github.com/fission-ui/vello.git?rev=e4e78badf34e399ac622d62cf093d5241060e43d#e4e78badf34e399ac622d62cf093d5241060e43d"
+source = "git+https://github.com/fission-ui/vello.git?branch=fission-integration#e4e78badf34e399ac622d62cf093d5241060e43d"
 dependencies = [
  "bytemuck",
  "fission-vello-common",
@@ -3477,6 +3477,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "getrandom 0.4.3",
  "glam 0.29.3",
  "gstreamer",
  "gstreamer-video",
@@ -3593,7 +3594,7 @@ dependencies = [
 [[package]]
 name = "fission-vello-common"
 version = "0.2.0-fission.1"
-source = "git+https://github.com/fission-ui/vello.git?rev=e4e78badf34e399ac622d62cf093d5241060e43d#e4e78badf34e399ac622d62cf093d5241060e43d"
+source = "git+https://github.com/fission-ui/vello.git?branch=fission-integration#e4e78badf34e399ac622d62cf093d5241060e43d"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -3608,7 +3609,7 @@ dependencies = [
 [[package]]
 name = "fission-vello-cpu"
 version = "0.2.0-fission.1"
-source = "git+https://github.com/fission-ui/vello.git?rev=e4e78badf34e399ac622d62cf093d5241060e43d#e4e78badf34e399ac622d62cf093d5241060e43d"
+source = "git+https://github.com/fission-ui/vello.git?branch=fission-integration#e4e78badf34e399ac622d62cf093d5241060e43d"
 dependencies = [
  "bytemuck",
  "fission-glifo",
@@ -3621,7 +3622,7 @@ dependencies = [
 [[package]]
 name = "fission-vello-gpu"
 version = "0.2.0-fission.2"
-source = "git+https://github.com/fission-ui/vello.git?rev=e4e78badf34e399ac622d62cf093d5241060e43d#e4e78badf34e399ac622d62cf093d5241060e43d"
+source = "git+https://github.com/fission-ui/vello.git?branch=fission-integration#e4e78badf34e399ac622d62cf093d5241060e43d"
 dependencies = [
  "bytemuck",
  "fission-glifo",
@@ -3636,7 +3637,7 @@ dependencies = [
 [[package]]
 name = "fission-vello-gpu-shaders"
 version = "0.2.0-fission.1"
-source = "git+https://github.com/fission-ui/vello.git?rev=e4e78badf34e399ac622d62cf093d5241060e43d#e4e78badf34e399ac622d62cf093d5241060e43d"
+source = "git+https://github.com/fission-ui/vello.git?branch=fission-integration#e4e78badf34e399ac622d62cf093d5241060e43d"
 dependencies = [
  "naga",
  "wesl",

@@ -5,6 +5,7 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +18,9 @@ pub struct ServerRuntimeConfig {
     pub default_route_mode: Option<WebRouteMode>,
     /// Optional cap on reducer/resource render passes per request.
     pub render_pass_limit: Option<usize>,
+    /// Optional stack size in bytes for scoped callback threads. Configured
+    /// with `[server].scoped_thread_stack_size_bytes`.
+    pub scoped_thread_stack_size_bytes: Option<NonZeroUsize>,
     /// Optional `[web].font_delivery` override for packaged-font delivery.
     pub font_delivery: Option<fission_shell_site::WebFontDelivery>,
     /// Page and resource cache configuration.
@@ -37,6 +41,7 @@ impl Default for ServerRuntimeConfig {
             default_locale: "en".to_string(),
             default_route_mode: None,
             render_pass_limit: None,
+            scoped_thread_stack_size_bytes: None,
             font_delivery: None,
             cache: ServerCacheConfig::default(),
             http: ServerHttpConfig::default(),
@@ -244,6 +249,7 @@ struct ServerToml {
     default_locale: Option<String>,
     default_route_mode: Option<String>,
     render_pass_limit: Option<usize>,
+    scoped_thread_stack_size_bytes: Option<NonZeroUsize>,
     http: Option<ServerHttpToml>,
     cache: Option<ServerCacheToml>,
     sessions: Option<ServerSessionToml>,
@@ -340,6 +346,7 @@ impl ServerRuntimeConfig {
                 .map(|mode| parse_route_mode(mode, &cache))
                 .transpose()?,
             render_pass_limit: server.render_pass_limit,
+            scoped_thread_stack_size_bytes: server.scoped_thread_stack_size_bytes,
             font_delivery,
             cache,
             http: server
@@ -603,6 +610,24 @@ fn safe_cookie_name(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_optional_nonzero_scoped_callback_stack_size() {
+        let configured: FissionToml =
+            toml::from_str("[server]\nscoped_thread_stack_size_bytes = 8388608").unwrap();
+        let config = ServerRuntimeConfig::from_toml(configured).unwrap();
+        assert_eq!(
+            config.scoped_thread_stack_size_bytes,
+            NonZeroUsize::new(8 * 1024 * 1024)
+        );
+        assert_eq!(
+            ServerRuntimeConfig::default().scoped_thread_stack_size_bytes,
+            None
+        );
+        assert!(
+            toml::from_str::<FissionToml>("[server]\nscoped_thread_stack_size_bytes = 0").is_err()
+        );
+    }
 
     #[test]
     fn parses_server_cache_and_default_route_mode() {

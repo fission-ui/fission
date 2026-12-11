@@ -2,6 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use fission_core::{
     registry::{VideoRegistration, WebRegistration},
+    ui::widgets::text_input::text_input_placeholder,
     MotionDeclaration, MotionDeclarationKind, MotionEasing, MotionExpr, MotionPredicate,
     MotionPropertyId, MotionStartValue, MotionTrack, MotionTransition, MotionValue,
 };
@@ -2337,16 +2338,13 @@ impl HtmlRenderer<'_> {
                 return Ok(html);
             }
         }
-        if semantics.role == Role::ComboBox
-            && semantics.text_field_name.is_some()
-            && !semantics.form_select_options.is_empty()
-        {
+        if is_named_combobox_form_control(semantics) && !semantics.form_select_options.is_empty() {
             let mut native_semantics = semantics.clone();
             native_semantics.expanded = None;
             native_semantics.has_popup = None;
             native_semantics.controls.clear();
             native_semantics.active_descendant = None;
-            let mut attrs = self.native_control_attrs(node, &native_semantics);
+            let mut attrs = self.native_control_attrs(node, &native_semantics, None);
             if native_semantics.required {
                 attrs.push_str(" required");
             }
@@ -2380,7 +2378,7 @@ impl HtmlRenderer<'_> {
             ));
         }
         let mut children = self.render_children(&node.children, &HashSet::new())?;
-        if semantics.role == Role::ComboBox && !semantics.disabled {
+        if is_named_combobox_form_control(semantics) && !semantics.disabled {
             if let (Some(name), Some(value)) = (
                 semantics.text_field_name.as_deref(),
                 semantics.form_value.as_deref(),
@@ -2434,7 +2432,12 @@ impl HtmlRenderer<'_> {
         node: &CoreNode,
         semantics: &Semantics,
     ) -> Result<String> {
-        let mut attrs = self.native_control_attrs(node, semantics);
+        let placeholder = semantics
+            .supports_text_editing()
+            .then(|| text_input_placeholder(self.ir, node.id))
+            .flatten();
+        let mut attrs =
+            self.native_control_attrs(node, semantics, placeholder.map(|(hint, _)| hint));
         if matches!(semantics.role, Role::Checkbox | Role::Radio | Role::Switch)
             && !semantics.disabled
         {
@@ -2492,12 +2495,20 @@ impl HtmlRenderer<'_> {
                 .unwrap_or_default()
         };
         if semantics.supports_text_editing() {
+            let visible_label = if placeholder.is_some_and(|(_, is_fallback_name)| is_fallback_name)
+            {
+                String::new()
+            } else {
+                format!(
+                    "<span class=\"fission-site-control-label\">{}</span>",
+                    escape_text(label_text),
+                )
+            };
             if semantics.multiline {
                 let value = semantics.value.as_deref().unwrap_or_default();
                 return Ok(format!(
-                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\"><span class=\"fission-site-control-label\">{}</span><textarea class=\"fission-site-input\"{attrs}>{}</textarea>{validation}</label>",
+                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<textarea class=\"fission-site-input\"{attrs}>{}</textarea>{validation}</label>",
                     node.id,
-                    escape_text(label_text),
                     escape_text(value)
                 ));
             } else {
@@ -2507,9 +2518,8 @@ impl HtmlRenderer<'_> {
                     escape_attr(semantics.value.as_deref().unwrap_or_default())
                 ));
                 return Ok(format!(
-                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\"><span class=\"fission-site-control-label\">{}</span><input class=\"fission-site-input\"{attrs}>{validation}</label>",
-                    node.id,
-                    escape_text(label_text)
+                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<input class=\"fission-site-input\"{attrs}>{validation}</label>",
+                    node.id
                 ));
             }
         }
@@ -2598,7 +2608,12 @@ impl HtmlRenderer<'_> {
         }
     }
 
-    fn native_control_attrs(&self, node: &CoreNode, semantics: &Semantics) -> String {
+    fn native_control_attrs(
+        &self,
+        node: &CoreNode,
+        semantics: &Semantics,
+        placeholder: Option<&str>,
+    ) -> String {
         let mut attrs = semantic_html_attrs(self.ir, node.id, semantics);
         attrs.push_str(&format!(" data-fission-node=\"{}\"", node.id));
         if let Some(role) = semantic_html_role(semantics.role) {
@@ -2627,6 +2642,9 @@ impl HtmlRenderer<'_> {
             attrs.push_str(&format!(" maxlength=\"{max_length}\""));
         }
         if semantics.supports_text_editing() {
+            if let Some(placeholder) = placeholder {
+                attrs.push_str(&format!(" placeholder=\"{}\"", escape_attr(placeholder)));
+            }
             if semantics.required {
                 attrs.push_str(" required");
             }
@@ -2727,6 +2745,9 @@ impl HtmlRenderer<'_> {
         node: &CoreNode,
         semantics: &fission_ir::Semantics,
     ) -> Result<Option<String>> {
+        if semantics.text_form_id.is_some() && is_html_form_control(semantics) {
+            return Ok(None);
+        }
         let Some(action_path) = self.options.server_action_post_path.as_ref() else {
             return Ok(None);
         };
@@ -4750,6 +4771,16 @@ fn is_native_control_semantics(semantics: &Semantics) -> bool {
             semantics.role,
             Role::Checkbox | Role::Radio | Role::Switch | Role::Slider
         )
+}
+
+fn is_named_combobox_form_control(semantics: &Semantics) -> bool {
+    semantics.role == Role::ComboBox && semantics.text_field_name.is_some()
+}
+
+/// Whether HTML renders this as a form control rather than an action submitter.
+#[doc(hidden)]
+pub fn is_html_form_control(semantics: &Semantics) -> bool {
+    is_native_control_semantics(semantics) || is_named_combobox_form_control(semantics)
 }
 
 fn semantic_html_role(role: Role) -> Option<&'static str> {

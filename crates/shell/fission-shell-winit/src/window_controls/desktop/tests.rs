@@ -258,7 +258,10 @@ fn create_window_completion_waits_for_the_event_loop() {
         .next()
         .expect("the create request should be returned to the event loop")
         .complete(Ok(()));
-    assert_eq!(response.try_recv().expect("completion should be delivered"), Ok(()));
+    assert_eq!(
+        response.try_recv().expect("completion should be delivered"),
+        Ok(())
+    );
 }
 
 #[test]
@@ -281,9 +284,14 @@ fn create_window_after_close_is_rejected() {
 
     assert!(outcome.close);
     assert!(outcome.create_windows.is_empty());
-    assert_eq!(close_response.try_recv().expect("close should complete"), Ok(()));
     assert_eq!(
-        create_response.try_recv().expect("creation should be rejected"),
+        close_response.try_recv().expect("close should complete"),
+        Ok(())
+    );
+    assert_eq!(
+        create_response
+            .try_recv()
+            .expect("creation should be rejected"),
         Err(WindowControlError::Unavailable)
     );
 }
@@ -307,19 +315,53 @@ fn window_contexts_route_by_id_and_keep_independent_state() {
 }
 
 #[test]
-fn window_context_removal_exits_only_after_the_last_window() {
+fn window_context_removal_tears_down_each_context_once_before_drop() {
+    use std::{cell::RefCell, rc::Rc};
+
+    type LifecycleLog = Rc<RefCell<Vec<(&'static str, &'static str)>>>;
+    struct Context {
+        name: &'static str,
+        log: LifecycleLog,
+    }
+    impl Drop for Context {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push((self.name, "drop"));
+        }
+    }
+    fn teardown(context: &mut Context) {
+        context.log.borrow_mut().push((context.name, "teardown"));
+    }
+
     let first = WindowId::from(1_u64);
     let second = WindowId::from(2_u64);
+    let log = LifecycleLog::default();
     let mut contexts = WindowContextMap::default();
-    contexts.insert(first, ());
-    contexts.insert(second, ());
+    for (id, name) in [(first, "first"), (second, "second")] {
+        contexts.insert(
+            id,
+            Context {
+                name,
+                log: log.clone(),
+            },
+        );
+    }
 
     contexts.with_window_mut(first, |_| {});
-    assert_eq!(contexts.remove(first).map(|(_, last)| last), Some(false));
+    assert_eq!(contexts.close_with(first, teardown), Some(false));
+    assert_eq!(contexts.close_with(first, teardown), None);
     assert_eq!(contexts.active_id(), Some(second));
-    assert_eq!(contexts.remove(second).map(|(_, last)| last), Some(true));
+    assert_eq!(contexts.close_with(second, teardown), Some(true));
     assert!(contexts.is_empty());
     assert_eq!(contexts.len(), 0);
+    assert_eq!(
+        *log.borrow(),
+        [
+            ("first", "teardown"),
+            ("first", "drop"),
+            ("second", "teardown"),
+            ("second", "drop"),
+        ]
+    );
 }
 
 #[test]

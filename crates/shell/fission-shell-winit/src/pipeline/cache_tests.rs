@@ -164,7 +164,13 @@ fn incremental_layout_input_updates_match_full_rebuilds() {
 
     for next_ir in updates {
         let diff = diff_ir(&previous_ir, &next_ir);
-        let changed = update_layout_tree(&next_ir, &mut incremental, &diff.dirty_layout, &env);
+        let changed = update_layout_tree(
+            &previous_ir,
+            &next_ir,
+            &mut incremental,
+            &diff.dirty_layout,
+            &env,
+        );
 
         assert_eq!(
             incremental,
@@ -181,6 +187,42 @@ fn incremental_layout_input_updates_match_full_rebuilds() {
 
         previous_ir = next_ir;
     }
+}
+
+#[test]
+fn inserting_a_second_child_removes_old_inherited_text_constraints() {
+    let env = Env::default();
+    let mut previous = painted_siblings_ir(Color::RED, None, 40.0);
+    let box_id = WidgetId::derived(51, &[1]);
+    let text_id = WidgetId::derived(51, &[2]);
+    previous.nodes.get_mut(&text_id).unwrap().op = Op::Paint(PaintOp::DrawText {
+        text: "Wide text".into(),
+        size: 16.0,
+        color: Color::BLACK,
+        underline: false,
+        locale: None,
+        wrap: true,
+        paragraph_style: None,
+        caret_index: None,
+        caret_color: None,
+        caret_width: None,
+        caret_height: None,
+        caret_radius: None,
+    });
+    let mut next = previous.clone();
+    let other = WidgetId::derived(51, &[5]);
+    let op = painted_siblings_ir(Color::GREEN, None, 40.0).nodes[&text_id]
+        .op
+        .clone();
+    next.add_node(other, op, vec![]);
+    next.nodes.get_mut(&other).unwrap().parent = Some(box_id);
+    next.nodes.get_mut(&box_id).unwrap().children.push(other);
+
+    let mut incremental = build_layout_tree(&previous, &env);
+    let diff = diff_ir(&previous, &next);
+    let affected = update_layout_tree(&previous, &next, &mut incremental, &diff.dirty_layout, &env);
+    assert!(affected.contains(&text_id));
+    assert_eq!(incremental, build_layout_tree(&next, &env));
 }
 
 #[test]
@@ -282,6 +324,50 @@ fn paint_only_update_patches_the_retained_layer_and_preserves_sibling_cache() {
     );
     assert!(!pipeline.paint_cache.contains_key(&second_paint));
     assert!(!pipeline.boundary_cache.contains_key(&second_box));
+}
+
+#[test]
+fn retained_paint_patch_invalidates_gpu_keys_only_down_affected_paths() {
+    use fission_render::{DisplayList, RenderLayer, RenderNode, RenderScene};
+    use std::collections::HashMap;
+
+    fn keyed_layer(id: WidgetId, key: u64, bounds: LayoutRect) -> RenderLayer {
+        let mut layer = RenderLayer::new(bounds);
+        layer.node_id = Some(id);
+        layer.style.cache_key = Some(key);
+        layer.style.content_cache_key = Some(key + 10);
+        layer
+    }
+
+    let bounds = LayoutRect::new(0.0, 0.0, 40.0, 24.0);
+    let dirty_id = WidgetId::explicit("updated-paint");
+    let mut dirty = keyed_layer(dirty_id, 2, bounds);
+    dirty
+        .children
+        .push(RenderNode::Paint(DisplayList::new(bounds)));
+    let sibling = keyed_layer(WidgetId::explicit("unchanged-paint"), 3, bounds);
+    let mut root = keyed_layer(WidgetId::explicit("paint-root"), 1, bounds);
+    root.children = vec![RenderNode::Layer(dirty), RenderNode::Layer(sibling)];
+    let mut scene = RenderScene::new(bounds);
+    scene.roots.push(RenderNode::Layer(root));
+
+    let mut updates = HashMap::from([(dirty_id, Some(DisplayList::new(bounds)))]);
+    assert!(super::patch_render_scene_paints(&mut scene, &mut updates));
+    let RenderNode::Layer(root) = &scene.roots[0] else {
+        panic!("root changed shape")
+    };
+    assert_eq!(root.style.cache_key, None);
+    assert_eq!(root.style.content_cache_key, None);
+    let [RenderNode::Layer(dirty), RenderNode::Layer(sibling)] = root.children.as_slice() else {
+        panic!("layer paths changed")
+    };
+    assert_eq!(dirty.style.cache_key, None);
+    assert_eq!(dirty.style.content_cache_key, None);
+    assert_eq!(sibling.style.cache_key, Some(3));
+    assert_eq!(sibling.style.content_cache_key, Some(13));
+
+    let mut removal = HashMap::from([(dirty_id, None)]);
+    assert!(!super::patch_render_scene_paints(&mut scene, &mut removal));
 }
 
 #[test]

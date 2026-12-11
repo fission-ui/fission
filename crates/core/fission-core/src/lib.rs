@@ -67,9 +67,9 @@ pub mod platform_bluetooth;
 pub mod platform_camera;
 pub mod platform_clipboard;
 pub mod platform_filesystem;
-pub mod platform_incoming_files;
 pub mod platform_geolocation;
 pub mod platform_haptics;
+pub mod platform_incoming_files;
 pub mod platform_microphone;
 pub mod platform_nfc;
 pub mod platform_passkey;
@@ -154,9 +154,10 @@ pub mod authoring {
     pub use crate::build_context::BuildCtx;
     pub use crate::lowering::{IrBuilder, LoweringContext};
     pub use crate::ui::custom_render::{
-        CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
-        CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
-        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
+        validate_custom_text_semantic_spans, CustomEventResult, CustomHitResult,
+        CustomPointerEvent, CustomPointerEventResult, CustomRender, CustomRenderObject,
+        CustomTextCharacterGeometry, CustomTextDirection, CustomTextSemanticRole,
+        CustomTextSemanticSpan,
     };
     pub use crate::ui::traits::{Lower, LowerWidget};
 
@@ -377,9 +378,9 @@ pub mod internal {
     }
 
     pub use crate::ui::custom_render::{
-        downcast_render_object, CustomEventResult, CustomHitResult, CustomRender,
-        CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
-        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
+        downcast_render_object, validate_custom_text_semantic_spans, CustomEventResult,
+        CustomHitResult, CustomRender, CustomRenderObject, CustomTextCharacterGeometry,
+        CustomTextDirection, CustomTextSemanticRole, CustomTextSemanticSpan,
     };
     pub use crate::ui::node::{CustomWidget, InternalRenderNode};
     pub use crate::ui::traits::{Lower, LowerWidget};
@@ -387,9 +388,10 @@ pub mod internal {
 
 pub mod public {
     pub use crate::ui::custom_render::{
-        CustomEventResult, CustomHitResult, CustomPointerEvent, CustomPointerEventResult,
-        CustomRender, CustomRenderObject, CustomTextCharacterGeometry, CustomTextDirection,
-        CustomTextSemanticRole, CustomTextSemanticSpan, validate_custom_text_semantic_spans,
+        validate_custom_text_semantic_spans, CustomEventResult, CustomHitResult,
+        CustomPointerEvent, CustomPointerEventResult, CustomRender, CustomRenderObject,
+        CustomTextCharacterGeometry, CustomTextDirection, CustomTextSemanticRole,
+        CustomTextSemanticSpan,
     };
     pub mod action {
         pub use crate::action::*;
@@ -431,9 +433,15 @@ pub mod public {
         ServiceRunner, ServiceSlot, ServiceSpec, ServiceType,
     };
     pub use crate::capability::{
-        CapabilityCtx, CapabilityInvocationPayload, CapabilityType, OpenUrlCapability,
-        OpenUrlRequest, OperationCapability, PickOpenFilesCapability, PickOpenFilesError,
-        PickOpenFilesRequest, PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
+        CapabilityCtx, CapabilityInvocationPayload, CapabilityType, ForgetPersistentFileCapability,
+        ForgetPersistentFileRequest, OpenPersistentFileCapability, OpenPersistentFileRequest,
+        OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest, OperationCapability,
+        PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+        PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+        PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+        PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference,
+        FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES,
+        PICK_OPEN_FILES_WITH_REFERENCES,
     };
     #[cfg(feature = "store-sql")]
     pub use crate::context::SqlEffects;
@@ -658,9 +666,14 @@ pub use async_runtime::{
 };
 pub use bytes::Bytes;
 pub use capability::{
-    CapabilityCtx, CapabilityInvocationPayload, CapabilityType, OpenUrlCapability, OpenUrlRequest,
-    OperationCapability, PickOpenFilesCapability, PickOpenFilesError, PickOpenFilesRequest,
-    PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
+    CapabilityCtx, CapabilityInvocationPayload, CapabilityType, ForgetPersistentFileCapability,
+    ForgetPersistentFileRequest, OpenPersistentFileCapability, OpenPersistentFileRequest,
+    OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest, OperationCapability,
+    PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+    PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+    PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+    PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference, FORGET_PERSISTENT_FILE,
+    OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES, PICK_OPEN_FILES_WITH_REFERENCES,
 };
 #[cfg(feature = "store-sql")]
 pub use context::SqlEffects;

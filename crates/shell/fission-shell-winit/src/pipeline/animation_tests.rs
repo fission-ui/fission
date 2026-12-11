@@ -1,14 +1,19 @@
 use super::super::Pipeline;
 use fission_core::env::Env;
+use fission_core::ui::widgets::Button;
 use fission_core::{MotionPropertyId, MotionStateMap, MotionValue, ScrollStateMap};
 use fission_ir::op::{Color, Fill, PaintOp};
 use fission_ir::{CoreIR, LayoutOp, Op, Role, Semantics, WidgetId};
 use fission_layout::{LayoutEngine, LayoutRect, LayoutSize};
 
-fn button_ir(role: Role) -> (CoreIR, WidgetId, WidgetId) {
+fn button_ir(built_in_background: bool) -> (CoreIR, WidgetId, WidgetId) {
     let button = WidgetId::explicit("animated-button");
     let layout = WidgetId::derived(button.as_u128(), &[1]);
-    let background = WidgetId::derived(button.as_u128(), &[2]);
+    let background = if built_in_background {
+        Button::background_paint_node_id(button)
+    } else {
+        WidgetId::derived(button.as_u128(), &[2])
+    };
     let mut ir = CoreIR::new();
     ir.add_node(
         background,
@@ -41,7 +46,7 @@ fn button_ir(role: Role) -> (CoreIR, WidgetId, WidgetId) {
     ir.add_node(
         button,
         Op::Semantics(Semantics {
-            role,
+            role: Role::Button,
             ..Semantics::default()
         }),
         vec![layout],
@@ -71,7 +76,7 @@ fn cached_background_color(
 
 #[test]
 fn button_background_color_animation_repaints_without_rebuilding_layout() {
-    let (ir, button, background) = button_ir(Role::Button);
+    let (ir, button, background) = button_ir(true);
     let mut pipeline = Pipeline::new();
     let mut layout_engine = LayoutEngine::new();
     let scroll = ScrollStateMap::default();
@@ -148,8 +153,8 @@ fn render_color(color: Color) -> fission_render::Color {
 }
 
 #[test]
-fn unsupported_background_animation_keeps_the_full_rebuild_fallback() {
-    let (ir, button, background) = button_ir(Role::Text);
+fn a_custom_button_role_does_not_make_its_background_patchable() {
+    let (ir, button, background) = button_ir(false);
     let mut pipeline = Pipeline::new();
     pipeline.prev_ir = Some(ir);
 
@@ -181,7 +186,7 @@ fn unsupported_background_animation_keeps_the_full_rebuild_fallback() {
 
 #[test]
 fn background_animation_without_a_color_value_keeps_the_full_rebuild_fallback() {
-    let (ir, button, background) = button_ir(Role::Button);
+    let (ir, button, background) = button_ir(true);
     let mut pipeline = Pipeline::new();
     pipeline.prev_ir = Some(ir);
 

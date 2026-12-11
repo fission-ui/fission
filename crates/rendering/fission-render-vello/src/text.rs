@@ -1152,6 +1152,10 @@ pub(crate) fn resolve_rich_text_annotation_at_index(
 }
 
 impl TextMeasurer for VelloTextMeasurer {
+    fn supports_paragraph_segment_cache(&self) -> bool {
+        true
+    }
+
     fn measure(&self, text: &str, font_size: f32, available_width: Option<f32>) -> (f32, f32) {
         let layout = self.get_layout(text, font_size, available_width);
         Self::layout_measured_size(&layout)
@@ -1263,7 +1267,23 @@ impl TextMeasurer for VelloTextMeasurer {
             && style.text_align == fission_ir::op::TextAlign::Start
             && style.text_direction == fission_ir::op::TextDirection::Auto
         {
-            return self.resolve_rich_text(runs, available_width);
+            if runs.is_empty() {
+                return ResolvedParagraphLayout::empty(available_width);
+            }
+            let rich = Self::rich_layout_input_from_ir_runs(runs);
+            let layout = self.layout_rich(
+                &rich.text,
+                rich.base_size,
+                rich.base_color,
+                &rich.styles,
+                &rich.inline_boxes,
+                available_width,
+            );
+            // Parley leaves LTR Start at its unaligned origin. RTL Start
+            // needs the alignment pass, including its hanging whitespace.
+            if !layout.is_rtl() {
+                return resolution::resolve_layout(&rich, &layout, available_width);
+            }
         }
 
         resolution::resolve_styled_paragraph(self, runs, available_width, style)
@@ -1533,6 +1553,21 @@ mod tests {
         );
 
         assert_eq!(direct, styled);
+    }
+
+    #[test]
+    fn default_paragraph_style_preserves_rtl_start_alignment() {
+        let measurer = measurer();
+        let runs = vec![text_run("مرحبا بالعالم ", 16.0, 20.0)];
+        let width = Some(480.0);
+        let style = fission_ir::op::TextParagraphLayoutStyle::default();
+        let expected = resolution::resolve_styled_paragraph(&measurer, &runs, width, style);
+        let actual = measurer.resolve_rich_text_with_paragraph_style(&runs, width, style);
+        assert_eq!(actual, expected);
+        assert!(actual
+            .clusters
+            .iter()
+            .any(|cluster| cluster.rect.x() > 240.0));
     }
 
     #[test]

@@ -11,6 +11,14 @@ use fission_core::{Action, ActionId, Env, GlobalState, Widget, WidgetId};
 use fission_shell::{async_host::AsyncRegistry, NativeSurfaceHandler};
 use fission_shell_winit::WinitApp;
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+pub use fission_shell_winit::offscreen;
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+pub use fission_shell_winit::ApplicationMenuConfig;
 pub use fission_shell_winit::{
     test_control, BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost, ClipboardHost,
     GeolocationHost, HapticHost, InvalidationSet, MemoryBarcodeScannerHost, MemoryBiometricHost,
@@ -29,8 +37,6 @@ pub use fission_shell_winit::{
     TrayMenu, TrayMenuAction, TrayMenuBuilder, TrayMenuEntry, TrayMenuItem, WindowCloseBehavior,
     WindowMinimizeBehavior,
 };
-#[cfg(all(feature = "application-menu", target_os = "macos"))]
-pub use fission_shell_winit::ApplicationMenuConfig;
 
 /// Stateful Fission application hosted in a native desktop window.
 pub struct DesktopApp<S: GlobalState, W>
@@ -73,7 +79,11 @@ where
 
     /// Registers a factory that creates an independent app state and root for
     /// each additional native window requested through `WindowCommand::Create`.
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub fn with_window_factory<F>(mut self, factory: F) -> Self
     where
         F: Fn() -> Self + 'static,
@@ -89,6 +99,14 @@ where
         F: Fn(&mut S, &fission_core::KeyCode, u8) -> bool + Send + Sync + 'static,
     {
         self.inner = self.inner.with_key_handler(handler);
+        self
+    }
+
+    /// Let the app-wide handler match macOS Option shortcuts against the
+    /// active layout's unmodified key, without changing text or widget input.
+    /// Has no effect on other hosts.
+    pub fn with_macos_option_shortcuts(mut self) -> Self {
+        self.inner = self.inner.with_macos_option_shortcuts();
         self
     }
 
