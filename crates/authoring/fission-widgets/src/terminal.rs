@@ -24,7 +24,7 @@ use wezterm_term::input::{
     KeyCode as TermKeyCode, KeyModifiers, MouseButton as TermMouseButton, MouseEvent,
     MouseEventKind,
 };
-use wezterm_term::{Line, Terminal as WezTerminal, TerminalSize};
+use wezterm_term::{screen::Screen, Line, Terminal as WezTerminal, TerminalSize};
 
 const DEFAULT_FONT_SIZE: f32 = 13.0;
 const DEFAULT_LINE_HEIGHT: f32 = 18.0;
@@ -234,6 +234,188 @@ struct TerminalSnapshot {
     selection: Option<TerminalSelection>,
     mouse_grabbed: bool,
     alt_screen_active: bool,
+}
+
+#[derive(Debug)]
+struct TerminalScrollAnchor {
+    logical_line: String,
+    previous_line: Option<String>,
+    next_line: Option<String>,
+    cell_offset: usize,
+    physical_row: usize,
+}
+
+fn for_each_logical_line(screen: &Screen, mut visit: impl FnMut(usize, &str, &[usize]) -> bool) {
+    const SCAN_CHUNK_ROWS: usize = 128;
+
+    let mut group_start = 0;
+    let mut group_text = String::new();
+    let mut row_widths = Vec::new();
+    let total_rows = screen.scrollback_rows();
+
+    for chunk_start in (0..total_rows).step_by(SCAN_CHUNK_ROWS) {
+        let chunk_end = (chunk_start + SCAN_CHUNK_ROWS).min(total_rows);
+        let lines = screen.lines_in_phys_range(chunk_start..chunk_end);
+        for (chunk_index, line) in lines.iter().enumerate() {
+            let physical_row = chunk_start + chunk_index;
+            if row_widths.is_empty() {
+                group_start = physical_row;
+            }
+            row_widths.push(line.len());
+            for cell in line.visible_cells() {
+                group_text.push_str(cell.str());
+            }
+
+            if !line.last_cell_was_wrapped() {
+                let normalized = group_text.trim_end_matches(' ');
+                if visit(group_start, normalized, &row_widths) {
+                    return;
+                }
+                group_text.clear();
+                row_widths.clear();
+            }
+        }
+    }
+
+    if !row_widths.is_empty() {
+        let normalized = group_text.trim_end_matches(' ');
+        visit(group_start, normalized, &row_widths);
+    }
+}
+
+fn capture_scrollback_anchor(
+    screen: &Screen,
+    scrollback_offset: usize,
+) -> Option<TerminalScrollAnchor> {
+    if scrollback_offset == 0 {
+        return None;
+    }
+
+    let total_rows = screen.scrollback_rows();
+    let rows = screen.physical_rows.max(1);
+    let max_offset = total_rows.saturating_sub(rows);
+    let physical_row = total_rows
+        .saturating_sub(max_offset.min(scrollback_offset))
+        .saturating_sub(rows);
+    let mut anchor: Option<(usize, String, usize)> = None;
+    let mut previous_line = String::new();
+    let mut has_previous_line = false;
+    let mut captured = None;
+
+    for_each_logical_line(screen, |group_start, logical_line, row_widths| {
+        if let Some((anchor_row, anchor_line, cell_offset)) = anchor.take() {
+            captured = Some(TerminalScrollAnchor {
+                logical_line: anchor_line,
+                previous_line: has_previous_line.then(|| previous_line.clone()),
+                next_line: Some(logical_line.to_owned()),
+                cell_offset,
+                physical_row: anchor_row,
+            });
+            return true;
+        }
+
+        let group_end = group_start.saturating_add(row_widths.len());
+        if physical_row < group_start || physical_row >= group_end {
+            previous_line.clear();
+            previous_line.push_str(logical_line);
+            has_previous_line = true;
+            return false;
+        }
+
+        let cell_offset: usize = row_widths[..physical_row - group_start].iter().sum();
+        anchor = Some((physical_row, logical_line.to_owned(), cell_offset));
+        false
+    });
+
+    captured.or_else(|| {
+        anchor.map(
+            |(physical_row, logical_line, cell_offset)| TerminalScrollAnchor {
+                logical_line,
+                previous_line: has_previous_line.then(|| previous_line.clone()),
+                next_line: None,
+                cell_offset,
+                physical_row,
+            },
+        )
+    })
+}
+
+fn restore_scrollback_anchor(screen: &Screen, anchor: &TerminalScrollAnchor) -> usize {
+    let mut previous_line = String::new();
+    let mut has_previous_line = false;
+    let mut pending_candidates = Vec::new();
+    let mut best_candidate: Option<(u8, usize, usize)> = None;
+    let mut consider_candidate = |row: usize, previous_matches: bool, next_matches: bool| {
+        let score = u8::from(previous_matches) + u8::from(next_matches);
+        let distance = row.abs_diff(anchor.physical_row);
+        if best_candidate.is_none_or(|(best_score, best_distance, _)| {
+            score > best_score || (score == best_score && distance < best_distance)
+        }) {
+            best_candidate = Some((score, distance, row));
+        }
+    };
+
+    for_each_logical_line(screen, |group_start, logical_line, row_widths| {
+        if !pending_candidates.is_empty() {
+            let next_matches = anchor.next_line.as_deref() == Some(logical_line);
+            for (row, previous_matches) in pending_candidates.drain(..) {
+                consider_candidate(row, previous_matches, next_matches);
+            }
+        }
+
+        if logical_line == anchor.logical_line {
+            let row = logical_row_for_cell_offset(group_start, row_widths, anchor.cell_offset);
+            let previous_matches = anchor.previous_line.as_deref()
+                == has_previous_line.then_some(previous_line.as_str());
+            pending_candidates.push((row, previous_matches));
+        }
+
+        previous_line.clear();
+        previous_line.push_str(logical_line);
+        has_previous_line = true;
+        false
+    });
+
+    for (row, previous_matches) in pending_candidates {
+        consider_candidate(row, previous_matches, anchor.next_line.is_none());
+    }
+
+    let total_rows = screen.scrollback_rows();
+    let max_start = total_rows.saturating_sub(screen.physical_rows.max(1));
+    let start = best_candidate
+        .map(|(_, _, row)| row)
+        .unwrap_or(anchor.physical_row)
+        .min(max_start);
+    max_start.saturating_sub(start)
+}
+
+fn logical_row_for_cell_offset(
+    group_start: usize,
+    row_widths: &[usize],
+    cell_offset: usize,
+) -> usize {
+    let mut cells_before_row = 0usize;
+    for (index, width) in row_widths.iter().copied().enumerate() {
+        if cell_offset < cells_before_row.saturating_add(width) || index + 1 == row_widths.len() {
+            return group_start + index;
+        }
+        cells_before_row += width;
+    }
+    group_start
+}
+
+fn resize_terminal_preserving_scrollback(
+    terminal: &mut WezTerminal,
+    scrollback_offset: &AtomicUsize,
+    size: TerminalSize,
+) {
+    let anchor =
+        capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed));
+    terminal.resize(size);
+    if let Some(anchor) = anchor {
+        let restored_offset = restore_scrollback_anchor(terminal.screen(), &anchor);
+        scrollback_offset.store(restored_offset, Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1194,13 +1376,17 @@ impl TerminalSession {
             });
         }
         if let Ok(mut terminal) = self.inner.terminal.lock() {
-            terminal.resize(TerminalSize {
-                rows,
-                cols,
-                pixel_width: viewport_width.max(0.0) as usize,
-                pixel_height: viewport_height.max(0.0) as usize,
-                dpi: 96,
-            });
+            resize_terminal_preserving_scrollback(
+                &mut terminal,
+                &self.inner.scrollback_offset,
+                TerminalSize {
+                    rows,
+                    cols,
+                    pixel_width: viewport_width.max(0.0) as usize,
+                    pixel_height: viewport_height.max(0.0) as usize,
+                    dpi: 96,
+                },
+            );
         }
         self.mark_dirty();
     }
@@ -1464,6 +1650,41 @@ mod tests {
     use super::*;
     use wezterm_term::{Cell, Line};
 
+    fn test_terminal(cols: usize, rows: usize) -> WezTerminal {
+        WezTerminal::new(
+            TerminalSize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+            Arc::new(FissionTerminalConfig::default()),
+            "test",
+            "0",
+            Box::new(Vec::<u8>::new()),
+        )
+    }
+
+    fn viewport_lines(terminal: &WezTerminal, scrollback_offset: usize) -> Vec<String> {
+        let screen = terminal.screen();
+        let rows = screen.physical_rows.max(1);
+        let total_rows = screen.scrollback_rows();
+        let max_offset = total_rows.saturating_sub(rows);
+        let end = total_rows.saturating_sub(scrollback_offset.min(max_offset));
+        let start = end.saturating_sub(rows);
+        screen
+            .lines_in_phys_range(start..end.min(total_rows))
+            .iter()
+            .map(|line| {
+                line.visible_cells().fold(String::new(), |mut text, cell| {
+                    text.push_str(cell.str());
+                    text
+                })
+            })
+            .collect()
+    }
+
     #[test]
     fn terminal_key_mapping_preserves_insert() {
         assert_eq!(map_key_code(&KeyCode::Insert), Some(TermKeyCode::Insert));
@@ -1570,5 +1791,45 @@ mod tests {
         );
         assert!(text.starts_with("lpha"));
         assert!(text.ends_with("be"));
+    }
+
+    #[test]
+    fn resize_preserves_scrollback_anchor_across_reflow() {
+        let mut terminal = test_terminal(16, 5);
+        let output = (0..40)
+            .map(|index| format!("row-{index:02} {}", "wrapped-content-".repeat(3)))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        terminal.advance_bytes(output.as_bytes());
+
+        let scrollback_offset = AtomicUsize::new(4);
+        let before = viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
+        assert!(!before.is_empty());
+        let anchor_text = before[0].trim_end().to_owned();
+        assert!(!anchor_text.is_empty());
+
+        // Selecting an unchanged session must not move its current viewport.
+        let reselected_without_resize =
+            viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
+        assert_eq!(reselected_without_resize, before);
+
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &scrollback_offset,
+            TerminalSize {
+                rows: 8,
+                cols: 28,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+        );
+
+        let after = viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
+        assert!(
+            after.join("").contains(&anchor_text),
+            "resizing the reselected session should keep the old top-row content visible; anchor={anchor_text:?}, after={after:?}, offset={}",
+            scrollback_offset.load(Ordering::Relaxed)
+        );
     }
 }
