@@ -328,6 +328,8 @@ mod ios_print;
 mod macos_capabilities;
 #[cfg(target_os = "macos")]
 mod macos_file_picker;
+#[cfg(all(feature = "tray", target_os = "macos"))]
+mod macos_reopen;
 #[cfg(target_arch = "wasm32")]
 mod web_capabilities;
 #[cfg(target_arch = "wasm32")]
@@ -3900,6 +3902,8 @@ where
     startup_action: Option<ActionEnvelope>,
     #[cfg(feature = "tray")]
     tray_config: Option<tray::TrayConfig<S>>,
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    macos_reopen_main_window: bool,
     #[cfg(all(feature = "application-menu", target_os = "macos"))]
     application_menu_config: Option<application_menu::ApplicationMenuConfig>,
     deep_link_config: DeepLinkConfig,
@@ -3991,6 +3995,8 @@ where
             startup_action: None,
             #[cfg(feature = "tray")]
             tray_config: None,
+            #[cfg(all(feature = "tray", target_os = "macos"))]
+            macos_reopen_main_window: false,
             #[cfg(all(feature = "application-menu", target_os = "macos"))]
             application_menu_config: None,
             deep_link_config: DeepLinkConfig::default(),
@@ -4420,6 +4426,17 @@ where
         self
     }
 
+    /// Restores the existing main tray window when macOS reopens this app.
+    ///
+    /// Off by default and requires [`Self::with_tray`]. Opting in makes Fission
+    /// the app's exclusive handler for the reopen Apple event, replacing the
+    /// AppKit default. Do not install another handler for this event.
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    pub fn with_macos_reopen_main_window(mut self) -> Self {
+        self.macos_reopen_main_window = true;
+        self
+    }
+
     #[cfg(all(feature = "application-menu", target_os = "macos"))]
     /// Installs a native application menu that dispatches app-owned actions.
     pub fn with_application_menu(
@@ -4623,6 +4640,11 @@ where
         mut self,
         #[cfg(target_os = "android")] android_app: Option<AndroidApp>,
     ) -> Result<()> {
+        #[cfg(all(feature = "tray", target_os = "macos"))]
+        if self.macos_reopen_main_window && self.tray_config.is_none() {
+            anyhow::bail!("macOS main-window reopen requires a tray; configure with_tray first");
+        }
+
         #[cfg(target_arch = "wasm32")]
         web_console::install();
         diag::init_from_env();
@@ -4714,6 +4736,15 @@ where
         #[cfg(target_arch = "wasm32")]
         let web_navigation_config = self.web_navigation.clone();
         let event_proxy = event_loop.create_proxy();
+        #[cfg(all(feature = "tray", target_os = "macos"))]
+        let (macos_reopen_pending, _macos_reopen_registration) = if self.macos_reopen_main_window {
+            let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let registration =
+                macos_reopen::Registration::install(event_proxy.clone(), pending.clone())?;
+            (Some(pending), Some(registration))
+        } else {
+            (None, None)
+        };
         #[cfg(any(target_os = "android", target_os = "ios"))]
         incoming_files::install_event_proxy(event_proxy.clone());
         #[cfg(target_os = "ios")]
@@ -4938,6 +4969,8 @@ where
             let tray_config = shared_tray_config.clone();
             #[cfg(feature = "tray")]
             let active_tray = shared_active_tray.clone();
+            #[cfg(all(feature = "tray", target_os = "macos"))]
+            let macos_reopen_pending = macos_reopen_pending.clone();
             #[cfg(all(feature = "application-menu", target_os = "macos"))]
             let active_application_menu = shared_active_application_menu.clone();
             #[cfg(all(
@@ -6788,6 +6821,32 @@ where
                                             target_os = "ios"
                                         ))]
                                         elwt.exit();
+                                    }
+                                }
+                                #[cfg(all(feature = "tray", target_os = "macos"))]
+                                if let Some(pending) = macos_reopen_pending.as_deref() {
+                                    let closing = outcome.close
+                                        || close_signal.load(std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(policy) = tray::take_main_window_reopen(
+                                        pending,
+                                        _is_initial,
+                                        closing,
+                                        || {
+                                            // Copy the policy out before invoking AppKit.
+                                            let policy = active_tray
+                                                .lock()
+                                                .ok()?
+                                                .as_ref()?
+                                                .app_switcher_policy();
+                                            Some((
+                                                policy,
+                                                window.is_visible(),
+                                                window.is_minimized(),
+                                            ))
+                                        },
+                                    ) {
+                                        tray::show_window_from_tray(window, policy);
+                                        log::debug!(target: macos_reopen::LOG_TARGET, "restored-primary");
                                     }
                                 }
                             }

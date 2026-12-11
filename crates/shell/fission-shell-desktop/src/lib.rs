@@ -395,6 +395,22 @@ where
         self
     }
 
+    /// Restores the existing hidden or minimized main tray window when macOS
+    /// reopens the running app (for example from the Dock or Finder).
+    ///
+    /// Off by default. Requires [`Self::with_tray`]. The Dock icon must be
+    /// visible for a user to click it; [`TrayAppSwitcherPolicy::Visible`] keeps
+    /// it available when the window is hidden to the tray.
+    ///
+    /// This opts into exclusive handling of the macOS reopen Apple event for
+    /// this app, replacing AppKit's default behavior for that event. Do not
+    /// register a second reopen handler.
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    pub fn with_macos_reopen_main_window(mut self) -> Self {
+        self.inner = self.inner.with_macos_reopen_main_window();
+        self
+    }
+
     #[cfg(all(feature = "application-menu", target_os = "macos"))]
     /// Installs the native application menu with app-owned About and Quit actions.
     pub fn with_application_menu(mut self, config: ApplicationMenuConfig) -> Self {

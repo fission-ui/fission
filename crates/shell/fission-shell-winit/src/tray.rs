@@ -590,6 +590,22 @@ pub(crate) fn show_window_from_tray(window: &Window, policy: TrayAppSwitcherPoli
     window.focus_window();
 }
 
+/// Claims a coalesced reopen request for the primary window only. Read native
+/// state lazily: a secondary must not consume the request or touch AppKit.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn take_main_window_reopen(
+    pending: &std::sync::atomic::AtomicBool,
+    primary: bool,
+    closing: bool,
+    read_window: impl FnOnce() -> Option<(TrayAppSwitcherPolicy, Option<bool>, Option<bool>)>,
+) -> Option<TrayAppSwitcherPolicy> {
+    if !primary || !pending.swap(false, std::sync::atomic::Ordering::Relaxed) || closing {
+        return None;
+    }
+    let (policy, visible, minimized) = read_window()?;
+    (visible == Some(false) || minimized == Some(true)).then_some(policy)
+}
+
 pub(crate) fn apply_host_action(
     action: TrayHostAction,
     policy: TrayAppSwitcherPolicy,
@@ -792,6 +808,51 @@ mod tests {
     use super::*;
     use fission_core::{Action, ActionId};
     use serde::{Deserialize, Serialize};
+
+    #[test]
+    fn only_a_live_main_window_consumes_and_can_act_on_a_reopen_request() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let pending = AtomicBool::new(true);
+        assert_eq!(
+            take_main_window_reopen(&pending, false, false, || panic!("secondary read")),
+            None,
+        );
+        assert!(pending.load(Ordering::Relaxed));
+        assert_eq!(
+            take_main_window_reopen(&pending, true, true, || panic!("closing window read")),
+            None,
+        );
+        assert!(!pending.load(Ordering::Relaxed));
+        assert_eq!(
+            take_main_window_reopen(&pending, true, false, || panic!("unsolicited read")),
+            None,
+        );
+
+        pending.store(true, Ordering::Relaxed);
+        assert_eq!(
+            take_main_window_reopen(&pending, true, false, || None),
+            None
+        );
+        assert!(!pending.load(Ordering::Relaxed));
+
+        let policy = TrayAppSwitcherPolicy::Visible;
+        for (visible, minimized, expected) in [
+            (Some(false), Some(false), Some(policy)),
+            (Some(true), Some(true), Some(policy)),
+            (Some(true), Some(false), None),
+            (None, None, None),
+        ] {
+            pending.store(true, Ordering::Relaxed);
+            assert_eq!(
+                take_main_window_reopen(&pending, true, false, || Some((
+                    policy, visible, minimized,
+                ))),
+                expected,
+            );
+            assert!(!pending.load(Ordering::Relaxed));
+        }
+    }
 
     #[test]
     fn tray_and_application_menu_events_go_to_their_owning_windows() {
