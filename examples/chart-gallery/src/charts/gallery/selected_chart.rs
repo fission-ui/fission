@@ -16,9 +16,8 @@ fission_component! {
     pub(crate) SelectedChart<GalleryState> { scale: f32 }
     view(selection, state, _cx) {
         let chart = state.selected_chart;
-        let category = state.selected_category;
     } =>
-        match category {
+        match state.selected_category {
             SHOWCASE_CATEGORY if chart == 0 => ChartShowcase(selection.scale),
             0 => CartesianChart(chart, selection.scale),
             1 => CartesianVariantChart(chart, selection.scale),
@@ -33,9 +32,4 @@ fission_component! {
             },
             _ => ChartSelectionEmpty(),
         }
-        // Every selection occupies the same branch position in the retained
-        // tree. Scope its descendants by the catalog identity so chart-local
-        // legend, zoom, hover, brush, and keyboard state cannot leak from the
-        // previously selected example.
-        .id(WidgetId::explicit(&format!("chart-gallery.selection.{category}.{chart}")))
 }

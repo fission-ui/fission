@@ -46,7 +46,7 @@ fission_component! {
             GalleryExpanded(
                 GallerySidebar(select_chart_id, toggle_category_picker.clone(), GallerySidebarLayout::Expanded, instance),
                 GalleryContent(
-                    SelectedChart(state.data_scale),
+                    SelectedChart(state.data_scale, key: (state.selected_category, state.selected_chart)),
                     GalleryControls(toggle_smooth, update_scale, toggle_theme, toggle_interactions, toggle_animations, toggle_markers, instance),
                     instance,
                 ),
@@ -55,7 +55,7 @@ fission_component! {
             GalleryCompact(
                 GallerySidebar(select_chart_id, toggle_category_picker.clone(), GallerySidebarLayout::Compact, instance),
                 GalleryContent(
-                    SelectedChart(state.data_scale),
+                    SelectedChart(state.data_scale, key: (state.selected_category, state.selected_chart)),
                     GalleryControls(toggle_smooth, update_scale, toggle_theme, toggle_interactions, toggle_animations, toggle_markers, instance),
                     instance,
                 ),
