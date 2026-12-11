@@ -215,7 +215,7 @@ fn pick_open_files_with(
                             "macOS did not retain the selected security-scoped URL",
                         )
                     })
-                    .and_then(MacosSecurityScope::persistent_reference)
+                    .and_then(|scope| scope.persistent_reference())
                 {
                     Ok(reference) => PersistentFileReferenceState::Available { reference },
                     Err(error) => PersistentFileReferenceState::Unavailable {
