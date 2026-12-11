@@ -1823,6 +1823,13 @@ mod tests {
         let before = capture_scrollback_anchor(terminal.screen(), 24).expect("initial top row");
         assert!(before.logical_line.starts_with("row-"));
 
+        // Re-selecting the same session without changing its viewport is the
+        // baseline: it must expose the same top logical row as before.
+        let reselected_without_resize =
+            capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed))
+                .expect("reselected top row");
+        assert_eq!(reselected_without_resize.logical_line, before.logical_line);
+
         resize_terminal_preserving_scrollback(
             &mut terminal,
             &scrollback_offset,
@@ -1838,7 +1845,7 @@ mod tests {
         let after =
             capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed))
                 .expect("resized top row");
-        assert_eq!(after.logical_line, before.logical_line);
+        assert_eq!(after.logical_line, reselected_without_resize.logical_line);
     }
 
     #[test]
