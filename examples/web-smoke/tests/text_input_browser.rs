@@ -703,9 +703,7 @@ fn browser_text_structure_uses_one_ordered_browse_tree() -> Result<()> {
     assert_eq!(editing["treeHidden"], true);
     assert_eq!(editing["treeInert"], true);
 
-    client.focus_selector(SelectorQuery::semantic_identifier(
-        "web-smoke.text.primary",
-    ))?;
+    client.focus_selector(SelectorQuery::semantic_identifier("web-smoke.text.primary"))?;
     let browsing = client.browser_evaluate_json(
         r#"(() => {
             const root = document.querySelector('div[data-fission-text-owner]');

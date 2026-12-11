@@ -351,8 +351,10 @@ fn incoming_file_associations_are_opt_in_for_native_targets() {
     };
     assert!(!render_android_manifest(&project_without_file_association)
         .contains("android.intent.action.VIEW"));
-    assert!(!render_ios_plist(&project_without_file_association, "incoming_file")
-        .contains("CFBundleDocumentTypes"));
+    assert!(
+        !render_ios_plist(&project_without_file_association, "incoming_file")
+            .contains("CFBundleDocumentTypes")
+    );
 }
 
 #[test]

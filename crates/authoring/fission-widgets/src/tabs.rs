@@ -1,11 +1,11 @@
-use crate::Badge;
 use crate::motion_support::{
-    SLOT_CONTENT, SLOT_INDICATOR, dedupe, exit_for, fade_in, push_enter_with_exit, resolve_motion,
-    slide_x_in, slot_id,
+    dedupe, exit_for, fade_in, push_enter_with_exit, resolve_motion, slide_x_in, slot_id,
+    SLOT_CONTENT, SLOT_INDICATOR,
 };
 use crate::stack::VStack;
+use crate::Badge;
 use fission_core::authoring::{IrBuilder, LowerWidget, LoweringContext};
-use fission_core::motion::{Motion, MotionTrack, Presence, follow_x_and_width};
+use fission_core::motion::{follow_x_and_width, Motion, MotionTrack, Presence};
 use fission_core::op::{
     AlignItems, BorderSides, BoxAlignment, BoxStyle, Fill, FlexDirection, FlexWrap, JustifyContent,
     LayoutOp, Length, Op, PaintOp, Stroke,

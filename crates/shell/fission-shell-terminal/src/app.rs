@@ -688,7 +688,9 @@ where
         let mut retained = Vec::new();
         let mut changed = false;
         for envelope in std::mem::take(&mut self.runtime.pending_effects) {
-            let Effect::Capability(CapabilityInvocationPayload::Operation(operation)) = &envelope.effect else {
+            let Effect::Capability(CapabilityInvocationPayload::Operation(operation)) =
+                &envelope.effect
+            else {
                 retained.push(envelope);
                 continue;
             };

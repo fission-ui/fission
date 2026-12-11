@@ -23,7 +23,9 @@ pub(crate) fn mark_runtime_ready(app: &AndroidApp) {
         env.call_static_method(activity_class, "fissionMarkNativeBridgeReady", "()V", &[])?;
         Ok(())
     }) {
-        eprintln!("fission-shell-winit: could not activate Android incoming-file delivery: {error}");
+        eprintln!(
+            "fission-shell-winit: could not activate Android incoming-file delivery: {error}"
+        );
     }
 }
 

@@ -8,12 +8,12 @@ use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, MouseEvent};
 use winit::event_loop::EventLoopProxy;
 
-use crate::SemanticRecord;
 use crate::semantic_records::{
-    web_grid_canvas_semantics, web_grid_semantics, WebCanvasAccessibilityAttributes,
-    WebGridCanvasSemantics, WebGridSemanticNode, web_text_semantic_children,
-    web_text_semantic_role, WebTextSemanticChild, WebTextSemanticNode,
+    web_grid_canvas_semantics, web_grid_semantics, web_text_semantic_children,
+    web_text_semantic_role, WebCanvasAccessibilityAttributes, WebGridCanvasSemantics,
+    WebGridSemanticNode, WebTextSemanticChild, WebTextSemanticNode,
 };
+use crate::SemanticRecord;
 
 /// Projects canvas semantics into genuine, transparent browser anchors.
 ///
@@ -44,9 +44,7 @@ fn set_optional_attribute(
     .map_err(crate::js_error_to_string)
 }
 
-fn canvas_accessibility_attributes(
-    canvas: &HtmlCanvasElement,
-) -> WebCanvasAccessibilityAttributes {
+fn canvas_accessibility_attributes(canvas: &HtmlCanvasElement) -> WebCanvasAccessibilityAttributes {
     WebCanvasAccessibilityAttributes {
         role: canvas.get_attribute("role"),
         label: canvas.get_attribute("aria-label"),
@@ -63,11 +61,7 @@ fn apply_canvas_accessibility_attributes(
 ) -> Result<(), String> {
     set_optional_attribute(canvas, "role", attributes.role.as_deref())?;
     set_optional_attribute(canvas, "aria-label", attributes.label.as_deref())?;
-    set_optional_attribute(
-        canvas,
-        "aria-labelledby",
-        attributes.labelled_by.as_deref(),
-    )?;
+    set_optional_attribute(canvas, "aria-labelledby", attributes.labelled_by.as_deref())?;
     set_optional_attribute(canvas, "aria-disabled", attributes.disabled.as_deref())?;
     set_optional_attribute(canvas, "aria-owns", attributes.owns.as_deref())?;
     set_optional_attribute(
@@ -192,10 +186,7 @@ impl WebLinkOverlay {
                 let canvas_accessibility = self
                     .original_canvas_accessibility
                     .for_grid(canvas_grid.as_ref());
-                apply_canvas_accessibility_attributes(
-                    &self.canvas,
-                    &canvas_accessibility,
-                )?;
+                apply_canvas_accessibility_attributes(&self.canvas, &canvas_accessibility)?;
             } else if self.canvas_accessibility_overridden {
                 apply_canvas_accessibility_attributes(
                     &self.canvas,
@@ -211,9 +202,9 @@ impl WebLinkOverlay {
             return Ok(());
         }
 
-        let text_editor_active = active_element.as_ref().is_some_and(|element| {
-            matches!(element.tag_name().as_str(), "TEXTAREA" | "INPUT")
-        });
+        let text_editor_active = active_element
+            .as_ref()
+            .is_some_and(|element| matches!(element.tag_name().as_str(), "TEXTAREA" | "INPUT"));
         let active_text_owner = active_element
             .as_ref()
             .and_then(|element| element.get_attribute("data-fission-text-owner"));
@@ -240,7 +231,10 @@ impl WebLinkOverlay {
             if children.is_empty() {
                 continue;
             }
-            let bounds = owner.node.visible_bounds.unwrap_or(owner.node.logical_bounds);
+            let bounds = owner
+                .node
+                .visible_bounds
+                .unwrap_or(owner.node.logical_bounds);
             let root = document
                 .create_element("div")
                 .map_err(crate::js_error_to_string)?
@@ -715,7 +709,14 @@ fn append_text_semantic_node(
         if active_overlay_widget_id == Some(span.widget_id.as_str()) {
             *restore_focus = Some(element.clone());
         }
-        attach_link_activation(&element, span.target, link, activations, proxy, click_handlers)?;
+        attach_link_activation(
+            &element,
+            span.target,
+            link,
+            activations,
+            proxy,
+            click_handlers,
+        )?;
         for (index, bounds) in span
             .link_fragments
             .iter()

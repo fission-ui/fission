@@ -12,8 +12,8 @@ use crate::ui::node::InternalRenderNode;
 use crate::ui::Widget;
 use fission_ir::{AnyRenderObject, Hyperlink, Role, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
-use std::{fmt::Debug, ops::Range};
 use std::sync::Arc;
+use std::{fmt::Debug, ops::Range};
 
 // ---------------------------------------------------------------------------
 // Result types
@@ -257,10 +257,7 @@ pub struct CustomTextSemanticSpan {
 /// overlap. The heading level must be in `1..=6`; math spans need a non-empty
 /// accessible name; hyperlink metadata is only valid on link spans. Invalid
 /// sets are ignored by host accessibility trees.
-pub fn validate_custom_text_semantic_spans(
-    text: &str,
-    spans: &[CustomTextSemanticSpan],
-) -> bool {
+pub fn validate_custom_text_semantic_spans(text: &str, spans: &[CustomTextSemanticSpan]) -> bool {
     use std::collections::HashMap;
 
     let mut by_id = HashMap::with_capacity(spans.len());
@@ -722,7 +719,10 @@ mod text_semantic_span_tests {
             accessible_name: None,
             hyperlink: None,
         });
-        assert!(!validate_custom_text_semantic_spans(text, &overlapping_siblings));
+        assert!(!validate_custom_text_semantic_spans(
+            text,
+            &overlapping_siblings
+        ));
 
         let mut cycle = spans;
         for span in &mut cycle {
@@ -745,10 +745,16 @@ mod text_semantic_span_tests {
             hyperlink: None,
         };
 
-        assert!(!validate_custom_text_semantic_spans(text, std::slice::from_ref(&span)));
+        assert!(!validate_custom_text_semantic_spans(
+            text,
+            std::slice::from_ref(&span)
+        ));
 
         span.accessible_name = Some("  ".into());
-        assert!(!validate_custom_text_semantic_spans(text, std::slice::from_ref(&span)));
+        assert!(!validate_custom_text_semantic_spans(
+            text,
+            std::slice::from_ref(&span)
+        ));
 
         span.accessible_name = Some("x squared".into());
         assert!(validate_custom_text_semantic_spans(text, &[span]));

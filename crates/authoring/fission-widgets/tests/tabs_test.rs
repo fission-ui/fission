@@ -2,12 +2,12 @@ use fission_core::authoring::{BuildCtx, LoweringContext};
 use fission_core::internal::build_layout_tree;
 use fission_core::ui::{Column, Container, Scroll, Text, Widget};
 use fission_core::{
-    ActionEnvelope, ActionId, Env, GlobalState, InputEvent, KeyCode, KeyEvent, LayoutDirection,
-    Runtime, RuntimeState, View, WidgetId, WidgetIdExt, build,
+    build, ActionEnvelope, ActionId, Env, GlobalState, InputEvent, KeyCode, KeyEvent,
+    LayoutDirection, Runtime, RuntimeState, View, WidgetId, WidgetIdExt,
 };
 use fission_ir::{
-    CoreIR, LayoutOp, Op, PaintOp, Role, SemanticOrientation, Semantics,
     op::{BoxAlignment, Color, Fill, Length},
+    CoreIR, LayoutOp, Op, PaintOp, Role, SemanticOrientation, Semantics,
 };
 use fission_layout::{LayoutEngine, LayoutSize};
 use fission_theme::{
@@ -330,10 +330,8 @@ fn tabs_consume_track_and_active_tab_recipe_without_zero_height_underline() {
     };
     assert_eq!(style.padding, Some(points([1.0, 2.0, 3.0, 4.0])));
     assert_eq!(style.alignment, BoxAlignment::Start);
-    assert!(
-        descendant_ops(&ir, track_layout_id)
-            .any(|op| { matches!(op, Op::Layout(LayoutOp::Flex { gap: Some(7.0), .. })) })
-    );
+    assert!(descendant_ops(&ir, track_layout_id)
+        .any(|op| { matches!(op, Op::Layout(LayoutOp::Flex { gap: Some(7.0), .. })) }));
     assert_surface_recipe(
         &ir,
         track_layout_id,
@@ -352,10 +350,8 @@ fn tabs_consume_track_and_active_tab_recipe_without_zero_height_underline() {
     assert_eq!(style.height, Some(Length::Points(31.0)));
     assert_eq!(style.padding, Some(points([4.0, 5.0, 6.0, 7.0])));
     assert_eq!(style.alignment, BoxAlignment::Center);
-    assert!(
-        descendant_ops(&ir, tab_layout_id)
-            .any(|op| { matches!(op, Op::Layout(LayoutOp::Flex { gap: Some(9.0), .. })) })
-    );
+    assert!(descendant_ops(&ir, tab_layout_id)
+        .any(|op| { matches!(op, Op::Layout(LayoutOp::Flex { gap: Some(9.0), .. })) }));
     assert_surface_recipe(
         &ir,
         tab_layout_id,

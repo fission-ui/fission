@@ -54,8 +54,11 @@ pub(crate) fn register_web_download_file_capability(registry: &mut AsyncRegistry
                     let bytes = Uint8Array::from(chunk.as_ref());
                     chunks.push(bytes.as_ref());
                 }
-                start_browser_download(&payload.filename, &payload.content_type, &chunks)
-                    .map_err(|error| FileSystemError::new("download_failed", crate::js_error_to_string(error)))
+                start_browser_download(&payload.filename, &payload.content_type, &chunks).map_err(
+                    |error| {
+                        FileSystemError::new("download_failed", crate::js_error_to_string(error))
+                    },
+                )
             })
             .await
         },
@@ -84,10 +87,7 @@ mod tests {
 
     #[test]
     fn download_metadata_requires_a_filename_and_content_type() {
-        assert_eq!(
-            validate_metadata("report.txt", "text/plain"),
-            Ok(())
-        );
+        assert_eq!(validate_metadata("report.txt", "text/plain"), Ok(()));
         assert_eq!(
             validate_metadata("  ", "text/plain").unwrap_err().code,
             "invalid_filename"

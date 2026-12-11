@@ -129,12 +129,10 @@ fn html_write_error(error: arboard::Error) -> ClipboardError {
     match error {
         arboard::Error::ClipboardNotSupported
         | arboard::Error::ConversionFailure
-        | arboard::Error::ContentNotAvailable => {
-            ClipboardError::new(
-                "unsupported",
-                format!("desktop clipboard cannot preserve text/html: {message}"),
-            )
-        }
+        | arboard::Error::ContentNotAvailable => ClipboardError::new(
+            "unsupported",
+            format!("desktop clipboard cannot preserve text/html: {message}"),
+        ),
         _ => ClipboardError::new(
             "clipboard_write_failed",
             format!("could not write text/html to the desktop clipboard: {message}"),

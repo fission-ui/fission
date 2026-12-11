@@ -100,7 +100,8 @@ mod tests {
     #[test]
     fn streamed_download_payload_preserves_metadata_and_bytes() {
         let ctx = CapabilityCtx::new_runtime(1, DataStreamRegistry::new());
-        let stream = ctx.register_data_stream(single_chunk_data_stream(b"first\nsecond".as_slice()));
+        let stream =
+            ctx.register_data_stream(single_chunk_data_stream(b"first\nsecond".as_slice()));
         let expected = b"first\nsecond";
         let result = run_ready(download_file_with(
             DownloadFileRequest {

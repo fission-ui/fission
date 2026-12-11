@@ -105,7 +105,10 @@ mod tests {
         };
 
         let encoded = serde_json::to_vec(&received).unwrap();
-        assert_eq!(serde_json::from_slice::<IncomingFileReceived>(&encoded).unwrap(), received);
+        assert_eq!(
+            serde_json::from_slice::<IncomingFileReceived>(&encoded).unwrap(),
+            received
+        );
         let value: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
         assert!(value["file"].get("uri").is_none());
         assert!(value["file"].get("path").is_none());
@@ -118,6 +121,9 @@ mod tests {
             preferred_chunk_bytes: Some(8192),
         };
         let encoded = serde_json::to_vec(&request).unwrap();
-        assert_eq!(serde_json::from_slice::<OpenIncomingFileRequest>(&encoded).unwrap(), request);
+        assert_eq!(
+            serde_json::from_slice::<OpenIncomingFileRequest>(&encoded).unwrap(),
+            request
+        );
     }
 }

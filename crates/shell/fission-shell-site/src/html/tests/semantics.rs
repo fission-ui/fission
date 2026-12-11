@@ -30,7 +30,9 @@ fn current_items_use_aria_current_and_selected_is_limited_to_supported_roles() {
             .selected(true),
     );
     assert!(selected_row_header.body_html.contains("role=\"rowheader\""));
-    assert!(selected_row_header.body_html.contains("aria-selected=\"true\""));
+    assert!(selected_row_header
+        .body_html
+        .contains("aria-selected=\"true\""));
 }
 
 #[test]

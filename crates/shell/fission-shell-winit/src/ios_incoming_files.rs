@@ -140,8 +140,7 @@ fn fallback_delegate_class() -> Option<&'static Class> {
         if let Some(class) = Class::get("FissionIncomingFileDelegate") {
             return class as *const Class as usize;
         }
-        let Some(mut declaration) =
-            ClassDecl::new("FissionIncomingFileDelegate", class!(NSObject))
+        let Some(mut declaration) = ClassDecl::new("FissionIncomingFileDelegate", class!(NSObject))
         else {
             return 0;
         };
@@ -178,7 +177,11 @@ extern "C" fn incoming_application_open_url(
         let handled = unsafe { original(_this, _selector, application, url, options) };
         return if is_file { YES } else { handled };
     }
-    if is_file { YES } else { NO }
+    if is_file {
+        YES
+    } else {
+        NO
+    }
 }
 
 /// Returns whether `url` was a local file and its coordinated read was scheduled.
@@ -233,15 +236,13 @@ unsafe fn receive_file_url(url: *mut Object, cold_start: bool) -> bool {
             };
             let byte_len = file.metadata().ok().map(|metadata| metadata.len());
             let content_type = crate::ios_file_picker::content_type_for_name(&name);
-            let stream: BoxFissionDataStream =
-                Box::pin(IncomingFileReadStream::new(file));
+            let stream: BoxFissionDataStream = Box::pin(IncomingFileReadStream::new(file));
             if let Err(error) =
                 deliver_native_file(name, content_type, byte_len, cold_start, stream)
             {
                 eprintln!("fission-shell-winit: incoming iOS file was rejected: {error}");
             }
-        })
-    {
+        }) {
         Ok(_) => true,
         Err(error) => {
             if cold_start {
@@ -285,9 +286,6 @@ unsafe fn ns_string(value: *mut Object) -> Option<String> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn fission_ios_receive_opened_file(
-    url: *mut c_void,
-    cold_start: u8,
-) {
+pub unsafe extern "C" fn fission_ios_receive_opened_file(url: *mut c_void, cold_start: u8) {
     let _ = receive_file_url(url.cast(), cold_start != 0);
 }

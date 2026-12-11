@@ -714,7 +714,8 @@ mod tests {
     fn download_file_request_round_trips_metadata_and_stream_handle() {
         let request = DownloadFileRequest {
             filename: "report.docx".into(),
-            content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into(),
+            content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                .into(),
             source: FileWriteSource::Stream(DataStreamId(42)),
         };
 

@@ -2,9 +2,7 @@ use crate::authoring::Lower;
 use crate::lowering::{IrBuilder, LoweringContext};
 use crate::ui::Widget;
 use crate::ActionEnvelope;
-use fission_ir::{
-    semantics::ActionTrigger, ActionEntry, LayoutOp, Op, Role, Semantics, WidgetId,
-};
+use fission_ir::{semantics::ActionTrigger, ActionEntry, LayoutOp, Op, Role, Semantics, WidgetId};
 use serde::{Deserialize, Serialize};
 
 pub use fission_ir::op::{

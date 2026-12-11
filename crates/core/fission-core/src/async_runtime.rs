@@ -483,9 +483,7 @@ mod job_context_tests {
 #[cfg(test)]
 mod service_context_tests {
     use super::{EmitFn, ServiceCtx, ServiceSpec};
-    use crate::{
-        single_chunk_data_stream, Bytes, DataStreamRegistry, FissionDataStreamErrorKind,
-    };
+    use crate::{single_chunk_data_stream, Bytes, DataStreamRegistry, FissionDataStreamErrorKind};
     use futures_core::Stream;
     use std::sync::Arc;
     use std::task::{Context, Poll, Waker};
@@ -513,9 +511,9 @@ mod service_context_tests {
             streams,
             emit,
         );
-        let id = service.register_data_stream(single_chunk_data_stream(
-            Bytes::from_static(b"snapshot bytes"),
-        ));
+        let id = service.register_data_stream(single_chunk_data_stream(Bytes::from_static(
+            b"snapshot bytes",
+        )));
 
         let mut reader = service.open_data_stream(id).unwrap();
         let mut context = Context::from_waker(Waker::noop());

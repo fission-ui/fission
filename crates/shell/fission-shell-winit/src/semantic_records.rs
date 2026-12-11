@@ -166,9 +166,9 @@ pub(crate) fn web_grid_canvas_semantics(
             .iter()
             .filter(|child| child.role == "row")
             .collect::<Vec<_>>();
-        if !owned_rows.iter().any(|row| {
-            web_grid_has_role(row, active_descendant, "gridcell")
-        })
+        if !owned_rows
+            .iter()
+            .any(|row| web_grid_has_role(row, active_descendant, "gridcell"))
         {
             return None;
         }
@@ -222,8 +222,18 @@ pub(crate) fn web_grid_semantics(records: &[SemanticRecord]) -> Vec<WebGridSeman
     grids.sort_by(|left, right| {
         let left_record = records_by_dom_id.get(&web_grid_dom_id_number(&left.dom_id));
         let right_record = records_by_dom_id.get(&web_grid_dom_id_number(&right.dom_id));
-        let left_bounds = left_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
-        let right_bounds = right_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        let left_bounds = left_record.map(|record| {
+            record
+                .node
+                .visible_bounds
+                .unwrap_or(record.node.logical_bounds)
+        });
+        let right_bounds = right_record.map(|record| {
+            record
+                .node
+                .visible_bounds
+                .unwrap_or(record.node.logical_bounds)
+        });
         compare_web_grid_bounds(left_bounds, right_bounds)
             .then_with(|| left.dom_id.cmp(&right.dom_id))
     });
@@ -272,7 +282,8 @@ fn project_web_grid_node(
             child.semantics.role,
             Role::TableRow | Role::TableCell | Role::ColumnHeader | Role::RowHeader
         ) {
-            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
+            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id)
+            {
                 children.push(projected);
             }
         } else {
@@ -282,8 +293,18 @@ fn project_web_grid_node(
     children.sort_by(|left, right| {
         let left_record = records_by_dom_id.get(&web_grid_dom_id_number(&left.dom_id));
         let right_record = records_by_dom_id.get(&web_grid_dom_id_number(&right.dom_id));
-        let left_bounds = left_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
-        let right_bounds = right_record.map(|record| record.node.visible_bounds.unwrap_or(record.node.logical_bounds));
+        let left_bounds = left_record.map(|record| {
+            record
+                .node
+                .visible_bounds
+                .unwrap_or(record.node.logical_bounds)
+        });
+        let right_bounds = right_record.map(|record| {
+            record
+                .node
+                .visible_bounds
+                .unwrap_or(record.node.logical_bounds)
+        });
         compare_web_grid_bounds(left_bounds, right_bounds)
             .then_with(|| left.dom_id.cmp(&right.dom_id))
     });
@@ -292,7 +313,10 @@ fn project_web_grid_node(
         widget_id: record.id,
         dom_id: web_grid_dom_id(record.id),
         role,
-        label: record.accessible_name.clone().or_else(|| record.node.label.clone()),
+        label: record
+            .accessible_name
+            .clone()
+            .or_else(|| record.node.label.clone()),
         value: record.node.value.clone(),
         selected: record.node.selected,
         disabled: record.node.disabled,
@@ -301,19 +325,17 @@ fn project_web_grid_node(
             .described_by
             .iter()
             .filter(|id| {
-                records_by_dom_id
-                    .get(&id.as_u128())
-                    .is_some_and(|record| {
-                        record.node.visible_bounds.is_some()
-                            && matches!(
-                                record.semantics.role,
-                                Role::Table
-                                    | Role::TableRow
-                                    | Role::TableCell
-                                    | Role::ColumnHeader
-                                    | Role::RowHeader
-                            )
-                    })
+                records_by_dom_id.get(&id.as_u128()).is_some_and(|record| {
+                    record.node.visible_bounds.is_some()
+                        && matches!(
+                            record.semantics.role,
+                            Role::Table
+                                | Role::TableRow
+                                | Role::TableCell
+                                | Role::ColumnHeader
+                                | Role::RowHeader
+                        )
+                })
             })
             .map(|id| web_grid_dom_id(*id))
             .collect(),
@@ -342,7 +364,8 @@ fn append_web_grid_descendants(
             child.semantics.role,
             Role::TableRow | Role::TableCell | Role::ColumnHeader | Role::RowHeader
         ) {
-            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id) {
+            if let Some(projected) = project_web_grid_node(child, records_by_id, records_by_dom_id)
+            {
                 output.push(projected);
             }
         } else {
@@ -409,12 +432,7 @@ pub(crate) fn web_text_semantic_children(
     for children in children_by_parent.values_mut() {
         children.sort_by_key(|record| record.node.text_range.map(|(start, end)| (start, end)));
     }
-    project_web_text_children(
-        text,
-        0..text.len(),
-        &owner_id,
-        &children_by_parent,
-    )
+    project_web_text_children(text, 0..text.len(), &owner_id, &children_by_parent)
 }
 
 fn project_web_text_children(
@@ -436,18 +454,16 @@ fn project_web_text_children(
             if cursor < start {
                 projected.push(WebTextSemanticChild::Text(text[cursor..start].to_owned()));
             }
-            if let Some(node) = project_web_text_span(
-                text,
-                record,
-                children_by_parent,
-            ) {
+            if let Some(node) = project_web_text_span(text, record, children_by_parent) {
                 projected.push(WebTextSemanticChild::Span(node));
                 cursor = end;
             }
         }
     }
     if cursor < range.end {
-        projected.push(WebTextSemanticChild::Text(text[cursor..range.end].to_owned()));
+        projected.push(WebTextSemanticChild::Text(
+            text[cursor..range.end].to_owned(),
+        ));
     }
     projected
 }
@@ -458,15 +474,15 @@ fn project_web_text_span(
     children_by_parent: &HashMap<&str, Vec<&SemanticRecord>>,
 ) -> Option<WebTextSemanticNode> {
     let (start, end) = record.node.text_range?;
-    if start >= end || end > text.len() || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+    if start >= end
+        || end > text.len()
+        || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end)
+    {
         return None;
     }
-    let children = project_web_text_children(
-        text,
-        start..end,
-        &record.node.widget_id,
-        children_by_parent,
-    );
+    let children =
+        project_web_text_children(text, start..end, &record.node.widget_id, children_by_parent);
     let bounds = record
         .node
         .visible_bounds
@@ -613,7 +629,12 @@ pub(crate) fn collect_semantic_records_with_runtime(
             "Link" => 4,
             _ => 5,
         };
-        (start, std::cmp::Reverse(end), role_order, record.id.as_u128())
+        (
+            start,
+            std::cmp::Reverse(end),
+            role_order,
+            record.id.as_u128(),
+        )
     });
     records.extend(custom_text_spans);
     records
@@ -625,7 +646,10 @@ fn update_runtime_semantic_bounds(
     runtime: &fission_core::Runtime,
     records: &mut [SemanticRecord],
 ) {
-    for record in records.iter_mut().filter(|record| record.node.text_range.is_none()) {
+    for record in records
+        .iter_mut()
+        .filter(|record| record.node.text_range.is_none())
+    {
         if let Some((text_owner, rects)) =
             fission_core::ui::widgets::text::rich_text_link_rects(ir, snap, record.id)
         {
@@ -747,12 +771,8 @@ fn custom_text_semantic_records(
         return None;
     }
     for character in &mut geometry {
-        character.bounds = runtime.map_custom_render_local_rect(
-            ir,
-            snap,
-            geometry_target,
-            character.bounds,
-        )?;
+        character.bounds =
+            runtime.map_custom_render_local_rect(ir, snap, geometry_target, character.bounds)?;
     }
 
     let mut byte_boundaries = spans
@@ -779,7 +799,10 @@ fn custom_text_semantic_records(
     let mut child_indices_by_parent: HashMap<_, Vec<_>> = HashMap::new();
     for (index, span) in spans.iter().enumerate() {
         if let Some(parent) = span.parent {
-            child_indices_by_parent.entry(parent).or_default().push(index);
+            child_indices_by_parent
+                .entry(parent)
+                .or_default()
+                .push(index);
         }
     }
     for child_indices in child_indices_by_parent.values_mut() {
@@ -851,7 +874,10 @@ fn custom_text_semantic_records(
             hyperlink,
             ..Semantics::default()
         };
-        if matches!(span.role, fission_core::public::CustomTextSemanticRole::Link) {
+        if matches!(
+            span.role,
+            fission_core::public::CustomTextSemanticRole::Link
+        ) {
             span_semantics.focusable = true;
         }
         let child_ids = child_indices_by_parent
@@ -927,7 +953,10 @@ fn custom_text_semantic_records(
             semantics: span_semantics,
             node: semantic_node,
             accessible_name: span.accessible_name.clone(),
-            link_fragments: visible_rects.iter().map(|rect| bounds_from_rect(*rect)).collect(),
+            link_fragments: visible_rects
+                .iter()
+                .map(|rect| bounds_from_rect(*rect))
+                .collect(),
         });
     }
     Some(records)
@@ -968,16 +997,12 @@ fn custom_text_characters_share_line(
             CustomTextDirection::LeftToRight | CustomTextDirection::RightToLeft,
             CustomTextDirection::LeftToRight | CustomTextDirection::RightToLeft,
         ) => {
-            left.bounds.y().max(right.bounds.y())
-                < left.bounds.bottom().min(right.bounds.bottom())
+            left.bounds.y().max(right.bounds.y()) < left.bounds.bottom().min(right.bounds.bottom())
         }
         (
             CustomTextDirection::TopToBottom | CustomTextDirection::BottomToTop,
             CustomTextDirection::TopToBottom | CustomTextDirection::BottomToTop,
-        ) => {
-            left.bounds.x().max(right.bounds.x())
-                < left.bounds.right().min(right.bounds.right())
-        }
+        ) => left.bounds.x().max(right.bounds.x()) < left.bounds.right().min(right.bounds.right()),
         _ => false,
     }
 }

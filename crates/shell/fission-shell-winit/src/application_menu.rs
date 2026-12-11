@@ -61,7 +61,10 @@ impl ActiveApplicationMenu {
         let menu = Menu::with_items(&[&application_menu])
             .context("failed to create the application menu bar")?;
         menu.init_for_nsapp();
-        Ok(Self { _menu: menu, config })
+        Ok(Self {
+            _menu: menu,
+            config,
+        })
     }
 
     pub(crate) fn action_for_event(&self, event: &MenuEvent) -> Option<ActionEnvelope> {

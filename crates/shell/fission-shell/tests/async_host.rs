@@ -127,7 +127,10 @@ fn registering_a_fallback_capability_keeps_an_existing_provider() {
         },
     );
 
-    assert!(!installed, "a fallback must not replace a provider registered by the app");
+    assert!(
+        !installed,
+        "a fallback must not replace a provider registered by the app"
+    );
     let (tx, rx) = mpsc::channel();
     assert!(registry.spawn_capability(
         DOWNLOAD_FILE.name,
