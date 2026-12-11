@@ -1,4 +1,8 @@
 use super::*;
+use crate::semantic_records::{
+    collect_semantic_records_with_runtime, web_text_semantic_children, web_text_semantic_role,
+    SemanticRecord, WebTextSemanticChild,
+};
 
 #[test]
 fn get_tree_metadata_keeps_identifier_separate_and_masks_value() {
@@ -120,7 +124,10 @@ fn get_tree_marks_only_the_runtime_focused_semantic_node() {
         .expect("the other control is present in the semantic tree");
     assert!(focused_record.node.focused);
     assert!(!background_record.node.focused);
-    assert_eq!(records.iter().filter(|record| record.node.focused).count(), 1);
+    assert_eq!(
+        records.iter().filter(|record| record.node.focused).count(),
+        1
+    );
 }
 
 #[test]
@@ -278,7 +285,14 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
     assert_eq!(grid.label.as_deref(), Some("Worksheet"));
     assert_eq!(grid.children.len(), 2);
     assert_eq!(grid.children[0].role, "row");
-    assert_eq!(grid.children[0].children.iter().map(|node| node.role).collect::<Vec<_>>(), vec!["columnheader", "columnheader"]);
+    assert_eq!(
+        grid.children[0]
+            .children
+            .iter()
+            .map(|node| node.role)
+            .collect::<Vec<_>>(),
+        vec!["columnheader", "columnheader"]
+    );
     assert_eq!(grid.children[0].children[0].label.as_deref(), Some("A"));
     assert_eq!(grid.children[1].role, "row");
     assert_eq!(
@@ -290,7 +304,10 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
         vec!["rowheader", "gridcell", "gridcell"]
     );
     assert_eq!(grid.children[1].children[0].label.as_deref(), Some("1"));
-    assert_eq!(grid.children[1].children[1].label.as_deref(), Some("one; A1"));
+    assert_eq!(
+        grid.children[1].children[1].label.as_deref(),
+        Some("one; A1")
+    );
     assert_eq!(grid.children[1].children[2].value.as_deref(), Some("two"));
     assert_eq!(grid.children[1].children[2].selected, Some(true));
     assert_eq!(grid.children[1].children[2].widget_id, cell_b);
@@ -365,12 +382,8 @@ fn web_canvas_owns_rows_from_only_the_first_grid_with_a_valid_active_cell() {
         )],
     );
 
-    let selected = web_grid_canvas_semantics(&[
-        invalid_grid,
-        active_grid,
-        later_active_grid,
-    ])
-    .expect("one grid has an active descendant in an owned row");
+    let selected = web_grid_canvas_semantics(&[invalid_grid, active_grid, later_active_grid])
+        .expect("one grid has an active descendant in an owned row");
 
     assert_eq!(selected.grid_dom_id, "active-grid");
     assert_eq!(selected.label.as_deref(), Some("active-grid"));
@@ -928,7 +941,10 @@ fn web_text_range_geometry_tracks_viewport_pan_and_partial_clipping() {
         .expect("heading range record");
     assert!(heading.node.logical_bounds.x < 0.0);
     assert!(heading.node.logical_bounds.x + heading.node.logical_bounds.width > 0.0);
-    let visible = heading.node.visible_bounds.expect("partially visible range");
+    let visible = heading
+        .node
+        .visible_bounds
+        .expect("partially visible range");
     assert!(visible.x >= 0.0 && visible.y >= 0.0);
     assert!(visible.x + visible.width <= 20.0);
     assert!(visible.y + visible.height <= 20.0);
@@ -943,9 +959,7 @@ fn flatten_web_text_children(children: &[WebTextSemanticChild], output: &mut Str
     for child in children {
         match child {
             WebTextSemanticChild::Text(text) => output.push_str(text),
-            WebTextSemanticChild::Span(span) => {
-                flatten_web_text_children(&span.children, output)
-            }
+            WebTextSemanticChild::Span(span) => flatten_web_text_children(&span.children, output),
         }
     }
 }
@@ -958,7 +972,10 @@ fn web_math_semantics_keep_the_object_character_and_publish_name_and_role() {
         .iter()
         .find(|record| record.node.role == "Math")
         .expect("math semantic record");
-    assert_eq!(math_record.node.label.as_deref(), Some("x squared plus y squared"));
+    assert_eq!(
+        math_record.node.label.as_deref(),
+        Some("x squared plus y squared")
+    );
 
     let owner = records
         .iter()
@@ -980,7 +997,10 @@ fn web_math_semantics_keep_the_object_character_and_publish_name_and_role() {
             _ => None,
         })
         .expect("math web semantic span");
-    assert_eq!(math.accessible_name.as_deref(), Some("x squared plus y squared"));
+    assert_eq!(
+        math.accessible_name.as_deref(),
+        Some("x squared plus y squared")
+    );
     assert_eq!(web_text_semantic_role(&math.role), "math");
 }
 
@@ -1021,7 +1041,10 @@ fn web_text_projection_keeps_nested_ranges_in_order_without_repeated_labels() {
     assert_eq!(list.role, "List");
     assert_eq!(item.role, "ListItem");
     assert_eq!(link.role, "Link");
-    assert_eq!(link.range, initial_text.find("link").unwrap_or(0)..initial_text.len());
+    assert_eq!(
+        link.range,
+        initial_text.find("link").unwrap_or(0)..initial_text.len()
+    );
     assert_eq!(
         link.hyperlink.as_ref().map(|link| link.href.as_str()),
         Some("https://example.com/section")

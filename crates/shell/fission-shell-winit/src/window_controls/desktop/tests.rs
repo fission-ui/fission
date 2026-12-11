@@ -250,7 +250,10 @@ fn create_window_completion_waits_for_the_event_loop() {
     assert!(outcome.changed);
     assert!(!outcome.close);
     assert_eq!(outcome.create_windows.len(), 1);
-    assert!(response.try_recv().is_err());
+    assert_eq!(
+        response.try_recv().expect("completion should stay open"),
+        None
+    );
 
     outcome
         .create_windows
@@ -260,7 +263,7 @@ fn create_window_completion_waits_for_the_event_loop() {
         .complete(Ok(()));
     assert_eq!(
         response.try_recv().expect("completion should be delivered"),
-        Ok(())
+        Some(Ok(()))
     );
 }
 
@@ -286,13 +289,13 @@ fn create_window_after_close_is_rejected() {
     assert!(outcome.create_windows.is_empty());
     assert_eq!(
         close_response.try_recv().expect("close should complete"),
-        Ok(())
+        Some(Ok(()))
     );
     assert_eq!(
         create_response
             .try_recv()
             .expect("creation should be rejected"),
-        Err(WindowControlError::Unavailable)
+        Some(Err(WindowControlError::Unavailable))
     );
 }
 

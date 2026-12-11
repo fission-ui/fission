@@ -469,15 +469,15 @@ fn custom_text_semantic_ranges_group_existing_runs_and_follow_insertions() {
         build_structured_text_accessibility("New Title 🙂 item link");
     assert_eq!(input_id, inserted_input_id);
 
-    let span_node = |built: &BuiltTreeUpdate, role| {
+    fn span_node(built: &BuiltTreeUpdate, role: AccessRole) -> (NodeId, &Node) {
         built
             .update
             .nodes
             .iter()
             .find_map(|(id, node)| (node.role() == role).then_some((*id, node)))
             .expect("semantic range node")
-    };
-    let (paragraph_id, paragraph) = span_node(&initial, AccessRole::Paragraph);
+    }
+    let (_, paragraph) = span_node(&initial, AccessRole::Paragraph);
     let (heading_id, heading) = span_node(&initial, AccessRole::Heading);
     let (list_id, list) = span_node(&initial, AccessRole::List);
     let (item_id, item) = span_node(&initial, AccessRole::ListItem);
