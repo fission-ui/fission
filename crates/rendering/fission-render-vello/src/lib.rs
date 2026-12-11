@@ -3120,7 +3120,6 @@ impl<'a> VelloRenderer<'a> {
                                         && text_culling::paragraph_paint_fits_layout_clip(
                                             &rich,
                                             &segment.shape_byte_range,
-                                            *underline,
                                         )
                                     {
                                         fallback_y = segment_y + segment_height;
