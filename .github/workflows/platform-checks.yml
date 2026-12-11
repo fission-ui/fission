@@ -102,8 +102,8 @@ jobs:
       - name: Test owned serving and readiness without canonicalisation
         run: cargo test --locked -p fission-command-site
 
-      - name: Test generated platform scripts
-        run: cargo test -p cargo-fission
+      - name: Test generated platform scripts and the default Terminal shell
+        run: cargo test --locked -p cargo-fission -p fission-shell-terminal
 
       - name: Test release tutorial examples and API parity
         run: cargo test --locked -p compose-example --test release_post

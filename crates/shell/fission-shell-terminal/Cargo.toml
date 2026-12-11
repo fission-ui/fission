@@ -41,3 +41,4 @@ fission-store-sqlite = { path = "../../core/fission-store-sqlite", optional = tr
 fission-theme = { path = "../../core/fission-theme", version = "0.16.0" }
 fission-test-driver = { path = "../../tools/fission-test-driver", version = "0.16.0" }
 base64 = "0.22"
+serde_json = "1"

@@ -3420,6 +3420,7 @@ dependencies = [
  "fission-test-driver",
  "fission-theme",
  "image 0.25.8",
+ "serde_json",
  "unicode-segmentation",
  "unicode-width",
 ]

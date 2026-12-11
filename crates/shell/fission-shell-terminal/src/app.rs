@@ -685,24 +685,22 @@ where
     fn fail_unsupported_download_effects(&mut self) -> Result<bool> {
         use fission_core::CapabilityInvocationPayload;
 
-        let mut retained = Vec::new();
+        // This shell configuration has no host stream registry. Reject the
+        // capability without decoding its input or touching a stream ID.
+        let (downloads, retained): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.runtime.pending_effects)
+                .into_iter()
+                .partition(|envelope| {
+                    matches!(
+                        &envelope.effect,
+                        Effect::Capability(CapabilityInvocationPayload::Operation(operation))
+                            if operation.capability_name == fission_core::DOWNLOAD_FILE.name
+                    )
+                });
+        // Restore unrelated effects before callbacks dispatch more work.
+        self.runtime.pending_effects = retained;
         let mut changed = false;
-        for envelope in std::mem::take(&mut self.runtime.pending_effects) {
-            let Effect::Capability(CapabilityInvocationPayload::Operation(operation)) =
-                &envelope.effect
-            else {
-                retained.push(envelope);
-                continue;
-            };
-            if operation.capability_name != fission_core::DOWNLOAD_FILE.name {
-                retained.push(envelope);
-                continue;
-            }
-            let request: fission_core::DownloadFileRequest =
-                serde_json::from_slice(&operation.request)?;
-            if let fission_core::FileWriteSource::Stream(id) = request.source {
-                self.async_registry.release_data_stream(id);
-            }
+        for envelope in downloads {
             if envelope
                 .resource
                 .as_ref()
@@ -733,9 +731,6 @@ where
                 changed = true;
             }
         }
-        let mut newly_enqueued = std::mem::take(&mut self.runtime.pending_effects);
-        retained.append(&mut newly_enqueued);
-        self.runtime.pending_effects = retained;
         Ok(changed)
     }
 
@@ -1187,5 +1182,89 @@ mod navigation_tests {
         assert_eq!(state.path, "/startup");
         assert_eq!(state.changes, 2);
         assert_eq!(app.env.current_route.pathname, "/initial");
+    }
+}
+
+#[cfg(all(test, not(feature = "store")))]
+mod download_tests {
+    use super::*;
+    use fission_core::capability::OperationCapabilityInvocation;
+    use fission_core::registry::Handler;
+    use fission_core::{
+        CapabilityInvocationPayload, DataStreamId, DownloadFileRequest, EffectEnvelope,
+        FileSystemError, FileWriteSource, DOWNLOAD_FILE,
+    };
+
+    #[derive(Debug, Default)]
+    struct DownloadState {
+        errors: Vec<FileSystemError>,
+    }
+
+    impl GlobalState for DownloadState {}
+
+    #[test]
+    fn terminal_without_store_reports_typed_unsupported_for_downloads() {
+        let mut app = TerminalApp::<DownloadState, _>::new(fission_core::ui::Text::new("download"));
+        // Use an existing typed action as the effect's callback; this test does
+        // not register or dispatch a navigation request.
+        let mut registry = ActionRegistry::<DownloadState>::new();
+        let record_error: Handler<DownloadState, ShellRouteChanged> = |state, _, ctx| {
+            state.errors.push(
+                ctx.input
+                    .capability_error(DOWNLOAD_FILE)
+                    .expect("typed download error"),
+            );
+        };
+        registry.register(record_error);
+        app.absorb_registry(registry);
+
+        let unrelated = EffectEnvelope {
+            req_id: 1,
+            effect: Effect::Runtime(RuntimeEffect::ReleaseResource { resource_id: 23 }),
+            on_ok: None,
+            on_err: None,
+            service_bindings: None,
+            resource: None,
+        };
+        app.runtime.pending_effects.push(unrelated.clone());
+        for (index, source) in [
+            FileWriteSource::Bytes(vec![3]),
+            FileWriteSource::Stream(DataStreamId(5)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = DownloadFileRequest {
+                filename: "report.txt".into(),
+                content_type: "text/plain".into(),
+                source,
+            };
+            let on_err = ShellRouteChanged {
+                location: RouteLocation::new("/download-error"),
+            };
+            app.runtime.pending_effects.push(EffectEnvelope {
+                req_id: index as u64 + 2,
+                effect: Effect::Capability(CapabilityInvocationPayload::Operation(
+                    OperationCapabilityInvocation {
+                        capability_name: DOWNLOAD_FILE.name.into(),
+                        request: serde_json::to_vec(&request).expect("encode download request"),
+                    },
+                )),
+                on_ok: None,
+                on_err: Some(on_err.into()),
+                service_bindings: None,
+                resource: None,
+            });
+        }
+
+        assert!(app.update_state().expect("drain download effects"));
+        assert_eq!(app.runtime.pending_effects, vec![unrelated]);
+        assert_eq!(
+            app.runtime
+                .get_global_state::<DownloadState>()
+                .unwrap()
+                .errors,
+            vec![FileSystemError::unsupported("download_file"); 2]
+        );
     }
 }
