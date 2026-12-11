@@ -84,25 +84,6 @@ if [[ "$script" == *"cargo\", \"metadata\""* || "$script" == *"metadata = json.l
   printf '%s\n' "$FAKE_TARGET_DIR"
   exit 0
 fi
-if [[ "$script" == *"android:minSdkVersion"* ]]; then
-  if [[ "${1:-}" == "-" ]]; then
-shift
-  fi
-  source="$1"
-  dest="$2"
-  min_api="$3"
-  target_api="$4"
-  has_code=false
-  if [[ -f "$(dirname "$dest")/apk-root/classes.dex" ]]; then
-has_code=true
-  fi
-  sed -E \
--e "s/android:minSdkVersion=\"[0-9]+\"/android:minSdkVersion=\"$min_api\"/" \
--e "s/android:targetSdkVersion=\"[0-9]+\"/android:targetSdkVersion=\"$target_api\"/" \
--e "s/android:hasCode=\"(true|false)\"/android:hasCode=\"$has_code\"/" \
-"$source" > "$dest"
-  exit 0
-fi
 printf 'unsupported fake python3 script\n%s\n' "$script" >&2
 exit 2
 "#,
@@ -174,142 +155,108 @@ exit 2
 
 #[cfg(unix)]
 fn write_fake_android_tools(android_home: &std::path::Path, fake_bin: &std::path::Path) {
-    let build_tools = android_home.join("build-tools/35.0.0");
     let ndk_bin = android_home.join("ndk/27.0.0/toolchains/llvm/prebuilt/linux-x86_64/bin");
     fs::create_dir_all(android_home.join("platforms/android-35")).unwrap();
-    fs::write(android_home.join("platforms/android-35/android.jar"), "").unwrap();
-    fs::create_dir_all(&build_tools).unwrap();
     fs::create_dir_all(&ndk_bin).unwrap();
-    fs::write(ndk_bin.join("aarch64-linux-android24-clang"), "").unwrap();
-    fs::write(ndk_bin.join("llvm-ar"), "").unwrap();
 
     write_executable(
-        build_tools.join("aapt"),
+        fake_bin.join("cargo"),
         r#"#!/usr/bin/env bash
 set -euo pipefail
-out=""
-manifest=""
-args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do
-  case "${args[$i]}" in
--F) out="${args[$((i + 1))]}" ;;
--M) manifest="${args[$((i + 1))]}" ;;
-  esac
-done
-if [[ -z "$out" || -z "$manifest" ]]; then
-  printf 'fake aapt missing -F or -M\n' >&2
+if [[ "${2:-}" != --manifest-path || ! "${3:-}" -ef "$FAKE_ANDROID_MANIFEST" ]]; then
+  printf 'fake Android Cargo expected the generated native-entry manifest\n' >&2
   exit 2
 fi
-mkdir -p "$(dirname "$out")"
-{
-  printf 'AAPT_MANIFEST_BEGIN\n'
-  cat "$manifest"
-  printf '\nAAPT_MANIFEST_END\n'
-} > "$out"
+case "$1" in
+  build)
+    if [[ "${4:-}" != --lib || "${5:-}" != --target || "${6:-}" != aarch64-linux-android ]]; then
+      printf 'fake Android Cargo expected --lib --target aarch64-linux-android\n' >&2
+      exit 2
+    fi
+    profile=debug
+    if [[ "$#" == 7 && "$7" == --release ]]; then
+      profile=release
+    elif [[ "$#" != 6 ]]; then
+      printf 'unexpected fake Android Cargo build flags\n' >&2
+      exit 2
+    fi
+    lib_name=$(awk '
+      /^\[lib\]$/ { lib = 1; next }
+      /^\[/ { lib = 0 }
+      lib && /^name = / { gsub(/"/, "", $3); print $3 }
+    ' "$3")
+    if [[ -z "$lib_name" ]] || ! grep -Fxq 'crate-type = ["cdylib"]' "$3"; then
+      printf 'expected a named Android cdylib\n' >&2
+      exit 2
+    fi
+    artifact_dir="$FAKE_TARGET_DIR/$6/$profile"
+    mkdir -p "$artifact_dir"
+    printf 'fake %s cdylib\n' "$profile" > "$artifact_dir/lib${lib_name}.so"
+    ;;
+  metadata)
+    if [[ "$#" != 6 || "$4" != --format-version || "$5" != 1 || "$6" != --no-deps ]]; then
+      printf 'unexpected fake Android Cargo metadata flags\n' >&2
+      exit 2
+    fi
+    printf '%s\n' "$FAKE_CARGO_METADATA"
+    ;;
+  *)
+    printf 'unsupported fake Android Cargo command\n' >&2
+    exit 2
+    ;;
+esac
 "#,
-    );
-    write_executable(
-        build_tools.join("zipalign"),
-        r#"#!/usr/bin/env bash
-set -euo pipefail
-args=("$@")
-count=${#args[@]}
-input="${args[$((count - 2))]}"
-output="${args[$((count - 1))]}"
-cp "$input" "$output"
-"#,
-    );
-    write_executable(
-        build_tools.join("apksigner"),
-        r#"#!/usr/bin/env bash
-set -euo pipefail
-out=""
-input=""
-args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do
-  if [[ "${args[$i]}" == "--out" ]]; then
-out="${args[$((i + 1))]}"
-  fi
-done
-input="${args[$((${#args[@]} - 1))]}"
-if [[ -z "$out" ]]; then
-  printf 'fake apksigner missing --out\n' >&2
-  exit 2
-fi
-cp "$input" "$out"
-"#,
-    );
-    write_executable(
-        fake_bin.join("zip"),
-        r#"#!/usr/bin/env bash
-set -euo pipefail
-archive=""
-entries=()
-for arg in "$@"; do
-  if [[ "$arg" == -* ]]; then
-continue
-  fi
-  if [[ -z "$archive" ]]; then
-archive="$arg"
-  else
-entries+=("$arg")
-  fi
-done
-if [[ -z "$archive" ]]; then
-  printf 'fake zip missing archive\n' >&2
-  exit 2
-fi
-for entry in "${entries[@]}"; do
-  if [[ -d "$entry" ]]; then
-while IFS= read -r file; do
-  printf 'APK_ENTRY=%s\n' "$file" >> "$archive"
-done < <(find "$entry" -type f | sort)
-  elif [[ -f "$entry" ]]; then
-printf 'APK_ENTRY=%s\n' "$entry" >> "$archive"
-  fi
-done
-	"#,
     );
     write_executable(
         fake_bin.join("gradle"),
         r#"#!/usr/bin/env bash
 set -euo pipefail
-project=""
-args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do
-  if [[ "${args[$i]}" == "-p" ]]; then
-project="${args[$((i + 1))]}"
-  fi
-done
-if [[ -z "$project" ]]; then
-  printf 'fake gradle missing -p project\n' >&2
+if [[ "$#" != 3 || "$1" != -p ]]; then
+  printf 'fake Gradle expected -p project and one app task\n' >&2
   exit 2
 fi
-variant="debug"
-kind="apk"
-for arg in "$@"; do
-  if [[ "$arg" == *"Release"* ]]; then
-variant="release"
-  fi
-  if [[ "$arg" == *"bundle"* ]]; then
-kind="aab"
-  fi
-done
-if [[ "$kind" == "aab" ]]; then
-  artifact="$project/app/build/outputs/bundle/$variant/app-$variant.aab"
-  prefix="AAB"
-else
-  artifact="$project/app/build/outputs/apk/$variant/app-$variant.apk"
-  prefix="APK"
+project="$2"
+case "$3" in
+  :app:assembleDebug)
+    artifact="$project/app/build/outputs/apk/debug/app-debug.apk"
+    prefix=APK
+    ;;
+  :app:bundleRelease)
+    if [[ ! "${ANDROID_KEYSTORE:-}" -ef "$FAKE_ANDROID_KEYSTORE" ||
+          "${ANDROID_KEYSTORE_ALIAS:-}" != upload ||
+          -z "${ANDROID_KEYSTORE_PASSWORD:-}" ||
+          "${ANDROID_KEY_PASSWORD:-}" != "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+      printf 'fake Gradle did not receive the expected signing configuration\n' >&2
+      exit 2
+    fi
+    artifact="$project/app/build/outputs/bundle/release/app-release.aab"
+    prefix=AAB
+    ;;
+  *)
+    printf 'unsupported fake Gradle app task: %s\n' "$3" >&2
+    exit 2
+    ;;
+esac
+activity=rs/fission/runtime/FissionActivity.java
+jni="$project/app/src/main/jniLibs"
+if [[ ! -s "$project/java/$activity" || ! -d "$jni" ]] ||
+   ! grep -Fq 'java.srcDirs("../java")' "$project/app/build.gradle.kts" ||
+   ! grep -Fq 'jniLibs.srcDirs("src/main/jniLibs")' "$project/app/build.gradle.kts"; then
+  printf 'fake Gradle expected Java activity sources and staged JNI libraries\n' >&2
+  exit 2
 fi
 mkdir -p "$(dirname "$artifact")"
 {
+  printf 'GRADLE_TASK=%s\n' "$3"
+  printf 'GRADLE_SDK=%s-%s\n' "$ANDROID_MIN_API_LEVEL" "$ANDROID_TARGET_API_LEVEL"
+  printf 'GRADLE_ACTIVITY_SOURCE=%s\n' "$activity"
   printf 'GRADLE_MANIFEST_BEGIN\n'
   cat "$project/AndroidManifest.xml"
   printf '\nGRADLE_MANIFEST_END\n'
-  if [[ -d "$project/app/src/main/jniLibs" ]]; then
-(cd "$project/app/src/main/jniLibs" && find . -type f | sort | sed "s#^\./#${prefix}_ENTRY=lib/#")
-  fi
+  while IFS= read -r file; do
+    printf '%s_ENTRY=lib/%s\n' "$prefix" "${file#./}"
+    printf '%s_NATIVE_PAYLOAD=%s\n' "$prefix" "$(cat "$jni/$file")"
+  done < <(cd "$jni" && find . -type f | sort)
 } > "$artifact"
 "#,
     );
@@ -975,7 +922,7 @@ fn ios_package_script_executes_without_python_plistlib() {
 
 #[cfg(unix)]
 #[test]
-fn android_package_script_builds_native_only_apk_metadata() {
+fn android_package_scripts_stage_gradle_activity_and_native_library() {
     let dir = unique_dir("android-package-e2e");
     run([
         "fission",
@@ -1001,19 +948,36 @@ fn android_package_script_builds_native_only_apk_metadata() {
     let android_home = dir.join("fake-android-sdk");
     fs::create_dir_all(&fake_bin).unwrap();
     fs::create_dir_all(&fake_target).unwrap();
-    write_fake_cargo(&fake_bin);
-    write_fake_python3(&fake_bin);
     write_fake_android_tools(&android_home, &fake_bin);
-    let keystore = dir.join("debug.keystore");
-    fs::write(&keystore, "fake debug keystore").unwrap();
+    let keystore = dir.join("upload.keystore");
+    fs::write(&keystore, "fake release keystore").unwrap();
+    let native_manifest = dir.join("platforms/android/native-entry/Cargo.toml");
+    let cargo_metadata = serde_json::json!({"target_directory": fake_target}).to_string();
 
-    let output = Command::new("bash")
-        .arg("platforms/android/package-apk.sh")
-        .current_dir(&dir)
-        .env("PATH", path_with_fake_bin(&fake_bin))
-        .env("FAKE_TARGET_DIR", &fake_target)
-        .env("ANDROID_HOME", &android_home)
-        .env("ANDROID_DEBUG_KEYSTORE", &keystore)
+    let package_command = |script: &str, profile: &str| {
+        let mut command = Command::new("bash");
+        command
+            .arg(script)
+            .current_dir(&dir)
+            .env("PATH", path_with_fake_bin(&fake_bin))
+            .env("FAKE_TARGET_DIR", &fake_target)
+            .env("FAKE_ANDROID_MANIFEST", &native_manifest)
+            .env("FAKE_ANDROID_KEYSTORE", &keystore)
+            .env("FAKE_CARGO_METADATA", &cargo_metadata)
+            .env("FISSION_GRADLE", "gradle")
+            .env("ANDROID_HOME", &android_home)
+            .env("ANDROID_NDK", android_home.join("ndk/27.0.0"))
+            .env("ANDROID_PROFILE", profile)
+            .env_remove("ANDROID_TARGET_TRIPLE")
+            .env_remove("ANDROID_TOOLCHAIN")
+            .env_remove("ANDROID_API_LEVEL")
+            .env_remove("ANDROID_MIN_API_LEVEL")
+            .env_remove("ANDROID_TARGET_API_LEVEL")
+            .env_remove("ANDROID_KEY_PASSWORD");
+        command
+    };
+
+    let output = package_command("platforms/android/package-apk.sh", "debug")
         .output()
         .unwrap();
     assert!(
@@ -1025,22 +989,20 @@ fn android_package_script_builds_native_only_apk_metadata() {
 
     let apk = String::from_utf8(output.stdout).unwrap();
     let apk = PathBuf::from(apk.trim());
+    assert_eq!(apk.extension().and_then(|ext| ext.to_str()), Some("apk"));
     let apk_payload = fs::read_to_string(apk).unwrap();
     assert!(apk_payload.contains("android:hasCode=\"true\""));
     assert!(apk_payload.contains("android:minSdkVersion=\"24\""));
     assert!(apk_payload.contains("android:targetSdkVersion=\"35\""));
+    assert!(apk_payload.contains("GRADLE_SDK=24-35"));
+    assert!(apk_payload.contains("GRADLE_TASK=:app:assembleDebug"));
+    assert!(apk_payload.contains("GRADLE_ACTIVITY_SOURCE=rs/fission/runtime/FissionActivity.java"));
     assert!(apk_payload.contains("APK_ENTRY=lib/arm64-v8a/libandroid_package_e2e.so"));
-    assert!(!apk_payload.contains("APK_ENTRY=classes.dex"));
+    assert!(apk_payload.contains("APK_NATIVE_PAYLOAD=fake debug cdylib"));
 
-    let output = Command::new("bash")
-        .arg("platforms/android/package-aab.sh")
-        .current_dir(&dir)
-        .env("PATH", path_with_fake_bin(&fake_bin))
-        .env("FAKE_TARGET_DIR", &fake_target)
-        .env("ANDROID_HOME", &android_home)
-        .env("ANDROID_PROFILE", "release")
+    let output = package_command("platforms/android/package-aab.sh", "release")
         .env("ANDROID_KEYSTORE", &keystore)
-        .env("ANDROID_KEYSTORE_PASSWORD", "secret")
+        .env("ANDROID_KEYSTORE_PASSWORD", "fixture-password")
         .env("ANDROID_KEYSTORE_ALIAS", "upload")
         .output()
         .unwrap();
@@ -1055,8 +1017,11 @@ fn android_package_script_builds_native_only_apk_metadata() {
     assert_eq!(aab.extension().and_then(|ext| ext.to_str()), Some("aab"));
     let aab_payload = fs::read_to_string(aab).unwrap();
     assert!(aab_payload.contains("android:hasCode=\"true\""));
+    assert!(aab_payload.contains("GRADLE_TASK=:app:bundleRelease"));
+    assert!(aab_payload.contains("GRADLE_ACTIVITY_SOURCE=rs/fission/runtime/FissionActivity.java"));
     assert!(aab_payload.contains("AAB_ENTRY=lib/arm64-v8a/libandroid_package_e2e.so"));
-    assert!(!aab_payload.contains("AAB_ENTRY=classes.dex"));
+    assert!(aab_payload.contains("AAB_NATIVE_PAYLOAD=fake release cdylib"));
+    assert!(!aab_payload.contains("fake debug cdylib"));
 }
 
 #[test]
