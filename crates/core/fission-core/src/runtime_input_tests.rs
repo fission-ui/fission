@@ -8,7 +8,7 @@ use fission_ir::{ActionEntry, ActionSet, ActionTrigger, Role, Semantics, Structu
 use fission_layout::LayoutNodeGeometry;
 use std::sync::Mutex;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct HoverState(usize);
 
 impl GlobalState for HoverState {}

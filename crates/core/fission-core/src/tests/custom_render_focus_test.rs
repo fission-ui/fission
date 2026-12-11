@@ -426,11 +426,13 @@ impl CustomRenderObject for CapturingSurface {
     }
 }
 
+#[cfg(feature = "interactive-canvas")]
 #[derive(Debug)]
 struct ViewportForwardingSurface {
     events: Arc<Mutex<Vec<RecordedPointerEvent>>>,
 }
 
+#[cfg(feature = "interactive-canvas")]
 impl CustomRenderObject for ViewportForwardingSurface {
     fn accepts_text_input(&self) -> bool {
         true
@@ -472,6 +474,7 @@ impl CustomRenderObject for ViewportForwardingSurface {
     }
 }
 
+#[cfg(feature = "interactive-canvas")]
 fn lower_viewport_forwarding_surface(
     surface_id: WidgetId,
     viewport_id: WidgetId,
@@ -504,6 +507,7 @@ fn lower_viewport_forwarding_surface(
     (cx.ir, layout)
 }
 
+#[cfg(feature = "interactive-canvas")]
 fn lower_viewport_with_secondary_child(
     surface_id: WidgetId,
     viewport_id: WidgetId,
@@ -548,6 +552,7 @@ fn lower_viewport_with_secondary_child(
     (cx.ir, layout)
 }
 
+#[cfg(feature = "interactive-canvas")]
 #[test]
 fn second_non_custom_touch_claim_cancels_custom_capture_immediately() {
     let surface_id = WidgetId::explicit("multi-touch-forwarding-surface");
@@ -556,11 +561,7 @@ fn second_non_custom_touch_claim_cancels_custom_capture_immediately() {
     let first_pointer = PointerId::contact(41);
     let second_pointer = PointerId::contact(42);
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (ir, layout) = lower_viewport_with_secondary_child(
-        surface_id,
-        viewport_id,
-        events.clone(),
-    );
+    let (ir, layout) = lower_viewport_with_secondary_child(surface_id, viewport_id, events.clone());
     let secondary_bounds = layout.get_node_rect(secondary_id).unwrap();
     let secondary_point = LayoutPoint::new(
         secondary_bounds.x() + secondary_bounds.width() / 2.0,
@@ -663,17 +664,14 @@ fn second_non_custom_touch_claim_cancels_custom_capture_immediately() {
     assert!(recorded[3].captured);
 }
 
+#[cfg(feature = "interactive-canvas")]
 #[test]
 fn custom_touch_tap_remains_custom_and_pan_claim_cancels_capture_until_up() {
     let surface_id = WidgetId::explicit("touch-forwarding-surface");
     let viewport_id = WidgetId::explicit("touch-forwarding-viewport");
     let pointer_id = PointerId::contact(31);
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (ir, layout) = lower_viewport_forwarding_surface(
-        surface_id,
-        viewport_id,
-        events.clone(),
-    );
+    let (ir, layout) = lower_viewport_forwarding_surface(surface_id, viewport_id, events.clone());
     let mut runtime = Runtime::default();
     runtime.runtime_state.viewport.reconcile(&ir);
     let initial_transform = runtime
@@ -748,12 +746,16 @@ fn custom_touch_tap_remains_custom_and_pan_claim_cancels_capture_until_up() {
 
     let drag_start = LayoutPoint::new(40.0, 40.0);
     let drag_end = LayoutPoint::new(70.0, 60.0);
-    runtime.handle_input(down(drag_start), &ir, &layout).unwrap();
+    runtime
+        .handle_input(down(drag_start), &ir, &layout)
+        .unwrap();
     runtime.handle_input(moved(drag_end), &ir, &layout).unwrap();
     runtime
         .handle_input(moved(LayoutPoint::new(100.0, 90.0)), &ir, &layout)
         .unwrap();
-    runtime.handle_input(up(LayoutPoint::new(100.0, 90.0)), &ir, &layout).unwrap();
+    runtime
+        .handle_input(up(LayoutPoint::new(100.0, 90.0)), &ir, &layout)
+        .unwrap();
     runtime
         .handle_input(down(LayoutPoint::new(70.0, 60.0)), &ir, &layout)
         .unwrap();
@@ -780,17 +782,14 @@ fn custom_touch_tap_remains_custom_and_pan_claim_cancels_capture_until_up() {
     assert!(recorded[6].captured);
 }
 
+#[cfg(feature = "interactive-canvas")]
 #[test]
 fn custom_touch_viewport_pan_cancel_releases_custom_capture() {
     let surface_id = WidgetId::explicit("touch-cancel-surface");
     let viewport_id = WidgetId::explicit("touch-cancel-viewport");
     let pointer_id = PointerId::contact(32);
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (ir, layout) = lower_viewport_forwarding_surface(
-        surface_id,
-        viewport_id,
-        events.clone(),
-    );
+    let (ir, layout) = lower_viewport_forwarding_surface(surface_id, viewport_id, events.clone());
     let mut runtime = Runtime::default();
     runtime.runtime_state.viewport.reconcile(&ir);
     let down = |point| {
@@ -1172,8 +1171,7 @@ fn custom_render_geometry_maps_through_transforms_and_clips_at_scroll_edges() {
         transform,
         Op::Layout(LayoutOp::Transform {
             transform: [
-                2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 40.0, 30.0,
-                0.0, 1.0,
+                2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 40.0, 30.0, 0.0, 1.0,
             ],
         }),
         vec![owner],
@@ -1194,12 +1192,7 @@ fn custom_render_geometry_maps_through_transforms_and_clips_at_scroll_edges() {
     }
     let runtime = Runtime::default();
     let mapped = runtime
-        .map_custom_render_local_rect(
-            &ir,
-            &layout,
-            owner,
-            LayoutRect::new(5.0, 6.0, 2.0, 12.0),
-        )
+        .map_custom_render_local_rect(&ir, &layout, owner, LayoutRect::new(5.0, 6.0, 2.0, 12.0))
         .unwrap();
     assert_eq!(mapped, LayoutRect::new(70.0, 82.0, 4.0, 24.0));
 
@@ -1313,8 +1306,7 @@ fn custom_render_ime_caret_uses_owner_local_geometry_without_viewport_clipping()
     let transform: crate::Widget = crate::ui::widgets::Transform::new(
         surface,
         [
-            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 500.0, 400.0,
-            0.0, 1.0,
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 500.0, 400.0, 0.0, 1.0,
         ],
     )
     .into();
