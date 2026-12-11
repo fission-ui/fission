@@ -9723,7 +9723,7 @@ where
                                                 pipeline.last_snapshot.as_ref(),
                                             ) {
                                                 let records = collect_semantic_records_with_runtime(
-                                                    ir, layout, runtime,
+                                                    ir, layout, &runtime,
                                                 );
                                                 if let Err(error) = overlay.sync(
                                                     &records,
