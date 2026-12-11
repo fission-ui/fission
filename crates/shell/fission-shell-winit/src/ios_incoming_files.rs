@@ -240,7 +240,10 @@ unsafe fn receive_file_url(url: *mut Object, cold_start: bool) -> bool {
             if let Err(error) =
                 deliver_native_file(name, content_type, byte_len, cold_start, stream)
             {
-                eprintln!("fission-shell-winit: incoming iOS file was rejected: {error}");
+                eprintln!(
+                    "fission-shell-winit: incoming iOS file was rejected ({}): {}",
+                    error.code, error.message
+                );
             }
         }) {
         Ok(_) => true,

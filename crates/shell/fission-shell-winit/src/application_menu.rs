@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use fission_core::{Action, ActionEnvelope, Env};
 use tray_icon::menu::{
-    accelerator::{Accelerator, Code, Modifiers},
-    Menu, MenuEvent, MenuId, MenuItemBuilder, PredefinedMenuItem, Submenu,
+    accelerator::{Key, KeyAccelerator, Modifiers},
+    Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
 
 const ABOUT_ID: &str = "application-menu.about";
@@ -44,17 +44,15 @@ pub(crate) struct ActiveApplicationMenu {
 
 impl ActiveApplicationMenu {
     pub(crate) fn build(config: ApplicationMenuConfig, title: &str, env: &Env) -> Result<Self> {
-        let about_item = MenuItemBuilder::new()
-            .id(MenuId::new(ABOUT_ID))
-            .text(env.tr("About"))
-            .build();
+        let about_item = MenuItem::with_id(ABOUT_ID, env.tr("About"), true, None);
         let separator = PredefinedMenuItem::separator();
-        let quit_item = MenuItemBuilder::new()
-            .id(MenuId::new(QUIT_ID))
-            .text(env.tr("Quit"))
-            .key_accelerator(Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)))
-            .context("failed to configure the Quit shortcut")?
-            .build();
+        let quit_item = MenuItem::with_id(QUIT_ID, env.tr("Quit"), true, None);
+        quit_item
+            .set_key_accelerator(Some(KeyAccelerator::new(
+                Some(Modifiers::SUPER),
+                Key::Character("q".into()),
+            )))
+            .context("failed to configure the Quit shortcut")?;
         let application_menu =
             Submenu::with_items(title, true, &[&about_item, &separator, &quit_item])
                 .context("failed to create the application menu")?;
@@ -75,7 +73,8 @@ impl ActiveApplicationMenu {
 #[cfg(test)]
 mod tests {
     use super::{ApplicationMenuConfig, ABOUT_ID, QUIT_ID};
-    use fission_core::{ActionEnvelope, Redo, Undo};
+    use fission_core::action::{Redo, Undo};
+    use fission_core::ActionEnvelope;
 
     #[test]
     fn menu_entries_resolve_to_their_configured_actions() {

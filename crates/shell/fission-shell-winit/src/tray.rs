@@ -556,7 +556,7 @@ pub(crate) fn install_event_forwarders(
         }
     }));
     let menu_tx = tx;
-    tray_icon::menu::MenuEvent::set_event_handler(Some(move |event| {
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let event = if event.id.as_ref().starts_with(TRAY_MENU_ITEM_PREFIX) {
             if !has_tray {
                 return;
