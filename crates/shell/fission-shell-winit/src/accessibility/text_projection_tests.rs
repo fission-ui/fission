@@ -412,7 +412,7 @@ impl fission_core::authoring::LowerWidget for StructuredTextSemanticsLowerer {
                 role: Role::TextInput,
                 label: Some("Document text".into()),
                 value: Some(self.text.clone()),
-                text_selection: Some((0, 0)),
+                text_selection: Some((0, self.text.len())),
                 focusable: true,
                 text_editable: true,
                 ..Semantics::default()
@@ -523,8 +523,17 @@ fn custom_text_semantic_ranges_group_existing_runs_and_follow_insertions() {
             .iter()
             .find_map(|(run_id, position)| (position.scalar_index == 0).then_some(*run_id))
             .expect("first character run");
+        let last_run = built
+            .text_run_map
+            .iter()
+            .find_map(|(run_id, position)| {
+                (position.scalar_index == expected_characters - 1).then_some(*run_id)
+            })
+            .expect("last character run");
         assert_eq!(selection.anchor.node, first_run);
-        assert_eq!(selection.focus.node, first_run);
+        assert_eq!(selection.anchor.character_index, 0);
+        assert_eq!(selection.focus.node, last_run);
+        assert_eq!(selection.focus.character_index, 1);
     }
 }
 
@@ -539,9 +548,22 @@ fn custom_text_math_span_exposes_a_named_math_accessibility_node() {
         .expect("math semantic node");
 
     assert_eq!(math.label(), Some("x squared plus y squared"));
-    assert!(mapped_access_node(&built, input_id)
-        .children()
-        .contains(&math_id));
+    let input = mapped_access_node(&built, input_id);
+    let (_, paragraph) = built
+        .update
+        .nodes
+        .iter()
+        .find(|(id, node)| node.role() == AccessRole::Paragraph && input.children().contains(id))
+        .expect("editable input contains the authored paragraph");
+    assert!(paragraph.children().contains(&math_id));
+    assert!(!input.children().contains(&math_id));
+    let math_bounds = math.bounds().expect("math bounds");
+    assert!(math_bounds.x1 > math_bounds.x0 && math_bounds.y1 > math_bounds.y0);
+    assert!(built.update.nodes.iter().any(|(id, node)| {
+        math.children().contains(id)
+            && node.role() == AccessRole::TextRun
+            && node.value() == Some("\u{fffc}")
+    }));
 }
 
 #[test]

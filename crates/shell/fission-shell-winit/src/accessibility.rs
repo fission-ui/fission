@@ -549,7 +549,7 @@ mod imp {
                         .selection_region
                         .as_ref()
                         .is_some_and(|region| !region.excluded);
-                    let custom_text_run_ids = self.custom_text_geometry_runs(node_id, &semantics);
+                    let custom_text = self.project_custom_text_geometry(node_id, &semantics);
                     let mut child_ids = children
                         .iter()
                         .flat_map(|child| {
@@ -560,15 +560,17 @@ mod imp {
                             }
                         })
                         .collect::<Vec<_>>();
-                    if let Some(text_run_ids) = &custom_text_run_ids {
-                        child_ids.splice(0..0, text_run_ids.iter().copied());
+                    if let Some(projection) = &custom_text {
+                        child_ids.splice(0..0, projection.children().iter().copied());
                     }
                     let access_id = self.node_id_for(node_id);
                     let mut node = self.access_node_for_semantics(
                         access_id,
                         node_id,
                         &semantics,
-                        custom_text_run_ids.as_deref(),
+                        custom_text
+                            .as_ref()
+                            .map(|projection| projection.runs.as_slice()),
                     );
                     node.set_children(child_ids);
                     self.nodes.push((access_id, node));

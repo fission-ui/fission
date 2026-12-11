@@ -1,11 +1,25 @@
 use super::*;
 
+pub(super) struct CustomTextProjection {
+    /// Ordered by scalar offset, always pointing to AccessKit TextRun nodes.
+    pub(super) runs: Vec<NodeId>,
+    /// These children can group runs in semantic nodes. They are never used
+    /// for selection offsets.
+    semantic_children: Option<Vec<NodeId>>,
+}
+
+impl CustomTextProjection {
+    pub(super) fn children(&self) -> &[NodeId] {
+        self.semantic_children.as_deref().unwrap_or(&self.runs)
+    }
+}
+
 impl TreeUpdateBuilder<'_> {
-    pub(super) fn custom_text_geometry_runs(
+    pub(super) fn project_custom_text_geometry(
         &mut self,
         node_id: WidgetId,
         semantics: &Semantics,
-    ) -> Option<Vec<NodeId>> {
+    ) -> Option<CustomTextProjection> {
         if !semantics.supports_text_editing() || semantics.masked {
             return None;
         }
@@ -70,7 +84,10 @@ impl TreeUpdateBuilder<'_> {
             let visual_rect = self.visual_rect(geometry_owner)?;
             run.set_bounds(accesskit_rect(visual_rect, self.scale_factor));
             self.nodes.push((run_id, run));
-            return Some(vec![run_id]);
+            return Some(CustomTextProjection {
+                runs: vec![run_id],
+                semantic_children: None,
+            });
         }
 
         let scalar_count = characters.len();
@@ -168,14 +185,20 @@ impl TreeUpdateBuilder<'_> {
             run_ids.push(run_id);
         }
         self.nodes.extend(run_nodes);
-        Some(self.custom_text_semantic_children(
-            node_id,
-            &text,
-            scalar_count,
-            &mapped_custom_geometry,
-            &run_ids,
-            &semantic_spans,
-        ))
+        let semantic_children = (!semantic_spans.is_empty()).then(|| {
+            self.custom_text_semantic_children(
+                node_id,
+                &text,
+                scalar_count,
+                &mapped_custom_geometry,
+                &run_ids,
+                &semantic_spans,
+            )
+        });
+        Some(CustomTextProjection {
+            runs: run_ids,
+            semantic_children,
+        })
     }
 
     fn custom_text_semantic_children(
@@ -187,10 +210,6 @@ impl TreeUpdateBuilder<'_> {
         run_ids: &[NodeId],
         spans: &[fission_core::public::CustomTextSemanticSpan],
     ) -> Vec<NodeId> {
-        if spans.is_empty() {
-            return run_ids.to_vec();
-        }
-
         let mut ids = HashMap::with_capacity(spans.len());
         let mut children: HashMap<Option<WidgetId>, Vec<usize>> = HashMap::new();
         for (index, span) in spans.iter().enumerate() {
