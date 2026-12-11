@@ -246,36 +246,28 @@ struct TerminalScrollAnchor {
 }
 
 fn for_each_logical_line(screen: &Screen, mut visit: impl FnMut(usize, &str, &[usize]) -> bool) {
-    const SCAN_CHUNK_ROWS: usize = 128;
-
     let mut group_start = 0;
     let mut group_text = String::new();
     let mut row_widths = Vec::new();
-    let total_rows = screen.scrollback_rows();
+    let mut done = false;
 
-    for chunk_start in (0..total_rows).step_by(SCAN_CHUNK_ROWS) {
-        let chunk_end = (chunk_start + SCAN_CHUNK_ROWS).min(total_rows);
-        let lines = screen.lines_in_phys_range(chunk_start..chunk_end);
-        for (chunk_index, line) in lines.iter().enumerate() {
-            let physical_row = chunk_start + chunk_index;
-            if row_widths.is_empty() {
-                group_start = physical_row;
-            }
-            row_widths.push(line.len());
-            for cell in line.visible_cells() {
-                group_text.push_str(cell.str());
-            }
-
-            if !line.last_cell_was_wrapped() {
-                let normalized = group_text.trim_end_matches(' ');
-                if visit(group_start, normalized, &row_widths) {
-                    return;
-                }
-                group_text.clear();
-                row_widths.clear();
-            }
+    screen.for_each_phys_line(|physical_row, line| {
+        if done {
+            return;
         }
-    }
+        if row_widths.is_empty() {
+            group_start = physical_row;
+        }
+        row_widths.push(line.len());
+        for cell in line.visible_cells() {
+            group_text.push_str(cell.str());
+        }
+        if !line.last_cell_was_wrapped() {
+            done = visit(group_start, group_text.trim_end_matches(' '), &row_widths);
+            group_text.clear();
+            row_widths.clear();
+        }
+    });
 
     if !row_widths.is_empty() {
         let normalized = group_text.trim_end_matches(' ');
@@ -409,8 +401,31 @@ fn resize_terminal_preserving_scrollback(
     scrollback_offset: &AtomicUsize,
     size: TerminalSize,
 ) {
-    let anchor =
-        capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed));
+    let offset = scrollback_offset.load(Ordering::Relaxed);
+    if offset == 0 || terminal.is_alt_screen_active() {
+        // The live viewport stays pinned to the bottom. The alternate screen
+        // has no primary scrollback; do not overwrite the saved primary offset.
+        terminal.resize(size);
+        return;
+    }
+    let screen = terminal.screen();
+    if screen.physical_cols == size.cols.max(1) {
+        // A height-only resize does not reflow lines. Preserve the stable row
+        // directly, without scanning or allocating copies of the scrollback.
+        let last_top = screen
+            .scrollback_rows()
+            .saturating_sub(screen.physical_rows);
+        let top = screen.phys_to_stable_row_index(last_top.saturating_sub(offset));
+        terminal.resize(size);
+        let screen = terminal.screen();
+        let last_top = screen
+            .scrollback_rows()
+            .saturating_sub(screen.physical_rows);
+        let top = screen.stable_row_to_phys(top).unwrap_or(0);
+        scrollback_offset.store(last_top.saturating_sub(top), Ordering::Relaxed);
+        return;
+    }
+    let anchor = capture_scrollback_anchor(screen, offset);
     terminal.resize(size);
     if let Some(anchor) = anchor {
         let restored_offset = restore_scrollback_anchor(terminal.screen(), &anchor);
@@ -1802,16 +1817,11 @@ mod tests {
             .join("\r\n");
         terminal.advance_bytes(output.as_bytes());
 
-        let scrollback_offset = AtomicUsize::new(4);
-        let before = viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
-        assert!(!before.is_empty());
-        let anchor_text = before[0].trim_end().to_owned();
-        assert!(!anchor_text.is_empty());
-
-        // Selecting an unchanged session must not move its current viewport.
-        let reselected_without_resize =
-            viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
-        assert_eq!(reselected_without_resize, before);
+        // Use an anchor well inside history so it remains reachable when the
+        // wider and taller viewport reduces the maximum scrollback offset.
+        let scrollback_offset = AtomicUsize::new(24);
+        let before = capture_scrollback_anchor(terminal.screen(), 24).expect("initial top row");
+        assert!(before.logical_line.starts_with("row-"));
 
         resize_terminal_preserving_scrollback(
             &mut terminal,
@@ -1825,11 +1835,61 @@ mod tests {
             },
         );
 
-        let after = viewport_lines(&terminal, scrollback_offset.load(Ordering::Relaxed));
-        assert!(
-            after.join("").contains(&anchor_text),
-            "resizing the reselected session should keep the old top-row content visible; anchor={anchor_text:?}, after={after:?}, offset={}",
-            scrollback_offset.load(Ordering::Relaxed)
+        let after =
+            capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed))
+                .expect("resized top row");
+        assert_eq!(after.logical_line, before.logical_line);
+    }
+
+    #[test]
+    fn height_only_resize_keeps_the_same_top_row_in_history() {
+        let mut terminal = test_terminal(20, 5);
+        let output = (0..40)
+            .map(|row| format!("unique row {row:02}\r\n"))
+            .collect::<String>();
+        terminal.advance_bytes(output.as_bytes());
+        let offset = AtomicUsize::new(12);
+        let before = viewport_lines(&terminal, 12)[0].clone();
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &offset,
+            TerminalSize {
+                rows: 8,
+                cols: 20,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
         );
+        assert_eq!(
+            viewport_lines(&terminal, offset.load(Ordering::Relaxed))[0],
+            before
+        );
+    }
+
+    #[test]
+    fn alternate_screen_resize_does_not_clear_saved_primary_offset() {
+        let mut terminal = test_terminal(20, 5);
+        let output = (0..40)
+            .map(|row| format!("history {row:02}\r\n"))
+            .collect::<String>();
+        terminal.advance_bytes(output.as_bytes());
+        let offset = AtomicUsize::new(12);
+        terminal.advance_bytes(b"\x1b[?1049hfull screen application");
+        assert!(terminal.is_alt_screen_active());
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &offset,
+            TerminalSize {
+                rows: 8,
+                cols: 28,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+        );
+        terminal.advance_bytes(b"\x1b[?1049l");
+        assert!(!terminal.is_alt_screen_active());
+        assert_eq!(offset.load(Ordering::Relaxed), 12);
     }
 }
