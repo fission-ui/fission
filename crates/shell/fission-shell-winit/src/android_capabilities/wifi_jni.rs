@@ -1,4 +1,4 @@
-use super::{char_sequence_to_string, java_string};
+use super::java_string;
 use fission_core::{WifiNetwork, WifiSecurity};
 use jni::{errors::Result as JniResult, objects::JObject, JNIEnv};
 
@@ -20,7 +20,7 @@ pub(super) fn android_connected_wifi(
     let ssid_obj = env
         .call_method(&info, "getSSID", "()Ljava/lang/String;", &[])?
         .l()?;
-    let ssid = char_sequence_to_string(env, &ssid_obj)?;
+    let ssid = java_string(env, ssid_obj)?;
     let ssid = normalize_android_ssid(&ssid);
     if ssid.is_empty() || ssid == "<unknown ssid>" {
         return Ok(None);
@@ -28,7 +28,7 @@ pub(super) fn android_connected_wifi(
     let bssid_obj = env
         .call_method(&info, "getBSSID", "()Ljava/lang/String;", &[])?
         .l()?;
-    let bssid = char_sequence_to_string(env, &bssid_obj)
+    let bssid = java_string(env, bssid_obj)
         .ok()
         .filter(|value| !value.is_empty());
     let rssi = env

@@ -53,14 +53,15 @@ impl ClipboardHost for AndroidClipboardHost {
     }
 
     fn read_content(&self) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
-        self.context
+        let (content, clip_has_items) = self
+            .context
             .with_env(|env, activity| {
                 let clipboard = system_service(env, activity, "clipboard")?;
                 let has_clip = env
                     .call_method(&clipboard, "hasPrimaryClip", "()Z", &[])?
                     .z()?;
                 if !has_clip {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), false));
                 }
 
                 let clip = env
@@ -72,7 +73,7 @@ impl ClipboardHost for AndroidClipboardHost {
                     )?
                     .l()?;
                 if clip.as_raw().is_null() {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), false));
                 }
 
                 let item_count = env.call_method(&clip, "getItemCount", "()I", &[])?.i()?;
@@ -112,9 +113,10 @@ impl ClipboardHost for AndroidClipboardHost {
                         });
                     }
                 }
-                android_clipboard_read_result(content, item_count > 0)
+                Ok((content, item_count > 0))
             })
-            .map_err(clipboard_host_error)
+            .map_err(clipboard_host_error)?;
+        android_clipboard_read_result(content, clip_has_items)
     }
 
     fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {

@@ -58,7 +58,10 @@ pub extern "system" fn Java_rs_fission_runtime_FissionActivity_nativeIncomingFil
         cold_start != 0,
         stream,
     ) {
-        eprintln!("fission-shell-winit: incoming Android file was rejected: {error}");
+        eprintln!(
+            "fission-shell-winit: incoming Android file was rejected ({}): {}",
+            error.code, error.message
+        );
     }
 }
 
