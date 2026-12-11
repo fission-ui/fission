@@ -873,7 +873,8 @@ pub(super) fn parse_key_code(key: &str) -> Option<KeyCode> {
     })
 }
 
-#[cfg(any(not(target_arch = "wasm32"), fission_web_test_control))]
+// Both command dispatchers are compiled on their respective targets. Web
+// gates the test bridge's installation, not type-checking its dispatcher.
 pub(super) fn unsupported_live_test_key(key: &str) -> fission_test_driver::TestResponse {
     fission_test_driver::TestResponse::Error {
         message: format!(
