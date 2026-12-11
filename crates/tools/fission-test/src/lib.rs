@@ -529,6 +529,9 @@ impl<S: GlobalState> TestHarness<S> {
             self.last_snapshot = Some(snapshot);
             if let (Some(ir), Some(layout)) = (&self.last_ir, &self.last_snapshot) {
                 self.runtime.reconcile_focus_with_layout(ir, layout)?;
+                // Match a shell frame: deferred caret reveals and other queued layout work
+                // must use the current snapshot before the display list reads scroll offsets.
+                self.runtime.post_layout_hook(ir, layout);
             }
             if trace {
                 eprintln!("[test-trace] layout done");
