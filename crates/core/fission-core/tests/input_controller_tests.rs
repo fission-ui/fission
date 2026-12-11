@@ -2,6 +2,41 @@
 mod support;
 use support::*;
 
+struct CountingTextMeasurer {
+    metric_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl TextMeasurer for CountingTextMeasurer {
+    fn measure(&self, text: &str, font_size: f32, available_width: Option<f32>) -> (f32, f32) {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.measure(text, font_size, available_width)
+    }
+
+    fn get_line_metrics(
+        &self,
+        text: &str,
+        font_size: f32,
+        available_width: Option<f32>,
+    ) -> Vec<LineMetric> {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.get_line_metrics(text, font_size, available_width)
+    }
+
+    fn get_caret_position(
+        &self,
+        text: &str,
+        font_size: f32,
+        available_width: Option<f32>,
+        caret_index: usize,
+    ) -> (f32, f32) {
+        self.metric_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MockTextMeasurer.get_caret_position(text, font_size, available_width, caret_index)
+    }
+}
+
 #[test]
 fn complete_value_reconciliation_does_not_redispatch_an_identical_edit() {
     let node_id = WidgetId::derived(39, &[0]);
@@ -2108,7 +2143,7 @@ fn test_number_keyboard_hint_does_not_implicitly_validate_text() {
 }
 
 #[test]
-fn test_single_line_auto_scroll_with_rich_text_uses_local_coordinates() {
+fn test_single_line_edit_defers_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(10, &[0]);
     let scroll_id = WidgetId::derived(10, &[1]);
     let text_id = WidgetId::derived(10, &[2]);
@@ -2151,14 +2186,17 @@ fn test_single_line_auto_scroll_with_rich_text_uses_local_coordinates() {
     });
     assert!(controller.handle_event(&mut ctx, &event));
 
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
     assert!(
-        ctx.scroll.get_offset(scroll_id) > 0.0,
-        "single-line inputs should scroll horizontally to keep caret visible"
+        ctx.text_edit
+            .get(input_id)
+            .is_some_and(|state| state.pending_model_sync),
+        "the edit should remain pending until the current declarative value is observed"
     );
 }
 
 #[test]
-fn test_single_line_replacement_scrolls_using_the_new_text_value() {
+fn test_single_line_replacement_defers_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(212, &[0]);
     let scroll_id = WidgetId::derived(212, &[1]);
     let text_id = WidgetId::derived(212, &[2]);
@@ -2180,7 +2218,10 @@ fn test_single_line_replacement_scrolls_using_the_new_text_value() {
     let mut scroll = ScrollStateMap::default();
     let mut gesture = fission_core::env::GestureState::default();
     let clipboard: Arc<dyn Clipboard> = Arc::new(MockClipboard::new());
-    let measurer: Arc<dyn TextMeasurer> = Arc::new(MockTextMeasurer);
+    let metric_calls = Arc::new(std::sync::atomic::AtomicUsize::default());
+    let measurer: Arc<dyn TextMeasurer> = Arc::new(CountingTextMeasurer {
+        metric_calls: metric_calls.clone(),
+    });
     interaction.set_focused(Some(input_id));
     text_edit.sync_from_runtime(input_id, previous_value, None, None, false);
 
@@ -2211,14 +2252,20 @@ fn test_single_line_replacement_scrolls_using_the_new_text_value() {
             .committed_text(),
         replacement
     );
-    assert!(
-        ctx.scroll.get_offset(scroll_id) > 0.0,
-        "single-line replacement should scroll using the new text width before the next layout"
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
+    assert!(ctx
+        .text_edit
+        .get(input_id)
+        .is_some_and(|state| state.pending_model_sync));
+    assert_eq!(
+        metric_calls.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "a replacement must not synchronously shape the stale pre-edit paragraph"
     );
 }
 
 #[test]
-fn test_single_line_auto_scroll_respects_scroll_padding() {
+fn test_single_line_edit_defers_padded_auto_scroll_until_current_layout() {
     let input_id = WidgetId::derived(210, &[0]);
     let scroll_id = WidgetId::derived(210, &[1]);
     let text_id = WidgetId::derived(210, &[2]);
@@ -2264,10 +2311,11 @@ fn test_single_line_auto_scroll_respects_scroll_padding() {
     });
     assert!(controller.handle_event(&mut ctx, &event));
 
-    assert!(
-        ctx.scroll.get_offset(scroll_id) >= 24.0,
-        "right scroll padding should leave extra room past the caret"
-    );
+    assert_eq!(ctx.scroll.get_offset(scroll_id), 0.0);
+    assert!(ctx
+        .text_edit
+        .get(input_id)
+        .is_some_and(|state| state.pending_model_sync));
 }
 
 #[test]
@@ -2287,6 +2335,7 @@ fn test_drag_start_behavior_down_skips_pointer_slop() {
             spell_check_configuration: None,
             custom_input_formatters: Vec::new(),
             select_all_on_focus: false,
+            controlled_selection: false,
             scroll_policy: Default::default(),
             scroll_physics: Default::default(),
             form_id: None,
@@ -2484,6 +2533,7 @@ fn test_undo_controller_capacity_limits_history_depth() {
             spell_check_configuration: None,
             custom_input_formatters: Vec::new(),
             select_all_on_focus: false,
+            controlled_selection: false,
             scroll_policy: Default::default(),
             scroll_physics: Default::default(),
             form_id: None,

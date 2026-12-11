@@ -39,6 +39,7 @@ const SITE_COMMAND: &str = r#"(command => {
   };
   const value = el => {
     if(!el.matches('input,textarea,select,option,button,output,meter,progress'))return null;
+    if(el.matches('input[type="password"]'))return null;
     const raw=el.value;
     return typeof raw==='string'||typeof raw==='number'?`${raw}`:null;
   };
@@ -64,9 +65,10 @@ const SITE_COMMAND: &str = r#"(command => {
     return {
       identifier:el.getAttribute('data-fission-semantics')||el.getAttribute('data-testid')||el.getAttribute('id')||null, widget_id:el.getAttribute('data-fission-node')||el.getAttribute('id')||'', stable_node_id:nodeId(el),
       parent:parent?nodeId(parent):null, children, role:role(el), label:label(el)||null, value:value(el), value_present:value(el)!==null,
-      focusable, sequential_focusable:focusable&&el.tabIndex>=0, text_editable:editable, disabled, read_only:readOnly,
+      focusable, focused:document.activeElement===el, sequential_focusable:focusable&&el.tabIndex>=0, text_editable:editable, disabled, read_only:readOnly,
       checked:'checked' in el?Boolean(el.checked):(el.hasAttribute('aria-checked')?el.getAttribute('aria-checked')==='true':null),
       selected:'selected' in el?Boolean(el.selected):(el.hasAttribute('aria-selected')?el.getAttribute('aria-selected')==='true':null),
+      current_item:el.getAttribute('aria-current'),
       expanded:el.hasAttribute('aria-expanded')?el.getAttribute('aria-expanded')==='true':(disclosure?disclosure.open:null),
       has_popup:el.getAttribute('aria-haspopup'), orientation:el.getAttribute('aria-orientation'), modal:el.getAttribute('aria-modal')==='true',
       required:!!el.required||el.getAttribute('aria-required')==='true', invalid:el.getAttribute('aria-invalid')==='true',

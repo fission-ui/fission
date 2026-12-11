@@ -18,7 +18,9 @@ use parley::style::{
 use parley::{FontContext, LayoutContext};
 use parley::{InlineBox, InlineBoxKind};
 use std::borrow::Cow;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -106,7 +108,54 @@ struct RichStyleKey {
     line_height_bits: Option<u32>,
     letter_spacing_bits: u32,
     background_color: Option<[u8; 4]>,
-    typography: String,
+    typography: TypographyKey,
+}
+
+/// Hash typography once per distinct style and share its debug identity across
+/// runs. A large syntax-highlighted document repeats the same typography for
+/// thousands of color-only spans; formatting and hashing that value per span
+/// was an avoidable allocation and CPU cost on every layout pass.
+#[derive(Clone, Debug)]
+struct TypographyKey {
+    hash: u64,
+    debug: Arc<str>,
+}
+
+impl PartialEq for TypographyKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.debug == other.debug
+    }
+}
+
+impl Eq for TypographyKey {}
+
+impl Hash for TypographyKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hash.hash(state);
+    }
+}
+
+fn intern_typography_key(
+    typography: &fission_ir::op::TextTypography,
+    cache: &mut HashMap<u64, Vec<(fission_ir::op::TextTypography, TypographyKey)>>,
+) -> TypographyKey {
+    let mut hasher = DefaultHasher::new();
+    typography.hash(&mut hasher);
+    let source_hash = hasher.finish();
+    let bucket = cache.entry(source_hash).or_default();
+    if let Some((_, key)) = bucket.iter().find(|(existing, _)| existing == typography) {
+        return key.clone();
+    }
+
+    let debug = Arc::<str>::from(format!("{typography:?}"));
+    let mut hasher = DefaultHasher::new();
+    debug.hash(&mut hasher);
+    let key = TypographyKey {
+        hash: hasher.finish(),
+        debug,
+    };
+    bucket.push((typography.clone(), key.clone()));
+    key
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -761,6 +810,8 @@ impl VelloTextMeasurer {
         // continuation, but their style has no text to affect and must not be
         // forwarded as a zero-length range.
         let non_empty_styles = styles.iter().filter(|(range, _)| range.start < range.end);
+        let mut typography_key_cache =
+            HashMap::<u64, Vec<(fission_ir::op::TextTypography, TypographyKey)>>::new();
         let style_keys: Vec<RichStyleKey> = non_empty_styles
             .clone()
             .map(|(r, s)| RichStyleKey {
@@ -775,7 +826,7 @@ impl VelloTextMeasurer {
                 line_height_bits: s.line_height.map(f32::to_bits),
                 letter_spacing_bits: s.letter_spacing.to_bits(),
                 background_color: s.background_color.map(|c| [c.r, c.g, c.b, c.a]),
-                typography: format!("{:?}", s.typography),
+                typography: intern_typography_key(&s.typography, &mut typography_key_cache),
             })
             .collect();
         let inline_box_keys = inline_boxes
@@ -1101,6 +1152,10 @@ pub(crate) fn resolve_rich_text_annotation_at_index(
 }
 
 impl TextMeasurer for VelloTextMeasurer {
+    fn supports_paragraph_segment_cache(&self) -> bool {
+        true
+    }
+
     fn measure(&self, text: &str, font_size: f32, available_width: Option<f32>) -> (f32, f32) {
         let layout = self.get_layout(text, font_size, available_width);
         Self::layout_measured_size(&layout)
@@ -1208,6 +1263,29 @@ impl TextMeasurer for VelloTextMeasurer {
         available_width: Option<f32>,
         style: fission_ir::op::TextParagraphLayoutStyle,
     ) -> ResolvedParagraphLayout {
+        if style.indent == 0.0
+            && style.text_align == fission_ir::op::TextAlign::Start
+            && style.text_direction == fission_ir::op::TextDirection::Auto
+        {
+            if runs.is_empty() {
+                return ResolvedParagraphLayout::empty(available_width);
+            }
+            let rich = Self::rich_layout_input_from_ir_runs(runs);
+            let layout = self.layout_rich(
+                &rich.text,
+                rich.base_size,
+                rich.base_color,
+                &rich.styles,
+                &rich.inline_boxes,
+                available_width,
+            );
+            // Parley leaves LTR Start at its unaligned origin. RTL Start
+            // needs the alignment pass, including its hanging whitespace.
+            if !layout.is_rtl() {
+                return resolution::resolve_layout(&rich, &layout, available_width);
+            }
+        }
+
         resolution::resolve_styled_paragraph(self, runs, available_width, style)
     }
 
@@ -1421,6 +1499,23 @@ mod tests {
         VelloTextMeasurer::new(Arc::new(Mutex::new(FontContext::new())))
     }
 
+    #[test]
+    fn typography_key_cache_reuses_repeated_values_without_merging_distinct_styles() {
+        let mut cache = HashMap::new();
+        let typography = fission_ir::op::TextTypography::default();
+        let first = intern_typography_key(&typography, &mut cache);
+        let repeated = intern_typography_key(&typography, &mut cache);
+        assert_eq!(first, repeated);
+        assert!(Arc::ptr_eq(&first.debug, &repeated.debug));
+
+        let distinct_typography = fission_ir::op::TextTypography {
+            baseline: fission_ir::op::TextBaseline::Ideographic,
+            ..typography
+        };
+        let distinct = intern_typography_key(&distinct_typography, &mut cache);
+        assert_ne!(first, distinct);
+    }
+
     fn text_run(text: &str, font_size: f32, line_height: f32) -> TextRun {
         TextRun {
             text: text.to_string(),
@@ -1438,6 +1533,41 @@ mod tests {
                 typography: Default::default(),
             },
         }
+    }
+
+    #[test]
+    fn default_paragraph_style_matches_unstyled_rich_text_resolution() {
+        let measurer = measurer();
+        let runs = vec![
+            text_run("fn main() {\n    println!(\"hello\");\n}", 16.0, 20.0),
+            text_run("", 16.0, 20.0),
+        ];
+        let width = Some(480.0);
+
+        let direct = measurer.resolve_rich_text(&runs, width);
+        let styled = resolution::resolve_styled_paragraph(
+            &measurer,
+            &runs,
+            width,
+            fission_ir::op::TextParagraphLayoutStyle::default(),
+        );
+
+        assert_eq!(direct, styled);
+    }
+
+    #[test]
+    fn default_paragraph_style_preserves_rtl_start_alignment() {
+        let measurer = measurer();
+        let runs = vec![text_run("مرحبا بالعالم ", 16.0, 20.0)];
+        let width = Some(480.0);
+        let style = fission_ir::op::TextParagraphLayoutStyle::default();
+        let expected = resolution::resolve_styled_paragraph(&measurer, &runs, width, style);
+        let actual = measurer.resolve_rich_text_with_paragraph_style(&runs, width, style);
+        assert_eq!(actual, expected);
+        assert!(actual
+            .clusters
+            .iter()
+            .any(|cluster| cluster.rect.x() > 240.0));
     }
 
     #[test]

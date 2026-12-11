@@ -2,7 +2,7 @@ use fission_core::env::{
     Clipboard, ContextMenuState, GestureState, InteractionStateMap, ScrollStateMap,
     SelectableTextStateMap, TextEditStateMap,
 };
-use fission_core::event::{InputEvent, PointerButton, PointerEvent};
+use fission_core::event::{InputEvent, PointerButton, PointerEvent, PointerId};
 use fission_core::input::gesture::GestureController;
 use fission_core::input::{ControllerContext, InputController, TextEditingConvention};
 use fission_core::scrollbar::scrollbar_geometry_for_node;
@@ -41,6 +41,8 @@ fn dragging_scrollbar_thumb_updates_scroll_offset_directly() {
         geometry.thumb_rect.origin.y + 4.0,
     );
     let move_to = LayoutPoint::new(down.x, geometry.rail_rect.bottom() - 1.0);
+    let scrollbar_pointer = PointerId::MOUSE;
+    let unrelated_pointer = PointerId::contact(7);
 
     let mut ctx = ControllerContext {
         ir: &ir,
@@ -62,10 +64,46 @@ fn dragging_scrollbar_thumb_updates_scroll_offset_directly() {
     assert!(controller.handle_event(
         &mut ctx,
         &InputEvent::Pointer(PointerEvent::Down {
-            pointer_id: Default::default(),
+            pointer_id: scrollbar_pointer,
             kind: Default::default(),
             point: down,
             button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    ));
+    assert!(ctx.gesture.scrollbar_drag.is_some());
+    assert_eq!(
+        ctx.gesture.scrollbar_drag.map(|drag| drag.pointer_id),
+        Some(scrollbar_pointer)
+    );
+
+    let offset_before_unrelated_input = ctx.scroll.get_offset(scroll);
+    assert!(!controller.handle_event(
+        &mut ctx,
+        &InputEvent::Pointer(PointerEvent::Move {
+            pointer_id: unrelated_pointer,
+            kind: Default::default(),
+            point: move_to,
+            modifiers: 0,
+        })
+    ));
+    assert_eq!(ctx.scroll.get_offset(scroll), offset_before_unrelated_input);
+    assert!(!controller.handle_event(
+        &mut ctx,
+        &InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: unrelated_pointer,
+            kind: Default::default(),
+            point: move_to,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    ));
+    assert!(!controller.handle_event(
+        &mut ctx,
+        &InputEvent::Pointer(PointerEvent::Cancel {
+            pointer_id: unrelated_pointer,
+            kind: Default::default(),
+            point: move_to,
             modifiers: 0,
         })
     ));
@@ -74,7 +112,7 @@ fn dragging_scrollbar_thumb_updates_scroll_offset_directly() {
     assert!(controller.handle_event(
         &mut ctx,
         &InputEvent::Pointer(PointerEvent::Move {
-            pointer_id: Default::default(),
+            pointer_id: scrollbar_pointer,
             kind: Default::default(),
             point: move_to,
             modifiers: 0,
@@ -85,7 +123,7 @@ fn dragging_scrollbar_thumb_updates_scroll_offset_directly() {
     assert!(controller.handle_event(
         &mut ctx,
         &InputEvent::Pointer(PointerEvent::Up {
-            pointer_id: Default::default(),
+            pointer_id: scrollbar_pointer,
             kind: Default::default(),
             point: move_to,
             button: PointerButton::Primary,

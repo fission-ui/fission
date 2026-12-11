@@ -1,12 +1,9 @@
-use super::paragraph_cache::{
-    ResolvedParagraphCache, ResolvedParagraphCacheKey, RESOLVED_PARAGRAPH_CACHE_MAX_BYTES,
-    RESOLVED_PARAGRAPH_CACHE_MAX_ENTRIES,
-};
+mod paragraph_cache;
 use super::{
     flyout_root_position, resolve_length, resolve_position_length, split_text_display_segments,
-    LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint, LayoutRect, LayoutSize,
-    ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox, ResolvedParagraphLayout,
-    TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
+    split_text_layout_segments, LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint,
+    LayoutRect, LayoutSize, ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox,
+    ResolvedParagraphLayout, RichTextRunSlicer, TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
 };
 use fission_ir::op::{
     BoxStyle, Color, FontStyle, GridTrack, Length, ResponsiveCondition, ResponsiveQuery, TextAlign,
@@ -102,6 +99,10 @@ impl TextMeasurer for WrappingMeasurer {
 }
 
 impl TextMeasurer for CountingParagraphMeasurer {
+    fn supports_paragraph_segment_cache(&self) -> bool {
+        true
+    }
+
     fn measure(&self, _text: &str, _font_size: f32, _available_width: Option<f32>) -> (f32, f32) {
         (0.0, 0.0)
     }
@@ -329,6 +330,71 @@ fn text_run(text: &str) -> TextRun {
     }
 }
 
+fn reference_slice_text_runs(
+    runs: &[TextRun],
+    range: std::ops::Range<usize>,
+    include_end: bool,
+) -> Vec<TextRun> {
+    let mut offset = 0usize;
+    let mut sliced = Vec::new();
+    for run in runs {
+        if run.text.is_empty()
+            && offset >= range.start
+            && (offset < range.end || (include_end && offset == range.end))
+        {
+            sliced.push(run.clone());
+        }
+        let run_end = offset + run.text.len();
+        let start = offset.max(range.start);
+        let end = run_end.min(range.end);
+        if start < end {
+            sliced.push(TextRun {
+                text: run.text[start - offset..end - offset].to_owned(),
+                style: run.style.clone(),
+            });
+        }
+        offset = run_end;
+    }
+    sliced
+}
+
+#[test]
+fn rich_text_run_slicer_matches_full_scan_at_paragraph_boundaries() {
+    let mut empty_at_start = text_run("");
+    empty_at_start.style.color = Color::RED;
+    let mut empty_at_two = text_run("");
+    empty_at_two.style.color = Color::GREEN;
+    let mut empty_at_four = text_run("");
+    empty_at_four.style.color = Color::BLUE;
+    let mut empty_at_end = text_run("");
+    empty_at_end.style.color = Color::BLACK;
+    let runs = vec![
+        empty_at_start,
+        text_run("ab"),
+        empty_at_two,
+        text_run("c\n"),
+        empty_at_four,
+        text_run("def"),
+        empty_at_end,
+    ];
+    let segments = [
+        (0..0, true),
+        (0..2, true),
+        (2..4, false),
+        (4..7, true),
+        (7..7, true),
+    ];
+    let mut slicer = RichTextRunSlicer::new(&runs);
+
+    for (range, include_end) in segments {
+        assert_eq!(
+            slicer.slice(range.clone(), include_end),
+            reference_slice_text_runs(&runs, range.clone(), include_end),
+            "slicing differs for paragraph range {range:?}"
+        );
+    }
+}
+
 #[test]
 fn display_breaks_keep_logical_utf8_offsets_and_expose_gap_geometry() {
     let text = "aé👩‍👩‍👧‍👦z";
@@ -365,6 +431,34 @@ fn display_breaks_keep_logical_utf8_offsets_and_expose_gap_geometry() {
         split_text_display_segments(text, &inside_emoji_grapheme).len(),
         1
     );
+}
+
+#[test]
+fn uniform_paragraph_fast_path_matches_general_segmentation() {
+    let style = TextParagraphLayoutStyle {
+        indent: f32::NAN,
+        text_align: TextAlign::Center,
+        text_direction: TextDirection::Rtl,
+    };
+    let span = TextParagraphStyleSpan {
+        text_offset: 0,
+        style,
+    };
+
+    for text in [
+        "",
+        "plain source",
+        "first\nsecond",
+        "first\n",
+        "\n\n",
+        "first\r\nsecond\r\n",
+        "aé👩‍👩‍👧‍👦\ne\u{301}\n",
+        "\r\n",
+    ] {
+        let fast = split_text_layout_segments(text, &[], &[span]);
+        let general = split_text_layout_segments(text, &[], &[span, span]);
+        assert_eq!(fast, general, "segmentation differs for {text:?}");
+    }
 }
 
 #[test]
@@ -556,230 +650,6 @@ fn matches_input_nodes_detects_changed_rich_text_without_formatting_nodes() {
     let mut changed = original;
     changed.rich_text = Some(vec![text_run("A long paragraph with edited content.")]);
     assert!(!state.matches_input_nodes(&[changed]));
-}
-
-#[test]
-fn resolved_paragraph_cache_reuses_only_matching_node_runs_and_width() {
-    let root = WidgetId::from_u128(21);
-    let node_with_text = |text: &str, font_size: f32| {
-        let mut input = node(
-            root,
-            None,
-            Vec::new(),
-            LayoutOp::Box {
-                width: None,
-                height: None,
-                min_width: None,
-                max_width: None,
-                min_height: None,
-                max_height: None,
-                padding: [0.0; 4],
-                flex_grow: 0.0,
-                flex_shrink: 1.0,
-                aspect_ratio: None,
-            },
-        );
-        let mut run = text_run(text);
-        run.style.font_size = font_size;
-        input.rich_text = Some(vec![run]);
-        vec![input]
-    };
-
-    let measurer = Arc::new(CountingParagraphMeasurer::default());
-    let mut engine = LayoutEngine::new().with_measurer(measurer.clone());
-    let initial_nodes = node_with_text("text", 16.0);
-    let initial = engine
-        .compute_layout(&initial_nodes, root, LayoutSize::new(100.0, 300.0), &|_| {
-            0.0
-        })
-        .expect("initial paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        initial
-            .get_resolved_paragraph(root)
-            .unwrap()
-            .constraint_width,
-        Some(100.0)
-    );
-
-    let same_content_same_width = engine
-        .compute_layout_incremental(
-            &initial_nodes,
-            root,
-            LayoutSize::new(100.0, 300.0),
-            &|_| 0.0,
-            &initial,
-            &std::collections::HashSet::from([root]),
-        )
-        .expect("same paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        same_content_same_width.get_resolved_paragraph(root),
-        initial.get_resolved_paragraph(root)
-    );
-
-    let narrower = engine
-        .compute_layout_incremental(
-            &initial_nodes,
-            root,
-            LayoutSize::new(20.0, 300.0),
-            &|_| 0.0,
-            &same_content_same_width,
-            &std::collections::HashSet::from([root]),
-        )
-        .expect("narrower paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 2);
-    let narrow_paragraph = narrower.get_resolved_paragraph(root).unwrap();
-    assert_eq!(narrow_paragraph.constraint_width, Some(20.0));
-    assert!(narrow_paragraph.size.height > initial.paragraphs[&root].size.height);
-
-    let changed_nodes = node_with_text("changed", 16.0);
-    let changed_content = engine
-        .compute_layout_incremental(
-            &changed_nodes,
-            root,
-            LayoutSize::new(20.0, 300.0),
-            &|_| 0.0,
-            &narrower,
-            &std::collections::HashSet::from([root]),
-        )
-        .expect("changed paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 3);
-    assert!(
-        changed_content
-            .get_resolved_paragraph(root)
-            .unwrap()
-            .size
-            .height
-            > narrow_paragraph.size.height,
-        "reusing a node identity with different text must not return stale geometry"
-    );
-
-    let changed_style_nodes = node_with_text("changed", 24.0);
-    let changed_style = engine
-        .compute_layout_incremental(
-            &changed_style_nodes,
-            root,
-            LayoutSize::new(20.0, 300.0),
-            &|_| 0.0,
-            &changed_content,
-            &std::collections::HashSet::from([root]),
-        )
-        .expect("changed rich run layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 4);
-    assert!(
-        changed_style
-            .get_resolved_paragraph(root)
-            .unwrap()
-            .size
-            .height
-            > changed_content
-                .get_resolved_paragraph(root)
-                .unwrap()
-                .size
-                .height,
-        "a rich-run style change must invalidate cached geometry"
-    );
-}
-
-#[test]
-fn reordered_graph_reuses_unchanged_paragraphs_and_invalidates_changed_runs() {
-    let root = WidgetId::from_u128(24);
-    let paragraph_id = WidgetId::from_u128(25);
-    let sibling_id = WidgetId::from_u128(26);
-    let mut root_node = box_node(root, None, vec![paragraph_id, sibling_id]);
-    root_node.width = Some(100.0);
-    root_node.height = Some(100.0);
-    let mut paragraph = box_node(paragraph_id, Some(root), vec![]);
-    paragraph.rich_text = Some(vec![text_run("A paragraph whose geometry can be cached.")]);
-    let sibling = box_node(sibling_id, Some(root), vec![]);
-    let initial_nodes = vec![root_node.clone(), paragraph.clone(), sibling.clone()];
-
-    let measurer = Arc::new(CountingParagraphMeasurer::default());
-    let mut engine = LayoutEngine::new().with_measurer(measurer.clone());
-    let initial = engine
-        .compute_layout(&initial_nodes, root, LayoutSize::new(100.0, 100.0), &|_| {
-            0.0
-        })
-        .expect("initial paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 1);
-
-    let reordered_nodes = vec![root_node.clone(), sibling.clone(), paragraph.clone()];
-    engine.update(&reordered_nodes);
-    let reordered = engine
-        .compute_layout(
-            &reordered_nodes,
-            root,
-            LayoutSize::new(100.0, 100.0),
-            &|_| 0.0,
-        )
-        .expect("reordered paragraph layout");
-    assert_eq!(
-        measurer.resolve_calls.load(Ordering::SeqCst),
-        1,
-        "moving unchanged text around unrelated nodes should retain its cached geometry"
-    );
-
-    paragraph.rich_text = Some(vec![text_run(
-        "An edited paragraph must resolve fresh geometry after the graph is reordered.",
-    )]);
-    let changed_nodes = vec![root_node, paragraph, sibling];
-    engine.update(&changed_nodes);
-    let changed = engine
-        .compute_layout(&changed_nodes, root, LayoutSize::new(100.0, 100.0), &|_| {
-            0.0
-        })
-        .expect("changed paragraph layout");
-    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 2);
-    assert!(
-        changed
-            .get_resolved_paragraph(paragraph_id)
-            .unwrap()
-            .size
-            .height
-            > reordered
-                .get_resolved_paragraph(paragraph_id)
-                .unwrap()
-                .size
-                .height,
-        "changed runs must not return a cached paragraph from before the reorder"
-    );
-    assert_eq!(
-        initial.get_resolved_paragraph(paragraph_id),
-        reordered.get_resolved_paragraph(paragraph_id),
-        "an unchanged paragraph retains its geometry while surrounding node order changes"
-    );
-}
-
-#[test]
-fn resolved_paragraph_cache_obeys_entry_and_byte_limits() {
-    let mut cache = ResolvedParagraphCache::default();
-    let paragraph = Arc::new(ResolvedParagraphLayout::empty(Some(100.0)));
-
-    for index in 0..=RESOLVED_PARAGRAPH_CACHE_MAX_ENTRIES {
-        cache.insert(
-            ResolvedParagraphCacheKey {
-                node_id: WidgetId::from_u128(10_000 + index as u128),
-                width_bits: Some(100.0f32.to_bits()),
-            },
-            paragraph.clone(),
-        );
-    }
-    assert_eq!(cache.entries.len(), RESOLVED_PARAGRAPH_CACHE_MAX_ENTRIES);
-    assert!(cache.estimated_bytes <= RESOLVED_PARAGRAPH_CACHE_MAX_BYTES);
-
-    let mut oversized = ResolvedParagraphLayout::empty(Some(100.0));
-    oversized.glyphs = Vec::with_capacity(
-        RESOLVED_PARAGRAPH_CACHE_MAX_BYTES / std::mem::size_of::<super::ParagraphGlyph>() + 1,
-    );
-    let oversized_key = ResolvedParagraphCacheKey {
-        node_id: WidgetId::from_u128(99_999),
-        width_bits: Some(100.0f32.to_bits()),
-    };
-    cache.insert(oversized_key, Arc::new(oversized));
-    assert!(!cache.entries.contains_key(&oversized_key));
-    assert!(cache.entries.len() <= RESOLVED_PARAGRAPH_CACHE_MAX_ENTRIES);
-    assert!(cache.estimated_bytes <= RESOLVED_PARAGRAPH_CACHE_MAX_BYTES);
 }
 
 #[test]

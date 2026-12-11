@@ -1,3 +1,9 @@
+#[path = "runtime_custom_geometry.rs"]
+mod custom_geometry;
+#[path = "runtime_input.rs"]
+mod input;
+#[path = "runtime_resources.rs"]
+mod resources;
 #[path = "runtime_hover.rs"]
 mod runtime_hover;
 #[path = "runtime_scroll.rs"]
@@ -6,26 +12,19 @@ mod scroll;
 mod text_focus;
 
 use crate::action::{Action, ActionEnvelope, ActionId, GlobalState};
-use crate::async_runtime::ServiceStopPayload;
 use crate::effect::{
-    ActionInput, Effect, EffectEnvelope, KeyPressInput, RuntimeEffect, ScrollAlignment, ScrollAxis,
+    ActionInput, Effect, EffectEnvelope, RuntimeEffect, ScrollAlignment, ScrollAxis,
     ScrollBehavior, ScrollIntoViewRequest,
 };
 use crate::env::{RuntimeState, VideoStatus};
-use crate::registry::{
-    ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind, TimerResource,
-    VideoRegistration,
-};
-use crate::ui::custom_render::downcast_render_object;
+use crate::registry::{ActionRegistry, VideoRegistration};
 use crate::{BoxedReducer, EffectCallbackRegistry};
-use crate::{
-    Clipboard, Clock, CurrentTime, ImeHandler, InputEvent, KeyCode, KeyEvent, PointerButton,
-    PointerEvent, ResourceExecutionContext,
-};
+use crate::{Clipboard, Clock, CurrentTime, ImeHandler, InputEvent, PointerButton, PointerId};
 use anyhow::{anyhow, Context, Result};
 use fission_diagnostics::prelude as diag;
 use fission_ir::{CoreIR, FlexDirection, FocusPolicy, LayoutOp, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot, TextMeasurer};
+use resources::ActiveResource;
 use serde_json;
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -38,29 +37,6 @@ pub struct TickResult {
     ///
     /// Shells use this to rebuild after timer reducers mutate application state.
     pub resource_actions_dispatched: usize,
-}
-
-#[derive(Debug, Clone)]
-enum ActiveResourceKind {
-    Job,
-    Service {
-        service_name: String,
-        slot_key: String,
-    },
-    Timer {
-        interval_ms: u64,
-        payload: Vec<u8>,
-        on_tick: Option<ActionEnvelope>,
-        next_fire_at: CurrentTime,
-    },
-}
-
-#[derive(Debug, Clone)]
-struct ActiveResource {
-    generation: u64,
-    deps: Option<Vec<u8>>,
-    policy: ResourcePolicy,
-    kind: ActiveResourceKind,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +103,28 @@ enum ScrollIntoViewOutcome {
     Applied { changed: bool },
     Retry,
     Ignored,
+}
+
+/// Outcome metadata from processing one input event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputOutcome {
+    /// A custom render object consumed the event.
+    ///
+    /// Native shells should rebuild after a consumed pointer move because the
+    /// render object may have changed state outside the ordinary widget tree.
+    pub custom_render_object_handled: bool,
+    /// The built-in text editor handled a primary mouse caret placement or its release.
+    ///
+    /// Shells may use this exact owner to check an opted-in retained caret update.
+    /// This does not imply the event had no side effects; see `dispatched_actions`.
+    pub handled_text_input: Option<WidgetId>,
+    /// Input requested an action, which can run reducers even without producing an effect.
+    pub dispatched_actions: bool,
+    /// Input may have changed the authored tree or widget presentation state.
+    ///
+    /// Hosts without a more specific retained update should rebuild. A plain scroll
+    /// offset change is compositor-only unless the scrolled subtree depends on it.
+    pub requires_build: bool,
 }
 
 /// The core runtime that owns application state, reducers, and the effect queue.
@@ -206,18 +204,38 @@ pub struct Runtime {
     pending_text_form_validation: Vec<String>,
     /// Last completed viewport for the currently focused text input. A resize
     /// can hide its retained caret without generating a new text-edit event.
-    last_focused_text_input_viewport: Option<(WidgetId, LayoutSize)>,
+    last_focused_text_input_viewport: Option<(WidgetId, Vec<(WidgetId, LayoutSize)>)>,
     /// Active focus barriers and the targets restored as each barrier closes.
     focus_barriers: Vec<FocusBarrierFrame>,
     /// Semantic identity used to restore focus when a responsive rebuild
     /// replaces the focused widget with another widget serving the same role.
     focus_semantic_anchor: Option<FocusSemanticAnchor>,
+    /// Autofocus controls currently present in the last reconciled tree.
+    /// Newly mounted controls may request focus once without stealing it on
+    /// every later rebuild after the user deliberately moves elsewhere.
+    autofocus_nodes: HashSet<WidgetId>,
+    /// Custom render objects that own active pointer sequences.
+    custom_pointer_captures: HashMap<PointerId, CustomPointerCapture>,
+    /// Distinguishes cursor-only input from input that dispatches application actions.
+    action_dispatch_epoch: u64,
     /// Monotonically increasing counter for deterministic request id generation.
     pub next_req_id: u64,
     /// Declarative runtime resources that currently exist.
     active_resources: HashMap<String, ActiveResource>,
     /// Monotonically increasing generation counter for runtime resources.
     next_resource_generation: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CustomPointerCapture {
+    node_id: WidgetId,
+    button: PointerButton,
+    forward_touch_to_viewport: bool,
+    viewport_node_id: Option<WidgetId>,
+    viewport_claimed: bool,
+    kind: crate::event::PointerKind,
+    last_point: LayoutPoint,
+    modifiers: u8,
 }
 
 impl Default for Runtime {
@@ -245,6 +263,9 @@ impl Default for Runtime {
             last_focused_text_input_viewport: None,
             focus_barriers: Vec::new(),
             focus_semantic_anchor: None,
+            autofocus_nodes: HashSet::new(),
+            custom_pointer_captures: HashMap::new(),
+            action_dispatch_epoch: 0,
             next_req_id: 0,
             active_resources: HashMap::new(),
             next_resource_generation: 1,
@@ -374,7 +395,7 @@ impl Runtime {
         }
 
         let current = self.runtime_state.interaction.focused;
-        let next = if let Some(barrier_id) = active_barriers.last().copied() {
+        let mut next = if let Some(barrier_id) = active_barriers.last().copied() {
             current
                 .filter(|id| {
                     is_enabled_focus_node(ir, *id) && is_descendant_or_self(ir, *id, barrier_id)
@@ -404,6 +425,33 @@ impl Runtime {
         } else {
             current.filter(|id| is_enabled_focus_node(ir, *id))
         };
+
+        let focusable_nodes = get_all_focusable_nodes(ir);
+        let newly_mounted_autofocus = focusable_nodes.iter().copied().find(|id| {
+            let is_autofocus = matches!(
+                ir.nodes.get(id).map(|node| &node.op),
+                Some(Op::Semantics(semantics))
+                    if semantics.autofocus && !semantics.disabled
+            );
+            is_autofocus
+                && !self.autofocus_nodes.contains(id)
+                && active_barriers
+                    .last()
+                    .is_none_or(|barrier| is_descendant_or_self(ir, *id, *barrier))
+        });
+        self.autofocus_nodes = focusable_nodes
+            .into_iter()
+            .filter(|id| {
+                matches!(
+                    ir.nodes.get(id).map(|node| &node.op),
+                    Some(Op::Semantics(semantics))
+                        if semantics.autofocus && !semantics.disabled
+                )
+            })
+            .collect();
+        if let Some(autofocus_id) = newly_mounted_autofocus {
+            next = Some(autofocus_id);
+        }
 
         if current == next {
             return Ok(focus_changed);
@@ -657,6 +705,7 @@ impl Runtime {
         target: WidgetId,
         input: &ActionInput,
     ) -> Result<()> {
+        self.action_dispatch_epoch = self.action_dispatch_epoch.wrapping_add(1);
         let action_id = action.id;
 
         if let ActionInput::JobOk { req_id, .. } | ActionInput::JobErr { req_id, .. } =
@@ -825,42 +874,6 @@ impl Runtime {
         })
     }
 
-    fn tick_resource_timers(&mut self) -> Result<usize> {
-        let now = self.clock().current_time();
-        let mut ticks = Vec::new();
-
-        for resource in self.active_resources.values_mut() {
-            if let ActiveResourceKind::Timer {
-                interval_ms,
-                payload,
-                on_tick,
-                next_fire_at,
-            } = &mut resource.kind
-            {
-                let Some(action) = on_tick.clone() else {
-                    continue;
-                };
-
-                let interval_ms = (*interval_ms).max(1);
-                while now >= *next_fire_at {
-                    ticks.push((action.clone(), payload.clone()));
-                    *next_fire_at = next_fire_at.saturating_add(interval_ms);
-                }
-            }
-        }
-
-        let dispatched = ticks.len();
-        for (action, payload) in ticks {
-            self.dispatch_node_with_input(
-                action,
-                WidgetId::derived(0, &[0]),
-                &ActionInput::TimerTick { payload },
-            )?;
-        }
-
-        Ok(dispatched)
-    }
-
     pub fn sync_motion_declarations(
         &mut self,
         declarations: &[crate::MotionDeclaration],
@@ -991,13 +1004,55 @@ impl Runtime {
         // from the controlled model value rather than reviving a stale edit buffer. Text meant to
         // survive removal is kept by its restoration id, not its session.
         self.runtime_state.text_edit.states.retain(|id, _| {
-            ir.nodes.get(id).is_some_and(|node| {
+            let semantic_input = ir.nodes.get(id).is_some_and(|node| {
                 matches!(
                     &node.op,
                     Op::Semantics(semantics) if semantics.supports_text_editing()
                 )
-            })
+            });
+            let mut current_id = Some(*id);
+            let mut custom_input = false;
+            while let Some(node_id) = current_id {
+                if ir
+                    .custom_render_objects
+                    .get(&node_id)
+                    .and_then(crate::ui::custom_render::downcast_render_object)
+                    .is_some_and(|render_object| render_object.uses_text_edit_pipeline())
+                {
+                    custom_input = true;
+                    break;
+                }
+                current_id = ir.nodes.get(&node_id).and_then(|node| node.parent);
+            }
+            semantic_input || custom_input
         });
+        for (id, node) in &ir.nodes {
+            let Op::Semantics(semantics) = &node.op else {
+                continue;
+            };
+            if !semantics.supports_text_editing()
+                || !ir
+                    .custom_render_objects
+                    .get(id)
+                    .and_then(crate::ui::widgets::text_input::downcast_text_input_runtime_config)
+                    .is_some_and(|config| config.controlled_selection)
+            {
+                continue;
+            }
+            let Some((anchor, caret)) = semantics.text_selection else {
+                continue;
+            };
+            let selection_changed = self.runtime_state.text_edit.sync_controlled_selection(
+                *id,
+                semantics.value.as_deref().unwrap_or_default(),
+                anchor,
+                caret,
+            );
+            if selection_changed && self.runtime_state.interaction.is_focused(*id) {
+                self.pending_text_scroll
+                    .push((*id, crate::TextScrollCommand::Caret));
+            }
+        }
         self.runtime_state.viewport.reconcile(ir);
         self.runtime_state.range_slider.reconcile(ir);
         crate::selection::reconcile_selection_state(&mut self.runtime_state.selectable_text, ir);
@@ -1065,8 +1120,28 @@ impl Runtime {
         needs_follow_up_frame |= self.reveal_new_active_descendants(ir, layout);
         needs_follow_up_frame |= self.apply_pending_selection_regions(ir);
         needs_follow_up_frame |= self.apply_pending_text_editing(ir, layout);
-        needs_follow_up_frame |=
-            self.auto_scroll_focused_text_input_after_viewport_change(ir, layout);
+        let focused_text_edit_before_layout = self
+            .runtime_state
+            .interaction
+            .focused
+            .filter(|input_id| {
+                crate::text_control::text_input_scroll_node_id(ir, *input_id).is_some()
+            })
+            .filter(|input_id| {
+                self.runtime_state
+                    .text_edit
+                    .get(*input_id)
+                    .is_some_and(|state| state.pending_model_sync)
+            });
+        needs_follow_up_frame |= self.auto_scroll_focused_text_input_after_layout(ir, layout);
+        if focused_text_edit_before_layout.is_some_and(|input_id| {
+            self.runtime_state
+                .text_edit
+                .get(input_id)
+                .is_some_and(|state| !state.pending_model_sync)
+        }) {
+            self.update_focused_ime_state(ir, layout);
+        }
         needs_follow_up_frame |= self.apply_pending_text_scroll(ir, layout);
         needs_follow_up_frame |= self.apply_pending_text_form_validation(ir);
         let current_time = self.clock().current_time();
@@ -1149,7 +1224,7 @@ impl Runtime {
         changed
     }
 
-    fn auto_scroll_focused_text_input_after_viewport_change(
+    fn auto_scroll_focused_text_input_after_layout(
         &mut self,
         ir: &CoreIR,
         layout: &LayoutSnapshot,
@@ -1162,7 +1237,7 @@ impl Runtime {
             self.last_focused_text_input_viewport = None;
             return false;
         };
-        let Some(viewport_size) = layout
+        let Some(inner_viewport_size) = layout
             .get_node_geometry(scroll_id)
             .map(|geometry| geometry.rect.size)
         else {
@@ -1170,10 +1245,47 @@ impl Runtime {
             return false;
         };
 
+        let mut viewport_sizes = vec![(scroll_id, inner_viewport_size)];
+        for ancestor_scroll_id in
+            crate::text_control::scroll_ancestors(ir, input_id, FlexDirection::Column)
+        {
+            if let Some(size) = layout
+                .get_node_geometry(ancestor_scroll_id)
+                .map(|geometry| geometry.rect.size)
+            {
+                viewport_sizes.push((ancestor_scroll_id, size));
+            }
+        }
+
         let viewport_changed =
-            self.last_focused_text_input_viewport != Some((input_id, viewport_size));
-        self.last_focused_text_input_viewport = Some((input_id, viewport_size));
-        if !viewport_changed {
+            self.last_focused_text_input_viewport != Some((input_id, viewport_sizes.clone()));
+        self.last_focused_text_input_viewport = Some((input_id, viewport_sizes));
+        let current_text_layout = self
+            .runtime_state
+            .text_edit
+            .get(input_id)
+            .map(|state| {
+                if !state.pending_model_sync {
+                    return (true, false);
+                }
+                let model_value_changed = ir
+                    .nodes
+                    .get(&input_id)
+                    .and_then(|node| match &node.op {
+                        Op::Semantics(semantics) => semantics.value.as_deref(),
+                        _ => None,
+                    })
+                    .is_some_and(|value| value != state.last_model_text);
+                let has_current_composition =
+                    state.preedit.is_some() || state.platform_composing.is_some();
+                let layout_matches_edit = model_value_changed || has_current_composition;
+                (layout_matches_edit, layout_matches_edit)
+            })
+            // A text field without a retained editing session still has a
+            // current declarative value. Preserve viewport-change scrolling
+            // for that initial/unfocused-session case.
+            .unwrap_or((true, false));
+        if !current_text_layout.0 || (!viewport_changed && !current_text_layout.1) {
             return false;
         }
 
@@ -1194,7 +1306,10 @@ impl Runtime {
             measurer: self.measurer.as_ref(),
             dispatched_actions: Vec::new(),
         };
-        crate::input::text::TextInputController::auto_scroll_textinput(&mut context, input_id)
+        crate::input::text::TextInputController::auto_scroll_textinput_after_layout(
+            &mut context,
+            input_id,
+        )
     }
 
     fn apply_pending_selection_regions(&mut self, ir: &CoreIR) -> bool {
@@ -1399,1218 +1514,38 @@ impl Runtime {
         Ok(handled)
     }
 
+    /// Patches the current live text value into an opted-in TextInput's IR.
+    ///
+    /// Native shells use this between full component rebuilds while a large
+    /// editor is being typed into. Unsupported TextInput projections return
+    /// `false`, requiring the shell to use its normal rebuild path.
+    #[doc(hidden)]
+    pub fn patch_coalesced_text_input(&self, ir: &mut CoreIR, input_id: WidgetId) -> bool {
+        let Some(state) = self.runtime_state.text_edit.get(input_id) else {
+            return false;
+        };
+        crate::ui::widgets::text_input::patch_live_text_input(ir, input_id, state)
+    }
+
     fn apply_pending_text_scroll(&mut self, ir: &CoreIR, layout: &LayoutSnapshot) -> bool {
         let pending = std::mem::take(&mut self.pending_text_scroll);
         let mut changed = false;
+        let mut sync_focused_ime = false;
         for (input_id, command) in pending {
-            changed |= crate::TextScrollController::new(input_id)
-                .apply(&mut self.runtime_state, ir, layout, command)
-                .is_ok();
+            if let Ok(applied) = crate::TextScrollController::new(input_id).apply_changed(
+                &mut self.runtime_state,
+                ir,
+                layout,
+                command,
+            ) {
+                changed |= applied;
+                sync_focused_ime |= self.runtime_state.interaction.focused == Some(input_id);
+            }
+        }
+        if sync_focused_ime {
+            self.update_focused_ime_state(ir, layout);
         }
         changed
-    }
-
-    /// Monotonic clock deadline for the active long press, when one is pending.
-    pub fn next_long_press_deadline(&self) -> Option<crate::time::CurrentTime> {
-        let gesture = &self.runtime_state.gesture;
-        if gesture.long_press_dispatched
-            || gesture.is_panning
-            || gesture.target_node.is_none()
-            || !matches!(
-                gesture.pressed_button,
-                Some(crate::event::PointerButton::Primary)
-            )
-        {
-            return None;
-        }
-        gesture
-            .press_started_at
-            .map(|started| started.saturating_add(500))
-    }
-
-    /// Dispatch a due long press without waiting for another pointer event.
-    ///
-    /// Shells call this after advancing the shared runtime clock. Returning
-    /// `true` means the semantic action was dispatched and the retained tree
-    /// may need rebuilding.
-    pub fn dispatch_due_long_press(
-        &mut self,
-        ir: &CoreIR,
-        layout: &LayoutSnapshot,
-    ) -> Result<bool> {
-        let Some(deadline) = self.next_long_press_deadline() else {
-            return Ok(false);
-        };
-        if self.clock().current_time() < deadline {
-            return Ok(false);
-        }
-        let Some(point) = self.runtime_state.gesture.last_point else {
-            return Ok(false);
-        };
-        self.handle_input(
-            InputEvent::Gesture(crate::event::GestureEvent::LongPress { point }),
-            ir,
-            layout,
-        )?;
-        Ok(self.runtime_state.gesture.long_press_dispatched)
-    }
-
-    pub fn handle_input(
-        &mut self,
-        event: InputEvent,
-        ir: &CoreIR,
-        layout: &LayoutSnapshot,
-    ) -> Result<()> {
-        use crate::hit_test::{
-            find_neighbor_focus_node, find_next_focus_node, hit_test_with_viewports, FocusDirection,
-        };
-        use crate::input::gesture::GestureController;
-        use crate::input::hover::HoverController;
-        use crate::input::selectable_text::SelectableTextController;
-        use crate::input::slider::SliderController;
-        use crate::input::text::TextInputController;
-        use crate::input::{ControllerContext, InputController};
-        use crate::scrollbar::scrollbar_hit_test;
-        use crate::ui::custom_render::downcast_render_object;
-
-        self.reconcile_focus_with_layout(ir, layout)?;
-        crate::input::update_focus_modality(&mut self.runtime_state.interaction, &event);
-        let cancelled_pointer_sequence = crate::input::gesture::cancel_unavailable_pointer_sequence(
-            ir,
-            &mut self.runtime_state.gesture,
-            &mut self.runtime_state.interaction,
-        );
-        if cancelled_pointer_sequence && matches!(&event, InputEvent::Pointer(_)) {
-            self.update_focused_ime_state(ir, layout);
-            return Ok(());
-        }
-        let input_time = self.clock().current_time();
-
-        if self.runtime_state.interaction.focused.is_none() {
-            if let Some(autofocus_id) = Self::find_autofocus_node(ir) {
-                self.set_focused_widget(
-                    ir,
-                    Some(autofocus_id),
-                    crate::TextEditSource::Programmatic,
-                )?;
-            }
-        }
-
-        // Declared shortcuts belong to the semantic focus chain, so resolve
-        // them before custom render objects and input controllers get a chance
-        // to consume the event. This lets an editor handle its own text keys
-        // while application shortcuts such as Ctrl+F still reach an ancestor.
-        // Tab remains reserved for tree-wide focus traversal, except when the
-        // focused text editor explicitly opts into handling it (for example,
-        // to commit a spreadsheet cell and move to its neighbour).
-        let declared_key = match &event {
-            InputEvent::Keyboard(KeyEvent::Down {
-                key_code,
-                modifiers,
-            }) => Some((key_code, *modifiers, None)),
-            InputEvent::Keyboard(KeyEvent::DownWithText {
-                key_code,
-                modifiers,
-                text,
-            }) => Some((key_code, *modifiers, Some(text.as_str()))),
-            _ => None,
-        };
-        if let Some((key_code, modifiers, text)) = declared_key {
-            let action = if matches!(key_code, KeyCode::Tab) {
-                crate::hit_test::declared_text_input_tab_action(
-                    ir,
-                    self.runtime_state.interaction.focused,
-                    modifiers,
-                )
-            } else {
-                crate::hit_test::declared_key_action(
-                    ir,
-                    self.runtime_state.interaction.focused,
-                    key_code,
-                    modifiers,
-                )
-            };
-            if let Some((node_id, action)) = action {
-                let input = crate::input::scoped_action_input(
-                    ir,
-                    node_id,
-                    ActionInput::KeyPress(KeyPressInput {
-                        key_code: key_code.clone(),
-                        modifiers,
-                        text: text.map(str::to_owned),
-                    }),
-                );
-                self.dispatch_node_with_input(
-                    ActionEnvelope {
-                        id: ActionId::from_u128(action.action_id),
-                        payload: action.payload_data.unwrap_or_default(),
-                    },
-                    node_id,
-                    &input,
-                )?;
-                self.update_focused_ime_state(ir, layout);
-                return Ok(());
-            }
-        }
-
-        if matches!(event, InputEvent::Pointer(_)) {
-            let dispatched_actions = {
-                let mut ctx = ControllerContext {
-                    ir,
-                    layout,
-                    text_edit: &mut self.runtime_state.text_edit,
-                    selectable_text: &mut self.runtime_state.selectable_text,
-                    context_menu: &mut self.runtime_state.context_menu,
-                    interaction: &mut self.runtime_state.interaction,
-                    scroll: &mut self.runtime_state.scroll,
-                    viewport: &self.runtime_state.viewport,
-                    gesture: &mut self.runtime_state.gesture,
-                    editing_convention: self.editing_convention,
-                    current_time: input_time,
-                    clipboard: self.clipboard_backend.as_ref(),
-                    measurer: self.measurer.as_ref(),
-                    dispatched_actions: Vec::new(),
-                };
-                let mut hover_controller = HoverController;
-                let _ = hover_controller.handle_event(&mut ctx, &event);
-                ctx.dispatched_actions
-            };
-            self.dispatch_input_actions(dispatched_actions)?;
-        }
-
-        // --- Custom render object event handling (runs first) ----------------
-        // For pointer events we hit-test, then walk up from the hit node to
-        // check whether any ancestor carries a custom render object.  The
-        // first one that returns `handled = true` short-circuits the entire
-        // standard controller chain.
-        let pointer_targets_scrollbar = match &event {
-            InputEvent::Pointer(PointerEvent::Down { point, button, .. })
-                if matches!(button, PointerButton::Primary) =>
-            {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Move { .. })
-            | InputEvent::Pointer(PointerEvent::Up { .. }) => {
-                self.runtime_state.gesture.scrollbar_drag.is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Scroll { point, .. }) => {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
-            _ => false,
-        };
-
-        if !pointer_targets_scrollbar {
-            if let Some(point) = Self::event_point(&event) {
-                if let Some(hit_node_id) = hit_test_with_viewports(
-                    ir,
-                    layout,
-                    &self.runtime_state.scroll,
-                    &self.runtime_state.viewport,
-                    point,
-                ) {
-                    // Find the custom render object for this click.  Walk up from the
-                    // hit node first; if not found, check all registered render objects
-                    // by rect containment (the hit may be on a wrapper node above the
-                    // InternalRenderNode's lowered subtree).
-                    let mut target_ro: Option<(WidgetId, &fission_ir::AnyRenderObject)> = None;
-                    {
-                        let mut walk = Some(hit_node_id);
-                        while let Some(nid) = walk {
-                            if let Some(ro) = ir.custom_render_objects.get(&nid) {
-                                target_ro = Some((nid, ro));
-                                break;
-                            }
-                            walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                        }
-                    }
-                    if target_ro.is_none() {
-                        for (ro_nid, ro) in &ir.custom_render_objects {
-                            if let Some(rect) = layout.get_node_rect(*ro_nid) {
-                                if rect.contains(point) {
-                                    target_ro = Some((*ro_nid, ro));
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    if let Some((nid, any_ro)) = target_ro {
-                        if let Some(render_obj) = downcast_render_object(any_ro) {
-                            let mut node_rect = layout
-                                .get_node_rect(nid)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                            // Adjust node_rect by ancestor scroll offsets so it reflects
-                            // the VISUAL position, matching the screen-coordinate click.
-                            {
-                                let mut walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                                while let Some(pid) = walk {
-                                    if let Some(pnode) = ir.nodes.get(&pid) {
-                                        if let fission_ir::Op::Layout(
-                                            fission_ir::LayoutOp::Scroll { direction, .. },
-                                        ) = &pnode.op
-                                        {
-                                            let off = self.runtime_state.scroll.get_offset(pid);
-                                            match direction {
-                                                fission_ir::FlexDirection::Row => {
-                                                    node_rect.origin.x -= off
-                                                }
-                                                fission_ir::FlexDirection::Column => {
-                                                    node_rect.origin.y -= off
-                                                }
-                                            }
-                                        }
-                                        walk = pnode.parent;
-                                    } else {
-                                        break;
-                                    }
-                                }
-                            }
-                            let result = render_obj.handle_event(nid, &event, node_rect);
-                            if result.handled {
-                                // Set focus to this node so keyboard events route here
-                                if matches!(
-                                    event,
-                                    InputEvent::Pointer(PointerEvent::Down {
-                                        button: PointerButton::Primary,
-                                        ..
-                                    })
-                                ) {
-                                    self.set_focused_widget(
-                                        ir,
-                                        Some(nid),
-                                        crate::TextEditSource::Pointer,
-                                    )?;
-                                    if let Some(ime_handler) = &self.ime_handler {
-                                        let accepts_text = render_obj.accepts_text_input();
-                                        ime_handler.set_ime_allowed(accepts_text);
-                                        if accepts_text {
-                                            if let Some(rect) =
-                                                render_obj.ime_cursor_area(node_rect)
-                                            {
-                                                ime_handler.set_ime_cursor_area(rect);
-                                            }
-                                        }
-                                    }
-                                }
-                                // Dispatch any actions the render object produced.
-                                for (target, envelope) in result.actions {
-                                    self.dispatch_node(envelope, target)?;
-                                }
-                                self.dispatch_input_actions(
-                                    result
-                                        .input_actions
-                                        .into_iter()
-                                        .map(|(target, envelope, input)| {
-                                            let input = crate::input::scoped_action_input(
-                                                ir, target, input,
-                                            );
-                                            (target, envelope, input)
-                                        })
-                                        .collect(),
-                                )?;
-                                self.update_focused_ime_state(ir, layout);
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // --- Keyboard events → focused node's custom render object -----------
-        // Keyboard events have no point, so we route them to the focused node
-        // (if any) and walk up its ancestor chain looking for a custom render
-        // object.  This allows custom editor nodes to handle arrow keys,
-        // typing, etc. before the framework's default focus-navigation logic.
-        if matches!(
-            event,
-            InputEvent::Keyboard(_)
-                | InputEvent::Ime(_)
-                | InputEvent::Editing(_)
-                | InputEvent::TextEdit(_)
-        ) {
-            if let Some(focused_id) = self.runtime_state.interaction.focused {
-                let mut walk_id = Some(focused_id);
-                while let Some(nid) = walk_id {
-                    if let Some(any_ro) = ir.custom_render_objects.get(&nid) {
-                        if let Some(render_obj) = downcast_render_object(any_ro) {
-                            let node_rect = layout
-                                .get_node_rect(nid)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                            let result = render_obj.handle_event(nid, &event, node_rect);
-                            if result.handled {
-                                for (target, envelope) in result.actions {
-                                    self.dispatch_node(envelope, target)?;
-                                }
-                                self.dispatch_input_actions(
-                                    result
-                                        .input_actions
-                                        .into_iter()
-                                        .map(|(target, envelope, input)| {
-                                            let input = crate::input::scoped_action_input(
-                                                ir, target, input,
-                                            );
-                                            (target, envelope, input)
-                                        })
-                                        .collect(),
-                                )?;
-                                self.update_focused_ime_state(ir, layout);
-                                return Ok(());
-                            }
-                        }
-                    }
-                    walk_id = ir.nodes.get(&nid).and_then(|n| n.parent);
-                }
-            }
-        }
-
-        // An editable combobox owns platform focus while its runtime-active
-        // option receives virtual focus. Accept that option before the text
-        // controller can reinterpret Enter as an input submission.
-        if matches!(
-            &event,
-            InputEvent::Keyboard(KeyEvent::Down {
-                key_code: KeyCode::Enter,
-                ..
-            })
-        ) {
-            if let Some((controller, target)) = self
-                .runtime_state
-                .interaction
-                .focused
-                .and_then(|controller| {
-                    let runtime_active =
-                        self.runtime_state.interaction.active_descendant(controller);
-                    let semantic_active = ir.nodes.get(&controller).and_then(|node| {
-                        if let Op::Semantics(semantics) = &node.op {
-                            semantics.active_descendant
-                        } else {
-                            None
-                        }
-                    });
-                    runtime_active
-                        .or(semantic_active)
-                        .map(|target| (controller, target))
-                })
-                .filter(|(controller, target)| {
-                    crate::hit_test::is_valid_editable_combobox_active_descendant(
-                        ir,
-                        *controller,
-                        *target,
-                    )
-                })
-            {
-                let action = ir.nodes.get(&target).and_then(|node| match &node.op {
-                    Op::Semantics(semantics) => semantics
-                        .actions
-                        .entries
-                        .iter()
-                        .find(|entry| {
-                            entry.trigger == fission_ir::semantics::ActionTrigger::Default
-                        })
-                        .map(|entry| ActionEnvelope {
-                            id: ActionId::from_u128(entry.action_id),
-                            payload: entry.payload_data.clone().unwrap_or_default(),
-                        }),
-                    _ => None,
-                });
-                if let Some(action) = action {
-                    let input = crate::input::scoped_action_input(ir, target, ActionInput::None);
-                    self.dispatch_node_with_input(action, target, &input)?;
-                }
-                self.update_focused_ime_state(ir, layout);
-                debug_assert_eq!(
-                    self.runtime_state.interaction.focused,
-                    Some(controller),
-                    "editable combobox activation must retain controller focus"
-                );
-                return Ok(());
-            }
-        }
-
-        let (range_slider_handled, range_slider_actions) = {
-            let mut ctx = crate::input::range_slider::RangeSliderControllerContext {
-                ir,
-                layout,
-                scroll: &self.runtime_state.scroll,
-                viewport: &self.runtime_state.viewport,
-                interaction: &mut self.runtime_state.interaction,
-                state: &mut self.runtime_state.range_slider,
-                dispatched_actions: Vec::new(),
-            };
-            let mut controller = crate::input::range_slider::RangeSliderController;
-            let handled = controller.handle_event(&mut ctx, &event);
-            (handled, ctx.dispatched_actions)
-        };
-        self.dispatch_input_actions(range_slider_actions)?;
-        if range_slider_handled {
-            if matches!(
-                event,
-                InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
-            ) {
-                self.runtime_state.interaction.pressed.clear();
-                self.runtime_state.interaction.last_down_point = None;
-            }
-            self.update_focused_ime_state(ir, layout);
-            return Ok(());
-        }
-
-        let (viewport_handled, viewport_actions) = {
-            let current_time = self.clock().current_time();
-            let mut ctx = crate::input::viewport::ViewportControllerContext {
-                ir,
-                layout,
-                scroll: &self.runtime_state.scroll,
-                viewport: &mut self.runtime_state.viewport,
-                gesture: &mut self.runtime_state.gesture,
-                current_time,
-                dispatched_actions: Vec::new(),
-            };
-            let mut controller = crate::input::viewport::ViewportController;
-            let handled = controller.handle_event(&mut ctx, &event);
-            (handled, ctx.dispatched_actions)
-        };
-        self.dispatch_input_actions(viewport_actions)?;
-        if viewport_handled {
-            if matches!(
-                event,
-                InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
-            ) {
-                self.runtime_state.interaction.pressed.clear();
-                self.runtime_state.interaction.last_down_point = None;
-            }
-            self.update_focused_ime_state(ir, layout);
-            return Ok(());
-        }
-
-        let mut pointer_select_all_target = None;
-
-        // Establish pointer focus before the standard controllers run. Text
-        // editing, selection, and gesture controllers can then observe one
-        // authoritative focus transition instead of each partially recreating
-        // focus/blur behavior.
-        if let InputEvent::Pointer(PointerEvent::Down {
-            point,
-            kind,
-            button: PointerButton::Primary,
-            ..
-        }) = &event
-        {
-            let mut candidate = crate::hit_test::hit_test_with_min_target(
-                ir,
-                layout,
-                &self.runtime_state.scroll,
-                &self.runtime_state.viewport,
-                *point,
-                self.hit_targets.min_size(*kind),
-            );
-            let mut preserve_current = false;
-            let mut next = None;
-            let editable_combobox_option = candidate
-                .and_then(|hit| crate::hit_test::editable_combobox_option_for_descendant(ir, hit));
-            if let Some((controller, option)) = editable_combobox_option {
-                self.runtime_state
-                    .interaction
-                    .set_active_descendant(controller, Some(option));
-                self.set_focused_widget(ir, Some(controller), crate::TextEditSource::Pointer)?;
-                preserve_current = true;
-            } else {
-                while let Some(node_id) = candidate {
-                    let Some(node) = ir.nodes.get(&node_id) else {
-                        break;
-                    };
-                    if let Op::Semantics(semantics) = &node.op {
-                        if semantics.focusable {
-                            if semantics.focus_policy == FocusPolicy::PreserveCurrentOnPointer {
-                                preserve_current = true;
-                            } else {
-                                next = Some(node_id);
-                            }
-                            break;
-                        }
-                    }
-                    candidate = node.parent;
-                }
-            }
-            if !preserve_current {
-                let changed = self.set_focused_widget(ir, next, crate::TextEditSource::Pointer)?;
-                if changed
-                    && next.is_some_and(|id| {
-                        ir.custom_render_objects
-                            .get(&id)
-                            .and_then(
-                                crate::ui::widgets::text_input::downcast_text_input_runtime_config,
-                            )
-                            .is_some_and(|config| config.select_all_on_focus)
-                    })
-                {
-                    pointer_select_all_target = next;
-                }
-            }
-        }
-
-        let (handled, dispatched_actions) = {
-            let mut ctx = ControllerContext {
-                ir,
-                layout,
-                text_edit: &mut self.runtime_state.text_edit,
-                selectable_text: &mut self.runtime_state.selectable_text,
-                context_menu: &mut self.runtime_state.context_menu,
-                interaction: &mut self.runtime_state.interaction,
-                scroll: &mut self.runtime_state.scroll,
-                viewport: &self.runtime_state.viewport,
-                gesture: &mut self.runtime_state.gesture,
-                editing_convention: self.editing_convention,
-                current_time: input_time,
-                clipboard: self.clipboard_backend.as_ref(),
-                measurer: self.measurer.as_ref(),
-                dispatched_actions: Vec::new(),
-            };
-
-            let mut selectable_text_controller = SelectableTextController;
-            let handled = if selectable_text_controller.handle_event(&mut ctx, &event) {
-                true
-            } else {
-                let mut gesture_controller = GestureController;
-                if gesture_controller.handle_event(&mut ctx, &event) {
-                    true
-                } else {
-                    let text_handled = if pointer_select_all_target.is_some() {
-                        true
-                    } else {
-                        let mut text_controller = TextInputController;
-                        text_controller.handle_event(&mut ctx, &event)
-                    };
-                    if text_handled {
-                        true
-                    } else {
-                        let mut slider_controller = SliderController;
-                        slider_controller.handle_event(&mut ctx, &event)
-                    }
-                }
-            };
-            (handled, ctx.dispatched_actions)
-        };
-
-        self.dispatch_input_actions(dispatched_actions)?;
-
-        if handled {
-            if matches!(
-                event,
-                InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
-            ) {
-                self.runtime_state.interaction.pressed.clear();
-                self.runtime_state.interaction.last_down_point = None;
-            }
-            self.update_focused_ime_state(ir, layout);
-            return Ok(());
-        }
-
-        match event {
-            InputEvent::Pointer(PointerEvent::Scroll { point, delta, .. }) => {
-                let trace_scroll =
-                    std::env::var("FISSION_SCROLL_TRACE").ok().as_deref() == Some("1");
-                if trace_scroll {
-                    eprintln!(
-                        "[scroll-trace] event point=({:.1},{:.1}) delta=({:.1},{:.1})",
-                        point.x, point.y, delta.x, delta.y
-                    );
-                }
-                let hit_node_id = scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, point)
-                    .map(|hit| hit.geometry.node_id)
-                    .or_else(|| {
-                        hit_test_with_viewports(
-                            ir,
-                            layout,
-                            &self.runtime_state.scroll,
-                            &self.runtime_state.viewport,
-                            point,
-                        )
-                    });
-                if let Some(hit_node_id) = hit_node_id {
-                    if trace_scroll {
-                        eprintln!("[scroll-trace] hit_node={}", hit_node_id.as_u128());
-                    }
-                    let mut current_id = Some(hit_node_id);
-                    while let Some(node_id) = current_id {
-                        if let Some(node) = ir.nodes.get(&node_id) {
-                            if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &node.op {
-                                if crate::ui::widgets::text_input::text_input_scroll_physics_for_node(
-                                    ir, node_id,
-                                ) == Some(crate::ui::widgets::text_input::TextScrollPhysics::NeverScrollable)
-                                {
-                                    current_id = node.parent;
-                                    continue;
-                                }
-                                let current_offset = self.runtime_state.scroll.get_offset(node_id);
-                                let delta_val = match direction {
-                                    FlexDirection::Row => delta.x,
-                                    FlexDirection::Column => delta.y,
-                                };
-                                let mut new_offset = current_offset + delta_val;
-
-                                let mut max_offset = 0.0f32;
-                                let mut viewport_w = 0.0f32;
-                                let mut viewport_h = 0.0f32;
-                                let mut content_w = 0.0f32;
-                                let mut content_h = 0.0f32;
-                                if let Some(geom) = layout.get_node_geometry(node_id) {
-                                    viewport_w = geom.rect.width();
-                                    viewport_h = geom.rect.height();
-                                    content_w = geom.content_size.width;
-                                    content_h = geom.content_size.height;
-                                    max_offset = if matches!(direction, FlexDirection::Row) {
-                                        (geom.content_size.width - geom.rect.width()).max(0.0)
-                                    } else {
-                                        (geom.content_size.height - geom.rect.height()).max(0.0)
-                                    };
-                                    new_offset = new_offset.clamp(0.0, max_offset);
-                                }
-
-                                if trace_scroll {
-                                    eprintln!(
-                                        "[scroll-trace] scroll_node={} axis={} offset={:.1}->{:.1} max={:.1} viewport=({:.1},{:.1}) content=({:.1},{:.1})",
-                                        node_id.as_u128(),
-                                        match direction { FlexDirection::Row => "x", FlexDirection::Column => "y" },
-                                        current_offset,
-                                        new_offset,
-                                        max_offset,
-                                        viewport_w,
-                                        viewport_h,
-                                        content_w,
-                                        content_h
-                                    );
-                                }
-
-                                {
-                                    use fission_diagnostics::prelude as diag;
-                                    diag::emit(
-                                        diag::DiagCategory::Input,
-                                        diag::DiagLevel::Debug,
-                                        diag::DiagEventKind::ScrollUpdate {
-                                            node: node_id.as_u128(),
-                                            axis: match direction {
-                                                FlexDirection::Row => "x".into(),
-                                                FlexDirection::Column => "y".into(),
-                                            },
-                                            point_x: point.x,
-                                            point_y: point.y,
-                                            delta: delta_val,
-                                            old_offset: current_offset,
-                                            new_offset,
-                                            max_offset,
-                                            viewport_w,
-                                            viewport_h,
-                                            content_w,
-                                            content_h,
-                                        },
-                                    );
-                                }
-
-                                self.runtime_state.scroll.set_offset(node_id, new_offset);
-                                // If scroll actually changed, consume the event.
-                                // If it didn't (clamped to same value, e.g. max_offset==0),
-                                // propagate to parent scroll nodes.
-                                if (new_offset - current_offset).abs() > 0.001 {
-                                    break;
-                                }
-                                // Fall through to parent
-                            }
-                            current_id = node.parent;
-                        } else {
-                            break;
-                        }
-                    }
-                } else if trace_scroll {
-                    eprintln!("[scroll-trace] hit_test: no node");
-                }
-            }
-            InputEvent::Keyboard(KeyEvent::Down {
-                key_code,
-                modifiers,
-            }) => {
-                match key_code {
-                    KeyCode::Tab => {
-                        let reverse = (modifiers & 1) != 0;
-                        let old_focus = self.runtime_state.interaction.focused;
-                        if let Some((controller, popup, dismiss)) = old_focus.and_then(|focused| {
-                            crate::hit_test::controlled_popup_dismissal_for_descendant(ir, focused)
-                        }) {
-                            self.runtime_state
-                                .interaction
-                                .clear_active_descendant(controller);
-                            let next = crate::hit_test::next_focus_outside_controlled_popup(
-                                ir, controller, popup, reverse,
-                            );
-                            if let Some(frame) = self
-                                .focus_barriers
-                                .iter_mut()
-                                .rev()
-                                .find(|frame| frame.id == popup)
-                            {
-                                // Tab is an explicit traversal out of a transient
-                                // popup. Preserve that destination when the next
-                                // rebuild removes the popup's focus barrier instead
-                                // of restoring the control that originally opened it.
-                                frame.restore_target = next;
-                            }
-                            let input =
-                                crate::input::scoped_action_input(ir, popup, ActionInput::None);
-                            self.dispatch_node_with_input(
-                                ActionEnvelope {
-                                    id: ActionId::from_u128(dismiss.action_id),
-                                    payload: dismiss.payload_data.unwrap_or_default(),
-                                },
-                                popup,
-                                &input,
-                            )?;
-                            if next != old_focus {
-                                self.set_focused_widget(ir, next, crate::TextEditSource::Keyboard)?;
-                            }
-                        } else {
-                            let next = find_next_focus_node(
-                                ir,
-                                self.runtime_state.interaction.focused,
-                                reverse,
-                            );
-                            if next != old_focus {
-                                self.set_focused_widget(ir, next, crate::TextEditSource::Keyboard)?;
-                            }
-                        }
-                    }
-                    KeyCode::Escape => {
-                        // An open context menu is the topmost surface, so Escape closes it first.
-                        if self.runtime_state.context_menu.owner.is_some() {
-                            self.runtime_state.context_menu.close();
-                            return Ok(());
-                        }
-                        if let Some((node_id, action)) = crate::hit_test::topmost_semantics_action(
-                            ir,
-                            fission_ir::ActionTrigger::Dismiss,
-                        ) {
-                            if let Some(focused) = self.runtime_state.interaction.focused {
-                                if let Some((controller, popup, _)) =
-                                    crate::hit_test::controlled_popup_dismissal_for_descendant(
-                                        ir, focused,
-                                    )
-                                {
-                                    if node_id == popup {
-                                        self.runtime_state
-                                            .interaction
-                                            .clear_active_descendant(controller);
-                                        self.set_focused_widget(
-                                            ir,
-                                            Some(controller),
-                                            crate::TextEditSource::Keyboard,
-                                        )?;
-                                    }
-                                }
-                            }
-                            let envelope = ActionEnvelope {
-                                id: ActionId::from_u128(action.action_id),
-                                payload: action.payload_data.unwrap_or_default(),
-                            };
-                            let input =
-                                crate::input::scoped_action_input(ir, node_id, ActionInput::None);
-                            return self.dispatch_node_with_input(envelope, node_id, &input);
-                        }
-                    }
-                    KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
-                        let reverse = matches!(key_code, KeyCode::Up | KeyCode::Left);
-                        let old_focus = self.runtime_state.interaction.focused;
-                        if matches!(key_code, KeyCode::Up | KeyCode::Down) {
-                            if let Some((controller, action)) = old_focus.and_then(|focused| {
-                                crate::hit_test::collapsed_popup_open_action(ir, focused)
-                            }) {
-                                let input = crate::input::scoped_action_input(
-                                    ir,
-                                    controller,
-                                    ActionInput::None,
-                                );
-                                return self.dispatch_node_with_input(
-                                    ActionEnvelope {
-                                        id: ActionId::from_u128(action.action_id),
-                                        payload: action.payload_data.unwrap_or_default(),
-                                    },
-                                    controller,
-                                    &input,
-                                );
-                            }
-                            if let Some(focused) = old_focus {
-                                let runtime_active =
-                                    self.runtime_state.interaction.active_descendant(focused);
-                                if let Some((controller, target)) =
-                                    crate::hit_test::editable_combobox_popup_navigation_target(
-                                        ir,
-                                        focused,
-                                        runtime_active,
-                                        reverse,
-                                    )
-                                {
-                                    self.runtime_state
-                                        .interaction
-                                        .set_active_descendant(controller, target);
-                                    if old_focus != Some(controller) {
-                                        self.set_focused_widget(
-                                            ir,
-                                            Some(controller),
-                                            crate::TextEditSource::Keyboard,
-                                        )?;
-                                    }
-                                    self.update_focused_ime_state(ir, layout);
-                                    return Ok(());
-                                }
-                            }
-                        }
-                        let semantic_navigation = if let Some(focused) = old_focus {
-                            let dir = match key_code {
-                                KeyCode::Up => FocusDirection::Up,
-                                KeyCode::Down => FocusDirection::Down,
-                                KeyCode::Left => FocusDirection::Left,
-                                KeyCode::Right => FocusDirection::Right,
-                                _ => unreachable!(),
-                            };
-                            let popup_entry = if matches!(key_code, KeyCode::Up | KeyCode::Down) {
-                                crate::hit_test::controlled_popup_entry_target(ir, focused, reverse)
-                            } else {
-                                crate::hit_test::SemanticFocusNavigation::NotApplicable
-                            };
-                            match popup_entry {
-                                crate::hit_test::SemanticFocusNavigation::NotApplicable => {
-                                    crate::hit_test::composite_focus_target(
-                                        ir,
-                                        focused,
-                                        Some(dir),
-                                        None,
-                                    )
-                                }
-                                result => result,
-                            }
-                        } else {
-                            crate::hit_test::SemanticFocusNavigation::NotApplicable
-                        };
-                        let next = match semantic_navigation {
-                            crate::hit_test::SemanticFocusNavigation::Handled(Some(target)) => {
-                                Some(target)
-                            }
-                            crate::hit_test::SemanticFocusNavigation::Handled(None) => old_focus,
-                            crate::hit_test::SemanticFocusNavigation::NotApplicable => {
-                                if let Some(focused) = old_focus {
-                                    let dir = match key_code {
-                                        KeyCode::Up => FocusDirection::Up,
-                                        KeyCode::Down => FocusDirection::Down,
-                                        KeyCode::Left => FocusDirection::Left,
-                                        KeyCode::Right => FocusDirection::Right,
-                                        _ => unreachable!(),
-                                    };
-                                    find_neighbor_focus_node(ir, layout, focused, dir).or_else(
-                                        || find_next_focus_node(ir, Some(focused), reverse),
-                                    )
-                                } else {
-                                    find_next_focus_node(ir, None, reverse)
-                                }
-                            }
-                        };
-                        if next != old_focus {
-                            self.set_focused_widget(ir, next, crate::TextEditSource::Keyboard)?;
-                        }
-                    }
-                    KeyCode::Home | KeyCode::End => {
-                        if let Some(focused) = self.runtime_state.interaction.focused {
-                            let boundary = if key_code == KeyCode::Home {
-                                crate::hit_test::CompositeMove::First
-                            } else {
-                                crate::hit_test::CompositeMove::Last
-                            };
-                            if let crate::hit_test::SemanticFocusNavigation::Handled(Some(next)) =
-                                crate::hit_test::composite_focus_target(
-                                    ir,
-                                    focused,
-                                    None,
-                                    Some(boundary),
-                                )
-                            {
-                                if next != focused {
-                                    self.set_focused_widget(
-                                        ir,
-                                        Some(next),
-                                        crate::TextEditSource::Keyboard,
-                                    )?;
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Char(character)
-                        if modifiers
-                            & (crate::event::MOD_ALT
-                                | crate::event::MOD_CTRL
-                                | crate::event::MOD_SUPER)
-                            == 0 =>
-                    {
-                        if let Some(focused) = self.runtime_state.interaction.focused {
-                            if let crate::hit_test::SemanticFocusNavigation::Handled(Some(next)) =
-                                crate::hit_test::composite_typeahead_target(ir, focused, character)
-                            {
-                                if next != focused {
-                                    self.set_focused_widget(
-                                        ir,
-                                        Some(next),
-                                        crate::TextEditSource::Keyboard,
-                                    )?;
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Enter | KeyCode::Space => {
-                        if let Some(focused_id) = self.runtime_state.interaction.focused {
-                            // A text field takes Enter and Space as input: Space is typed and Enter
-                            // submits through the field's own actions. Activating a surrounding
-                            // control would act on it and move focus out of the field.
-                            let edits_text = ir.nodes.get(&focused_id).is_some_and(|node| {
-                                matches!(&node.op, Op::Semantics(semantics) if semantics.supports_text_editing())
-                            });
-                            let mut current_id = (!edits_text).then_some(focused_id);
-                            while let Some(node_id) = current_id {
-                                if let Some(node) = ir.nodes.get(&node_id) {
-                                    if let Op::Semantics(semantics) = &node.op {
-                                        let action_entry = semantics
-                                            .actions
-                                            .entries
-                                            .iter()
-                                            .find(|entry| {
-                                                entry.trigger
-                                                    == fission_ir::semantics::ActionTrigger::Default
-                                            })
-                                            // An action without a payload is
-                                            // still an action. Requiring one
-                                            // here made Enter and Space do
-                                            // nothing on every control whose
-                                            // handler takes no data, which is
-                                            // most of them.
-                                            .map(|entry| ActionEnvelope {
-                                                id: ActionId::from_u128(entry.action_id),
-                                                payload: entry
-                                                    .payload_data
-                                                    .clone()
-                                                    .unwrap_or_default(),
-                                            });
-                                        let hyperlink = semantics.hyperlink.clone();
-                                        if action_entry.is_some() || hyperlink.is_some() {
-                                            let input = crate::input::scoped_action_input(
-                                                ir,
-                                                node_id,
-                                                ActionInput::None,
-                                            );
-                                            let navigation_already_bound =
-                                                action_entry.as_ref().is_some_and(|entry| {
-                                                    entry.id
-                                                        == crate::NavigationRequested::static_id()
-                                                });
-                                            if let Some(envelope) = action_entry {
-                                                self.dispatch_node_with_input(
-                                                    envelope, node_id, &input,
-                                                )?;
-                                            }
-                                            if let Some(hyperlink) =
-                                                hyperlink.filter(|_| !navigation_already_bound)
-                                            {
-                                                self.dispatch_node_with_input(
-                                                    crate::NavigationRequested::new(
-                                                        crate::NavigationCommand::Open(hyperlink),
-                                                    )
-                                                    .into(),
-                                                    node_id,
-                                                    &input,
-                                                )?;
-                                            }
-                                            return Ok(());
-                                        }
-                                    }
-                                    current_id = node.parent;
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            InputEvent::Keyboard(KeyEvent::DownWithText {
-                key_code: _,
-                modifiers,
-                text,
-            }) => {
-                let mut characters = text.chars();
-                let character = characters.next().filter(|_| characters.next().is_none());
-                if modifiers
-                    & (crate::event::MOD_ALT | crate::event::MOD_CTRL | crate::event::MOD_SUPER)
-                    == 0
-                {
-                    if let (Some(focused), Some(character)) =
-                        (self.runtime_state.interaction.focused, character)
-                    {
-                        if let crate::hit_test::SemanticFocusNavigation::Handled(Some(next)) =
-                            crate::hit_test::composite_typeahead_target(ir, focused, character)
-                        {
-                            if next != focused {
-                                self.set_focused_widget(
-                                    ir,
-                                    Some(next),
-                                    crate::TextEditSource::Keyboard,
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
-            InputEvent::Pointer(PointerEvent::Down {
-                point,
-                kind,
-                button: PointerButton::Primary,
-                ..
-            }) => {
-                if let Some(hit_node_id) = crate::hit_test::hit_test_with_min_target(
-                    ir,
-                    layout,
-                    &self.runtime_state.scroll,
-                    &self.runtime_state.viewport,
-                    point,
-                    self.hit_targets.min_size(kind),
-                ) {
-                    diag::emit(
-                        diag::DiagCategory::Input,
-                        diag::DiagLevel::Debug,
-                        diag::DiagEventKind::InputEvent {
-                            kind: "pointer_down_hit".into(),
-                            target: Some(hit_node_id.as_u128()),
-                            position: Some((point.x, point.y)),
-                        },
-                    );
-                    let mut focus_candidate = Some(hit_node_id);
-                    while let Some(node_id) = focus_candidate {
-                        if let Some(node) = ir.nodes.get(&node_id) {
-                            if let Op::Semantics(s) = &node.op {
-                                if s.focusable {
-                                    if s.focus_policy == FocusPolicy::PreserveCurrentOnPointer {
-                                        break;
-                                    }
-                                    self.set_focused_widget(
-                                        ir,
-                                        Some(node_id),
-                                        crate::TextEditSource::Pointer,
-                                    )?;
-                                    break;
-                                }
-                            }
-                            focus_candidate = node.parent;
-                        } else {
-                            break;
-                        }
-                    }
-                    if focus_candidate.is_none() {
-                        self.set_focused_widget(ir, None, crate::TextEditSource::Pointer)?;
-                    }
-
-                    let mut current_pressed_id = Some(hit_node_id);
-                    while let Some(node_id) = current_pressed_id {
-                        self.runtime_state.interaction.set_pressed(node_id, true);
-                        if let Some(node) = ir.nodes.get(&node_id) {
-                            current_pressed_id = node.parent;
-                        } else {
-                            break;
-                        }
-                    }
-                    self.runtime_state.interaction.last_down_point = Some(point);
-
-                    if let Some(focused_id) = self.runtime_state.interaction.focused {
-                        if let Some(node) = ir.nodes.get(&focused_id) {
-                            if let Op::Semantics(s) = &node.op {
-                                if s.supports_text_editing() {
-                                    if let Some(ime_handler) = &self.ime_handler {
-                                        ime_handler.set_ime_cursor_area(LayoutRect::new(
-                                            point.x, point.y, 2.0, 16.0,
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    self.set_focused_widget(ir, None, crate::TextEditSource::Pointer)?;
-                }
-            }
-            InputEvent::Pointer(PointerEvent::Up {
-                point,
-                kind,
-                button: PointerButton::Primary,
-                ..
-            }) => {
-                self.runtime_state.interaction.pressed.clear();
-                let had_primary_down = self
-                    .runtime_state
-                    .interaction
-                    .last_down_point
-                    .take()
-                    .is_some();
-                if had_primary_down {
-                    if let Some(hit_node_id) = crate::hit_test::hit_test_with_min_target(
-                        ir,
-                        layout,
-                        &self.runtime_state.scroll,
-                        &self.runtime_state.viewport,
-                        point,
-                        self.hit_targets.min_size(kind),
-                    ) {
-                        let mut current_id = Some(hit_node_id);
-                        while let Some(node_id) = current_id {
-                            if let Some(node) = ir.nodes.get(&node_id) {
-                                if let Op::Semantics(semantics) = &node.op {
-                                    if semantics.supports_text_editing() {
-                                        // No action
-                                    } else if let Some(action_entry) =
-                                        semantics.actions.entries.iter().find(|entry| {
-                                            entry.trigger
-                                                == fission_ir::semantics::ActionTrigger::Default
-                                        })
-                                    {
-                                        if let Some(payload) = &action_entry.payload_data {
-                                            let envelope = ActionEnvelope {
-                                                id: ActionId::from_u128(action_entry.action_id),
-                                                payload: payload.clone(),
-                                            };
-                                            diag::emit(
-                                                diag::DiagCategory::Input,
-                                                diag::DiagLevel::Debug,
-                                                diag::DiagEventKind::InputEvent {
-                                                    kind: "pointer_up_dispatch".into(),
-                                                    target: Some(node_id.as_u128()),
-                                                    position: Some((point.x, point.y)),
-                                                },
-                                            );
-                                            let input = crate::input::scoped_action_input(
-                                                ir,
-                                                node_id,
-                                                ActionInput::None,
-                                            );
-                                            return self.dispatch_node_with_input(
-                                                envelope, node_id, &input,
-                                            );
-                                        }
-                                    }
-                                }
-                                current_id = node.parent;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        self.update_focused_ime_state(ir, layout);
-        Ok(())
     }
 
     fn dispatch_input_actions(
@@ -2640,11 +1575,21 @@ impl Runtime {
                     let accepts_text = render_obj.accepts_text_input();
                     ime_handler.set_ime_allowed(accepts_text);
                     if accepts_text {
-                        let rect =
-                            Self::visual_node_rect(ir, layout, &self.runtime_state.scroll, node_id)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                        if let Some(cursor_area) = render_obj.ime_cursor_area(rect) {
-                            ime_handler.set_ime_cursor_area(cursor_area);
+                        if let Some(value) = render_obj.editing_value() {
+                            ime_handler.set_editing_value(&value);
+                        }
+                        let node_rect = layout
+                            .get_node_rect(node_id)
+                            .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+                        if let Some(local_cursor_area) = render_obj.ime_cursor_area(node_rect) {
+                            if let Some(cursor_area) = self.map_custom_render_local_rect(
+                                ir,
+                                layout,
+                                node_id,
+                                local_cursor_area,
+                            ) {
+                                ime_handler.set_ime_cursor_area(cursor_area);
+                            }
                         }
                     }
                     return;
@@ -2720,30 +1665,6 @@ impl Runtime {
                 ime_handler.set_ime_cursor_area(cursor_area);
             }
         }
-    }
-
-    fn visual_node_rect(
-        ir: &CoreIR,
-        layout: &LayoutSnapshot,
-        scroll: &crate::env::ScrollStateMap,
-        node_id: WidgetId,
-    ) -> Option<LayoutRect> {
-        let mut rect = layout.get_node_rect(node_id)?;
-        let mut walk = ir.nodes.get(&node_id).and_then(|node| node.parent);
-        while let Some(parent_id) = walk {
-            let Some(parent) = ir.nodes.get(&parent_id) else {
-                break;
-            };
-            if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &parent.op {
-                let offset = scroll.get_offset(parent_id);
-                match direction {
-                    FlexDirection::Row => rect.origin.x -= offset,
-                    FlexDirection::Column => rect.origin.y -= offset,
-                }
-            }
-            walk = parent.parent;
-        }
-        Some(rect)
     }
 
     fn dispatch_text_session_action(
@@ -2830,17 +1751,25 @@ impl Runtime {
 
         if let Some(ime_handler) = &self.ime_handler {
             let accepts_text = next.is_some_and(|id| {
-                matches!(
-                    ir.nodes.get(&id).map(|node| &node.op),
-                    Some(Op::Semantics(semantics))
-                        if semantics.supports_text_editing()
-                            && !semantics.disabled
-                            && !semantics.read_only
-                ) || ir
-                    .custom_render_objects
-                    .get(&id)
-                    .and_then(downcast_render_object)
-                    .is_some_and(|render_object| render_object.accepts_text_input())
+                if let Some(Op::Semantics(semantics)) = ir.nodes.get(&id).map(|node| &node.op) {
+                    if semantics.supports_text_editing() {
+                        return !semantics.disabled && !semantics.read_only;
+                    }
+                }
+
+                let mut current = Some(id);
+                while let Some(node_id) = current {
+                    if ir
+                        .custom_render_objects
+                        .get(&node_id)
+                        .and_then(crate::ui::custom_render::downcast_render_object)
+                        .is_some_and(|render_object| render_object.accepts_text_input())
+                    {
+                        return true;
+                    }
+                    current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+                }
+                false
             });
             ime_handler.set_ime_allowed(accepts_text);
         }
@@ -2919,23 +1848,6 @@ impl Runtime {
         )
     }
 
-    /// Extract the pointer position from an input event, if applicable.
-    ///
-    /// Used by the custom-render-object event dispatch to perform a hit-test
-    /// before delegating to render objects.  Returns `None` for keyboard and
-    /// other non-positional events.
-    fn event_point(event: &InputEvent) -> Option<LayoutPoint> {
-        match event {
-            InputEvent::Pointer(PointerEvent::Down { point, .. })
-            | InputEvent::Pointer(PointerEvent::Up { point, .. })
-            | InputEvent::Pointer(PointerEvent::Move { point, .. })
-            | InputEvent::Pointer(PointerEvent::Cancel { point, .. })
-            | InputEvent::Pointer(PointerEvent::Scroll { point, .. })
-            | InputEvent::Pointer(PointerEvent::Magnify { point, .. }) => Some(*point),
-            _ => None,
-        }
-    }
-
     fn find_autofocus_node(ir: &CoreIR) -> Option<WidgetId> {
         fn walk(ir: &CoreIR, node_id: WidgetId) -> Option<WidgetId> {
             let node = ir.nodes.get(&node_id)?;
@@ -2953,172 +1865,5 @@ impl Runtime {
         }
 
         ir.root.and_then(|root| walk(ir, root))
-    }
-
-    pub fn reconcile_resources(
-        &mut self,
-        declarations: Vec<RuntimeResourceDeclaration>,
-    ) -> Result<()> {
-        let now = self.clock().current_time();
-        let mut existing = std::mem::take(&mut self.active_resources);
-        let mut next = HashMap::new();
-
-        for declaration in declarations {
-            let key = declaration.key.clone();
-            match existing.remove(&key) {
-                Some(current)
-                    if current.policy == declaration.policy
-                        && current.deps == declaration.deps
-                        && current.matches_kind(&declaration.kind) =>
-                {
-                    next.insert(key, current);
-                }
-                Some(current) if declaration.policy == ResourcePolicy::PreserveOnChange => {
-                    next.insert(key, current);
-                }
-                Some(current) => {
-                    self.stop_resource(&key, &current);
-                    let replacement = self.start_resource(declaration, now);
-                    next.insert(key, replacement);
-                }
-                None => {
-                    let resource = self.start_resource(declaration, now);
-                    next.insert(key, resource);
-                }
-            }
-        }
-
-        for (key, resource) in existing {
-            self.stop_resource(&key, &resource);
-        }
-
-        self.active_resources = next;
-        Ok(())
-    }
-
-    pub fn resource_generation(&self, key: &str) -> Option<u64> {
-        self.active_resources
-            .get(key)
-            .map(|resource| resource.generation)
-    }
-
-    /// Monotonic runtime-clock deadline for the earliest active timer action.
-    ///
-    /// Shells use this to wake when a timer is due, even when the app has no
-    /// animations or other work that would otherwise request another frame.
-    pub fn next_timer_deadline(&self) -> Option<CurrentTime> {
-        self.active_resources
-            .values()
-            .filter_map(|resource| match &resource.kind {
-                ActiveResourceKind::Timer {
-                    on_tick: Some(_),
-                    next_fire_at,
-                    ..
-                } => Some(*next_fire_at),
-                _ => None,
-            })
-            .min()
-    }
-
-    pub fn is_resource_current(&self, resource: &ResourceExecutionContext) -> bool {
-        self.resource_generation(&resource.key) == Some(resource.generation)
-    }
-
-    fn start_resource(
-        &mut self,
-        declaration: RuntimeResourceDeclaration,
-        now: CurrentTime,
-    ) -> ActiveResource {
-        let generation = self.next_resource_generation;
-        self.next_resource_generation += 1;
-
-        let context = ResourceExecutionContext {
-            key: declaration.key.clone(),
-            generation,
-        };
-
-        let kind = match declaration.kind {
-            RuntimeResourceKind::Job(mut job) => {
-                job.effect.resource = Some(context);
-                self.enqueue_effect(job.effect);
-                ActiveResourceKind::Job
-            }
-            RuntimeResourceKind::Service(mut service) => {
-                service.effect.resource = Some(context);
-                let (service_name, slot_key) = match &service.effect.effect {
-                    crate::Effect::StartService(payload) => {
-                        (payload.service_name.clone(), payload.slot_key.clone())
-                    }
-                    _ => unreachable!("service resource must lower to StartService"),
-                };
-                self.enqueue_effect(service.effect);
-                ActiveResourceKind::Service {
-                    service_name,
-                    slot_key,
-                }
-            }
-            RuntimeResourceKind::Timer(timer) => self.start_timer_resource(timer, now),
-        };
-
-        ActiveResource {
-            generation,
-            deps: declaration.deps,
-            policy: declaration.policy,
-            kind,
-        }
-    }
-
-    fn start_timer_resource(&self, timer: TimerResource, now: CurrentTime) -> ActiveResourceKind {
-        let interval_ms = timer.interval_ms.max(1);
-        ActiveResourceKind::Timer {
-            interval_ms,
-            payload: timer.payload,
-            on_tick: timer.on_tick,
-            next_fire_at: if timer.immediate {
-                now
-            } else {
-                now.saturating_add(interval_ms)
-            },
-        }
-    }
-
-    fn stop_resource(&mut self, key: &str, resource: &ActiveResource) {
-        if let ActiveResourceKind::Service {
-            service_name,
-            slot_key,
-        } = &resource.kind
-        {
-            self.enqueue_effect(EffectEnvelope {
-                req_id: 0,
-                effect: crate::Effect::StopService(ServiceStopPayload {
-                    service_name: service_name.clone(),
-                    slot_key: slot_key.clone(),
-                }),
-                on_ok: None,
-                on_err: None,
-                service_bindings: None,
-                resource: Some(ResourceExecutionContext {
-                    key: key.to_string(),
-                    generation: resource.generation,
-                }),
-            });
-        }
-    }
-}
-
-impl ActiveResource {
-    fn matches_kind(&self, kind: &RuntimeResourceKind) -> bool {
-        matches!(
-            (&self.kind, kind),
-            (ActiveResourceKind::Job, RuntimeResourceKind::Job(_))
-                | (
-                    ActiveResourceKind::Timer { .. },
-                    RuntimeResourceKind::Timer(_)
-                )
-                | (
-                    ActiveResourceKind::Service { .. },
-                    RuntimeResourceKind::Service(_)
-                )
-        )
     }
 }

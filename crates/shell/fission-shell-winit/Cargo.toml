@@ -18,6 +18,7 @@ platforms = ["android", "ios", "linux", "macos", "windows", "web"]
 default = []
 filesystem = []
 tray = ["dep:tray-icon", "dep:gtk"]
+application-menu = ["dep:tray-icon"]
 scene3d = ["dep:fission-scene", "dep:fission-scene3d"]
 three-d = ["scene3d", "dep:fission-3d"]
 video = ["dep:gstreamer", "dep:gstreamer-video"]
@@ -88,6 +89,9 @@ winit = { package = "fission-winit", version = "0.30.13-fission.7", features = [
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 accesskit_unix = { version = "0.22.0", default-features = false, features = ["async-io"] }
 
+[target.'cfg(any(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))), windows))'.dependencies]
+getrandom = "0.4"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 accesskit_windows = "0.33.1"
 windows = { version = "0.58", features = [
@@ -132,7 +136,7 @@ js-sys = "0.3"
 serde-wasm-bindgen = "0.6"
 web-time = "1.1"
 tracing-wasm = "0.2.1"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "console", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget", "Headers", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "Location", "MediaQueryList", "MouseEvent", "Node", "Request", "RequestInit", "RequestMode", "Response", "Window"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "console", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget", "Headers", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "Location", "MediaQueryList", "MouseEvent", "Node", "Request", "RequestInit", "RequestMode", "Response", "Text", "Window"] }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

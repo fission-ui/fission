@@ -211,8 +211,36 @@ pub enum DiagEventKind {
         build_ms: f64,
         layout_ms: f64,
         post_layout_ms: f64,
+        #[serde(default)]
+        focus_reconcile_ms: f64,
+        #[serde(default)]
+        runtime_post_layout_ms: f64,
+        #[serde(default)]
+        scrollbar_update_ms: f64,
+        #[serde(default)]
+        accessibility_update_ms: f64,
         prepare_ms: f64,
         render_present_ms: f64,
+        #[serde(default)]
+        surface_acquire_ms: f64,
+        #[serde(default)]
+        surface_blit_ms: f64,
+        #[serde(default)]
+        surface_submit_ms: f64,
+        #[serde(default)]
+        screenshot_ms: f64,
+        #[serde(default)]
+        surface_present_ms: f64,
+        #[serde(default)]
+        software_render_ms: f64,
+        #[serde(default)]
+        software_scene_recording_ms: f64,
+        #[serde(default)]
+        software_rasterization_ms: f64,
+        #[serde(default)]
+        software_output_copy_ms: f64,
+        #[serde(default)]
+        software_upload_ms: f64,
         total_ms: f64,
         rebuilt: bool,
         nodes: u32,
@@ -726,5 +754,65 @@ mod tests {
         assert!(!fields.contains_key("action_payload"));
         assert!(!json.contains("error"));
         assert!(!json.contains("credential-value"));
+    }
+
+    #[test]
+    fn older_frame_stage_events_default_new_breakdown_fields() {
+        let value = serde_json::json!({
+            "kind": "FrameStagePerformance",
+            "payload": {
+                "renderer": "native-software-upload",
+                "update_ms": 1.0,
+                "build_ms": 2.0,
+                "layout_ms": 3.0,
+                "post_layout_ms": 4.0,
+                "prepare_ms": 5.0,
+                "render_present_ms": 6.0,
+                "total_ms": 12.0,
+                "rebuilt": true,
+                "nodes": 13,
+                "layout_updates": 14,
+                "paint_hits": 15,
+                "paint_misses": 16
+            }
+        });
+
+        let event: DiagEventKind =
+            serde_json::from_value(value).expect("deserialize older frame event");
+        let DiagEventKind::FrameStagePerformance {
+            focus_reconcile_ms,
+            runtime_post_layout_ms,
+            scrollbar_update_ms,
+            accessibility_update_ms,
+            surface_acquire_ms,
+            surface_blit_ms,
+            surface_submit_ms,
+            screenshot_ms,
+            surface_present_ms,
+            software_render_ms,
+            software_scene_recording_ms,
+            software_rasterization_ms,
+            software_output_copy_ms,
+            software_upload_ms,
+            ..
+        } = event
+        else {
+            panic!("expected frame stage event");
+        };
+
+        assert_eq!(focus_reconcile_ms, 0.0);
+        assert_eq!(runtime_post_layout_ms, 0.0);
+        assert_eq!(scrollbar_update_ms, 0.0);
+        assert_eq!(accessibility_update_ms, 0.0);
+        assert_eq!(surface_acquire_ms, 0.0);
+        assert_eq!(surface_blit_ms, 0.0);
+        assert_eq!(surface_submit_ms, 0.0);
+        assert_eq!(screenshot_ms, 0.0);
+        assert_eq!(surface_present_ms, 0.0);
+        assert_eq!(software_render_ms, 0.0);
+        assert_eq!(software_scene_recording_ms, 0.0);
+        assert_eq!(software_rasterization_ms, 0.0);
+        assert_eq!(software_output_copy_ms, 0.0);
+        assert_eq!(software_upload_ms, 0.0);
     }
 }

@@ -12,6 +12,7 @@ struct HoverState {
     outer_exit: usize,
     inner_enter: usize,
     inner_exit: usize,
+    inner_move: usize,
 }
 
 impl GlobalState for HoverState {}
@@ -52,6 +53,15 @@ fn inc_inner_exit(
     Ok(())
 }
 
+fn inc_inner_move(
+    state: &mut HoverState,
+    _action: &fission_core::ActionEnvelope,
+    _target: WidgetId,
+) -> Result<()> {
+    state.inner_move += 1;
+    Ok(())
+}
+
 fn hover_action(trigger: ActionTrigger, action_id: ActionId) -> ActionEntry {
     ActionEntry {
         trigger,
@@ -68,6 +78,7 @@ fn build_hover_ir() -> (fission_ir::CoreIR, LayoutSnapshot) {
     let outer_exit = ActionId::from_name("tests::hover_outer_exit");
     let inner_enter = ActionId::from_name("tests::hover_inner_enter");
     let inner_exit = ActionId::from_name("tests::hover_inner_exit");
+    let inner_move = ActionId::from_name("tests::hover_inner_move");
 
     let inner_semantics = Semantics {
         role: Role::Generic,
@@ -75,6 +86,7 @@ fn build_hover_ir() -> (fission_ir::CoreIR, LayoutSnapshot) {
             entries: vec![
                 hover_action(ActionTrigger::HoverEnter, inner_enter),
                 hover_action(ActionTrigger::HoverExit, inner_exit),
+                hover_action(ActionTrigger::HoverMove, inner_move),
                 ActionEntry::hover_cursor(MouseCursor::Text),
             ],
         },
@@ -134,6 +146,10 @@ fn register_hover_reducers(runtime: &mut Runtime) -> Result<()> {
         ActionId::from_name("tests::hover_inner_exit"),
         inc_inner_exit,
     )?;
+    runtime.register_reducer::<HoverState>(
+        ActionId::from_name("tests::hover_inner_move"),
+        inc_inner_move,
+    )?;
     Ok(())
 }
 
@@ -184,6 +200,7 @@ fn hover_dispatches_once_per_transition_and_tracks_cursor_target() -> Result<()>
         assert_eq!(hover.outer_exit, 0);
         assert_eq!(hover.inner_enter, 1);
         assert_eq!(hover.inner_exit, 0);
+        assert_eq!(hover.inner_move, 2);
     }
     assert_eq!(
         runtime.runtime_state.interaction.cursor(),
@@ -197,6 +214,7 @@ fn hover_dispatches_once_per_transition_and_tracks_cursor_target() -> Result<()>
         assert_eq!(hover.outer_exit, 0);
         assert_eq!(hover.inner_enter, 1);
         assert_eq!(hover.inner_exit, 1);
+        assert_eq!(hover.inner_move, 2);
     }
     assert_eq!(
         runtime.runtime_state.interaction.cursor(),

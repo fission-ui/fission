@@ -1,9 +1,11 @@
-use winit::{event_loop::ActiveEventLoop, window::Window};
+use winit::window::Window;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod desktop;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-pub(crate) use desktop::{WindowControls, WindowDragState};
+pub(crate) use desktop::{
+    CreateWindowQueue, WindowContextMap, WindowControls, WindowDragState, WinitWindowContext,
+};
 
 #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
 pub(crate) fn register_unsupported(registry: &mut fission_shell::async_host::AsyncRegistry) {
@@ -13,21 +15,21 @@ pub(crate) fn register_unsupported(registry: &mut fission_shell::async_host::Asy
 }
 
 #[cfg(feature = "tray")]
-pub(crate) fn request_close<S: fission_core::GlobalState>(
+pub(crate) fn hide_to_tray<S: fission_core::GlobalState>(
     window: &Window,
-    event_loop: &ActiveEventLoop,
     tray: Option<&crate::tray::ActiveTray<S>>,
-) {
+) -> bool {
     if let Some(tray) =
         tray.filter(|tray| tray.close_behavior() == crate::tray::WindowCloseBehavior::HideToTray)
     {
         crate::tray::hide_window_to_tray(window, tray.app_switcher_policy());
+        true
     } else {
-        event_loop.exit();
+        false
     }
 }
 
 #[cfg(not(feature = "tray"))]
-pub(crate) fn request_close(_window: &Window, event_loop: &ActiveEventLoop) {
-    event_loop.exit();
+pub(crate) fn hide_to_tray(_window: &Window) -> bool {
+    false
 }

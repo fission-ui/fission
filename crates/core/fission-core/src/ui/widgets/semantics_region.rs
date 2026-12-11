@@ -2,7 +2,7 @@ use crate::authoring::Lower;
 use crate::lowering::IrBuilder;
 use crate::ui::Widget;
 use crate::ActionEnvelope;
-use fission_ir::semantics::{ActionTrigger, PopupKind, SemanticOrientation};
+use fission_ir::semantics::{ActionTrigger, CurrentItem, PopupKind, SemanticOrientation};
 use fission_ir::{
     ActionEntry, ActionSet, Hyperlink, Op, PopoverAction, PopoverTarget, Role, Semantics,
     TextFieldValidationState, WidgetId,
@@ -37,6 +37,9 @@ pub struct SemanticsRegion {
     /// Selection state for options, tabs, and other selectable descendants.
     #[serde(default)]
     pub selected: Option<bool>,
+    /// Current-item state exposed through `aria-current` by HTML renderers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_item: Option<CurrentItem>,
     /// Expansion state for controls that reveal or control another surface.
     #[serde(default)]
     pub expanded: Option<bool>,
@@ -98,6 +101,9 @@ pub struct SemanticsRegion {
     /// pointer-only interaction layer such as an overlay dismissal scrim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focusable: Option<bool>,
+    /// Requests keyboard focus when this node is newly mounted.
+    #[serde(default)]
+    pub autofocus: bool,
     /// Marks a native desktop drag surface; use [`super::WindowDragRegion`].
     #[serde(default)]
     pub window_drag_region: bool,
@@ -210,6 +216,12 @@ impl SemanticsRegion {
         self
     }
 
+    /// Marks this region as the current item in a related set.
+    pub fn current_item(mut self, current_item: CurrentItem) -> Self {
+        self.current_item = Some(current_item);
+        self
+    }
+
     /// Sets the expansion state exposed for this region.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -294,6 +306,16 @@ impl SemanticsRegion {
         self
     }
 
+    /// Requests keyboard focus when this semantic region is newly mounted.
+    ///
+    /// This is useful for transient surfaces such as an integrated terminal
+    /// that should accept typing as soon as it opens. The request is ignored
+    /// when the region is not focusable or is disabled.
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
     /// Marks this semantic region disabled so it cannot receive routed input.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -359,6 +381,7 @@ impl Default for SemanticsRegion {
             popover_target: None,
             role: Role::Generic,
             selected: None,
+            current_item: None,
             expanded: None,
             has_popup: None,
             orientation: None,
@@ -377,6 +400,7 @@ impl Default for SemanticsRegion {
             active_descendant: None,
             sequential_focusable: true,
             focusable: None,
+            autofocus: false,
             window_drag_region: false,
             is_focus_scope: false,
             is_focus_barrier: false,
@@ -410,6 +434,7 @@ impl Lower for SemanticsRegion {
                         })
                 }),
                 selected: self.selected,
+                current_item: self.current_item,
                 expanded: self.expanded,
                 has_popup: self.has_popup,
                 orientation: self.orientation,
@@ -428,6 +453,7 @@ impl Lower for SemanticsRegion {
                 described_by: self.described_by.clone(),
                 active_descendant: self.active_descendant,
                 sequential_focusable: self.sequential_focusable,
+                autofocus: self.autofocus,
                 is_focus_scope: self.is_focus_scope,
                 is_focus_barrier: self.is_focus_barrier,
                 ..Default::default()
@@ -463,6 +489,7 @@ mod tests {
         let widget: Widget = SemanticsRegion::new(Spacer::default())
             .role(Role::ComboBox)
             .selected(true)
+            .current_item(CurrentItem::Step)
             .expanded(true)
             .has_popup(PopupKind::ListBox)
             .orientation(SemanticOrientation::Vertical)
@@ -473,6 +500,7 @@ mod tests {
             .active_descendant(active_option)
             .sequential_focusable(false)
             .focusable(false)
+            .autofocus(true)
             .focus_scope(true)
             .dismiss_action(dismiss)
             .into();
@@ -485,6 +513,7 @@ mod tests {
 
         assert_eq!(semantics.role, Role::ComboBox);
         assert_eq!(semantics.selected, Some(true));
+        assert_eq!(semantics.current_item, Some(CurrentItem::Step));
         assert_eq!(semantics.expanded, Some(true));
         assert_eq!(semantics.has_popup, Some(PopupKind::ListBox));
         assert_eq!(semantics.orientation, Some(SemanticOrientation::Vertical));
@@ -495,6 +524,7 @@ mod tests {
         assert_eq!(semantics.active_descendant, Some(active_option));
         assert!(!semantics.sequential_focusable);
         assert!(!semantics.focusable, "focusability overrides are preserved");
+        assert!(semantics.autofocus);
         assert!(semantics.is_focus_scope);
         assert!(semantics.is_focus_barrier);
         assert_eq!(semantics.actions.entries.len(), 1);
@@ -524,6 +554,7 @@ mod tests {
             "described_by",
             "active_descendant",
             "sequential_focusable",
+            "autofocus",
         ];
         let mut region = SemanticsRegion::default();
         region.validation_message = Some("Choose a supported file".to_string());
@@ -538,6 +569,7 @@ mod tests {
         assert!(!decoded.window_drag_region);
         assert!(!decoded.disabled);
         assert_eq!(decoded.selected, None);
+        assert_eq!(decoded.current_item, None);
         assert_eq!(decoded.expanded, None);
         assert_eq!(decoded.has_popup, None);
         assert_eq!(decoded.orientation, None);
@@ -553,6 +585,7 @@ mod tests {
         assert!(decoded.described_by.is_empty());
         assert_eq!(decoded.active_descendant, None);
         assert!(decoded.sequential_focusable);
+        assert!(!decoded.autofocus);
     }
 
     #[test]

@@ -654,9 +654,14 @@ impl TabsLayout {
 impl From<TabsLayout> for Widget {
     fn from(layout: TabsLayout) -> Self {
         let (_, view) = fission_core::build::current::<()>();
+        let content = Container::new(layout.content)
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .min_width(0.0)
+            .min_height(0.0);
         VStack {
             spacing: Some(view.env().theme.tokens.spacing.s),
-            children: vec![layout.list.into(), layout.content],
+            children: vec![layout.list.into(), content.into()],
         }
         .into()
     }

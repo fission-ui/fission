@@ -20,8 +20,132 @@ pub struct ClipboardHostItem {
     pub suggested_name: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PreparedClipboardWrite {
+    Html {
+        html: String,
+        plain_text: Option<String>,
+    },
+    PlainText(String),
+}
+
+fn content_type_is(content_type: &str, expected: &str) -> bool {
+    content_type
+        .split(';')
+        .next()
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case(expected))
+}
+
+fn prepare_clipboard_write(
+    items: &[ClipboardHostItem],
+) -> Result<PreparedClipboardWrite, ClipboardError> {
+    let mut html = None;
+    let mut plain_text = None;
+
+    for item in items {
+        let destination = if content_type_is(&item.content_type, "text/html") {
+            &mut html
+        } else if content_type_is(&item.content_type, "text/plain") {
+            &mut plain_text
+        } else {
+            return Err(ClipboardError::new(
+                "unsupported",
+                format!(
+                    "clipboard MIME type `{}` is not supported",
+                    item.content_type
+                ),
+            ));
+        };
+
+        if destination.is_some() {
+            return Err(ClipboardError::new(
+                "invalid_content",
+                format!(
+                    "clipboard MIME type `{}` appears more than once",
+                    item.content_type
+                ),
+            ));
+        }
+
+        *destination = Some(
+            String::from_utf8(item.bytes.to_vec())
+                .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?,
+        );
+    }
+
+    match (html, plain_text) {
+        (Some(html), plain_text) => Ok(PreparedClipboardWrite::Html { html, plain_text }),
+        (None, Some(plain_text)) => Ok(PreparedClipboardWrite::PlainText(plain_text)),
+        (None, None) => Err(ClipboardError::unsupported("write_content_empty")),
+    }
+}
+
+fn typed_clipboard_items(
+    html: Option<String>,
+    plain_text: Option<String>,
+) -> Vec<ClipboardHostItem> {
+    let mut items = Vec::with_capacity(2);
+    if let Some(html) = html {
+        items.push(ClipboardHostItem {
+            content_type: "text/html".into(),
+            bytes: Bytes::from(html),
+            suggested_name: None,
+        });
+    }
+    if let Some(plain_text) = plain_text {
+        items.push(ClipboardHostItem {
+            content_type: "text/plain".into(),
+            bytes: Bytes::from(plain_text),
+            suggested_name: None,
+        });
+    }
+    items
+}
+
+pub(crate) fn require_supported_clipboard_content(
+    items: Vec<ClipboardHostItem>,
+) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
+    if items.is_empty() {
+        return Err(ClipboardError::unsupported(
+            "read_content_no_supported_mime:text/plain,text/html",
+        ));
+    }
+    Ok(items)
+}
+
+fn desktop_clipboard_read_content(
+    html: Option<String>,
+    plain_text: Option<String>,
+) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
+    require_supported_clipboard_content(typed_clipboard_items(html, plain_text))
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 use arboard::Clipboard as Arboard;
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+fn html_write_error(error: arboard::Error) -> ClipboardError {
+    let message = error.to_string();
+    match error {
+        arboard::Error::ClipboardNotSupported
+        | arboard::Error::ConversionFailure
+        | arboard::Error::ContentNotAvailable => ClipboardError::new(
+            "unsupported",
+            format!("desktop clipboard cannot preserve text/html: {message}"),
+        ),
+        _ => ClipboardError::new(
+            "clipboard_write_failed",
+            format!("could not write text/html to the desktop clipboard: {message}"),
+        ),
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+fn verify_desktop_html_write(
+    read_result: Result<String, arboard::Error>,
+) -> Result<(), ClipboardError> {
+    read_result.map(|_| ()).map_err(html_write_error)
+}
 
 #[cfg(target_os = "ios")]
 #[link(name = "UIKit", kind = "framework")]
@@ -119,6 +243,123 @@ fn ios_set_clipboard_text(text: &str) {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn ios_clipboard_items() -> Vec<ClipboardHostItem> {
+    typed_clipboard_items(ios_clipboard_html(), ios_clipboard_text())
+}
+
+#[cfg(target_os = "ios")]
+fn ios_clipboard_html() -> Option<String> {
+    // SAFETY: These Objective-C messages use UIKit and Foundation objects with
+    // valid selectors. The byte slice is bounded by the NSData length, and its
+    // pointer remains valid until the data object is released after conversion.
+    unsafe {
+        let pasteboard: *mut objc::runtime::Object =
+            msg_send![class!(UIPasteboard), generalPasteboard];
+        if pasteboard.is_null() {
+            return None;
+        }
+        let html_type: *mut objc::runtime::Object = msg_send![
+            class!(NSString),
+            stringWithUTF8String: b"public.html\0".as_ptr() as *const c_char
+        ];
+        if html_type.is_null() {
+            return None;
+        }
+        let data: *mut objc::runtime::Object =
+            msg_send![pasteboard, dataForPasteboardType: html_type];
+        if data.is_null() {
+            return None;
+        }
+        let length: usize = msg_send![data, length];
+        if length == 0 {
+            return Some(String::new());
+        }
+        let bytes: *const u8 = msg_send![data, bytes];
+        if bytes.is_null() {
+            return None;
+        }
+        String::from_utf8(std::slice::from_raw_parts(bytes, length).to_vec()).ok()
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn ios_set_clipboard_content(
+    html: Option<&str>,
+    plain_text: Option<&str>,
+) -> Result<(), ClipboardError> {
+    // SAFETY: The UIKit and Foundation objects are created and used within this
+    // call. Input pointers are valid UTF-8 byte buffers for their supplied
+    // lengths, and the pasteboard receives an immutable array of item data.
+    unsafe {
+        let pasteboard: *mut objc::runtime::Object =
+            msg_send![class!(UIPasteboard), generalPasteboard];
+        if pasteboard.is_null() {
+            return Err(ClipboardError::new(
+                "clipboard_unavailable",
+                "the system clipboard is unavailable",
+            ));
+        }
+
+        let item: *mut objc::runtime::Object = msg_send![class!(NSMutableDictionary), dictionary];
+        if item.is_null() {
+            return Err(ClipboardError::new(
+                "clipboard_write_failed",
+                "could not create a clipboard item",
+            ));
+        }
+
+        if let Some(html) = html {
+            let key: *mut objc::runtime::Object = msg_send![
+                class!(NSString),
+                stringWithUTF8String: b"public.html\0".as_ptr() as *const c_char
+            ];
+            let data: *mut objc::runtime::Object = msg_send![
+                class!(NSData),
+                dataWithBytes: html.as_ptr() as *const c_void
+                length: html.len()
+            ];
+            if key.is_null() || data.is_null() {
+                return Err(ClipboardError::new(
+                    "clipboard_write_failed",
+                    "could not encode text/html for the system clipboard",
+                ));
+            }
+            let _: () = msg_send![item, setObject: data forKey: key];
+        }
+
+        if let Some(plain_text) = plain_text {
+            let key: *mut objc::runtime::Object = msg_send![
+                class!(NSString),
+                stringWithUTF8String: b"public.utf8-plain-text\0".as_ptr() as *const c_char
+            ];
+            let data: *mut objc::runtime::Object = msg_send![
+                class!(NSData),
+                dataWithBytes: plain_text.as_ptr() as *const c_void
+                length: plain_text.len()
+            ];
+            if key.is_null() || data.is_null() {
+                return Err(ClipboardError::new(
+                    "clipboard_write_failed",
+                    "could not encode text/plain for the system clipboard",
+                ));
+            }
+            let _: () = msg_send![item, setObject: data forKey: key];
+        }
+
+        let items: *mut objc::runtime::Object = msg_send![class!(NSArray), arrayWithObject: item];
+        let options: *mut objc::runtime::Object = msg_send![class!(NSDictionary), dictionary];
+        if items.is_null() || options.is_null() {
+            return Err(ClipboardError::new(
+                "clipboard_write_failed",
+                "could not create system clipboard item list",
+            ));
+        }
+        let _: () = msg_send![pasteboard, setItems: items options: options];
+        Ok(())
+    }
+}
+
 /// Host-side clipboard provider used by shell capability registration.
 pub trait ClipboardHost: Send + Sync + 'static {
     /// Reads plain text from the host clipboard.
@@ -146,29 +387,90 @@ impl ClipboardHost for DesktopClipboard {
     }
 
     fn read_content(&self) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
-        let text = self.get_text().unwrap_or_default();
-        Ok(if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![ClipboardHostItem {
-                content_type: "text/plain".into(),
-                bytes: Bytes::from(text),
-                suggested_name: None,
-            }]
-        })
+        #[cfg(target_os = "ios")]
+        {
+            let items = ios_clipboard_items();
+            if !items.is_empty() {
+                return Ok(items);
+            }
+        }
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+        {
+            let mut lock = self
+                .system
+                .lock()
+                .map_err(|_| ClipboardError::new("lock_poisoned", "clipboard lock was poisoned"))?;
+            if let Some(clipboard) = lock.as_mut() {
+                return desktop_clipboard_read_content(
+                    clipboard.get().html().ok(),
+                    clipboard.get_text().ok(),
+                );
+            }
+        }
+
+        let text = self
+            .memory
+            .lock()
+            .map_err(|_| ClipboardError::new("lock_poisoned", "clipboard lock was poisoned"))?
+            .clone();
+        desktop_clipboard_read_content(None, (!text.is_empty()).then_some(text))
     }
 
     fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {
-        if let Some(item) = request
-            .iter()
-            .find(|item| item.content_type.starts_with("text/plain"))
+        let content = prepare_clipboard_write(&request)?;
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         {
-            if let Ok(text) = String::from_utf8(item.bytes.to_vec()) {
-                self.set_text(&text);
-                return Ok(());
+            let mut lock = self
+                .system
+                .lock()
+                .map_err(|_| ClipboardError::new("lock_poisoned", "clipboard lock was poisoned"))?;
+            let clipboard = lock.as_mut().ok_or_else(|| {
+                ClipboardError::new("clipboard_unavailable", "desktop clipboard is unavailable")
+            })?;
+            match &content {
+                PreparedClipboardWrite::Html { html, plain_text } => clipboard
+                    .set_html(html.as_str(), plain_text.as_deref())
+                    .map_err(html_write_error)?,
+                PreparedClipboardWrite::PlainText(text) => {
+                    clipboard.set_text(text.as_str()).map_err(|error| {
+                        ClipboardError::new("clipboard_write_failed", error.to_string())
+                    })?
+                }
+            }
+
+            // The Windows host can write the plain-text fallback while failing
+            // to register the HTML clipboard format. Verify that the requested
+            // rich format is present before reporting a successful typed write.
+            #[cfg(target_os = "windows")]
+            if matches!(&content, PreparedClipboardWrite::Html { .. }) {
+                verify_desktop_html_write(clipboard.get().html())?;
             }
         }
-        Err(ClipboardError::unsupported("write_content_non_text"))
+
+        #[cfg(target_os = "ios")]
+        match &content {
+            PreparedClipboardWrite::Html { html, plain_text } => {
+                ios_set_clipboard_content(Some(html), plain_text.as_deref())?;
+            }
+            PreparedClipboardWrite::PlainText(text) => {
+                ios_set_clipboard_content(None, Some(text))?;
+            }
+        }
+
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+        if matches!(&content, PreparedClipboardWrite::Html { .. }) {
+            return Err(ClipboardError::unsupported("write_content_text_html"));
+        }
+
+        if let Ok(mut memory) = self.memory.lock() {
+            *memory = match content {
+                PreparedClipboardWrite::Html { plain_text, .. } => plain_text.unwrap_or_default(),
+                PreparedClipboardWrite::PlainText(text) => text,
+            };
+        }
+        Ok(())
     }
 
     fn clear(&self) -> Result<(), ClipboardError> {
@@ -302,6 +604,86 @@ pub(crate) fn register_clipboard_capabilities(
 mod tests {
     use super::*;
 
+    fn item(content_type: &str, value: &str) -> ClipboardHostItem {
+        ClipboardHostItem {
+            content_type: content_type.into(),
+            bytes: Bytes::from(value.to_string()),
+            suggested_name: None,
+        }
+    }
+
+    #[test]
+    fn typed_clipboard_conversion_keeps_html_and_plain_text() {
+        let content = prepare_clipboard_write(&[
+            item("text/html; charset=utf-8", "<b>copied</b>"),
+            item("text/plain", "copied"),
+        ])
+        .unwrap();
+        assert_eq!(
+            content,
+            PreparedClipboardWrite::Html {
+                html: "<b>copied</b>".into(),
+                plain_text: Some("copied".into()),
+            }
+        );
+
+        let items = typed_clipboard_items(Some("<b>copied</b>".into()), Some("copied".into()));
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].content_type, "text/html");
+        assert_eq!(items[0].bytes.to_vec().as_slice(), b"<b>copied</b>");
+        assert_eq!(items[1].content_type, "text/plain");
+        assert_eq!(items[1].bytes.to_vec().as_slice(), b"copied");
+    }
+
+    #[test]
+    fn typed_clipboard_conversion_preserves_plain_only_fallback() {
+        assert_eq!(
+            prepare_clipboard_write(&[item("text/plain", "copied")]).unwrap(),
+            PreparedClipboardWrite::PlainText("copied".into())
+        );
+    }
+
+    #[test]
+    fn typed_clipboard_conversion_rejects_unpreserved_mime_types() {
+        let error = prepare_clipboard_write(&[
+            item("text/plain", "copied"),
+            item("image/png", "not an image"),
+        ])
+        .unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("image/png"));
+    }
+
+    #[test]
+    fn typed_clipboard_conversion_rejects_duplicate_formats() {
+        let error = prepare_clipboard_write(&[
+            item("text/plain", "first"),
+            item("text/plain; charset=utf-8", "second"),
+        ])
+        .unwrap_err();
+
+        assert_eq!(error.code, "invalid_content");
+    }
+
+    #[test]
+    fn desktop_clipboard_read_rejects_content_without_supported_mime_types() {
+        let error = desktop_clipboard_read_content(None, None).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/plain"));
+        assert!(error.message.contains("text/html"));
+    }
+
+    #[test]
+    fn desktop_clipboard_read_accepts_an_empty_supported_text_item() {
+        let items = desktop_clipboard_read_content(None, Some(String::new())).unwrap();
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].content_type, "text/plain");
+        assert!(items[0].bytes.is_empty());
+    }
+
     #[test]
     fn memory_clipboard_reads_and_writes_text() {
         let host = MemoryClipboardHost::default();
@@ -323,5 +705,21 @@ mod tests {
         .unwrap();
         let content = ClipboardHost::read_content(&host).unwrap();
         assert_eq!(content[0].content_type, "text/plain");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    #[test]
+    fn desktop_html_write_verification_accepts_a_native_format() {
+        assert!(verify_desktop_html_write(Ok("<b>copied</b>".into())).is_ok());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    #[test]
+    fn desktop_html_write_verification_rejects_a_missing_native_format() {
+        let error =
+            verify_desktop_html_write(Err(arboard::Error::ContentNotAvailable)).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/html"));
     }
 }

@@ -1,9 +1,9 @@
-use crate::clipboard::ClipboardHostItem;
+use self::clipboard_jni::AndroidClipboardHost;
 use crate::{
     barcode, barcode_decode, biometric, bluetooth, camera, clipboard, geolocation, haptics,
     microphone, nfc, notifications, volume, wifi, BarcodeScannerHost, BiometricHost, BluetoothHost,
-    CameraHost, ClipboardHost, GeolocationHost, HapticHost, MicrophoneHost, NfcHost,
-    NotificationHost, VolumeHost, WifiHost,
+    CameraHost, GeolocationHost, HapticHost, MicrophoneHost, NfcHost, NotificationHost, VolumeHost,
+    WifiHost,
 };
 use fission_core::{
     single_chunk_data_stream, AudioSampleFormat, BarcodeImageDecodeRequest, BarcodeScanRequest,
@@ -16,8 +16,7 @@ use fission_core::{
     BluetoothStopAdvertiseRequest, BluetoothWriteRequest, Bytes, CameraAvailability, CameraCapture,
     CameraCaptureRequest, CameraDevice, CameraError, CameraFacing, CameraFlashlightRequest,
     CameraPermission, CameraPermissionRequest, CancelNotificationRequest, CapabilityCtx,
-    ClipboardError, ClipboardText, ClipboardWriteTextRequest, GeolocationError,
-    GeolocationPermission, GeolocationPermissionRequest, GeolocationPosition,
+    GeolocationError, GeolocationPermission, GeolocationPermissionRequest, GeolocationPosition,
     GeolocationPositionRequest, HapticError, HapticImpactRequest, HapticImpactStyle,
     HapticNotificationKind, HapticNotificationRequest, HapticPatternRequest,
     MicrophoneAvailability, MicrophoneCapture, MicrophoneCaptureRequest, MicrophoneDevice,
@@ -40,6 +39,8 @@ use jni::{errors::Result as JniResult, JNIEnv, JavaVM};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use winit::platform::android::activity::AndroidApp;
+
+mod clipboard_jni;
 
 const ANDROID_PERMISSION_GRANTED: i32 = 0;
 const REQUEST_CODE_NOTIFICATIONS: i32 = 0x4601;
@@ -137,7 +138,7 @@ pub(crate) struct AndroidHostContext {
 }
 
 impl AndroidHostContext {
-    fn from_app(app: &AndroidApp) -> Result<Self, String> {
+    pub(crate) fn from_app(app: &AndroidApp) -> Result<Self, String> {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }
             .map_err(|error| format!("failed to access Android JavaVM: {error}"))?;
         Ok(Self {
@@ -268,126 +269,6 @@ impl AndroidHostContext {
                 &[JValue::Object(&feature_obj)],
             )?
             .z()
-        })
-    }
-}
-
-struct AndroidClipboardHost {
-    context: AndroidHostContext,
-}
-
-impl AndroidClipboardHost {
-    fn new(context: AndroidHostContext) -> Self {
-        Self { context }
-    }
-}
-
-impl ClipboardHost for AndroidClipboardHost {
-    fn read_text(&self) -> Result<ClipboardText, ClipboardError> {
-        let text = self
-            .context
-            .with_env(|env, activity| {
-                let clipboard = system_service(env, activity, "clipboard")?;
-                let has_clip = env
-                    .call_method(&clipboard, "hasPrimaryClip", "()Z", &[])?
-                    .z()?;
-                if !has_clip {
-                    return Ok(None);
-                }
-                let clip = env
-                    .call_method(
-                        &clipboard,
-                        "getPrimaryClip",
-                        "()Landroid/content/ClipData;",
-                        &[],
-                    )?
-                    .l()?;
-                if clip.as_raw().is_null() {
-                    return Ok(None);
-                }
-                let item = env
-                    .call_method(
-                        &clip,
-                        "getItemAt",
-                        "(I)Landroid/content/ClipData$Item;",
-                        &[JValue::Int(0)],
-                    )?
-                    .l()?;
-                if item.as_raw().is_null() {
-                    return Ok(None);
-                }
-                let text = env
-                    .call_method(
-                        &item,
-                        "coerceToText",
-                        "(Landroid/content/Context;)Ljava/lang/CharSequence;",
-                        &[JValue::Object(activity)],
-                    )?
-                    .l()?;
-                if text.as_raw().is_null() {
-                    return Ok(None);
-                }
-                Ok(Some(char_sequence_to_string(env, &text)?))
-            })
-            .map_err(clipboard_host_error)?;
-        Ok(ClipboardText { text })
-    }
-
-    fn write_text(&self, request: ClipboardWriteTextRequest) -> Result<(), ClipboardError> {
-        self.context
-            .with_env(|env, activity| {
-                let clipboard = system_service(env, activity, "clipboard")?;
-                let label = env.new_string("Fission")?;
-                let label_obj = JObject::from(label);
-                let text = env.new_string(&request.text)?;
-                let text_obj = JObject::from(text);
-                let clip = env
-                    .call_static_method(
-                        "android/content/ClipData",
-                        "newPlainText",
-                        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
-                        &[JValue::Object(&label_obj), JValue::Object(&text_obj)],
-                    )?
-                    .l()?;
-                env.call_method(
-                    &clipboard,
-                    "setPrimaryClip",
-                    "(Landroid/content/ClipData;)V",
-                    &[JValue::Object(&clip)],
-                )?;
-                Ok(())
-            })
-            .map_err(clipboard_host_error)
-    }
-
-    fn read_content(&self) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
-        let text = self.read_text()?.text.unwrap_or_default();
-        Ok(if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![ClipboardHostItem {
-                content_type: "text/plain".into(),
-                bytes: Bytes::from(text),
-                suggested_name: None,
-            }]
-        })
-    }
-
-    fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {
-        let Some(item) = request
-            .into_iter()
-            .find(|item| item.content_type.starts_with("text/plain"))
-        else {
-            return Err(ClipboardError::unsupported("write_content_non_text"));
-        };
-        let text = String::from_utf8(item.bytes.to_vec())
-            .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?;
-        self.write_text(ClipboardWriteTextRequest { text })
-    }
-
-    fn clear(&self) -> Result<(), ClipboardError> {
-        self.write_text(ClipboardWriteTextRequest {
-            text: String::new(),
         })
     }
 }
@@ -1638,13 +1519,6 @@ fn ensure_vibrator(env: &mut JNIEnv<'_>, vibrator: &JObject<'_>) -> JniResult<()
     }
 }
 
-fn char_sequence_to_string(env: &mut JNIEnv<'_>, value: &JObject<'_>) -> JniResult<String> {
-    let string = env
-        .call_method(value, "toString", "()Ljava/lang/String;", &[])?
-        .l()?;
-    java_string(env, string)
-}
-
 fn java_string(env: &mut JNIEnv<'_>, object: JObject<'_>) -> JniResult<String> {
     if object.as_raw().is_null() {
         return Ok(String::new());
@@ -2235,10 +2109,6 @@ fn notification_id_to_i32(id: &NotificationId) -> i32 {
     (hash & 0x7fff_ffff) as i32
 }
 
-fn clipboard_host_error(error: String) -> ClipboardError {
-    ClipboardError::new("host_error", error)
-}
-
 fn geolocation_host_error(error: String) -> GeolocationError {
     GeolocationError::new("host_error", error)
 }
@@ -2281,7 +2151,9 @@ fn bluetooth_host_error(error: String) -> BluetoothError {
 
 #[cfg(test)]
 mod tests {
+    use super::clipboard_jni::{android_clipboard_read_result, android_clipboard_text_content};
     use super::*;
+    use crate::clipboard::ClipboardHostItem;
 
     #[test]
     fn android_volume_percent_mapping_is_bounded() {
@@ -2308,5 +2180,66 @@ mod tests {
             630_319_610
         );
         assert!(notification_id_to_i32(&NotificationId::new("x")) >= 0);
+    }
+
+    #[test]
+    fn android_clipboard_preserves_plain_and_html_payloads() {
+        let content = android_clipboard_text_content(vec![
+            ClipboardHostItem {
+                content_type: "text/plain; charset=utf-8".into(),
+                bytes: Bytes::from("plain"),
+                suggested_name: None,
+            },
+            ClipboardHostItem {
+                content_type: "text/html".into(),
+                bytes: Bytes::from("<b>rich</b>"),
+                suggested_name: None,
+            },
+        ])
+        .unwrap();
+
+        assert_eq!(content.0.as_deref(), Some("plain"));
+        assert_eq!(content.1.as_deref(), Some("<b>rich</b>"));
+    }
+
+    #[test]
+    fn android_clipboard_accepts_html_without_plain_text() {
+        let content = android_clipboard_text_content(vec![ClipboardHostItem {
+            content_type: "text/html".into(),
+            bytes: Bytes::from("<p>rich</p>"),
+            suggested_name: None,
+        }])
+        .unwrap();
+
+        assert_eq!(content.0, None);
+        assert_eq!(content.1.as_deref(), Some("<p>rich</p>"));
+    }
+
+    #[test]
+    fn android_clipboard_rejects_unpreserved_mime_types() {
+        let error = android_clipboard_text_content(vec![ClipboardHostItem {
+            content_type: "image/png".into(),
+            bytes: Bytes::from(vec![1, 2, 3]),
+            suggested_name: None,
+        }])
+        .unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+    }
+
+    #[test]
+    fn android_clipboard_read_rejects_items_without_supported_mime_types() {
+        let error = android_clipboard_read_result(Vec::new(), true).unwrap_err();
+
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("text/plain"));
+        assert!(error.message.contains("text/html"));
+    }
+
+    #[test]
+    fn android_clipboard_read_keeps_an_empty_clip_empty() {
+        assert!(android_clipboard_read_result(Vec::new(), false)
+            .unwrap()
+            .is_empty());
     }
 }

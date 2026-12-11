@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use fission_core::authoring::BuildCtx;
+use fission_core::authoring::{lower_widget, BuildCtx, LoweringContext};
 use fission_core::env::{
     ContextMenuState, InteractionStateMap, ScrollStateMap, SelectableTextStateMap, TextEditStateMap,
 };
@@ -14,7 +14,8 @@ use fission_core::internal;
 use fission_core::ui::{Column, TextInput, Widget};
 use fission_core::{
     build, Action, ActionEnvelope, ActionId, ActionInput, Env, GlobalState, ReducerContext,
-    Runtime, StateField, UpdateTextInput, View, WidgetId, WidgetIdExt,
+    Runtime, StateField, TextEditingController, TextPosition, TextSelection, UpdateTextInput, View,
+    WidgetId, WidgetIdExt,
 };
 use fission_ir::semantics::{ActionEntry, ActionSet, ActionTrigger, Role};
 use fission_ir::{CoreIR, Op, Semantics};
@@ -100,6 +101,14 @@ fn text_semantics<'a>(ir: &'a CoreIR, identifier: &str) -> (WidgetId, &'a Semant
             _ => None,
         })
         .unwrap_or_else(|| panic!("text semantics `{identifier}`"))
+}
+
+fn lower_with_runtime(runtime: &Runtime, widget: Widget) -> CoreIR {
+    let env = Env::default();
+    let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+    let root = lower_widget(&widget, &mut cx);
+    cx.set_root(root);
+    cx.ir().clone()
 }
 
 fn one_action_semantics(action: &ActionEnvelope, value: &str) -> Semantics {
@@ -189,6 +198,66 @@ fn complete_controlled_value_lowers_text_selection_and_composition_atomically() 
     assert_eq!(semantics.value.as_deref(), Some(text));
     assert_eq!(semantics.text_selection, Some(("a😀".len(), 1)));
     assert_eq!(semantics.ime_preedit_range, Some((1, "a😀".len())));
+}
+
+#[test]
+fn controlled_selection_updates_the_focused_retained_text_session() {
+    let input_id = WidgetId::explicit("controlled.selection");
+    let text = "first line\nsecond line\n";
+    let old_caret = text.len();
+    let target_caret = "first line\n".len() + "second ".len();
+    let selection_at =
+        |offset| TextSelection::collapsed(TextPosition::from_utf8(text, offset).unwrap());
+
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.interaction.focused = Some(input_id);
+    runtime
+        .runtime_state
+        .text_edit
+        .sync_from_runtime(input_id, text, None, None, false);
+    runtime
+        .runtime_state
+        .text_edit
+        .set_caret(input_id, old_caret, None);
+
+    let initial = lower_with_runtime(
+        &runtime,
+        Widget::from(
+            TextInput {
+                id: Some(input_id),
+                ..Default::default()
+            }
+            .semantics_identifier("controlled.selection")
+            .value(text)
+            .selection(selection_at(old_caret)),
+        ),
+    );
+    runtime.reconcile_ir(&initial);
+
+    let jumped = lower_with_runtime(
+        &runtime,
+        Widget::from(
+            TextInput {
+                id: Some(input_id),
+                ..Default::default()
+            }
+            .semantics_identifier("controlled.selection")
+            .value(text)
+            .selection(selection_at(target_caret)),
+        ),
+    );
+    let (_, semantics) = text_semantics(&jumped, "controlled.selection");
+    assert_eq!(semantics.text_selection, Some((target_caret, target_caret)));
+
+    runtime.reconcile_ir(&jumped);
+    let retained = TextEditingController::new(input_id)
+        .value(&runtime.runtime_state)
+        .expect("focused text input retains its editing session");
+    assert_eq!(
+        retained.selection.extent.utf8_offset(),
+        target_caret,
+        "the next keyboard event must use the programmatically selected caret"
+    );
 }
 
 #[test]

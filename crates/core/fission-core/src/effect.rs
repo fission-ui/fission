@@ -336,6 +336,17 @@ pub enum ActionInput {
         delta_x: f32,
         delta_y: f32,
     },
+    /// A pointer activation whose platform modifier keys were held for the
+    /// complete click. Ordinary pointer actions keep using [`Self::Pointer`]
+    /// so existing handlers that do not care about modifiers remain simple.
+    PointerWithModifiers {
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        /// Modifier bitmask (`Shift=1`, `Alt=2`, `Ctrl=4`, `Super=8`).
+        modifiers: u8,
+    },
     /// Runtime details accompanying a text-input action.
     ///
     /// The action envelope retains the application-defined payload, while this
@@ -392,6 +403,11 @@ pub enum ActionInput {
     },
     /// Platform-produced text and IME composition for an opted-in non-editing control.
     TextEntry(TextEntryInput),
+    /// The pointer moved over editable text.
+    ///
+    /// `byte_offset` is a UTF-8 byte offset into the committed text value;
+    /// `x` and `y` are pointer coordinates in the current viewport.
+    TextPointerMoved { byte_offset: usize, x: f32, y: f32 },
 }
 
 impl ActionInput {
@@ -452,9 +468,27 @@ impl ActionInput {
                 y,
                 delta_x,
                 delta_y,
+            }
+            | ActionInput::PointerWithModifiers {
+                x,
+                y,
+                delta_x,
+                delta_y,
+                ..
             } => Some((*x, *y, *delta_x, *delta_y)),
             ActionInput::Drop { x, y, .. } => Some((*x, *y, 0.0, 0.0)),
             ActionInput::InternalDrop { x, y, .. } => Some((*x, *y, 0.0, 0.0)),
+            _ => None,
+        }
+    }
+
+    /// Returns pointer modifiers for pointer actions. Older pointer actions
+    /// that carry no modifier data return `Some(0)`; non-pointer actions return
+    /// `None`. Scoped actions are unwrapped automatically.
+    pub fn pointer_modifiers(&self) -> Option<u8> {
+        match self.unscoped() {
+            ActionInput::Pointer { .. } => Some(0),
+            ActionInput::PointerWithModifiers { modifiers, .. } => Some(*modifiers),
             _ => None,
         }
     }
@@ -475,6 +509,15 @@ impl ActionInput {
     pub fn text_entry(&self) -> Option<&TextEntryInput> {
         match self.unscoped() {
             ActionInput::TextEntry(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    /// Returns the text position and viewport coordinates accompanying a
+    /// pointer-move action on an editable text input.
+    pub fn text_pointer_move(&self) -> Option<(usize, f32, f32)> {
+        match self.unscoped() {
+            ActionInput::TextPointerMoved { byte_offset, x, y } => Some((*byte_offset, *x, *y)),
             _ => None,
         }
     }
@@ -843,7 +886,7 @@ impl std::error::Error for ActionInputCodecError {
 #[cfg(test)]
 mod action_input_codec_tests {
     use super::*;
-    use crate::event::PointerKind;
+    use crate::event::{PointerKind, MOD_CTRL};
     use crate::input::canvas::{
         CanvasInteraction, CanvasInteractionKind, CanvasInteractionPhase, CanvasNodeBoundsChange,
     };
@@ -853,6 +896,28 @@ mod action_input_codec_tests {
     };
     use fission_ir::{CanvasSelectionPolicy, SceneDimension, ViewportTransform};
     use fission_layout::{LayoutPoint, LayoutRect};
+
+    #[test]
+    fn scoped_pointer_activation_preserves_modifiers_and_coordinates() {
+        let input = ActionInput::scoped_raw(
+            7,
+            WidgetId::from_u128(8),
+            ActionInput::PointerWithModifiers {
+                x: 17.0,
+                y: 29.0,
+                delta_x: 0.0,
+                delta_y: 0.0,
+                modifiers: MOD_CTRL,
+            },
+        );
+
+        assert_eq!(input.pointer_modifiers(), Some(MOD_CTRL));
+        assert_eq!(input.as_pointer(), Some((17.0, 29.0, 0.0, 0.0)));
+
+        let bytes = input.encode_opaque().expect("input should encode");
+        let decoded = ActionInput::decode_opaque(&bytes).expect("input should decode");
+        assert_eq!(decoded, input);
+    }
 
     #[test]
     fn opaque_codec_round_trips_scoped_text_entry() {

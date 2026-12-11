@@ -1,5 +1,45 @@
 use super::*;
 
+fn style_overlapping_range<T>(
+    styles: &[(std::ops::Range<usize>, T)],
+    range: std::ops::Range<usize>,
+) -> Option<&T> {
+    let index = styles.partition_point(|(style_range, _)| style_range.end <= range.start);
+    styles
+        .get(index)
+        .filter(|(style_range, _)| style_range.start < range.end)
+        .map(|(_, style)| style)
+}
+
+fn style_at_caret<T>(
+    styles: &[(std::ops::Range<usize>, T)],
+    index: usize,
+    upstream: bool,
+    text_len: usize,
+) -> Option<&T> {
+    let candidate = if upstream {
+        styles.partition_point(|(range, _)| range.end < index)
+    } else {
+        styles.partition_point(|(range, _)| range.end <= index)
+    };
+    let style = styles.get(candidate).filter(|(range, _)| {
+        if upstream {
+            range.start < index && index <= range.end
+        } else {
+            range.start <= index && index < range.end
+        }
+    });
+    style.map(|(_, style)| style).or_else(|| {
+        if index == 0 {
+            styles.first().map(|(_, style)| style)
+        } else if index == text_len {
+            styles.last().map(|(_, style)| style)
+        } else {
+            None
+        }
+    })
+}
+
 /// Resolve the same natively aligned Parley geometry that paragraph painting
 /// consumes. Cached layouts remain unaligned and shared; align a private clone.
 pub(super) fn resolve_styled_paragraph(
@@ -135,9 +175,17 @@ pub(super) fn resolve_layout(
     let mut selection_boxes = Vec::new();
     let mut clusters_by_start = HashMap::new();
     let mut clusters_by_end = HashMap::new();
+    let mut line_metrics_by_vertical_range = HashMap::new();
     let mut caret_indices = vec![0, rich.text.len()];
     for (line_index, line) in layout.lines().enumerate() {
         let metrics = line.metrics();
+        line_metrics_by_vertical_range.insert(
+            (
+                metrics.block_min_coord.to_bits(),
+                metrics.block_max_coord.to_bits(),
+            ),
+            (metrics.ascent, metrics.descent, metrics.line_height),
+        );
         let range = line.text_range();
         lines.push(LineMetric {
             start_index: range.start,
@@ -157,13 +205,8 @@ pub(super) fn resolve_layout(
                 // Parley can share one font run between styles whose only
                 // difference is Fission's baseline/leading policy. In particular,
                 // a synthetic direction mark must not override the real text.
-                let typography = rich
-                    .styles
-                    .iter()
-                    .find(|(style_range, _)| {
-                        style_range.start < range.end && style_range.end > range.start
-                    })
-                    .map(|(_, style)| style.typography.clone())
+                let typography = style_overlapping_range(&rich.styles, range.clone())
+                    .map(|style| style.typography.clone())
                     .unwrap_or_default();
                 let baseline_shift = typography_baseline_shift(
                     &typography,
@@ -237,43 +280,18 @@ pub(super) fn resolve_layout(
                 &clusters_by_start,
                 &clusters_by_end,
             );
-            let baseline_shift = rich
-                .styles
-                .iter()
-                .find(|(range, _)| {
-                    if upstream {
-                        range.start < index && index <= range.end
-                    } else {
-                        range.start <= index && index < range.end
-                    }
-                })
-                .or_else(|| {
-                    if index == 0 {
-                        rich.styles.first()
-                    } else if index == rich.text.len() {
-                        rich.styles.last()
-                    } else {
-                        None
-                    }
-                })
-                .and_then(|(_, style)| {
-                    layout
-                        .lines()
-                        .find(|line| {
-                            // These coordinates came from this line's native
-                            // metrics, not an estimated source-boundary match.
-                            // At a soft wrap the same byte has two line affinities.
-                            let metrics = line.metrics();
-                            metrics.block_min_coord == caret_y
-                                && metrics.block_max_coord == caret_bottom
-                        })
-                        .map(|line| {
-                            let metrics = line.metrics();
+            let baseline_shift = style_at_caret(&rich.styles, index, upstream, rich.text.len())
+                .and_then(|style| {
+                    // These are the exact native line coordinates, including
+                    // distinct affinities at soft wraps.
+                    line_metrics_by_vertical_range
+                        .get(&(caret_y.to_bits(), caret_bottom.to_bits()))
+                        .map(|&(ascent, descent, line_height)| {
                             typography_baseline_shift(
                                 &style.typography,
-                                metrics.ascent,
-                                metrics.descent,
-                                metrics.line_height,
+                                ascent,
+                                descent,
+                                line_height,
                             )
                         })
                 })
@@ -297,5 +315,26 @@ pub(super) fn resolve_layout(
         caret_stops,
         selection_boxes,
         display_breaks: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod style_lookup_tests {
+    use super::{style_at_caret, style_overlapping_range};
+
+    #[test]
+    fn indexed_style_lookups_preserve_range_and_caret_boundaries() {
+        let styles = [(0..3, "left"), (3..3, "inline"), (3..6, "right")];
+
+        assert_eq!(style_overlapping_range(&styles, 2..4), Some(&"left"));
+        assert_eq!(style_overlapping_range(&styles, 3..4), Some(&"right"));
+        assert_eq!(style_overlapping_range(&styles, 3..3), None);
+
+        assert_eq!(style_at_caret(&styles, 0, false, 6), Some(&"left"));
+        assert_eq!(style_at_caret(&styles, 0, true, 6), Some(&"left"));
+        assert_eq!(style_at_caret(&styles, 3, true, 6), Some(&"left"));
+        assert_eq!(style_at_caret(&styles, 3, false, 6), Some(&"right"));
+        assert_eq!(style_at_caret(&styles, 6, true, 6), Some(&"right"));
+        assert_eq!(style_at_caret(&styles, 6, false, 6), Some(&"right"));
     }
 }

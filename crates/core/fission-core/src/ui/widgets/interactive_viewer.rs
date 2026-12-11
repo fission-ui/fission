@@ -2,7 +2,7 @@ use crate::authoring::Lower;
 use crate::lowering::{IrBuilder, LoweringContext};
 use crate::ui::Widget;
 use crate::ActionEnvelope;
-use fission_ir::{semantics::ActionTrigger, ActionEntry, LayoutOp, Op, WidgetId};
+use fission_ir::{semantics::ActionTrigger, ActionEntry, LayoutOp, Op, Role, Semantics, WidgetId};
 use serde::{Deserialize, Serialize};
 
 pub use fission_ir::op::{
@@ -18,10 +18,15 @@ pub const DEFAULT_VIEWPORT_FRICTION: f32 = 0.000_013_5;
 ///
 /// The runtime owns transient gesture and inertial state. `transform` is an
 /// optional controlled value supplied by the application; `initial_transform`
-/// seeds runtime state when no controlled value is present.
+/// seeds runtime state when no controlled value is present. The lowered
+/// viewport also exposes a generic scrollable semantic node whose axes follow
+/// `pan_axis`; `semantic_label` supplies its accessible name when needed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InteractiveViewer {
     pub id: Option<WidgetId>,
+    /// Optional stable accessible name for the viewport.
+    #[serde(default)]
+    pub semantic_label: Option<String>,
     pub child: Widget,
     pub initial_transform: ViewportTransform,
     pub transform: Option<ViewportTransform>,
@@ -44,12 +49,19 @@ impl InteractiveViewer {
             ..Self::default()
         }
     }
+
+    /// Names this viewport for assistive technology.
+    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+        self.semantic_label = Some(label.into());
+        self
+    }
 }
 
 impl Default for InteractiveViewer {
     fn default() -> Self {
         Self {
             id: None,
+            semantic_label: None,
             child: crate::ui::Spacer::default().into(),
             initial_transform: ViewportTransform::IDENTITY,
             transform: None,
@@ -106,7 +118,25 @@ impl Lower for InteractiveViewer {
             }),
         );
         builder.add_child(child_id);
-        builder.build(cx)
+        let viewport_id = builder.build(cx);
+        let (scrollable_x, scrollable_y) = match self.pan_axis {
+            ViewportPanAxis::None => (false, false),
+            ViewportPanAxis::Horizontal => (true, false),
+            ViewportPanAxis::Vertical => (false, true),
+            ViewportPanAxis::Both => (true, true),
+        };
+        let mut semantics = IrBuilder::new(
+            cx.next_node_id(),
+            Op::Semantics(Semantics {
+                role: Role::Generic,
+                label: self.semantic_label.clone(),
+                scrollable_x,
+                scrollable_y,
+                ..Default::default()
+            }),
+        );
+        semantics.add_child(viewport_id);
+        semantics.build(cx)
     }
 }
 
@@ -198,6 +228,7 @@ mod tests {
         };
         let viewer: Widget = InteractiveViewer {
             id: Some(id),
+            semantic_label: Some("Reading area".into()),
             child: Container::default().into(),
             initial_transform: ViewportTransform::new(5.0, 7.0, 0.1),
             transform: Some(ViewportTransform::new(11.0, 13.0, 9.0)),
@@ -221,9 +252,19 @@ mod tests {
         let runtime_state = RuntimeState::default();
         let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
         let root_id = viewer.lower(&mut cx);
-        let node = cx.ir.nodes.get(&root_id).expect("viewer node");
+        let semantic_node = cx.ir.nodes.get(&root_id).expect("semantic wrapper");
+        let Op::Semantics(semantics) = &semantic_node.op else {
+            panic!("expected viewport semantics, got {:?}", semantic_node.op);
+        };
+        assert_eq!(semantics.role, Role::Generic);
+        assert_eq!(semantics.label.as_deref(), Some("Reading area"));
+        assert!(semantics.scrollable_x);
+        assert!(semantics.scrollable_y);
+        assert_eq!(semantic_node.children.len(), 1);
+        let viewport_id = semantic_node.children[0];
+        let node = cx.ir.nodes.get(&viewport_id).expect("viewer node");
 
-        assert_eq!(root_id, id);
+        assert_eq!(viewport_id, id);
         assert_eq!(node.children.len(), 1);
         let Op::Layout(LayoutOp::InteractiveViewport {
             initial_transform,
@@ -264,5 +305,29 @@ mod tests {
         assert_eq!(action.trigger, ActionTrigger::ViewportInteractionEnd);
         assert_eq!(action.action_id, end.id.as_u128());
         assert_eq!(action.payload_data.as_deref(), Some(end.payload.as_slice()));
+    }
+
+    #[test]
+    fn semantic_scroll_axes_follow_the_declared_pan_axis() {
+        let viewer: Widget = InteractiveViewer {
+            semantic_label: Some("Reading area".into()),
+            child: Container::default().into(),
+            pan_axis: ViewportPanAxis::Vertical,
+            ..Default::default()
+        }
+        .into();
+        let env = Env::default();
+        let runtime_state = RuntimeState::default();
+        let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+
+        let root_id = viewer.lower(&mut cx);
+        let node = cx.ir.nodes.get(&root_id).expect("semantic wrapper");
+        let Op::Semantics(semantics) = &node.op else {
+            panic!("expected viewport semantics, got {:?}", node.op);
+        };
+
+        assert_eq!(semantics.label.as_deref(), Some("Reading area"));
+        assert!(!semantics.scrollable_x);
+        assert!(semantics.scrollable_y);
     }
 }

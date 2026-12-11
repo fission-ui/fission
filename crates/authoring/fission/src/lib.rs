@@ -409,6 +409,15 @@ pub use fission_core::{
     SCAN_WIFI_NETWORKS,
 };
 pub use fission_core::{
+    ForgetPersistentFileCapability, ForgetPersistentFileRequest, OpenPersistentFileCapability,
+    OpenPersistentFileRequest, OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest,
+    PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+    PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+    PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+    PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference, FORGET_PERSISTENT_FILE,
+    OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES, PICK_OPEN_FILES_WITH_REFERENCES,
+};
+pub use fission_core::{
     GeolocationEffects, GeolocationError, GeolocationPermission, GeolocationPermissionRequest,
     GeolocationPosition, GeolocationPositionRequest, GetCurrentPositionCapability,
     GetGeolocationPermissionCapability, RequestGeolocationPermissionCapability,
@@ -419,10 +428,6 @@ pub use fission_core::{
     HapticNotificationCapability, HapticNotificationKind, HapticNotificationRequest,
     HapticPatternCapability, HapticPatternRequest, HapticPatternStep, HapticSelectionCapability,
     HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN, HAPTIC_SELECTION,
-};
-pub use fission_core::{
-    OpenUrlCapability, OpenUrlRequest, PickOpenFilesCapability, PickOpenFilesError,
-    PickOpenFilesRequest, PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
 };
 
 // Build-scope access for authoring code. The facade intentionally exposes the
@@ -477,6 +482,8 @@ pub use fission_widgets::{
 pub use fission_widgets::{HStack, VStack};
 
 // Platform shells
+#[cfg(all(feature = "application-menu", target_os = "macos"))]
+pub use fission_shell_desktop::ApplicationMenuConfig;
 #[cfg(all(
     any(feature = "desktop", feature = "platform-shells"),
     not(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))
@@ -571,9 +578,9 @@ pub mod prelude {
     // below provide whole widget/theme families that the root intentionally
     // exposes primarily through namespaces.
     pub use crate::authoring::{
-        custom_widget, lower_widget, lower_widget_to_ir, lower_widget_to_ir_in,
-        lower_widget_to_ir_with_root, lower_widget_with_root, IrBuilder, Lower, LowerWidget,
-        LoweringContext,
+        custom_widget, custom_widget_with_render_object, lower_widget, lower_widget_to_ir,
+        lower_widget_to_ir_in, lower_widget_to_ir_with_root, lower_widget_with_root, IrBuilder,
+        Lower, LowerWidget, LoweringContext,
     };
     pub use crate::*;
     pub use fission_core::public::*;
@@ -755,6 +762,16 @@ pub mod prelude {
         GET_WIFI_AVAILABILITY, REQUEST_WIFI_PERMISSION, SCAN_WIFI_NETWORKS,
     };
     pub use fission_core::{
+        ForgetPersistentFileCapability, ForgetPersistentFileRequest, OpenPersistentFileCapability,
+        OpenPersistentFileRequest, OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest,
+        PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+        PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+        PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+        PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference,
+        FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES,
+        PICK_OPEN_FILES_WITH_REFERENCES,
+    };
+    pub use fission_core::{
         GeolocationEffects, GeolocationError, GeolocationPermission, GeolocationPermissionRequest,
         GeolocationPosition, GeolocationPositionRequest, GetCurrentPositionCapability,
         GetGeolocationPermissionCapability, RequestGeolocationPermissionCapability,
@@ -766,10 +783,6 @@ pub mod prelude {
         HapticPatternCapability, HapticPatternRequest, HapticPatternStep,
         HapticSelectionCapability, HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN,
         HAPTIC_SELECTION,
-    };
-    pub use fission_core::{
-        OpenUrlCapability, OpenUrlRequest, PickOpenFilesCapability, PickOpenFilesError,
-        PickOpenFilesRequest, PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
     };
     #[cfg(all(
         feature = "desktop-tray",
@@ -802,6 +815,8 @@ pub mod prelude {
     };
 
     // Shell
+    #[cfg(all(feature = "application-menu", target_os = "macos"))]
+    pub use fission_shell_desktop::ApplicationMenuConfig;
     #[cfg(all(
         any(feature = "desktop", feature = "platform-shells"),
         not(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))

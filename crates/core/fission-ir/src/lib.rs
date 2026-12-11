@@ -25,18 +25,20 @@ pub use op::{
 };
 pub use semantics::{
     ActionEntry, ActionSet, ActionTrigger, CanvasNodeMoveTarget, CanvasSelectionPolicy,
-    CanvasTarget, CanvasTargetKind, FocusPolicy, FormSelectOption, Hyperlink, InputFormatter,
-    KeyAction, KeyBinding, KeyCode, LinkTarget, MaxLengthEnforcement, PopoverAction, PopoverTarget,
-    PopupKind, Role, SceneDimension, SceneTarget, SelectionRegionSemantics, SemanticOrientation,
-    Semantics, TextCapitalization, TextFieldValidationState, TextInputAction, TextInputType,
-    TextWrapMode, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER,
+    CanvasTarget, CanvasTargetKind, CurrentItem, FocusPolicy, FormSelectOption, Hyperlink,
+    InputFormatter, KeyAction, KeyBinding, KeyCode, LinkTarget, MaxLengthEnforcement,
+    PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension, SceneTarget,
+    SelectionRegionSemantics, SemanticOrientation, Semantics, TextCapitalization,
+    TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, MOD_ALT, MOD_CTRL,
+    MOD_SHIFT, MOD_SUPER,
 };
 pub use widget_id::WidgetId;
 
 /// Version of the serialized core IR schema.
 ///
 /// Version 3 adds retained image batches and scene interaction targets.
-pub const IR_VERSION: u32 = 3;
+/// Version 4 adds current-item semantics.
+pub const IR_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoreNode {
@@ -73,6 +75,15 @@ pub struct CoreIR {
     /// their visible authored children may have changed.
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub scroll_build_dependencies: HashSet<WidgetId>,
+    /// Text inputs whose live edits may update their retained text nodes while
+    /// coalescing full authored-tree rebuilds until the input becomes idle.
+    ///
+    /// This is an explicit opt-in because a text-input action may also update
+    /// unrelated application UI. Shells must keep the text node current and
+    /// perform a normal tree rebuild after the input-idle interval or before
+    /// processing another interaction.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub coalesced_text_inputs: HashSet<WidgetId>,
     /// Per-widget custom render objects. Keyed by the wrapper `WidgetId` created
     /// during lowering of an `InternalRenderNode`. Skipped by serde because the
     /// concrete trait objects are not serialisable.
@@ -87,6 +98,7 @@ impl std::fmt::Debug for CoreIR {
             .field("root", &self.root)
             .field("layout_direction", &self.layout_direction)
             .field("scroll_build_dependencies", &self.scroll_build_dependencies)
+            .field("coalesced_text_inputs", &self.coalesced_text_inputs)
             .field(
                 "custom_render_objects",
                 &format!("({} entries)", self.custom_render_objects.len()),
@@ -103,6 +115,7 @@ impl PartialEq for CoreIR {
             && self.root == other.root
             && self.layout_direction == other.layout_direction
             && self.scroll_build_dependencies == other.scroll_build_dependencies
+            && self.coalesced_text_inputs == other.coalesced_text_inputs
     }
 }
 
@@ -113,6 +126,7 @@ impl Default for CoreIR {
             root: None,
             layout_direction: LayoutDirection::default(),
             scroll_build_dependencies: HashSet::new(),
+            coalesced_text_inputs: HashSet::new(),
             custom_render_objects: HashMap::new(),
         }
     }

@@ -64,6 +64,8 @@ pub(crate) struct TextInputConfig {
     pub autofill_hints: Vec<String>,
     pub ime_purpose: ImePurpose,
     pub accessibility_label: Option<String>,
+    /// Stable semantic owner of a custom text surface projected into the Web DOM.
+    pub web_text_owner_id: Option<String>,
     pub required: bool,
     pub validation_state: TextFieldValidationState,
     pub validation_message: Option<String>,
@@ -88,6 +90,7 @@ impl TextInputConfig {
             autofill_hints: semantics.autofill_hints.clone(),
             ime_purpose: ime_purpose_for_semantics(semantics),
             accessibility_label: semantics.label.clone(),
+            web_text_owner_id: None,
             required: semantics.required,
             validation_state: semantics.validation_state,
             validation_message: semantics.validation_message.clone(),
@@ -180,15 +183,29 @@ impl DesktopImeHandler {
             state.app_browser_defaults = None;
         }
         sync_text_input_config(&mut state);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(window) = state.window.as_ref() {
+            sync_web_text_owner(window, None);
+        }
     }
 
     pub fn set_text_input_config(&self, config: Option<TextInputConfig>) {
         let mut state = self.state.lock().expect("ime handler lock poisoned");
-        if state.text_input_config == config {
-            return;
+        if state.text_input_config != config {
+            state.text_input_config = config;
+            sync_text_input_config(&mut state);
         }
-        state.text_input_config = config;
-        sync_text_input_config(&mut state);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(window) = state.window.as_ref() {
+            sync_web_text_owner(
+                window,
+                web_text_owner_id(
+                    state.text_input_config.as_ref(),
+                    state.ime_allowed_requested,
+                    true,
+                ),
+            );
+        }
     }
 }
 
@@ -209,6 +226,12 @@ impl ImeHandler for DesktopImeHandler {
         }
         state.ime_allowed_requested = allowed;
         sync_text_input_config(&mut state);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(window) = state.window.as_ref() {
+            // Focus changes invalidate the old owner. The next refreshed
+            // focused config will publish the new owner if one is active.
+            sync_web_text_owner(window, None);
+        }
     }
 
     fn set_ime_cursor_area(&self, rect: LayoutRect) {
@@ -326,10 +349,11 @@ fn sync_text_input_config(state: &mut ImeHandlerState) {
     #[cfg(target_arch = "wasm32")]
     sync_browser_keyboard(state);
     if let Some(window) = state.window.as_ref() {
-        window.set_ime_allowed(effective_ime_allowed(
+        let ime_allowed = effective_ime_allowed(
             state.ime_allowed_requested,
             state.text_input_config.as_ref(),
-        ));
+        );
+        window.set_ime_allowed(ime_allowed);
         apply_text_input_config(
             window,
             active_platform_config(state.text_input_config.as_ref()),
@@ -339,6 +363,53 @@ fn sync_text_input_config(state: &mut ImeHandlerState) {
     } else {
         #[cfg(target_os = "macos")]
         macos::clear_text_input_traits(state.mac_view_id.take());
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_text_owner_id(
+    config: Option<&TextInputConfig>,
+    ime_allowed: bool,
+    focused_config_refreshed: bool,
+) -> Option<&str> {
+    if !ime_allowed || !focused_config_refreshed {
+        return None;
+    }
+    config
+        .filter(|config| config.allows_platform_editing())
+        .and_then(|config| config.web_text_owner_id.as_deref())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn sync_web_text_owner(window: &Window, owner_id: Option<&str>) {
+    use winit::platform::web::WindowExtWebSys;
+
+    let Some(document) = window.canvas().and_then(|canvas| canvas.owner_document()) else {
+        return;
+    };
+
+    let mut marked = false;
+    if let Some(owner_id) = owner_id {
+        if let Some(active_element) = document.active_element() {
+            if matches!(active_element.tag_name().as_str(), "TEXTAREA" | "INPUT")
+                && active_element
+                    .set_attribute("data-fission-text-owner", owner_id)
+                    .is_ok()
+            {
+                marked = true;
+            }
+        }
+    }
+
+    if !marked {
+        for selector in [
+            "textarea[data-fission-text-owner]",
+            "input[data-fission-text-owner]",
+        ] {
+            if let Ok(Some(element)) = document.query_selector(selector) {
+                let _ = element.remove_attribute("data-fission-text-owner");
+            }
+        }
     }
 }
 
@@ -548,8 +619,25 @@ fn mobile_ime_configuration(config: &TextInputConfig) -> winit::window::ImeConfi
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn web_ime_configuration(config: &TextInputConfig) -> winit::window::WebImeConfiguration {
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(target_arch = "wasm32", test))]
+struct WebImeAttributes {
+    name: String,
+    input_mode: String,
+    enter_key_hint: String,
+    autocomplete: String,
+    autocapitalize: String,
+    autocorrect: bool,
+    spellcheck: bool,
+    secure: bool,
+    aria_label: String,
+    required: bool,
+    invalid: bool,
+    aria_description: String,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_ime_attributes(config: &TextInputConfig) -> WebImeAttributes {
     let input_mode = match config.text_input_type {
         TextInputType::Text | TextInputType::Multiline | TextInputType::Name => "text",
         TextInputType::Number => "decimal",
@@ -573,7 +661,7 @@ fn web_ime_configuration(config: &TextInputConfig) -> winit::window::WebImeConfi
         TextCapitalization::Sentences => "sentences",
     };
     let autocomplete = web_autocomplete(config);
-    winit::window::WebImeConfiguration {
+    WebImeAttributes {
         name: config.name.clone().unwrap_or_default(),
         input_mode: input_mode.into(),
         enter_key_hint: enter_key_hint.into(),
@@ -586,6 +674,25 @@ fn web_ime_configuration(config: &TextInputConfig) -> winit::window::WebImeConfi
         required: config.required,
         invalid: config.validation_state == TextFieldValidationState::Invalid,
         aria_description: config.validation_message.clone().unwrap_or_default(),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_ime_configuration(config: &TextInputConfig) -> winit::window::WebImeConfiguration {
+    let attributes = web_ime_attributes(config);
+    winit::window::WebImeConfiguration {
+        name: attributes.name,
+        input_mode: attributes.input_mode,
+        enter_key_hint: attributes.enter_key_hint,
+        autocomplete: attributes.autocomplete,
+        autocapitalize: attributes.autocapitalize,
+        autocorrect: attributes.autocorrect,
+        spellcheck: attributes.spellcheck,
+        secure: attributes.secure,
+        aria_label: attributes.aria_label,
+        required: attributes.required,
+        invalid: attributes.invalid,
+        aria_description: attributes.aria_description,
     }
 }
 
@@ -819,8 +926,8 @@ mod macos {
 mod tests {
     use super::{
         active_platform_config, effective_ime_allowed, mobile_ime_configuration,
-        text_edit_command_from_ime_state, web_autocomplete, web_smart_hint_needs_advisory,
-        ImeCursorAreaCache, TextInputConfig,
+        text_edit_command_from_ime_state, web_autocomplete, web_ime_attributes,
+        web_smart_hint_needs_advisory, web_text_owner_id, ImeCursorAreaCache, TextInputConfig,
     };
     use fission_core::{TextEditCommand, TextEditSource};
     use fission_ir::semantics::{TextInputAction, TextInputType};
@@ -942,6 +1049,52 @@ mod tests {
     }
 
     #[test]
+    fn browser_ime_config_carries_accessible_name_and_input_constraints() {
+        let config = TextInputConfig::from_semantics(&Semantics {
+            label: Some("Canvas body".into()),
+            text_field_name: Some("body".into()),
+            text_input_type: TextInputType::EmailAddress,
+            text_input_action: TextInputAction::Search,
+            multiline: false,
+            autocorrect: false,
+            spell_check: false,
+            ..Semantics::default()
+        });
+
+        let browser = web_ime_attributes(&config);
+        assert_eq!(browser.aria_label, "Canvas body");
+        assert_eq!(browser.name, "body");
+        assert_eq!(browser.input_mode, "email");
+        assert_eq!(browser.enter_key_hint, "search");
+        assert!(!browser.autocorrect);
+        assert!(!browser.spellcheck);
+    }
+
+    #[test]
+    fn browser_text_owner_marker_is_limited_to_editable_custom_owner() {
+        let custom = TextInputConfig {
+            web_text_owner_id: Some("WidgetId(7)".into()),
+            ..TextInputConfig::default()
+        };
+        assert_eq!(
+            web_text_owner_id(Some(&custom), true, true),
+            Some("WidgetId(7)")
+        );
+        assert_eq!(web_text_owner_id(Some(&custom), false, true), None);
+        assert_eq!(web_text_owner_id(Some(&custom), true, false), None);
+
+        let read_only = TextInputConfig {
+            read_only: true,
+            ..custom.clone()
+        };
+        assert_eq!(web_text_owner_id(Some(&read_only), true, true), None);
+
+        let ordinary = TextInputConfig::default();
+        assert_eq!(web_text_owner_id(Some(&ordinary), true, true), None);
+        assert_eq!(web_text_owner_id(None, true, true), None);
+    }
+
+    #[test]
     fn disabled_web_autocorrection_also_satisfies_disabled_smart_hints() {
         assert!(!web_smart_hint_needs_advisory(false, false));
         assert!(!web_smart_hint_needs_advisory(false, true));
@@ -992,9 +1145,9 @@ mod tests {
     fn complete_platform_state_converts_utf16_selection_and_composition() {
         let command = text_edit_command_from_ime_state(&winit::event::ImeTextState {
             text: "A🙂世".into(),
-            selection_start: 3,
-            selection_end: 4,
-            composing: Some((1, 4)),
+            selection_start: 4,
+            selection_end: 1,
+            composing: Some((1, 3)),
         })
         .expect("valid platform text state");
 
@@ -1006,13 +1159,14 @@ mod tests {
         else {
             panic!("platform state must become a complete SetValue command");
         };
+        assert_eq!(value.text, "A🙂世");
         assert_eq!(source, TextEditSource::Ime);
         assert_eq!(phase, fission_core::TextValuePhase::CompositionUpdated);
-        assert_eq!(value.selection.base.utf8_offset(), 5);
-        assert_eq!(value.selection.extent.utf8_offset(), 8);
+        assert_eq!(value.selection.base.utf16_offset(&value.text).unwrap(), 4);
+        assert_eq!(value.selection.extent.utf16_offset(&value.text).unwrap(), 1);
         let composing = value.composing.expect("composition");
-        assert_eq!(composing.start.utf8_offset(), 1);
-        assert_eq!(composing.end.utf8_offset(), 8);
+        assert_eq!(composing.start.utf16_offset(&value.text).unwrap(), 1);
+        assert_eq!(composing.end.utf16_offset(&value.text).unwrap(), 3);
     }
 
     #[test]

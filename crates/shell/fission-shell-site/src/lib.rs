@@ -25,6 +25,8 @@ pub use build::{
 };
 pub use document::SiteNavLink;
 pub use document_config::{DocumentMetadata, DocumentShellConfig, WebFontDelivery};
+#[doc(hidden)]
+pub use html::is_html_form_control;
 pub use html::{
     generated_stylesheet_href, packaged_font_asset_href, packaged_font_asset_path,
     packaged_font_content_type, packaged_font_css, render_ir_to_html,

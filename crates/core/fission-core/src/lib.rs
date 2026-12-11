@@ -69,6 +69,7 @@ pub mod platform_clipboard;
 pub mod platform_filesystem;
 pub mod platform_geolocation;
 pub mod platform_haptics;
+pub mod platform_incoming_files;
 pub mod platform_microphone;
 pub mod platform_nfc;
 pub mod platform_passkey;
@@ -152,6 +153,12 @@ pub mod authoring {
 
     pub use crate::build_context::BuildCtx;
     pub use crate::lowering::{IrBuilder, LoweringContext};
+    pub use crate::ui::custom_render::{
+        validate_custom_text_semantic_spans, CustomEventResult, CustomHitResult,
+        CustomPointerEvent, CustomPointerEventResult, CustomRender, CustomRenderObject,
+        CustomTextCharacterGeometry, CustomTextDirection, CustomTextSemanticRole,
+        CustomTextSemanticSpan,
+    };
     pub use crate::ui::traits::{Lower, LowerWidget};
 
     /// Wraps a [`LowerWidget`] implementation as an ordinary [`Widget`].
@@ -167,6 +174,20 @@ pub mod authoring {
             lowerer: Some(Arc::new(lowerer)),
             render_object: None,
         })
+    }
+
+    /// Wraps a custom lowerer and runtime event handler as an ordinary widget.
+    ///
+    /// Use this when a surface needs custom paint or hit testing and must also
+    /// receive pointer, keyboard, or text-input events through the runtime.
+    pub fn custom_widget_with_render_object(
+        debug_tag: impl Into<String>,
+        lowerer: impl LowerWidget + 'static,
+        render_object: impl CustomRenderObject + 'static,
+    ) -> Widget {
+        CustomRender::new(debug_tag, Arc::new(lowerer))
+            .with_render_object(Arc::new(render_object))
+            .into()
     }
 
     /// Lowers a child widget from inside [`LowerWidget::lower_dyn`].
@@ -224,7 +245,9 @@ pub mod authoring {
 /// widget-authoring contract is re-exported from there.
 pub mod internal {
     pub use crate::build_context::BuildCtx;
-    pub use crate::lowering::{build_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext};
+    pub use crate::lowering::{
+        build_layout_tree, update_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext,
+    };
 
     /// Mutable access to the IR a context is lowering into.
     ///
@@ -355,14 +378,21 @@ pub mod internal {
     }
 
     pub use crate::ui::custom_render::{
-        downcast_render_object, CustomEventResult, CustomHitResult, CustomRender,
-        CustomRenderObject,
+        downcast_render_object, validate_custom_text_semantic_spans, CustomEventResult,
+        CustomHitResult, CustomRender, CustomRenderObject, CustomTextCharacterGeometry,
+        CustomTextDirection, CustomTextSemanticRole, CustomTextSemanticSpan,
     };
     pub use crate::ui::node::{CustomWidget, InternalRenderNode};
     pub use crate::ui::traits::{Lower, LowerWidget};
 }
 
 pub mod public {
+    pub use crate::ui::custom_render::{
+        validate_custom_text_semantic_spans, CustomEventResult, CustomHitResult,
+        CustomPointerEvent, CustomPointerEventResult, CustomRender, CustomRenderObject,
+        CustomTextCharacterGeometry, CustomTextDirection, CustomTextSemanticRole,
+        CustomTextSemanticSpan,
+    };
     pub mod action {
         pub use crate::action::*;
     }
@@ -403,9 +433,15 @@ pub mod public {
         ServiceRunner, ServiceSlot, ServiceSpec, ServiceType,
     };
     pub use crate::capability::{
-        CapabilityCtx, CapabilityInvocationPayload, CapabilityType, OpenUrlCapability,
-        OpenUrlRequest, OperationCapability, PickOpenFilesCapability, PickOpenFilesError,
-        PickOpenFilesRequest, PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
+        CapabilityCtx, CapabilityInvocationPayload, CapabilityType, ForgetPersistentFileCapability,
+        ForgetPersistentFileRequest, OpenPersistentFileCapability, OpenPersistentFileRequest,
+        OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest, OperationCapability,
+        PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+        PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+        PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+        PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference,
+        FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES,
+        PICK_OPEN_FILES_WITH_REFERENCES,
     };
     #[cfg(feature = "store-sql")]
     pub use crate::context::SqlEffects;
@@ -433,6 +469,7 @@ pub mod public {
         WindowTitle,
     };
     pub use crate::platform_filesystem::*;
+    pub use crate::platform_incoming_files::*;
     pub use crate::runtime::Runtime;
     pub use crate::selection::{
         SelectionRegionCommand, SelectionRegionController, SelectionRegionError,
@@ -582,7 +619,7 @@ pub mod public {
     pub use crate::registry::{
         ActionRegistry, Handler, JobResource, PortalLayer, ResourceKey, ResourcePolicy,
         ResourceRegistry, RuntimeResourceDeclaration, RuntimeResourceKind, ServiceResource,
-        TimerResource, VideoRegistration,
+        TimerMissedTickPolicy, TimerResource, VideoRegistration,
     };
     pub use crate::scoped_action_handlers::ScopedActionResolution;
     pub use crate::time::{Clock, CurrentTime};
@@ -604,10 +641,10 @@ pub mod public {
         Overflow, TextAlign, TextDirection, TextParagraphLayoutStyle, TextParagraphStyleSpan,
     };
     pub use fission_ir::{
-        EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding, LinkTarget,
-        MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension,
-        SceneTarget, SemanticOrientation, Semantics, TextCapitalization, TextFieldValidationState,
-        TextInputAction, TextInputType, TextWrapMode, WidgetId,
+        CurrentItem, EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding,
+        LinkTarget, MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role,
+        SceneDimension, SceneTarget, SemanticOrientation, Semantics, TextCapitalization,
+        TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, WidgetId,
     };
     pub use fission_layout::{
         BoxConstraints, FlexDirection, LayoutEngine, LayoutInspection, LayoutNodeGeometry,
@@ -629,9 +666,14 @@ pub use async_runtime::{
 };
 pub use bytes::Bytes;
 pub use capability::{
-    CapabilityCtx, CapabilityInvocationPayload, CapabilityType, OpenUrlCapability, OpenUrlRequest,
-    OperationCapability, PickOpenFilesCapability, PickOpenFilesError, PickOpenFilesRequest,
-    PickOpenFilesResult, PickedFile, OPEN_URL, PICK_OPEN_FILES,
+    CapabilityCtx, CapabilityInvocationPayload, CapabilityType, ForgetPersistentFileCapability,
+    ForgetPersistentFileRequest, OpenPersistentFileCapability, OpenPersistentFileRequest,
+    OpenPersistentFileResult, OpenUrlCapability, OpenUrlRequest, OperationCapability,
+    PersistentFileOperationError, PersistentFileReference, PersistentFileReferenceError,
+    PersistentFileReferenceState, PickOpenFilesCapability, PickOpenFilesError,
+    PickOpenFilesRequest, PickOpenFilesResult, PickOpenFilesWithReferencesCapability,
+    PickOpenFilesWithReferencesResult, PickedFile, PickedFileWithReference, FORGET_PERSISTENT_FILE,
+    OPEN_PERSISTENT_FILE, OPEN_URL, PICK_OPEN_FILES, PICK_OPEN_FILES_WITH_REFERENCES,
 };
 #[cfg(feature = "store-sql")]
 pub use context::SqlEffects;
@@ -665,6 +707,7 @@ pub use navigation::{
     RouteRedirectHistory,
 };
 pub use platform_filesystem::*;
+pub use platform_incoming_files::*;
 pub use runtime::Runtime;
 pub use selection::{
     SelectionRegionCommand, SelectionRegionController, SelectionRegionError, TextRegionPosition,
@@ -697,10 +740,10 @@ pub use fission_ir::op::{
     Overflow,
 };
 pub use fission_ir::{
-    EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding, LinkTarget,
-    MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role, SceneDimension,
-    SceneTarget, SemanticOrientation, Semantics, TextCapitalization, TextFieldValidationState,
-    TextInputAction, TextInputType, TextWrapMode, WidgetId,
+    CurrentItem, EmbedKind, FocusPolicy, Hyperlink, InputFormatter, KeyAction, KeyBinding,
+    LinkTarget, MaxLengthEnforcement, Op, PopoverAction, PopoverTarget, PopupKind, Role,
+    SceneDimension, SceneTarget, SemanticOrientation, Semantics, TextCapitalization,
+    TextFieldValidationState, TextInputAction, TextInputType, TextWrapMode, WidgetId,
 };
 pub use fission_layout::{
     BoxConstraints, FlexDirection, LayoutEngine, LayoutInspection, LayoutNodeGeometry, LayoutOp,
@@ -824,7 +867,7 @@ pub use platform_wifi::{
 pub use registry::{
     ActionRegistry, Handler, JobResource, PortalLayer, ResourceKey, ResourcePolicy,
     ResourceRegistry, RuntimeResourceDeclaration, RuntimeResourceKind, ServiceResource,
-    TimerResource, VideoRegistration,
+    TimerMissedTickPolicy, TimerResource, VideoRegistration,
 };
 pub use scoped_action_handlers::ScopedActionResolution;
 pub use time::{Clock, CurrentTime};

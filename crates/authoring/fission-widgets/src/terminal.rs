@@ -6,11 +6,10 @@ use fission_core::internal::{
     CustomEventResult, CustomHitResult, CustomRenderObject, InternalRenderNode,
 };
 use fission_core::op::Color;
-use fission_core::ui::SemanticsRegion;
 use fission_core::ui::Widget;
 use fission_core::FlexDirection;
 use fission_ir::op::{AlignItems, Fill, LayoutOp, PaintOp, TextRun, TextStyle};
-use fission_ir::{Op, WidgetId};
+use fission_ir::{Op, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::fmt::{Debug, Formatter};
@@ -25,7 +24,7 @@ use wezterm_term::input::{
     KeyCode as TermKeyCode, KeyModifiers, MouseButton as TermMouseButton, MouseEvent,
     MouseEventKind,
 };
-use wezterm_term::{Line, Terminal as WezTerminal, TerminalSize};
+use wezterm_term::{screen::Screen, Line, Terminal as WezTerminal, TerminalSize};
 
 const DEFAULT_FONT_SIZE: f32 = 13.0;
 const DEFAULT_LINE_HEIGHT: f32 = 18.0;
@@ -142,6 +141,7 @@ pub struct TerminalView {
     pub line_height: f32,
     pub padding_x: f32,
     pub padding_y: f32,
+    pub autofocus: bool,
 }
 
 impl TerminalView {
@@ -154,6 +154,7 @@ impl TerminalView {
             line_height: DEFAULT_LINE_HEIGHT,
             padding_x: DEFAULT_PADDING_X,
             padding_y: DEFAULT_PADDING_Y,
+            autofocus: false,
         }
     }
 
@@ -170,6 +171,12 @@ impl TerminalView {
     pub fn padding(mut self, x: f32, y: f32) -> Self {
         self.padding_x = x;
         self.padding_y = y;
+        self
+    }
+
+    /// Requests focus when the terminal is added to the widget tree.
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
         self
     }
 }
@@ -196,23 +203,19 @@ impl From<TerminalView> for Widget {
             this.line_height,
             this.padding_x,
             this.padding_y,
+            this.autofocus,
         ));
         let lowerer: Arc<dyn LowerWidget> = render_node.clone();
         let render_object: Arc<dyn CustomRenderObject> = render_node;
         // The terminal owns raw keys and IME, so it has to be reachable by
         // keyboard and announced as an editable surface rather than an opaque
-        // painted region.
-        SemanticsRegion::new(fission_core::internal::custom_render_widget(
-            InternalRenderNode {
-                debug_tag: format!("TerminalView({})", this.session.id()),
-                lowerer: Some(lowerer),
-                render_object: Some(render_object),
-            },
-        ))
-        .role(fission_ir::Role::TextInput)
-        .label("Terminal")
-        .focusable(true)
-        .into()
+        // painted region. Its semantic node is lowered inside the custom
+        // render node so focus routes back up to the terminal's input handler.
+        fission_core::internal::custom_render_widget(InternalRenderNode {
+            debug_tag: format!("TerminalView({})", this.session.id()),
+            lowerer: Some(lowerer),
+            render_object: Some(render_object),
+        })
     }
 }
 
@@ -231,6 +234,203 @@ struct TerminalSnapshot {
     selection: Option<TerminalSelection>,
     mouse_grabbed: bool,
     alt_screen_active: bool,
+}
+
+#[derive(Debug)]
+struct TerminalScrollAnchor {
+    logical_line: String,
+    previous_line: Option<String>,
+    next_line: Option<String>,
+    cell_offset: usize,
+    physical_row: usize,
+}
+
+fn for_each_logical_line(screen: &Screen, mut visit: impl FnMut(usize, &str, &[usize]) -> bool) {
+    let mut group_start = 0;
+    let mut group_text = String::new();
+    let mut row_widths = Vec::new();
+    let mut done = false;
+
+    screen.for_each_phys_line(|physical_row, line| {
+        if done {
+            return;
+        }
+        if row_widths.is_empty() {
+            group_start = physical_row;
+        }
+        row_widths.push(line.len());
+        for cell in line.visible_cells() {
+            group_text.push_str(cell.str());
+        }
+        if !line.last_cell_was_wrapped() {
+            done = visit(group_start, group_text.trim_end_matches(' '), &row_widths);
+            group_text.clear();
+            row_widths.clear();
+        }
+    });
+
+    if !row_widths.is_empty() {
+        let normalized = group_text.trim_end_matches(' ');
+        visit(group_start, normalized, &row_widths);
+    }
+}
+
+fn capture_scrollback_anchor(
+    screen: &Screen,
+    scrollback_offset: usize,
+) -> Option<TerminalScrollAnchor> {
+    if scrollback_offset == 0 {
+        return None;
+    }
+
+    let total_rows = screen.scrollback_rows();
+    let rows = screen.physical_rows.max(1);
+    let max_offset = total_rows.saturating_sub(rows);
+    let physical_row = total_rows
+        .saturating_sub(max_offset.min(scrollback_offset))
+        .saturating_sub(rows);
+    let mut anchor: Option<(usize, String, usize)> = None;
+    let mut previous_line = String::new();
+    let mut has_previous_line = false;
+    let mut captured = None;
+
+    for_each_logical_line(screen, |group_start, logical_line, row_widths| {
+        if let Some((anchor_row, anchor_line, cell_offset)) = anchor.take() {
+            captured = Some(TerminalScrollAnchor {
+                logical_line: anchor_line,
+                previous_line: has_previous_line.then(|| previous_line.clone()),
+                next_line: Some(logical_line.to_owned()),
+                cell_offset,
+                physical_row: anchor_row,
+            });
+            return true;
+        }
+
+        let group_end = group_start.saturating_add(row_widths.len());
+        if physical_row < group_start || physical_row >= group_end {
+            previous_line.clear();
+            previous_line.push_str(logical_line);
+            has_previous_line = true;
+            return false;
+        }
+
+        let cell_offset: usize = row_widths[..physical_row - group_start].iter().sum();
+        anchor = Some((physical_row, logical_line.to_owned(), cell_offset));
+        false
+    });
+
+    captured.or_else(|| {
+        anchor.map(
+            |(physical_row, logical_line, cell_offset)| TerminalScrollAnchor {
+                logical_line,
+                previous_line: has_previous_line.then(|| previous_line.clone()),
+                next_line: None,
+                cell_offset,
+                physical_row,
+            },
+        )
+    })
+}
+
+fn restore_scrollback_anchor(screen: &Screen, anchor: &TerminalScrollAnchor) -> usize {
+    let mut previous_line = String::new();
+    let mut has_previous_line = false;
+    let mut pending_candidates = Vec::new();
+    let mut best_candidate: Option<(u8, usize, usize)> = None;
+    let mut consider_candidate = |row: usize, previous_matches: bool, next_matches: bool| {
+        let score = u8::from(previous_matches) + u8::from(next_matches);
+        let distance = row.abs_diff(anchor.physical_row);
+        if best_candidate.is_none_or(|(best_score, best_distance, _)| {
+            score > best_score || (score == best_score && distance < best_distance)
+        }) {
+            best_candidate = Some((score, distance, row));
+        }
+    };
+
+    for_each_logical_line(screen, |group_start, logical_line, row_widths| {
+        if !pending_candidates.is_empty() {
+            let next_matches = anchor.next_line.as_deref() == Some(logical_line);
+            for (row, previous_matches) in pending_candidates.drain(..) {
+                consider_candidate(row, previous_matches, next_matches);
+            }
+        }
+
+        if logical_line == anchor.logical_line {
+            let row = logical_row_for_cell_offset(group_start, row_widths, anchor.cell_offset);
+            let previous_matches = anchor.previous_line.as_deref()
+                == has_previous_line.then_some(previous_line.as_str());
+            pending_candidates.push((row, previous_matches));
+        }
+
+        previous_line.clear();
+        previous_line.push_str(logical_line);
+        has_previous_line = true;
+        false
+    });
+
+    for (row, previous_matches) in pending_candidates {
+        consider_candidate(row, previous_matches, anchor.next_line.is_none());
+    }
+
+    let total_rows = screen.scrollback_rows();
+    let max_start = total_rows.saturating_sub(screen.physical_rows.max(1));
+    let start = best_candidate
+        .map(|(_, _, row)| row)
+        .unwrap_or(anchor.physical_row)
+        .min(max_start);
+    max_start.saturating_sub(start)
+}
+
+fn logical_row_for_cell_offset(
+    group_start: usize,
+    row_widths: &[usize],
+    cell_offset: usize,
+) -> usize {
+    let mut cells_before_row = 0usize;
+    for (index, width) in row_widths.iter().copied().enumerate() {
+        if cell_offset < cells_before_row.saturating_add(width) || index + 1 == row_widths.len() {
+            return group_start + index;
+        }
+        cells_before_row += width;
+    }
+    group_start
+}
+
+fn resize_terminal_preserving_scrollback(
+    terminal: &mut WezTerminal,
+    scrollback_offset: &AtomicUsize,
+    size: TerminalSize,
+) {
+    let offset = scrollback_offset.load(Ordering::Relaxed);
+    if offset == 0 || terminal.is_alt_screen_active() {
+        // The live viewport stays pinned to the bottom. The alternate screen
+        // has no primary scrollback; do not overwrite the saved primary offset.
+        terminal.resize(size);
+        return;
+    }
+    let screen = terminal.screen();
+    if screen.physical_cols == size.cols.max(1) {
+        // A height-only resize does not reflow lines. Preserve the stable row
+        // directly, without scanning or allocating copies of the scrollback.
+        let last_top = screen
+            .scrollback_rows()
+            .saturating_sub(screen.physical_rows);
+        let top = screen.phys_to_stable_row_index(last_top.saturating_sub(offset));
+        terminal.resize(size);
+        let screen = terminal.screen();
+        let last_top = screen
+            .scrollback_rows()
+            .saturating_sub(screen.physical_rows);
+        let top = screen.stable_row_to_phys(top).unwrap_or(0);
+        scrollback_offset.store(last_top.saturating_sub(top), Ordering::Relaxed);
+        return;
+    }
+    let anchor = capture_scrollback_anchor(screen, offset);
+    terminal.resize(size);
+    if let Some(anchor) = anchor {
+        let restored_offset = restore_scrollback_anchor(terminal.screen(), &anchor);
+        scrollback_offset.store(restored_offset, Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,6 +452,7 @@ struct TerminalRenderNode {
     char_width: f32,
     padding_x: f32,
     padding_y: f32,
+    autofocus: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash)]
@@ -308,6 +509,7 @@ impl TerminalRenderNode {
         line_height: f32,
         padding_x: f32,
         padding_y: f32,
+        autofocus: bool,
     ) -> Self {
         Self {
             session,
@@ -319,6 +521,7 @@ impl TerminalRenderNode {
             char_width: font_size * 0.6,
             padding_x,
             padding_y,
+            autofocus,
         }
     }
 
@@ -484,6 +687,9 @@ impl TerminalRenderNode {
 
 impl LowerWidget for TerminalRenderNode {
     fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
+        // Keep the focus/accessibility node stable even while the number of
+        // terminal rows changes as output arrives.
+        let semantics_id = cx.next_node_id();
         let outer_height = self
             .viewport_height
             .max(self.line_height * self.snapshot.rows as f32 + self.padding_y * 2.0);
@@ -670,7 +876,16 @@ impl LowerWidget for TerminalRenderNode {
             builder.build(cx)
         };
 
-        outer
+        let semantics = Semantics {
+            role: fission_ir::Role::TextInput,
+            label: Some("Terminal".into()),
+            focusable: true,
+            autofocus: self.autofocus,
+            ..Default::default()
+        };
+        let mut builder = IrBuilder::new(semantics_id, Op::Semantics(semantics));
+        builder.add_child(outer);
+        builder.build(cx)
     }
 
     fn widget_id(&self) -> Option<WidgetId> {
@@ -823,11 +1038,10 @@ impl CustomRenderObject for TerminalRenderNode {
                         _ => {}
                     }
                 }
-                if self
-                    .session
-                    .send_key(map_key_code(key_code), *modifiers)
-                    .is_ok()
-                {
+                let Some(key) = map_key_code(key_code) else {
+                    return CustomEventResult::consumed();
+                };
+                if self.session.send_key(key, *modifiers).is_ok() {
                     return CustomEventResult::consumed();
                 }
                 CustomEventResult::ignored()
@@ -1177,13 +1391,17 @@ impl TerminalSession {
             });
         }
         if let Ok(mut terminal) = self.inner.terminal.lock() {
-            terminal.resize(TerminalSize {
-                rows,
-                cols,
-                pixel_width: viewport_width.max(0.0) as usize,
-                pixel_height: viewport_height.max(0.0) as usize,
-                dpi: 96,
-            });
+            resize_terminal_preserving_scrollback(
+                &mut terminal,
+                &self.inner.scrollback_offset,
+                TerminalSize {
+                    rows,
+                    cols,
+                    pixel_width: viewport_width.max(0.0) as usize,
+                    pixel_height: viewport_height.max(0.0) as usize,
+                    dpi: 96,
+                },
+            );
         }
         self.mark_dirty();
     }
@@ -1268,9 +1486,10 @@ fn map_pointer_button(button: &fission_core::event::PointerButton) -> TermMouseB
     }
 }
 
-fn map_key_code(key: &KeyCode) -> TermKeyCode {
-    match key {
+fn map_key_code(key: &KeyCode) -> Option<TermKeyCode> {
+    Some(match key {
         KeyCode::Space => TermKeyCode::Char(' '),
+        KeyCode::Shift => return None,
         KeyCode::Enter => TermKeyCode::Enter,
         KeyCode::Escape => TermKeyCode::Escape,
         KeyCode::Backspace => TermKeyCode::Backspace,
@@ -1284,8 +1503,10 @@ fn map_key_code(key: &KeyCode) -> TermKeyCode {
         KeyCode::End => TermKeyCode::End,
         KeyCode::PageUp => TermKeyCode::PageUp,
         KeyCode::PageDown => TermKeyCode::PageDown,
+        KeyCode::Insert => TermKeyCode::Insert,
         KeyCode::Char(ch) => TermKeyCode::Char(*ch),
-    }
+        key => TermKeyCode::Function(key.function_number()?),
+    })
 }
 
 fn extract_selection_text(snapshot: &TerminalSnapshot, selection: TerminalSelection) -> String {
@@ -1444,6 +1665,54 @@ mod tests {
     use super::*;
     use wezterm_term::{Cell, Line};
 
+    fn test_terminal(cols: usize, rows: usize) -> WezTerminal {
+        WezTerminal::new(
+            TerminalSize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+            Arc::new(FissionTerminalConfig::default()),
+            "test",
+            "0",
+            Box::new(Vec::<u8>::new()),
+        )
+    }
+
+    fn viewport_lines(terminal: &WezTerminal, scrollback_offset: usize) -> Vec<String> {
+        let screen = terminal.screen();
+        let rows = screen.physical_rows.max(1);
+        let total_rows = screen.scrollback_rows();
+        let max_offset = total_rows.saturating_sub(rows);
+        let end = total_rows.saturating_sub(scrollback_offset.min(max_offset));
+        let start = end.saturating_sub(rows);
+        screen
+            .lines_in_phys_range(start..end.min(total_rows))
+            .iter()
+            .map(|line| {
+                line.visible_cells().fold(String::new(), |mut text, cell| {
+                    text.push_str(cell.str());
+                    text
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn terminal_key_mapping_preserves_insert() {
+        assert_eq!(map_key_code(&KeyCode::Insert), Some(TermKeyCode::Insert));
+    }
+
+    #[test]
+    fn terminal_key_mapping_preserves_function_numbers() {
+        for number in 1..=24 {
+            let key = KeyCode::from_function_number(number).unwrap();
+            assert_eq!(map_key_code(&key), Some(TermKeyCode::Function(number)));
+        }
+    }
+
     #[test]
     fn terminal_surface_follows_the_theme_in_light_and_dark() {
         use fission_theme::{DesignMode, DesignSystem, FissionDefaultDesignSystem};
@@ -1537,5 +1806,97 @@ mod tests {
         );
         assert!(text.starts_with("lpha"));
         assert!(text.ends_with("be"));
+    }
+
+    #[test]
+    fn resize_preserves_scrollback_anchor_across_reflow() {
+        let mut terminal = test_terminal(16, 5);
+        let output = (0..40)
+            .map(|index| format!("row-{index:02} {}", "wrapped-content-".repeat(3)))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        terminal.advance_bytes(output.as_bytes());
+
+        // Use an anchor well inside history so it remains reachable when the
+        // wider and taller viewport reduces the maximum scrollback offset.
+        let scrollback_offset = AtomicUsize::new(24);
+        let before = capture_scrollback_anchor(terminal.screen(), 24).expect("initial top row");
+        assert!(before.logical_line.starts_with("row-"));
+
+        // Re-selecting the same session without changing its viewport is the
+        // baseline: it must expose the same top logical row as before.
+        let reselected_without_resize =
+            capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed))
+                .expect("reselected top row");
+        assert_eq!(reselected_without_resize.logical_line, before.logical_line);
+
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &scrollback_offset,
+            TerminalSize {
+                rows: 8,
+                cols: 28,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+        );
+
+        let after =
+            capture_scrollback_anchor(terminal.screen(), scrollback_offset.load(Ordering::Relaxed))
+                .expect("resized top row");
+        assert_eq!(after.logical_line, reselected_without_resize.logical_line);
+    }
+
+    #[test]
+    fn height_only_resize_keeps_the_same_top_row_in_history() {
+        let mut terminal = test_terminal(20, 5);
+        let output = (0..40)
+            .map(|row| format!("unique row {row:02}\r\n"))
+            .collect::<String>();
+        terminal.advance_bytes(output.as_bytes());
+        let offset = AtomicUsize::new(12);
+        let before = viewport_lines(&terminal, 12)[0].clone();
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &offset,
+            TerminalSize {
+                rows: 8,
+                cols: 20,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+        );
+        assert_eq!(
+            viewport_lines(&terminal, offset.load(Ordering::Relaxed))[0],
+            before
+        );
+    }
+
+    #[test]
+    fn alternate_screen_resize_does_not_clear_saved_primary_offset() {
+        let mut terminal = test_terminal(20, 5);
+        let output = (0..40)
+            .map(|row| format!("history {row:02}\r\n"))
+            .collect::<String>();
+        terminal.advance_bytes(output.as_bytes());
+        let offset = AtomicUsize::new(12);
+        terminal.advance_bytes(b"\x1b[?1049hfull screen application");
+        assert!(terminal.is_alt_screen_active());
+        resize_terminal_preserving_scrollback(
+            &mut terminal,
+            &offset,
+            TerminalSize {
+                rows: 8,
+                cols: 28,
+                pixel_width: 0,
+                pixel_height: 0,
+                dpi: 96,
+            },
+        );
+        terminal.advance_bytes(b"\x1b[?1049l");
+        assert!(!terminal.is_alt_screen_active());
+        assert_eq!(offset.load(Ordering::Relaxed), 12);
     }
 }

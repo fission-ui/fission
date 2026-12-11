@@ -27,14 +27,61 @@ if rg -n '^\s*\[(patch|replace)(\.|\])' "${manifest_paths[@]}"; then
   exit 1
 fi
 
-if rg -n '\bgit\s*=' "${manifest_paths[@]}"; then
-  echo >&2 "error: publishable Fission manifests must resolve external dependencies from the registry"
-  exit 1
-fi
+# Cargo uses the Git source for workspace builds and the named registry
+# version for published packages. Permit only the two renderer dependencies
+# that need this to be discoverable from an external Fission Git checkout.
+python3 - "${manifest_paths[@]}" <<'PY'
+import sys
+import tomllib
+from pathlib import Path
+
+renderer = Path("crates/rendering/fission-render-vello/Cargo.toml")
+approved = {
+    ("dependencies", "vello_cpu"): ("fission-vello-cpu", "vello_cpu"),
+    ("dependencies", "vello_gpu"): ("fission-vello-gpu", "vello_gpu"),
+}
+fork_url = "https://github.com/fission-ui/vello.git"
+fork_branch = "fission-integration"
+failed = False
+
+
+def git_entries(value, keys=()):
+    if not isinstance(value, dict):
+        return
+    if "git" in value:
+        yield keys, value
+    for key, child in value.items():
+        yield from git_entries(child, (*keys, key))
+
+
+for manifest in map(Path, sys.argv[1:]):
+    with manifest.open("rb") as source:
+        for keys, entry in git_entries(tomllib.load(source)):
+            fork = approved.get(keys) if manifest == renderer else None
+            if fork is not None:
+                package, directory = fork
+                with (Path("third_party/vello") / directory / "Cargo.toml").open("rb") as spec:
+                    fork_package = tomllib.load(spec)["package"]
+                if (
+                    entry.get("package") == fork_package["name"] == package
+                    and entry.get("version") == fork_package["version"]
+                    and entry.get("git") == fork_url
+                    and entry.get("branch") == fork_branch
+                    and not entry.keys() & {"rev", "tag", "path", "registry", "registry-index"}
+                ):
+                    continue
+            print(
+                f"error: {manifest}: {'.'.join(keys)} must use the registry or an approved "
+                "versioned Fission renderer fork dependency",
+                file=sys.stderr,
+            )
+            failed = True
+sys.exit(failed)
+PY
 
 # Fission owns and publishes these forks under `fission-*` names. A dependency
-# on one keeps its local path for repository builds and names the published
-# version for crates.io, so they are published first, in this order:
+# on one may use its local path for repository builds but must name the
+# published version for crates.io. The forks are published first, in this order:
 # fission-vello-common, fission-vello-gpu-shaders, fission-glifo,
 # fission-vello-cpu, fission-vello-gpu, then fission-render-vello and the
 # crates that depend on it.

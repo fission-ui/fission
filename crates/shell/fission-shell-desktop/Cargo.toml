@@ -18,6 +18,7 @@ readme = "README.md"
 default = []
 filesystem = ["fission-shell-winit/filesystem"]
 tray = ["fission-shell-winit/tray"]
+application-menu = ["fission-shell-winit/application-menu"]
 scene3d = ["fission-shell-winit/scene3d"]
 three-d = ["scene3d", "fission-shell-winit/three-d"]
 video = ["fission-shell-winit/video"]

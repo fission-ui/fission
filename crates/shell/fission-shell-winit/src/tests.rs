@@ -14,8 +14,8 @@ use super::{
     present_frame_with_winit_coordination, rect_visible_in_scroll_ancestors,
     repeating_animation_redraw_interval, resize_is_unsettled, resolve_build_viewport,
     resolve_selector_record, runtime_timer_wake_at, scroll_build_dependency_offsets,
-    scroll_build_dependency_offsets_changed, should_defer_webgpu_redraw,
-    should_present_startup_clear_frame, surface_acquire_recovery,
+    scroll_build_dependency_offsets_changed, should_defer_text_input_pointer_build,
+    should_defer_webgpu_redraw, should_present_startup_clear_frame, surface_acquire_recovery,
     sync_tracked_target_texture_size_to_surface, take_one, test_pump_can_ack_current_frame,
     text_input_blink_enabled, texture_plans_fit_device_limits, visual_rect_for_node,
     web_effective_render_scale, web_live_test_event_loop_wait_until,
@@ -28,6 +28,7 @@ use crate::pipeline::{software_frame_needs_raster, CompositorTexturePlan};
 use crate::InvalidationSet;
 use fission_core::authoring::BuildCtx;
 use fission_core::event::{InputEvent, KeyCode, KeyEvent};
+use fission_core::runtime::InputOutcome;
 use fission_core::{
     Action as FissionAction, ActionId as FissionActionId, ActionRegistry, DeepLinkConfig,
     GlobalState, MotionPropertyId, PointerId, PointerKind, PointerPhase, ReducerContext,
@@ -43,6 +44,48 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use wgpu::PresentMode;
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+use super::EventLoopControlFlowAccumulator;
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+#[test]
+fn shared_window_scheduling_keeps_the_earliest_deadline() {
+    let now = Instant::now();
+    let earlier = now + std::time::Duration::from_millis(5);
+    let later = now + std::time::Duration::from_millis(20);
+    let mut schedule = EventLoopControlFlowAccumulator::default();
+    schedule.record(ControlFlow::WaitUntil(later));
+    schedule.record(ControlFlow::Wait);
+    schedule.record(ControlFlow::WaitUntil(earlier));
+
+    assert!(matches!(
+        schedule.into_control_flow(),
+        ControlFlow::WaitUntil(deadline) if deadline == earlier
+    ));
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+#[test]
+fn shared_window_poll_request_dominates_wait_deadlines() {
+    let mut schedule = EventLoopControlFlowAccumulator::default();
+    schedule.record(ControlFlow::WaitUntil(Instant::now()));
+    schedule.record(ControlFlow::Poll);
+
+    assert!(matches!(schedule.into_control_flow(), ControlFlow::Poll));
+}
 
 #[derive(Debug, Default, Clone)]
 struct TimerWakeState {
@@ -184,6 +227,72 @@ fn live_test_scroll_into_view_reveals_a_semantics_wrapper_without_layout_geometr
         visible.node.visibility,
         fission_test_driver::VisibilityState::FullyVisible
     );
+}
+
+#[test]
+fn ordinary_key_release_does_not_schedule_a_frame() {
+    assert!(!super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        false,
+        false,
+    ));
+}
+
+#[test]
+fn unhandled_key_release_has_no_visual_runtime_outcome() {
+    let mut runtime = Runtime::default();
+    let ir = CoreIR::new();
+    let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 100.0));
+    let outcome = runtime
+        .handle_input_with_outcome(
+            InputEvent::Keyboard(KeyEvent::Up {
+                key_code: KeyCode::Enter,
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .expect("an unhandled key release should be a no-op");
+
+    assert_eq!(outcome, InputOutcome::default());
+}
+
+#[test]
+fn key_release_schedules_a_frame_for_custom_handling_or_state_changes() {
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome {
+            custom_render_object_handled: true,
+            ..Default::default()
+        }),
+        false,
+        false,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        true,
+        false,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        true,
+        false,
+    ));
+    assert!(super::key_up_requires_build(
+        &Ok(InputOutcome::default()),
+        false,
+        false,
+        true,
+    ));
+    assert!(super::key_up_requires_build(
+        &Err(anyhow::anyhow!("input failed")),
+        false,
+        false,
+        false,
+    ));
 }
 
 #[test]
@@ -330,6 +439,74 @@ fn key_down_keeps_framework_navigation_keys_out_of_the_text_path() {
         );
     }
 }
+
+#[test]
+fn test_control_shift_key_is_not_misread_as_space() {
+    assert_eq!(super::parse_key_code("Shift"), KeyCode::Shift);
+    assert_eq!(super::parse_key_code("ShiftLeft"), KeyCode::Shift);
+    assert_eq!(super::parse_key_code("ShiftRight"), KeyCode::Shift);
+}
+
+#[test]
+fn insert_named_key_maps_to_public_insert_code() {
+    assert_eq!(
+        super::winit_named_key_code(&winit::keyboard::NamedKey::Insert),
+        Some(KeyCode::Insert)
+    );
+    assert_eq!(super::parse_key_code("Insert"), KeyCode::Insert);
+}
+
+#[test]
+fn function_keys_keep_the_same_identity_in_winit_and_live_test() {
+    use winit::keyboard::NamedKey;
+
+    for (name, named, key_code) in [
+        ("F1", NamedKey::F1, KeyCode::F1),
+        ("F2", NamedKey::F2, KeyCode::F2),
+        ("F3", NamedKey::F3, KeyCode::F3),
+        ("F4", NamedKey::F4, KeyCode::F4),
+        ("F5", NamedKey::F5, KeyCode::F5),
+        ("F6", NamedKey::F6, KeyCode::F6),
+        ("F7", NamedKey::F7, KeyCode::F7),
+        ("F8", NamedKey::F8, KeyCode::F8),
+        ("F9", NamedKey::F9, KeyCode::F9),
+        ("F10", NamedKey::F10, KeyCode::F10),
+        ("F11", NamedKey::F11, KeyCode::F11),
+        ("F12", NamedKey::F12, KeyCode::F12),
+        ("F13", NamedKey::F13, KeyCode::F13),
+        ("F14", NamedKey::F14, KeyCode::F14),
+        ("F15", NamedKey::F15, KeyCode::F15),
+        ("F16", NamedKey::F16, KeyCode::F16),
+        ("F17", NamedKey::F17, KeyCode::F17),
+        ("F18", NamedKey::F18, KeyCode::F18),
+        ("F19", NamedKey::F19, KeyCode::F19),
+        ("F20", NamedKey::F20, KeyCode::F20),
+        ("F21", NamedKey::F21, KeyCode::F21),
+        ("F22", NamedKey::F22, KeyCode::F22),
+        ("F23", NamedKey::F23, KeyCode::F23),
+        ("F24", NamedKey::F24, KeyCode::F24),
+    ] {
+        assert_eq!(super::winit_named_key_code(&named), Some(key_code.clone()));
+        assert_eq!(super::parse_key_code(name), key_code);
+    }
+    for name in ["F0", "F03", "F+3", "F25"] {
+        assert_eq!(super::parse_key_code(name), KeyCode::Space);
+    }
+    assert_eq!(super::winit_named_key_code(&NamedKey::F25), None);
+}
+
+#[test]
+fn shifted_function_key_is_a_key_event_not_text() {
+    let modifiers = fission_core::event::MOD_SHIFT;
+    assert_eq!(
+        fission_key_down_event(KeyCode::F3, modifiers, Some("ignored")),
+        InputEvent::Keyboard(KeyEvent::Down {
+            key_code: KeyCode::F3,
+            modifiers,
+        })
+    );
+}
+
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -417,6 +594,111 @@ fn live_text_pipeline(payload: Option<Vec<u8>>) -> (crate::Pipeline, WidgetId) {
     pipeline.prev_ir = Some(ir);
     pipeline.last_snapshot = Some(snapshot);
     (pipeline, target)
+}
+
+#[derive(Debug)]
+struct ConfiguredTextSurfaceLowerer {
+    owner: WidgetId,
+    child: WidgetId,
+}
+
+impl fission_core::authoring::LowerWidget for ConfiguredTextSurfaceLowerer {
+    fn lower_dyn(&self, cx: &mut fission_core::authoring::LoweringContext) -> WidgetId {
+        fission_core::authoring::IrBuilder::new(
+            self.child,
+            Op::Layout(LayoutOp::Box {
+                width: Some(120.0),
+                height: Some(32.0),
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                aspect_ratio: None,
+            }),
+        )
+        .build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        Some(self.owner)
+    }
+}
+
+#[derive(Debug)]
+struct ConfiguredTextSurface;
+
+impl fission_core::authoring::CustomRenderObject for ConfiguredTextSurface {
+    fn receives_text_edit_results(&self) -> bool {
+        true
+    }
+
+    fn editing_value(&self) -> Option<fission_core::TextEditingValue> {
+        Some(fission_core::TextEditingValue::from_text("draft"))
+    }
+
+    fn text_input_semantics(&self) -> Option<Semantics> {
+        Some(Semantics {
+            role: Role::TextInput,
+            label: Some("Canvas body".into()),
+            text_field_name: Some("body".into()),
+            text_input_type: fission_core::TextInputType::EmailAddress,
+            text_input_action: fission_core::TextInputAction::Search,
+            multiline: false,
+            autocorrect: false,
+            spell_check: false,
+            ..Semantics::default()
+        })
+    }
+}
+
+#[test]
+fn focused_custom_text_surface_supplies_web_input_config_and_semantic_owner() {
+    let owner = WidgetId::explicit("configured-text-owner");
+    let child = WidgetId::explicit("configured-text-child");
+    let widget = fission_core::authoring::custom_widget_with_render_object(
+        "ConfiguredTextSurface",
+        ConfiguredTextSurfaceLowerer { owner, child },
+        ConfiguredTextSurface,
+    );
+    let env = fission_core::Env::default();
+    let runtime_state = fission_core::env::RuntimeState::default();
+    let mut lowering =
+        fission_core::authoring::LoweringContext::new(&env, &runtime_state, None, None);
+    let root = fission_core::authoring::lower_widget(&widget, &mut lowering);
+    lowering.set_root(root);
+    let mut ir = lowering.into_ir();
+    assert_eq!(root, owner);
+    ir.nodes.get_mut(&owner).expect("custom owner node").op = Op::Semantics(Semantics {
+        role: Role::TextInput,
+        value: Some("draft".into()),
+        text_editable: true,
+        focusable: true,
+        ..Semantics::default()
+    });
+    ir.set_root(owner);
+
+    let mut runtime = Runtime::default();
+    runtime.runtime_state.interaction.set_focused(Some(owner));
+
+    let config =
+        super::focused_text_input_config(&runtime, Some(&ir)).expect("custom text input config");
+    assert_eq!(config.accessibility_label.as_deref(), Some("Canvas body"));
+    assert_eq!(config.name.as_deref(), Some("body"));
+    assert_eq!(
+        config.text_input_type,
+        fission_core::TextInputType::EmailAddress
+    );
+    assert_eq!(
+        config.text_input_action,
+        fission_core::TextInputAction::Search
+    );
+    assert!(!config.multiline);
+    assert!(!config.autocorrect);
+    let owner_id = owner.to_string();
+    assert_eq!(config.web_text_owner_id.as_deref(), Some(owner_id.as_str()));
 }
 
 #[test]
@@ -548,6 +830,191 @@ fn semantic_cursor_icons_map_to_winit_icons() {
         cursor_icon_for(MouseCursor::VerticalText),
         CursorIcon::VerticalText
     );
+}
+
+#[test]
+fn stationary_pointer_move_skips_build_without_active_interaction() {
+    assert!(!super::pointer_move_needs_build(false, false, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_when_hover_changes() {
+    assert!(super::pointer_move_needs_build(true, false, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_during_active_pointer_sequence() {
+    assert!(super::pointer_move_needs_build(false, true, false));
+}
+
+#[test]
+fn pointer_move_rebuilds_when_custom_render_object_handles_event() {
+    assert!(super::pointer_move_needs_build(false, false, true));
+}
+
+#[test]
+fn opted_in_text_input_click_patches_selection_after_its_custom_renderer_handles_it() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, true, true,
+    ));
+}
+
+#[test]
+fn coalesced_text_input_rebuilds_once_per_burst_and_after_switching_inputs() {
+    let first_input = WidgetId::explicit("first-editor-input");
+    let second_input = WidgetId::explicit("second-editor-input");
+
+    assert!(super::coalesced_text_input_needs_state_build(
+        None,
+        first_input
+    ));
+    assert!(!super::coalesced_text_input_needs_state_build(
+        Some(first_input),
+        first_input,
+    ));
+    assert!(super::coalesced_text_input_needs_state_build(
+        Some(first_input),
+        second_input,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_focus_gain_can_defer_after_selection_patch() {
+    let input_id = WidgetId::explicit("editor-input");
+    // `None` also covers focus on a non-text widget such as the file tree.
+    assert!(super::text_input_focus_transition_can_be_coalesced(
+        None,
+        Some(input_id),
+    ));
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, true, true,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_focus_gain_without_selection_change_needs_only_repaint() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, false, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_focus_gain_rebuilds_when_selection_patch_fails() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, true, true, false,
+    ));
+}
+
+#[test]
+fn text_input_focus_switches_and_focus_loss_are_not_coalesced() {
+    let first_input = WidgetId::explicit("first-editor-input");
+    let second_input = WidgetId::explicit("second-editor-input");
+    assert!(!super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        Some(second_input),
+    ));
+    assert!(!super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        None,
+    ));
+    assert!(super::text_input_focus_transition_can_be_coalesced(
+        Some(first_input),
+        Some(first_input),
+    ));
+}
+
+#[test]
+fn focus_from_non_text_control_can_be_coalesced_without_focus_handlers() {
+    let button = WidgetId::explicit("file-tree-entry");
+    let input = WidgetId::explicit("editor-input");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        button,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        input,
+        Op::Semantics(Semantics {
+            role: Role::TextInput,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    assert!(!super::focus_transition_requires_immediate_build(
+        &ir,
+        Some(button),
+        Some(input),
+    ));
+}
+
+#[test]
+fn focus_action_keeps_the_immediate_tree_build_path() {
+    let button = WidgetId::explicit("file-tree-entry");
+    let input = WidgetId::explicit("editor-input");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        button,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            focusable: true,
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        input,
+        Op::Semantics(Semantics {
+            role: Role::TextInput,
+            focusable: true,
+            actions: fission_ir::ActionSet {
+                entries: vec![fission_ir::ActionEntry {
+                    trigger: ActionTrigger::Focus,
+                    action_id: 1,
+                    payload_data: None,
+                }],
+            },
+            ..Semantics::default()
+        }),
+        Vec::new(),
+    );
+    assert!(super::focus_transition_requires_immediate_build(
+        &ir,
+        Some(button),
+        Some(input),
+    ));
+}
+
+#[test]
+fn opted_in_text_input_click_rebuilds_when_selection_patch_is_unavailable() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, true, true, false,
+    ));
+}
+
+#[test]
+fn opted_in_text_input_click_without_selection_change_only_needs_repaint() {
+    assert!(should_defer_text_input_pointer_build(
+        true, true, true, false, false,
+    ));
+}
+
+#[test]
+fn text_input_pointer_build_is_not_deferred_when_focus_or_target_changes() {
+    assert!(!should_defer_text_input_pointer_build(
+        true, false, true, true, true,
+    ));
+    assert!(!should_defer_text_input_pointer_build(
+        true, true, false, true, true,
+    ));
+    assert!(!should_defer_text_input_pointer_build(
+        false, true, true, true, true,
+    ));
 }
 
 #[test]
@@ -801,7 +1268,7 @@ fn redraw_requests_are_coalesced_until_the_frame_starts() {
         RedrawRequestTiming::AlreadyScheduled
     );
 
-    schedule.redraw_started();
+    let _ = schedule.redraw_started();
     assert_eq!(
         schedule.redraw_timing(now + min_frame, now, min_frame),
         RedrawRequestTiming::Ready
@@ -825,11 +1292,24 @@ fn scheduled_redraw_waits_for_its_event_instead_of_rearming_a_timer() {
         ControlFlow::Wait
     );
 
-    schedule.redraw_started();
+    let _ = schedule.redraw_started();
     assert_eq!(
         schedule.wait_for_redraw_or_deadline(deadline),
         ControlFlow::WaitUntil(deadline)
     );
+}
+
+#[test]
+fn redraw_schedule_reports_request_to_start_delay() {
+    let mut schedule = FrameScheduleState::new(false);
+    let requested_at = Instant::now();
+
+    assert!(schedule.mark_redraw_scheduled_at(requested_at));
+    assert_eq!(
+        schedule.redraw_started_at(requested_at + Duration::from_millis(7)),
+        Some(Duration::from_millis(7))
+    );
+    assert!(!schedule.redraw_scheduled);
 }
 
 #[test]

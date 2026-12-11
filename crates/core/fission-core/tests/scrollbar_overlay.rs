@@ -5,6 +5,7 @@
 //! now thin, takes its colours from the theme, and only brings the rail
 //! forward for the scroll view the pointer is in or the thumb being dragged.
 
+use fission_core::event::PointerId;
 use fission_core::scrollbar::{
     active_scrollbar_nodes, ScrollbarDragState, ScrollbarPalette, ScrollbarStyle,
     SCROLLBAR_HIT_SLOP, SCROLLBAR_THICKNESS,
@@ -151,6 +152,7 @@ fn dragging_a_thumb_keeps_its_own_bar_forward() {
         &ir,
         &[],
         Some(ScrollbarDragState {
+            pointer_id: PointerId::MOUSE,
             node_id: scroll,
             pointer_to_thumb_start: 4.0,
         }),

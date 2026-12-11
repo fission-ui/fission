@@ -5,11 +5,11 @@ mod imp {
 
     use crate::accessibility_adapter::Adapter;
     use accesskit::{
-        Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler,
-        HasPopup as AccessHasPopup, Invalid as AccessInvalid, Live, Node, NodeId,
-        Orientation as AccessOrientation, Rect, Role as AccessRole,
-        TextDirection as AccessTextDirection, TextPosition, TextSelection, Toggled, Tree, TreeId,
-        TreeUpdate,
+        Action, ActionData, ActionHandler, ActionRequest, ActivationHandler,
+        AriaCurrent as AccessAriaCurrent, DeactivationHandler, HasPopup as AccessHasPopup,
+        Invalid as AccessInvalid, Live, Node, NodeId, Orientation as AccessOrientation, Rect,
+        Role as AccessRole, TextDirection as AccessTextDirection, TextPosition, TextSelection,
+        Toggled, Tree, TreeId, TreeUpdate,
     };
     #[cfg(test)]
     use fission_core::event::ImeEvent;
@@ -33,6 +33,15 @@ mod imp {
 
     use fission_core::ui::widgets::text::rich_text_link_rects;
 
+    mod custom_text {
+        include!("accessibility/custom_text.rs");
+    }
+
+    mod paragraph_geometry {
+        include!("accessibility/paragraph_geometry.rs");
+    }
+    use paragraph_geometry::paragraph_character_geometry;
+
     #[derive(Debug)]
     enum QueuedAccessibilityEvent {
         ActionRequested(ActionRequest),
@@ -43,6 +52,7 @@ mod imp {
     struct AccessibilityShared {
         latest_update: Mutex<TreeUpdate>,
         latest_node_map: Mutex<HashMap<NodeId, WidgetId>>,
+        latest_text_run_map: Mutex<HashMap<NodeId, CustomTextRunPosition>>,
         events: Mutex<VecDeque<QueuedAccessibilityEvent>>,
         proxy: EventLoopProxy<TestEvent>,
         /// Whether an assistive technology is reading the tree. Building the tree walks the whole
@@ -121,6 +131,7 @@ mod imp {
                 shared: Arc::new(AccessibilityShared {
                     latest_update: Mutex::new(placeholder_update()),
                     latest_node_map: Mutex::new(HashMap::new()),
+                    latest_text_run_map: Mutex::new(HashMap::new()),
                     events: Mutex::new(VecDeque::new()),
                     proxy,
                     listening: std::sync::atomic::AtomicBool::new(false),
@@ -178,6 +189,9 @@ mod imp {
             if let Ok(mut node_map) = self.shared.latest_node_map.lock() {
                 *node_map = built.node_map;
             }
+            if let Ok(mut text_run_map) = self.shared.latest_text_run_map.lock() {
+                *text_run_map = built.text_run_map.clone();
+            }
             if let Some(adapter) = self.adapter.as_mut() {
                 let update = built.update;
                 adapter.update_if_active(|| update);
@@ -234,9 +248,20 @@ mod imp {
         ) -> bool {
             self.active = true;
             let node_map = self.shared.latest_node_map.lock().ok();
-            node_map.as_ref().is_some_and(|node_map| {
-                dispatch_mapped_accessibility_action(request, runtime, ir, layout, node_map)
-            })
+            let text_run_map = self.shared.latest_text_run_map.lock().ok();
+            node_map
+                .as_ref()
+                .zip(text_run_map.as_ref())
+                .is_some_and(|(node_map, text_run_map)| {
+                    dispatch_mapped_accessibility_action(
+                        request,
+                        runtime,
+                        ir,
+                        layout,
+                        node_map,
+                        text_run_map,
+                    )
+                })
         }
     }
 
@@ -246,6 +271,7 @@ mod imp {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
         node_map: &HashMap<NodeId, WidgetId>,
+        text_run_map: &HashMap<NodeId, CustomTextRunPosition>,
     ) -> bool {
         let Some(target) = node_map.get(&request.target_node).copied() else {
             return false;
@@ -256,7 +282,15 @@ mod imp {
         let Some(semantics) = semantics_for(ir, target) else {
             return false;
         };
-        dispatch_accessibility_action(request, runtime, ir, layout, target, semantics)
+        dispatch_accessibility_action(
+            request,
+            runtime,
+            ir,
+            layout,
+            target,
+            semantics,
+            text_run_map,
+        )
     }
 
     fn dispatch_accessibility_action(
@@ -266,6 +300,7 @@ mod imp {
         layout: &LayoutSnapshot,
         target: WidgetId,
         semantics: &Semantics,
+        text_run_map: &HashMap<NodeId, CustomTextRunPosition>,
     ) -> bool {
         match request.action {
             Action::Click => dispatch_semantics_action(
@@ -336,7 +371,15 @@ mod imp {
                 let Some(ActionData::SetTextSelection(selection)) = &request.data else {
                     return false;
                 };
-                set_text_selection(runtime, ir, layout, target, semantics, selection)
+                set_text_selection(
+                    runtime,
+                    ir,
+                    layout,
+                    target,
+                    semantics,
+                    selection,
+                    text_run_map,
+                )
             }
             Action::ScrollDown | Action::ScrollUp | Action::ScrollLeft | Action::ScrollRight => {
                 handle_scroll_action(runtime, ir, layout, target, request.action, &request.data)
@@ -389,6 +432,13 @@ mod imp {
     struct BuiltTreeUpdate {
         update: TreeUpdate,
         node_map: HashMap<NodeId, WidgetId>,
+        text_run_map: HashMap<NodeId, CustomTextRunPosition>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct CustomTextRunPosition {
+        owner: WidgetId,
+        scalar_index: usize,
     }
 
     fn build_tree_update(
@@ -432,6 +482,7 @@ mod imp {
                 focus,
             },
             node_map: builder.node_to_widget,
+            text_run_map: builder.text_run_positions,
         }
     }
 
@@ -444,6 +495,7 @@ mod imp {
         used_node_ids: HashSet<NodeId>,
         widget_to_node: HashMap<WidgetId, NodeId>,
         node_to_widget: HashMap<NodeId, WidgetId>,
+        text_run_positions: HashMap<NodeId, CustomTextRunPosition>,
     }
 
     impl<'a> TreeUpdateBuilder<'a> {
@@ -464,6 +516,7 @@ mod imp {
                 used_node_ids,
                 widget_to_node: HashMap::new(),
                 node_to_widget: HashMap::new(),
+                text_run_positions: HashMap::new(),
             };
             let mut semantic_ids = ir
                 .nodes
@@ -490,12 +543,14 @@ mod imp {
             match &core_node.op {
                 Op::Structural(fission_ir::StructuralOp::InteractionInert { .. }) => Vec::new(),
                 Op::Semantics(semantics) if include_semantics(semantics) => {
+                    let semantics = semantics.clone();
+                    let children = core_node.children.clone();
                     let coordinated_selection = semantics
                         .selection_region
                         .as_ref()
                         .is_some_and(|region| !region.excluded);
-                    let child_ids = core_node
-                        .children
+                    let custom_text = self.project_custom_text_geometry(node_id, &semantics);
+                    let mut child_ids = children
                         .iter()
                         .flat_map(|child| {
                             if coordinated_selection {
@@ -505,8 +560,18 @@ mod imp {
                             }
                         })
                         .collect::<Vec<_>>();
+                    if let Some(projection) = &custom_text {
+                        child_ids.splice(0..0, projection.children().iter().copied());
+                    }
                     let access_id = self.node_id_for(node_id);
-                    let mut node = self.access_node_for_semantics(access_id, node_id, semantics);
+                    let mut node = self.access_node_for_semantics(
+                        access_id,
+                        node_id,
+                        &semantics,
+                        custom_text
+                            .as_ref()
+                            .map(|projection| projection.runs.as_slice()),
+                    );
                     node.set_children(child_ids);
                     self.nodes.push((access_id, node));
                     vec![access_id]
@@ -625,6 +690,7 @@ mod imp {
             access_id: NodeId,
             node_id: WidgetId,
             semantics: &Semantics,
+            custom_text_run_ids: Option<&[NodeId]>,
         ) -> Node {
             let mut node = Node::new(access_role_for(semantics));
             if let Some(rect) = self.visual_rect(node_id) {
@@ -705,7 +771,9 @@ mod imp {
                     }
                     if let Some(value) = value {
                         node.set_value(value.clone());
-                        self.apply_resolved_text_geometry(&mut node, node_id, &value);
+                        if custom_text_run_ids.is_none() {
+                            self.apply_resolved_text_geometry(&mut node, node_id, &value);
+                        }
                         node.set_character_lengths(
                             value
                                 .chars()
@@ -714,14 +782,18 @@ mod imp {
                         );
                         if let Some((anchor, focus)) = semantics.text_selection {
                             node.set_text_selection(TextSelection {
-                                anchor: TextPosition {
-                                    node: access_id,
-                                    character_index: byte_to_char(&value, anchor),
-                                },
-                                focus: TextPosition {
-                                    node: access_id,
-                                    character_index: byte_to_char(&value, focus),
-                                },
+                                anchor: custom_text_run_ids
+                                    .map(|runs| custom_text_position(&value, anchor, runs))
+                                    .unwrap_or(TextPosition {
+                                        node: access_id,
+                                        character_index: byte_to_char(&value, anchor),
+                                    }),
+                                focus: custom_text_run_ids
+                                    .map(|runs| custom_text_position(&value, focus, runs))
+                                    .unwrap_or(TextPosition {
+                                        node: access_id,
+                                        character_index: byte_to_char(&value, focus),
+                                    }),
                             });
                         }
                     }
@@ -777,6 +849,17 @@ mod imp {
             }
             if let Some(selected) = semantics.selected {
                 node.set_selected(selected);
+            }
+            if let Some(current_item) = semantics.current_item {
+                node.set_aria_current(match current_item {
+                    fission_ir::semantics::CurrentItem::False => AccessAriaCurrent::False,
+                    fission_ir::semantics::CurrentItem::True => AccessAriaCurrent::True,
+                    fission_ir::semantics::CurrentItem::Page => AccessAriaCurrent::Page,
+                    fission_ir::semantics::CurrentItem::Step => AccessAriaCurrent::Step,
+                    fission_ir::semantics::CurrentItem::Location => AccessAriaCurrent::Location,
+                    fission_ir::semantics::CurrentItem::Date => AccessAriaCurrent::Date,
+                    fission_ir::semantics::CurrentItem::Time => AccessAriaCurrent::Time,
+                });
             }
             if let Some(expanded) = semantics.expanded {
                 node.set_expanded(expanded);
@@ -1134,6 +1217,7 @@ mod imp {
             || !semantics.labelled_by.is_empty()
             || !semantics.described_by.is_empty()
             || semantics.active_descendant.is_some()
+            || semantics.current_item.is_some()
             || semantics.current_value.is_some()
             || semantics.scrollable_x
             || semantics.scrollable_y
@@ -1192,6 +1276,7 @@ mod imp {
             Role::TableRow => AccessRole::Row,
             Role::TableCell => AccessRole::Cell,
             Role::ColumnHeader => AccessRole::ColumnHeader,
+            Role::RowHeader => AccessRole::RowHeader,
             Role::ProgressBar => AccessRole::ProgressIndicator,
             Role::Tooltip => AccessRole::Tooltip,
             Role::Status => AccessRole::Status,
@@ -1296,70 +1381,6 @@ mod imp {
         node.children
             .iter()
             .find_map(|child| resolved_paragraph_in_subtree(ir, layout, *child, expected_text_len))
-    }
-
-    fn paragraph_character_geometry(
-        paragraph: &ResolvedParagraphLayout,
-        text: &str,
-        declared_direction: fission_ir::op::TextDirection,
-    ) -> (Vec<f32>, Vec<f32>) {
-        let base_rtl = match declared_direction {
-            fission_ir::op::TextDirection::Rtl => true,
-            fission_ir::op::TextDirection::Ltr => false,
-            fission_ir::op::TextDirection::Auto => paragraph
-                .clusters
-                .iter()
-                .find(|cluster| cluster.end_index > cluster.start_index)
-                .is_some_and(|cluster| cluster.is_rtl),
-        };
-        let mut positions = Vec::with_capacity(text.chars().count());
-        let mut widths = Vec::with_capacity(text.chars().count());
-        for (byte_index, _) in text.char_indices() {
-            let next = text[byte_index..]
-                .char_indices()
-                .nth(1)
-                .map(|(offset, _)| byte_index + offset)
-                .unwrap_or(text.len());
-            if let Some(cluster) = paragraph
-                .clusters
-                .iter()
-                .find(|cluster| cluster.start_index < next && cluster.end_index > byte_index)
-            {
-                let indices = text[cluster.start_index..cluster.end_index]
-                    .char_indices()
-                    .map(|(offset, _)| cluster.start_index + offset)
-                    .collect::<Vec<_>>();
-                let count = indices.len().max(1) as f32;
-                let ordinal = indices
-                    .iter()
-                    .position(|index| *index == byte_index)
-                    .unwrap_or(0) as f32;
-                let width = cluster.rect.width() / count;
-                let left = if cluster.is_rtl {
-                    cluster.rect.right() - (ordinal + 1.0) * width
-                } else {
-                    cluster.rect.x() + ordinal * width
-                };
-                positions.push(if base_rtl {
-                    paragraph.size.width - left - width
-                } else {
-                    left
-                });
-                widths.push(width);
-            } else {
-                let x = paragraph
-                    .caret(byte_index, false)
-                    .map(|caret| caret.position.x)
-                    .unwrap_or(0.0);
-                positions.push(if base_rtl {
-                    paragraph.size.width - x
-                } else {
-                    x
-                });
-                widths.push(0.0);
-            }
-        }
-        (positions, widths)
     }
 
     fn semantics_for(ir: &CoreIR, id: WidgetId) -> Option<&Semantics> {
@@ -1538,6 +1559,7 @@ mod imp {
         target: WidgetId,
         semantics: &Semantics,
         selection: &TextSelection,
+        text_run_map: &HashMap<NodeId, CustomTextRunPosition>,
     ) -> bool {
         if semantics
             .selection_region
@@ -1569,8 +1591,14 @@ mod imp {
             .get(target)
             .map(|state| state.committed_text())
             .unwrap_or_else(|| semantics.value.clone().unwrap_or_default());
-        let caret = char_to_byte(&value, selection.focus.character_index);
-        let anchor = char_to_byte(&value, selection.anchor.character_index);
+        let caret = char_to_byte(
+            &value,
+            custom_text_scalar_offset(target, selection.focus, text_run_map),
+        );
+        let anchor = char_to_byte(
+            &value,
+            custom_text_scalar_offset(target, selection.anchor, text_run_map),
+        );
         runtime
             .apply_text_edit_command_to(
                 ir,
@@ -1596,11 +1624,44 @@ mod imp {
             .utf8_offset()
     }
 
+    fn custom_text_scalar_offset(
+        target: WidgetId,
+        position: TextPosition,
+        text_run_map: &HashMap<NodeId, CustomTextRunPosition>,
+    ) -> usize {
+        text_run_map
+            .get(&position.node)
+            .filter(|run| run.owner == target)
+            .map(|run| run.scalar_index + position.character_index.min(1))
+            .unwrap_or(position.character_index)
+    }
+
     fn byte_to_char(value: &str, byte_index: usize) -> usize {
         EditingTextPosition::from_utf8(value, byte_index)
             .or_else(|_| Ok(EditingTextPosition::floor(value, byte_index)))
             .and_then(|position| position.scalar_offset(value))
             .unwrap_or_else(|_| value.chars().count())
+    }
+
+    fn custom_text_position(value: &str, byte_index: usize, runs: &[NodeId]) -> TextPosition {
+        if value.is_empty() {
+            return TextPosition {
+                node: runs[0],
+                character_index: 0,
+            };
+        }
+        let character_index = byte_to_char(value, byte_index);
+        if character_index == 0 {
+            TextPosition {
+                node: runs[0],
+                character_index: 0,
+            }
+        } else {
+            TextPosition {
+                node: runs[character_index - 1],
+                character_index: 1,
+            }
+        }
     }
 
     fn adjust_numeric_value(

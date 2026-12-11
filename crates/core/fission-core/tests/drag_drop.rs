@@ -3,7 +3,7 @@ use fission_core::event::{ExternalDragEvent, InputEvent, PointerButton, PointerE
 use fission_core::{
     Action, ActionId, ActionInput, ActionRegistry, GlobalState, ReducerContext, Runtime, WidgetId,
 };
-use fission_ir::op::LayoutOp;
+use fission_ir::op::{FlexDirection, LayoutOp};
 use fission_ir::semantics::{ActionTrigger, Role};
 use fission_ir::{ActionEntry, ActionSet, CoreIR, Op, Semantics, StructuralOp};
 use fission_layout::{LayoutNodeGeometry, LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot};
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default)]
 struct DragState {
     events: Vec<String>,
+    update_deltas: Vec<f32>,
 }
 
 impl GlobalState for DragState {}
@@ -28,6 +29,11 @@ impl Action for RecordDrag {
 }
 
 fn record_drag(state: &mut DragState, action: RecordDrag, ctx: &mut ReducerContext<DragState>) {
+    if action.event == "update" {
+        if let Some((_, _, delta_x, _)) = ctx.input.as_pointer() {
+            state.update_deltas.push(delta_x);
+        }
+    }
     let detail = match ctx.input.unscoped() {
         ActionInput::InternalDrop { payload, .. } => {
             format!("internal:{}", String::from_utf8_lossy(payload))
@@ -137,6 +143,184 @@ fn runtime() -> Result<Runtime> {
 
 fn state(runtime: &Runtime) -> &DragState {
     runtime.get_app_state::<DragState>().expect("drag state")
+}
+
+#[test]
+fn thin_divider_keeps_drag_owner_when_pressed_paint_is_replaced() -> Result<()> {
+    let (mut ir, mut layout, root, source, _) = drag_tree();
+    let Op::Semantics(source_semantics) = &mut ir.nodes.get_mut(&source).unwrap().op else {
+        panic!("expected a semantic drag owner");
+    };
+    source_semantics.drag_payload = None;
+    source_semantics.actions.entries.push(action("update"));
+
+    let geometry = LayoutNodeGeometry {
+        rect: LayoutRect::new(0.0, 0.0, 8.0, 80.0),
+        content_size: LayoutSize::new(8.0, 80.0),
+    };
+    let add_paint = |id, ir: &mut CoreIR| {
+        ir.add_node(
+            id,
+            Op::Paint(fission_ir::PaintOp::DrawRect {
+                fill: Some(fission_ir::op::Fill::Solid(fission_ir::op::Color::RED)),
+                stroke: None,
+                corner_radius: 0.0,
+                shadow: None,
+                corner_radii: None,
+                border_sides: None,
+            }),
+            Vec::new(),
+        );
+        ir.nodes.get_mut(&id).unwrap().parent = Some(source);
+        ir.nodes.get_mut(&source).unwrap().children.push(id);
+    };
+    let idle_paint = WidgetId::explicit("divider.idle.paint");
+    add_paint(idle_paint, &mut ir);
+    layout.nodes.insert(source, geometry.clone());
+    layout.nodes.insert(idle_paint, geometry.clone());
+
+    let mut runtime = runtime()?;
+    let press = || {
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(4.0, 40.0),
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    runtime.handle_input(press(), &ir, &layout)?;
+    assert_eq!(runtime.runtime_state.gesture.target_node, Some(idle_paint));
+    let mut tap_runtime = crate::runtime()?;
+    tap_runtime.handle_input(press(), &ir, &layout)?;
+
+    ir.nodes.remove(&idle_paint);
+    ir.nodes.get_mut(&source).unwrap().children.clear();
+    layout.nodes.remove(&idle_paint);
+    let replacement = WidgetId::explicit("divider.replacement.button");
+    ir.add_node(
+        replacement,
+        semantics(Role::Button, vec![action("tap")]),
+        Vec::new(),
+    );
+    ir.nodes.get_mut(&replacement).unwrap().parent = Some(source);
+    ir.nodes
+        .get_mut(&source)
+        .unwrap()
+        .children
+        .push(replacement);
+    layout.nodes.insert(replacement, geometry);
+    runtime.reconcile_ir(&ir);
+
+    let release = || {
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(4.0, 40.0),
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    tap_runtime.reconcile_ir(&ir);
+    tap_runtime.handle_input(release(), &ir, &layout)?;
+    assert!(state(&tap_runtime).events.is_empty());
+    tap_runtime.handle_input(press(), &ir, &layout)?;
+    tap_runtime.handle_input(release(), &ir, &layout)?;
+    assert_eq!(state(&tap_runtime).events, ["tap:pointer"]);
+
+    let move_to = |x| {
+        InputEvent::Pointer(PointerEvent::Move {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(x, 40.0),
+            modifiers: 0,
+        })
+    };
+    runtime.handle_input(move_to(15.25), &ir, &layout)?;
+    assert_eq!(runtime.runtime_state.gesture.target_node, Some(source));
+    assert_eq!(state(&runtime).events, ["start:pointer", "update:pointer"]);
+    assert_eq!(state(&runtime).update_deltas, [11.25]);
+
+    // Unlike a paint replacement, retiring the semantic source cancels delivery.
+    ir.nodes.get_mut(&root).unwrap().op =
+        Op::Structural(StructuralOp::InteractionInert { stable_hash: 1 });
+    runtime.reconcile_ir(&ir);
+    runtime.handle_input(move_to(27.5), &ir, &layout)?;
+    assert_eq!(state(&runtime).update_deltas, [11.25]);
+    assert!(runtime.runtime_state.gesture.pressed_button.is_none());
+    Ok(())
+}
+
+#[test]
+fn boundary_only_drag_handler_does_not_take_pan_away_from_nested_scroll() -> Result<()> {
+    let (mut ir, mut layout, _, source, _) = drag_tree();
+    let Op::Semantics(source_semantics) = &mut ir.nodes.get_mut(&source).unwrap().op else {
+        panic!("expected a semantic drag owner");
+    };
+    source_semantics.drag_payload = None;
+    let scroll = WidgetId::explicit("drag.source.scroll");
+    ir.add_node(
+        scroll,
+        Op::Layout(LayoutOp::Scroll {
+            direction: FlexDirection::Column,
+            show_scrollbar: false,
+            width: None,
+            height: None,
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
+            padding: [0.0; 4],
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+        }),
+        Vec::new(),
+    );
+    ir.nodes.get_mut(&scroll).unwrap().parent = Some(source);
+    ir.nodes.get_mut(&source).unwrap().children.push(scroll);
+    layout.nodes.insert(
+        scroll,
+        LayoutNodeGeometry {
+            rect: layout.nodes[&source].rect,
+            content_size: LayoutSize::new(70.0, 150.0),
+        },
+    );
+    let mut runtime = runtime()?;
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(20.0, 40.0),
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Move {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(20.0, 20.0),
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point: LayoutPoint::new(20.0, 20.0),
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    assert_eq!(runtime.runtime_state.scroll.get_offset(scroll), 20.0);
+    assert_eq!(state(&runtime).events, ["start:pointer", "end:pointer"]);
+    Ok(())
 }
 
 #[test]

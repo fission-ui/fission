@@ -4,7 +4,7 @@ use fission_ir::{
     WidgetId,
 };
 use fission_layout::{LayoutInputNode, LayoutSnapshot, TextMeasurer};
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 pub struct LoweringContext<'a> {
@@ -68,6 +68,13 @@ impl<'a> LoweringContext<'a> {
     /// call this directly when they create offset-dependent children.
     pub fn mark_scroll_build_dependency(&mut self, node_id: WidgetId) {
         self.ir.scroll_build_dependencies.insert(node_id);
+    }
+
+    /// Marks a text input as safe for shells to update directly from retained
+    /// editing state while coalescing full authored-tree rebuilds during
+    /// continuous typing.
+    pub(crate) fn mark_coalesced_text_input(&mut self, node_id: WidgetId) {
+        self.ir.coalesced_text_inputs.insert(node_id);
     }
 
     /// The text measurer, when the host supplies one, for widgets that size
@@ -305,21 +312,126 @@ pub fn wrap_zstack_child(cx: &mut LoweringContext, child_id: WidgetId) -> Widget
 }
 
 pub fn build_layout_tree(ir: &CoreIR, _env: &Env) -> Vec<LayoutInputNode> {
-    let mut input_nodes = Vec::new();
+    // LayoutGraphState applies incremental updates in input order. CoreIR stores
+    // nodes in a randomized HashMap, so iterating that map directly can reorder
+    // an otherwise unchanged tree on every rebuild and force a full topology
+    // replacement. Stable IDs preserve the same flattened order across builds.
+    let mut ordered_ids = ir.nodes.keys().copied().collect::<Vec<_>>();
+    ordered_ids.sort_unstable_by_key(|id| id.as_u128());
+    build_layout_nodes(ir, ordered_ids)
+}
 
-    let mut parent_map = HashMap::new();
-    for (id, node) in &ir.nodes {
-        for child in &node.children {
-            parent_map.insert(*child, *id);
+fn layout_node_debug_name(id: WidgetId, op: &Op) -> String {
+    let kind = match op {
+        Op::Layout(LayoutOp::Box { .. }) => "LayoutBox",
+        Op::Layout(LayoutOp::Flex { .. }) => "Flex",
+        Op::Layout(LayoutOp::Grid { .. }) => "Grid",
+        Op::Layout(LayoutOp::Scroll { .. }) => "Scroll",
+        Op::Layout(_) => "Layout",
+        Op::Paint(PaintOp::DrawText { .. }) => "DrawText",
+        Op::Paint(PaintOp::DrawRichText { .. }) => "DrawRichText",
+        Op::Paint(_) => "Paint",
+        Op::Semantics(_) => "Semantics",
+        Op::Structural(_) => "Structural",
+    };
+    format!("{id:?} ({kind})")
+}
+
+/// Refresh only the layout inputs affected by an IR diff, retaining all other
+/// nodes and their rich-text allocations. The returned IDs include direct
+/// layout dependencies whose derived input can change when a parent or child
+/// changes (inherited box constraints and semantic wrapper sizing).
+pub fn update_layout_tree(
+    previous_ir: &CoreIR,
+    ir: &CoreIR,
+    input_nodes: &mut Vec<LayoutInputNode>,
+    changed_ids: &HashSet<WidgetId>,
+    _env: &Env,
+) -> HashSet<WidgetId> {
+    let mut affected_ids = changed_ids.clone();
+    for changed_id in changed_ids {
+        for tree in [previous_ir, ir] {
+            let Some(node) = tree.nodes.get(changed_id) else {
+                continue;
+            };
+            if let Some(parent_id) = node.parent {
+                if tree
+                    .nodes
+                    .get(&parent_id)
+                    .is_some_and(|parent| matches!(&parent.op, Op::Semantics(_)))
+                {
+                    affected_ids.insert(parent_id);
+                }
+            }
+
+            // Removing single-child sizing is a dependency too: the old
+            // child may survive unchanged when a second child is inserted.
+            if matches!(&node.op, Op::Layout(LayoutOp::Box { .. })) && node.children.len() == 1 {
+                affected_ids.insert(node.children[0]);
+            }
         }
     }
 
-    for (id, node) in &ir.nodes {
+    let mut rebuilt_ids = affected_ids
+        .iter()
+        .filter(|id| ir.nodes.contains_key(id))
+        .copied()
+        .collect::<Vec<_>>();
+    rebuilt_ids.sort_unstable_by_key(|id| id.as_u128());
+    let mut rebuilt = build_layout_nodes(ir, rebuilt_ids);
+
+    // Both vectors are ordered by stable node ID. Merge them without cloning
+    // unchanged LayoutInputNodes, which may contain the document's rich text.
+    let previous = std::mem::take(input_nodes);
+    let mut previous = previous.into_iter().peekable();
+    let mut rebuilt = rebuilt.drain(..).peekable();
+    let mut merged = Vec::with_capacity(previous.size_hint().0 + rebuilt.size_hint().0);
+    loop {
+        match (previous.peek(), rebuilt.peek()) {
+            (Some(old), Some(new)) => {
+                let old_id = old.id.as_u128();
+                let new_id = new.id.as_u128();
+                if old_id < new_id {
+                    let old = previous.next().expect("peeked layout node");
+                    if ir.nodes.contains_key(&old.id) {
+                        merged.push(old);
+                    }
+                } else if old_id == new_id {
+                    previous.next();
+                    merged.push(rebuilt.next().expect("peeked rebuilt layout node"));
+                } else {
+                    merged.push(rebuilt.next().expect("peeked rebuilt layout node"));
+                }
+            }
+            (Some(_), None) => {
+                let old = previous.next().expect("peeked layout node");
+                if ir.nodes.contains_key(&old.id) {
+                    merged.push(old);
+                }
+            }
+            (None, Some(_)) => {
+                merged.push(rebuilt.next().expect("peeked rebuilt layout node"));
+            }
+            (None, None) => break,
+        }
+    }
+    *input_nodes = merged;
+    affected_ids.retain(|id| ir.nodes.contains_key(id));
+    affected_ids
+}
+
+fn build_layout_nodes(ir: &CoreIR, ordered_ids: Vec<WidgetId>) -> Vec<LayoutInputNode> {
+    let mut input_nodes = Vec::with_capacity(ordered_ids.len());
+
+    for id in ordered_ids {
+        let Some(node) = ir.nodes.get(&id) else {
+            continue;
+        };
         let mut rich_text_content: Option<Vec<fission_ir::op::TextRun>> = None;
         let mut display_breaks_content = Vec::new();
         let mut paragraph_styles_content = Vec::new();
         let mut inherited_box = None;
-        if let Some(parent_id) = parent_map.get(id) {
+        if let Some(parent_id) = node.parent.as_ref() {
             if let Some(parent) = ir.nodes.get(parent_id) {
                 if parent.children.len() == 1 {
                     if let Op::Layout(LayoutOp::Box {
@@ -813,11 +925,11 @@ pub fn build_layout_tree(ir: &CoreIR, _env: &Env) -> Vec<LayoutInputNode> {
         };
 
         input_nodes.push(LayoutInputNode {
-            id: *id,
-            parent_id: parent_map.get(id).copied(),
+            id,
+            parent_id: node.parent,
             op: layout_op_variant,
             children_ids: children_to_visit,
-            debug_name: format!("{:?} ({:?})", node.id, node.op),
+            debug_name: layout_node_debug_name(node.id, &node.op),
             width,
             height,
             flex_grow,

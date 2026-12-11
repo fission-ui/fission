@@ -460,15 +460,31 @@ fn multiline_complete_value_scrolls_the_caret_into_view() -> Result<()> {
         editing_value(&driver, MULTILINE).selection.extent,
         TextPosition::at_end(&document)
     );
+    let ir = driver.harness.last_ir.as_ref().expect("laid-out editor IR");
+    let mut vertical_scrolls = ir.nodes.values().filter(|node| {
+        matches!(
+            &node.op,
+            Op::Layout(fission_ir::LayoutOp::Scroll {
+                direction: fission_ir::FlexDirection::Column,
+                ..
+            })
+        )
+    });
+    let editor_scroll = vertical_scrolls
+        .next()
+        .expect("multiline editor scroll node");
+    assert!(
+        vertical_scrolls.next().is_none(),
+        "only the multiline editor scrolls vertically"
+    );
     assert!(
         driver
             .harness
             .runtime
             .runtime_state
             .scroll
-            .offsets
-            .values()
-            .any(|offset| *offset > 0.0),
+            .get_offset(editor_scroll.id)
+            > 0.0,
         "moving the caret to the end of a constrained multiline editor must scroll it into view"
     );
 

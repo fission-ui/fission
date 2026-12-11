@@ -1179,10 +1179,20 @@ fn drain_action_effects<S: GlobalState>(
                 }
             }
             #[cfg(not(feature = "store"))]
-            anyhow::bail!(
-                "server capability `{}` is unavailable in this build",
-                operation.capability_name
-            );
+            {
+                if operation.capability_name == fission_core::DOWNLOAD_FILE.name {
+                    let request: fission_core::DownloadFileRequest =
+                        serde_json::from_slice(&operation.request)?;
+                    if let fission_core::FileWriteSource::Stream(id) = request.source {
+                        ctx.jobs.release_data_stream(id);
+                    }
+                    anyhow::bail!("file downloads are unsupported by the server host");
+                }
+                anyhow::bail!(
+                    "server capability `{}` is unavailable in this build",
+                    operation.capability_name
+                );
+            }
         }
         let Effect::Job(payload) = &effect.effect else {
             continue;
@@ -1357,6 +1367,15 @@ fn execute_store_capability(
                 )),
             };
             encode(result)
+        }
+        name if name == fission_core::DOWNLOAD_FILE.name => {
+            let request: fission_core::DownloadFileRequest = decode(&operation.request)?;
+            if let fission_core::FileWriteSource::Stream(id) = request.source {
+                ctx.jobs.release_data_stream(id);
+            }
+            encode::<fission_core::DownloadFileResult, fission_core::FileSystemError>(Err(
+                fission_core::FileSystemError::unsupported("download_file"),
+            ))
         }
         _ => return Ok(None),
     };

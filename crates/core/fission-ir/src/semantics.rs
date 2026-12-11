@@ -35,6 +35,83 @@ pub enum KeyCode {
     PageDown,
     /// A printable character.
     Char(char),
+    /// A Shift modifier key press, exposed to app-level keyboard handlers.
+    ///
+    /// This is not a text input and does not declare Shift as a shortcut
+    /// modifier; the current modifier bitmask still carries that information.
+    /// It is appended to preserve the serialized indices of existing keys.
+    Shift,
+    /// The Insert key.
+    Insert,
+    // Append named function keys to keep the serialized indices of older keys.
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+}
+
+impl KeyCode {
+    const FUNCTION_KEYS: [Self; 24] = [
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::F13,
+        Self::F14,
+        Self::F15,
+        Self::F16,
+        Self::F17,
+        Self::F18,
+        Self::F19,
+        Self::F20,
+        Self::F21,
+        Self::F22,
+        Self::F23,
+        Self::F24,
+    ];
+
+    /// Returns the key for a numbered function key (F1 through F24).
+    pub fn from_function_number(number: u8) -> Option<Self> {
+        Self::FUNCTION_KEYS
+            .get(usize::from(number.checked_sub(1)?))
+            .cloned()
+    }
+
+    /// Returns the number of a function key, or `None` for other keys.
+    pub fn function_number(&self) -> Option<u8> {
+        Self::FUNCTION_KEYS
+            .iter()
+            .position(|key| key == self)
+            .map(|index| index as u8 + 1)
+    }
 }
 
 /// Shift modifier bit.
@@ -161,6 +238,8 @@ pub enum Role {
     /// announces time-based media differently and offers transport controls
     /// for it.
     Video,
+    /// A header cell naming a row.
+    RowHeader,
 }
 
 /// The kind of popup controlled by a semantic node.
@@ -189,6 +268,44 @@ pub enum SemanticOrientation {
     Horizontal,
     /// Items are arranged and navigated vertically.
     Vertical,
+}
+
+/// Identifies the current item within a set of related items.
+///
+/// HTML renderers expose this state through `aria-current`. Use `selected` for
+/// actual selectable controls such as tabs and options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CurrentItem {
+    /// The current item without a more specific category.
+    True,
+    /// Explicitly marks this item as not current.
+    False,
+    /// The current page in a set of pages.
+    Page,
+    /// The current step in a process.
+    Step,
+    /// The current location in a context.
+    Location,
+    /// The current date in a calendar.
+    Date,
+    /// The current time in a schedule.
+    Time,
+}
+
+impl CurrentItem {
+    /// Returns the `aria-current` value represented by this state.
+    pub const fn as_aria_value(self) -> &'static str {
+        match self {
+            Self::True => "true",
+            Self::False => "false",
+            Self::Page => "page",
+            Self::Step => "step",
+            Self::Location => "location",
+            Self::Date => "date",
+            Self::Time => "time",
+        }
+    }
 }
 
 /// Where a hyperlink should open its destination.
@@ -417,12 +534,34 @@ pub enum ActionTrigger {
     /// Platform-produced text was committed to a focused non-editing control,
     /// or its IME composition changed.
     TextEntry,
+    /// The pointer moved within this node's hit area.
+    ///
+    /// This is continuous input and should be used sparingly. Text inputs use
+    /// it to report the text position beneath the pointer for editor-style
+    /// symbol hover.
+    HoverMove,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ActionTrigger, PopupKind, Role, SemanticOrientation, Semantics};
+    use super::{
+        ActionTrigger, CurrentItem, KeyCode, PopupKind, Role, SemanticOrientation, Semantics,
+    };
     use crate::WidgetId;
+
+    #[test]
+    fn function_keys_round_trip_with_stable_names() {
+        for number in 1..=24 {
+            let key = KeyCode::from_function_number(number).unwrap();
+            let name = format!("\"F{number}\"");
+            assert_eq!(key.function_number(), Some(number));
+            assert_eq!(serde_json::to_string(&key).unwrap(), name);
+            assert_eq!(serde_json::from_str::<KeyCode>(&name).unwrap(), key);
+        }
+        assert_eq!(KeyCode::from_function_number(0), None);
+        assert_eq!(KeyCode::from_function_number(25), None);
+        assert_eq!(KeyCode::Char('F').function_number(), None);
+    }
 
     #[test]
     fn text_changed_round_trips_through_ir_serialization() {
@@ -499,6 +638,7 @@ mod tests {
         assert_eq!(Role::Status as u8, 35);
         assert_eq!(Role::SpinButton as u8, 36);
         assert_eq!(Role::Video as u8, 37);
+        assert_eq!(Role::RowHeader as u8, 38);
     }
 
     #[test]
@@ -511,6 +651,7 @@ mod tests {
             role: Role::ComboBox,
             text_editable: true,
             selected: Some(true),
+            current_item: Some(CurrentItem::Page),
             expanded: Some(true),
             has_popup: Some(PopupKind::ListBox),
             orientation: Some(SemanticOrientation::Vertical),
@@ -555,6 +696,7 @@ mod tests {
 
         let decoded: Semantics = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.selected, None);
+        assert_eq!(decoded.current_item, None);
         assert_eq!(decoded.expanded, None);
         assert_eq!(decoded.has_popup, None);
         assert_eq!(decoded.orientation, None);
@@ -1166,6 +1308,9 @@ pub struct Semantics {
     /// Selection state for options, tabs, and other selectable descendants.
     #[serde(default)]
     pub selected: Option<bool>,
+    /// Current-item state exposed through `aria-current` by HTML renderers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_item: Option<CurrentItem>,
     /// Expansion state for controls that reveal or control another surface.
     #[serde(default)]
     pub expanded: Option<bool>,
@@ -1323,6 +1468,7 @@ impl std::hash::Hash for Semantics {
         self.context_menu.hash(state);
         self.checked.hash(state);
         self.selected.hash(state);
+        self.current_item.hash(state);
         self.expanded.hash(state);
         self.has_popup.hash(state);
         self.orientation.hash(state);
@@ -1408,6 +1554,7 @@ impl Default for Semantics {
             context_menu: false,
             checked: None,
             selected: None,
+            current_item: None,
             expanded: None,
             busy: false,
             has_popup: None,

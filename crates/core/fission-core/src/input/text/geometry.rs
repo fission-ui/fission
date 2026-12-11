@@ -154,7 +154,7 @@ impl TextInputController {
             return;
         };
         let Some((scroll_id, text_node_id, scroll_direction)) =
-            Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+            Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
         else {
             Self::clear_text_input_affordances(ctx, focused_id);
             return;
@@ -282,7 +282,7 @@ impl TextInputController {
         if semantics.multiline {
             if let Some(measurer) = ctx.measurer {
                 if let Some((scroll_id, text_op_node_id, _scroll_direction)) =
-                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                 {
                     if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                         if let Some(paragraph) =
@@ -446,40 +446,8 @@ impl TextInputController {
     pub(super) fn find_scroll_container_and_text_op(
         ir: &fission_ir::CoreIR,
         root: WidgetId,
-        multiline_semantics: bool,
     ) -> Option<(WidgetId, WidgetId, op::FlexDirection)> {
-        let mut stack = vec![root];
-        while let Some(id) = stack.pop() {
-            if let Some(n) = ir.nodes.get(&id) {
-                if let Op::Layout(op::LayoutOp::Scroll { direction, .. }) = &n.op {
-                    let matches_multiline_config = (multiline_semantics
-                        && *direction == op::FlexDirection::Column)
-                        || (!multiline_semantics && *direction == op::FlexDirection::Row);
-                    if matches_multiline_config {
-                        let mut q = vec![id]; // Start BFS from scroll node to find text
-                        while let Some(cid) = q.pop() {
-                            if let Some(cn) = ir.nodes.get(&cid) {
-                                if matches!(
-                                    cn.op,
-                                    Op::Paint(fission_ir::PaintOp::DrawText { .. })
-                                        | Op::Paint(fission_ir::PaintOp::DrawRichText { .. })
-                                ) {
-                                    return Some((id, cid, *direction));
-                                }
-                                for &gc in &cn.children {
-                                    q.push(gc);
-                                }
-                            }
-                        }
-                        return None; // Should find text inside. For now, assume it's directly related.
-                    }
-                }
-                for &c in &n.children {
-                    stack.push(c);
-                }
-            }
-        }
-        None
+        crate::text_control::text_scroll_nodes(ir, root)
     }
 
     /// Extract rich text runs from the TextInput's DrawRichText child.
@@ -560,8 +528,18 @@ impl TextInputController {
         local_x: f32,
         local_y: f32,
     ) -> usize {
+        let trace_hit_test = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
         if let Some(paragraph) = Self::resolved_paragraph_for_text(layout, text_op_node_id, text) {
-            return paragraph.hit_test(fission_layout::LayoutPoint::new(local_x, local_y));
+            let caret = paragraph.hit_test(fission_layout::LayoutPoint::new(local_x, local_y));
+            if trace_hit_test {
+                eprintln!(
+                    "[fission-layout] text_input_hit_test node={} text_op={} path=resolved point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                    focused_id.as_u128(),
+                    text_op_node_id.as_u128(),
+                    text.len(),
+                );
+            }
+            return caret;
         }
 
         let viewport_width = if scroll_geom.rect.size.width > 0.0 {
@@ -587,10 +565,28 @@ impl TextInputController {
 
         if !prefer_plain_text {
             if let Some(runs) = Self::extract_rich_runs(ir, focused_id) {
-                return measurer.hit_test_rich(&runs, render_width, local_x, local_y);
+                let caret = measurer.hit_test_rich(&runs, render_width, local_x, local_y);
+                if trace_hit_test {
+                    eprintln!(
+                        "[fission-layout] text_input_hit_test node={} text_op={} path=rich_fallback point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                        focused_id.as_u128(),
+                        text_op_node_id.as_u128(),
+                        text.len(),
+                    );
+                }
+                return caret;
             }
         }
-        measurer.hit_test(text, font_size, render_width, local_x, local_y)
+        let caret = measurer.hit_test(text, font_size, render_width, local_x, local_y);
+        if trace_hit_test {
+            eprintln!(
+                "[fission-layout] text_input_hit_test node={} text_op={} path=plain_fallback point=({local_x:.1},{local_y:.1}) text_bytes={} caret={caret}",
+                focused_id.as_u128(),
+                text_op_node_id.as_u128(),
+                text.len(),
+            );
+        }
+        caret
     }
 
     /// Returns a retained paragraph only when it describes the complete value
@@ -632,7 +628,7 @@ impl TextInputController {
         };
 
         let (scroll_id, text_op_node_id, scroll_direction) =
-            Self::find_scroll_container_and_text_op(ctx.ir, text_root, semantics.multiline)?;
+            Self::find_scroll_container_and_text_op(ctx.ir, text_root)?;
         let scroll_geom = ctx.layout.get_node_geometry(scroll_id)?;
         let viewport_size = scroll_geom.rect.size;
         let font_size = Self::extract_font_size(ctx.ir, text_root).unwrap_or(16.0);
@@ -646,6 +642,20 @@ impl TextInputController {
         } else {
             display_value.clone()
         };
+
+        // An input event updates the retained editing buffer before the app
+        // has rebuilt its semantics and layout. The old paragraph can have
+        // the same byte length as the new value, so length-based paragraph
+        // validation alone is not enough to make its caret geometry safe.
+        // Skip the expensive fallback shaping until the rebuilt model is
+        // available; the post-layout hook will publish the current caret area.
+        let layout_is_stale_for_edit = ctx.text_edit.get(text_root).is_some_and(|state| {
+            state.pending_model_sync
+                && semantics.value.as_deref().unwrap_or("") == state.last_model_text
+        });
+        if layout_is_stale_for_edit {
+            return None;
+        }
 
         let caret_idx = ctx
             .text_edit
@@ -751,6 +761,25 @@ impl TextInputController {
     }
 
     pub(crate) fn auto_scroll_textinput(ctx: &mut ControllerContext, text_root: WidgetId) -> bool {
+        Self::auto_scroll_textinput_with_layout(ctx, text_root, false)
+    }
+
+    /// Recomputes caret visibility after the shell has rebuilt and laid out the
+    /// current text value. This avoids shaping the whole document from inside
+    /// the input callback when the retained paragraph still represents the
+    /// pre-edit value.
+    pub(crate) fn auto_scroll_textinput_after_layout(
+        ctx: &mut ControllerContext,
+        text_root: WidgetId,
+    ) -> bool {
+        Self::auto_scroll_textinput_with_layout(ctx, text_root, true)
+    }
+
+    fn auto_scroll_textinput_with_layout(
+        ctx: &mut ControllerContext,
+        text_root: WidgetId,
+        layout_is_current: bool,
+    ) -> bool {
         if Self::runtime_config(ctx, text_root)
             .is_some_and(|config| config.scroll_policy == TextScrollPolicy::Never)
         {
@@ -759,19 +788,8 @@ impl TextInputController {
         let mut changed = false;
         let font_size = Self::extract_font_size(ctx.ir, text_root).unwrap_or(16.0);
         if let Some(measurer) = ctx.measurer {
-            // Need to get multiline status from semantics here
-            let is_multiline = if let Some(node) = ctx.ir.nodes.get(&text_root) {
-                if let Op::Semantics(sem) = &node.op {
-                    sem.multiline
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
             if let Some((scroll_id, text_op_node_id, scroll_direction)) =
-                Self::find_scroll_container_and_text_op(ctx.ir, text_root, is_multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, text_root)
             {
                 if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                     let viewport_size = scroll_geom.rect.size;
@@ -865,19 +883,19 @@ impl TextInputController {
                     // retained editing value before the declarative tree and layout
                     // have been rebuilt. Do not use caret geometry or text width
                     // resolved for the previous value during that interval.
-                    let layout_has_current_text = !ctx
-                        .text_edit
-                        .get(text_root)
-                        .is_some_and(|state| state.pending_model_sync);
-                    let resolved = layout_has_current_text
-                        .then(|| {
-                            Self::resolved_paragraph_for_text(
-                                ctx.layout,
-                                text_op_node_id,
-                                &metric_text,
-                            )
-                        })
-                        .flatten();
+                    let layout_has_current_text = layout_is_current
+                        || !ctx
+                            .text_edit
+                            .get(text_root)
+                            .is_some_and(|state| state.pending_model_sync);
+                    if !layout_has_current_text {
+                        return false;
+                    }
+                    let resolved = Self::resolved_paragraph_for_text(
+                        ctx.layout,
+                        text_op_node_id,
+                        &metric_text,
+                    );
                     let resolved_caret =
                         resolved.and_then(|paragraph| paragraph.caret(metric_caret_idx, false));
                     let (caret_x, caret_y) = resolved_caret
@@ -996,6 +1014,35 @@ impl TextInputController {
                         ctx.scroll.set_offset(scroll_id, offset);
                     }
                     changed |= (offset - previous_offset).abs() > 0.001;
+
+                    if scroll_direction == op::FlexDirection::Row {
+                        if let Some(ancestor_id) = crate::text_control::scroll_ancestors(
+                            ctx.ir,
+                            text_root,
+                            op::FlexDirection::Column,
+                        )
+                        .next()
+                        {
+                            let caret_height = resolved_caret
+                                .map(|caret| caret.height.max(1.0))
+                                .unwrap_or_else(|| {
+                                    let width = ctx
+                                        .layout
+                                        .get_node_geometry(ancestor_id)
+                                        .map(|geometry| geometry.rect.width());
+                                    measurer.measure("Tg", font_size, width).1
+                                });
+                            changed |=
+                                crate::text_control::reveal_caret_in_vertical_scroll_ancestors(
+                                    ctx.ir,
+                                    ctx.layout,
+                                    ctx.scroll,
+                                    text_op_node_id,
+                                    caret_y..caret_y + caret_height,
+                                    [scroll_padding[2], scroll_padding[3]],
+                                );
+                        }
+                    }
                 }
             }
         }
@@ -1014,7 +1061,7 @@ impl TextInputController {
     ) {
         if let Some(measurer) = ctx.measurer {
             let (text_op_node_id, viewport_w) =
-                Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                     .and_then(|(scroll_id, text_op_node_id, _)| {
                         ctx.layout
                             .get_node_geometry(scroll_id)
@@ -1114,7 +1161,7 @@ impl TextInputController {
     ) {
         if let Some(measurer) = ctx.measurer {
             if let Some((scroll_id, text_op_node_id, _scroll_direction)) =
-                Self::find_scroll_container_and_text_op(ctx.ir, focused_id, semantics.multiline)
+                Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
             {
                 if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
                     let viewport_w = scroll_geom.rect.size.width;
@@ -1322,5 +1369,88 @@ pub fn caret_from_point_in_text(
             scroll_offset,
             point_x,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_hit_test_finds_text_scroll_after_empty_scroll_with_another_axis() {
+        use fission_ir::op::Color;
+        use fission_ir::{CoreIR, Op, PaintOp, Semantics, WidgetId};
+
+        let text_input = WidgetId::explicit("test.text-input");
+        let text_scroll = WidgetId::explicit("test.text-scroll");
+        let text_node = WidgetId::explicit("test.text-node");
+        let empty_scroll = WidgetId::explicit("test.empty-scroll");
+
+        let mut ir = CoreIR::default();
+        ir.add_node(
+            text_node,
+            Op::Paint(PaintOp::DrawText {
+                text: "editable text".into(),
+                size: 16.0,
+                color: Color::BLACK,
+                underline: false,
+                locale: None,
+                wrap: false,
+                caret_index: None,
+                caret_color: None,
+                caret_width: None,
+                caret_height: None,
+                caret_radius: None,
+                paragraph_style: None,
+            }),
+            Vec::new(),
+        );
+        ir.add_node(
+            text_scroll,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Row,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![text_node],
+        );
+        ir.add_node(
+            empty_scroll,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Column,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            Vec::new(),
+        );
+        // Children are pushed onto a stack, so the final child is visited
+        // first. The empty vertical scroll is visited before the real
+        // horizontal text viewport, as happens for a multiline no-wrap input.
+        ir.add_node(
+            text_input,
+            Op::Semantics(Semantics::default()),
+            vec![text_scroll, empty_scroll],
+        );
+
+        assert_eq!(
+            TextInputController::find_scroll_container_and_text_op(&ir, text_input),
+            Some((text_scroll, text_node, FlexDirection::Row)),
+        );
     }
 }

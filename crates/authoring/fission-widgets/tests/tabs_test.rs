@@ -1,6 +1,6 @@
 use fission_core::authoring::{BuildCtx, LoweringContext};
 use fission_core::internal::build_layout_tree;
-use fission_core::ui::{Column, Scroll, Text, Widget};
+use fission_core::ui::{Column, Container, Scroll, Text, Widget};
 use fission_core::{
     build, ActionEnvelope, ActionId, Env, GlobalState, InputEvent, KeyCode, KeyEvent,
     LayoutDirection, Runtime, RuntimeState, View, WidgetId, WidgetIdExt,
@@ -29,6 +29,63 @@ fn tabs_scope_active_content_by_selected_tab() {
     assert_ne!(
         first, second,
         "tab-local scroll state must not carry between different active tabs"
+    );
+}
+
+#[test]
+fn active_tab_scroll_viewport_fills_available_panel_height() {
+    let rows = (0..30)
+        .map(|index| {
+            Container::new(Text::new(format!("row {index}")))
+                .height(24.0)
+                .into()
+        })
+        .collect();
+    let tabs = Tabs {
+        items: vec![TabItem {
+            title: "Variables".into(),
+            content: Scroll {
+                child: Some(
+                    Column {
+                        children: rows,
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+                ..Default::default()
+            }
+            .into(),
+            on_press: None,
+            semantics_identifier: Some("variables.tab".into()),
+        }],
+        ..Default::default()
+    };
+    let ir = lower_tabs(tabs, &Env::default(), &RuntimeState::default(), None);
+    let panel_id = semantics_for_role(&ir, Role::TabPanel).0;
+    let scroll_id = descendant_ops_with_ids(&ir, panel_id)
+        .find_map(|(id, op)| matches!(op, Op::Layout(LayoutOp::Scroll { .. })).then_some(id))
+        .expect("active tab should lower a scroll node");
+    let input = build_layout_tree(&ir, &Env::default());
+    let layout = LayoutEngine::new()
+        .with_layout_direction(ir.layout_direction)
+        .compute_layout(
+            &input,
+            ir.root.expect("tabs root"),
+            LayoutSize::new(640.0, 480.0),
+            &|_| 20.0,
+        )
+        .expect("layout tabs with a bounded panel height");
+    let scroll = layout
+        .get_node_geometry(scroll_id)
+        .expect("active tab scroll geometry");
+
+    assert!(
+        scroll.content_size.height > scroll.rect.height() + 100.0,
+        "active tab content must overflow the bounded viewport so it can scroll: viewport={}, content={}",
+        scroll.rect.height(),
+        scroll.content_size.height,
     );
 }
 

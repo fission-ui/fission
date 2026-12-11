@@ -1,6 +1,6 @@
 //! Programmatic control of retained editable text sessions.
 
-use crate::{RuntimeState, TextEditingValue, TextRange, TextSelection};
+use crate::{RuntimeState, ScrollStateMap, TextEditingValue, TextRange, TextSelection};
 use fission_ir::{op::FlexDirection, CoreIR, LayoutOp, Op, WidgetId};
 use fission_layout::LayoutSnapshot;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,16 @@ impl TextScrollController {
         layout: &LayoutSnapshot,
         command: TextScrollCommand,
     ) -> Result<(), TextControlError> {
+        self.apply_changed(state, ir, layout, command).map(|_| ())
+    }
+
+    pub(crate) fn apply_changed(
+        self,
+        state: &mut RuntimeState,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        command: TextScrollCommand,
+    ) -> Result<bool, TextControlError> {
         let (scroll_id, text_id, direction) =
             text_scroll_nodes(ir, self.id).ok_or(TextControlError::MissingTextInput(self.id))?;
         let index = match command {
@@ -98,39 +108,83 @@ impl TextScrollController {
                 viewport.content_size.height,
             ),
         };
-        let mut offset = current;
-        if leading < current {
-            offset = leading;
-        } else if trailing > current + viewport_extent {
-            offset = trailing - viewport_extent;
-        }
-        state.scroll.set_offset(
-            scroll_id,
-            offset.clamp(0.0, (content_extent - viewport_extent).max(0.0)),
+        let next = reveal_axis(
+            current,
+            leading..trailing,
+            viewport_extent,
+            content_extent,
+            [0.0, 0.0],
         );
-        Ok(())
+        let mut changed = next != current;
+        if changed {
+            state.scroll.set_offset(scroll_id, next);
+        }
+        if direction == FlexDirection::Row {
+            let padding = ir
+                .nodes
+                .get(&self.id)
+                .and_then(|node| match &node.op {
+                    Op::Semantics(semantics) => semantics.scroll_padding,
+                    _ => None,
+                })
+                .map_or([2.0, 3.0], |padding| [padding[2], padding[3]]);
+            changed |= reveal_caret_in_vertical_scroll_ancestors(
+                ir,
+                layout,
+                &mut state.scroll,
+                text_id,
+                caret.position.y..caret.position.y + caret.height.max(1.0),
+                padding,
+            );
+        }
+        Ok(changed)
     }
 }
 
-fn text_scroll_nodes(ir: &CoreIR, root: WidgetId) -> Option<(WidgetId, WidgetId, FlexDirection)> {
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        let node = ir.nodes.get(&id)?;
-        if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &node.op {
-            let mut descendants = node.children.clone();
-            while let Some(child) = descendants.pop() {
-                let child_node = ir.nodes.get(&child)?;
-                if matches!(
-                    child_node.op,
-                    Op::Paint(fission_ir::PaintOp::DrawText { .. })
-                        | Op::Paint(fission_ir::PaintOp::DrawRichText { .. })
-                ) {
-                    return Some((id, child, *direction));
-                }
-                descendants.extend(child_node.children.iter().copied());
+pub(crate) fn text_scroll_nodes(
+    ir: &CoreIR,
+    root: WidgetId,
+) -> Option<(WidgetId, WidgetId, FlexDirection)> {
+    let text_id = crate::ui::widgets::text_input::text_input_text_node_id(root);
+    if let Some(text_node) = ir.nodes.get(&text_id) {
+        // Built-in TextInput owns this stable paint node. A custom suffix or
+        // prefix can contain a separate scrollable widget; never use its
+        // geometry to place the caret in this input.
+        let mut scroll = None;
+        let mut parent = text_node.parent;
+        while let Some(id) = parent {
+            if id == root {
+                return scroll.map(|(scroll_id, axis)| (scroll_id, text_id, axis));
             }
+            let node = ir.nodes.get(&id)?;
+            if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &node.op {
+                scroll.get_or_insert((id, *direction));
+            }
+            parent = node.parent;
         }
-        stack.extend(node.children.iter().copied());
+        return None;
+    }
+
+    // Keep supporting semantic editors that supply their own text scroller.
+    let mut stack = vec![(root, None)];
+    while let Some((id, enclosing_scroll)) = stack.pop() {
+        let Some(node) = ir.nodes.get(&id) else {
+            continue;
+        };
+        let enclosing_scroll = match &node.op {
+            Op::Layout(LayoutOp::Scroll { direction, .. }) => Some((id, *direction)),
+            _ => enclosing_scroll,
+        };
+        if let (
+            Op::Paint(
+                fission_ir::PaintOp::DrawText { .. } | fission_ir::PaintOp::DrawRichText { .. },
+            ),
+            Some((scroll_id, direction)),
+        ) = (&node.op, enclosing_scroll)
+        {
+            return Some((scroll_id, id, direction));
+        }
+        stack.extend(node.children.iter().map(|id| (*id, enclosing_scroll)));
     }
     None
 }
@@ -139,10 +193,82 @@ pub(crate) fn text_input_scroll_node_id(ir: &CoreIR, root: WidgetId) -> Option<W
     let Op::Semantics(semantics) = &ir.nodes.get(&root)?.op else {
         return None;
     };
-    if semantics.role != fission_ir::Role::TextInput {
+    if !semantics.supports_text_editing() {
         return None;
     }
     text_scroll_nodes(ir, root).map(|(scroll_id, _, _)| scroll_id)
+}
+
+pub(crate) fn scroll_ancestors(
+    ir: &CoreIR,
+    child: WidgetId,
+    direction: FlexDirection,
+) -> impl Iterator<Item = WidgetId> + '_ {
+    std::iter::successors(ir.nodes.get(&child).and_then(|node| node.parent), |id| {
+        ir.nodes.get(id).and_then(|node| node.parent)
+    })
+    .filter(move |id| {
+        matches!(
+            ir.nodes.get(id).map(|node| &node.op),
+            Some(Op::Layout(LayoutOp::Scroll { direction: axis, .. })) if *axis == direction
+        )
+    })
+}
+
+/// A no-wrap text input scrolls horizontally. Reveal its caret in the vertical
+/// document viewport(s) as well, from the innermost to the outermost viewport.
+pub(crate) fn reveal_caret_in_vertical_scroll_ancestors(
+    ir: &CoreIR,
+    layout: &LayoutSnapshot,
+    scroll: &mut ScrollStateMap,
+    text_id: WidgetId,
+    line: std::ops::Range<f32>,
+    padding: [f32; 2],
+) -> bool {
+    let Some(text) = layout.get_node_geometry(text_id) else {
+        return false;
+    };
+    let mut caret_top = text.rect.y() + line.start;
+    let height = (line.end - line.start).max(1.0);
+    let mut changed = false;
+    for id in scroll_ancestors(ir, text_id, FlexDirection::Column) {
+        let previous = scroll.get_offset(id);
+        let offset = layout.get_node_geometry(id).map_or(previous, |geometry| {
+            let local_top = caret_top - geometry.rect.y();
+            reveal_axis(
+                previous,
+                local_top..local_top + height,
+                geometry.rect.height(),
+                geometry.content_size.height,
+                padding,
+            )
+        });
+        if offset != previous {
+            scroll.set_offset(id, offset);
+            changed = true;
+        }
+        caret_top -= offset;
+    }
+    changed
+}
+
+fn reveal_axis(
+    current: f32,
+    caret: std::ops::Range<f32>,
+    viewport: f32,
+    content: f32,
+    [leading_padding, trailing_padding]: [f32; 2],
+) -> f32 {
+    let leading = leading_padding.max(0.0);
+    let trailing = viewport - trailing_padding.max(0.0);
+    let offset = if caret.end - current > trailing {
+        caret.end - trailing
+    } else if caret.start - current < leading {
+        caret.start - leading
+    } else {
+        current
+    };
+    offset.clamp(0.0, (content - viewport).max(0.0))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +347,10 @@ impl TextFormValidation {
 mod tests {
     use super::*;
     use fission_ir::{CompositeStyle, CoreNode, Role, Semantics};
+    use fission_layout::{
+        LayoutNodeGeometry, LayoutPoint, LayoutRect, LayoutSize, ParagraphCaretStop,
+        ResolvedParagraphLayout,
+    };
 
     fn text_input(ir: &mut CoreIR, id: WidgetId, value: &str) {
         ir.nodes.insert(
@@ -260,6 +390,178 @@ mod tests {
             TextRange::new("alpha", 0, 5).unwrap()
         );
         assert!(state.text_edit.get(second).is_none());
+    }
+
+    #[test]
+    fn text_input_finds_nearest_vertical_scroll_ancestor() {
+        let outer = WidgetId::explicit("editor.outer-scroll");
+        let inner = WidgetId::explicit("editor.inner-scroll");
+        let input = WidgetId::explicit("editor.text-input");
+        let mut ir = CoreIR::default();
+        text_input(&mut ir, input, "editable text");
+        ir.add_node(
+            inner,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Row,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![input],
+        );
+        ir.add_node(
+            outer,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Column,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![inner],
+        );
+
+        assert_eq!(
+            scroll_ancestors(&ir, input, FlexDirection::Column).next(),
+            Some(outer),
+        );
+        assert_eq!(
+            scroll_ancestors(&ir, input, FlexDirection::Row).next(),
+            Some(inner),
+        );
+    }
+
+    #[test]
+    fn programmatic_caret_reveals_nested_scrolls_using_the_input_paint_node() {
+        let outer = WidgetId::explicit("editor.outer");
+        let inner = WidgetId::explicit("editor.inner");
+        let horizontal = WidgetId::explicit("editor.horizontal");
+        let input = WidgetId::explicit("editor.input");
+        let paint = crate::ui::widgets::text_input::text_input_text_node_id(input);
+        let suffix_scroll = WidgetId::explicit("editor.suffix-scroll");
+        let suffix_paint = WidgetId::explicit("editor.suffix-text");
+        let scroll = |direction| {
+            Op::Layout(LayoutOp::Scroll {
+                direction,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            })
+        };
+        let text = |value: &str| {
+            Op::Paint(fission_ir::PaintOp::DrawText {
+                text: value.into(),
+                size: 12.0,
+                color: fission_ir::op::Color::BLACK,
+                underline: false,
+                locale: None,
+                wrap: false,
+                caret_index: None,
+                caret_color: None,
+                caret_width: None,
+                caret_height: None,
+                caret_radius: None,
+                paragraph_style: None,
+            })
+        };
+        let mut ir = CoreIR::new();
+        ir.add_node(paint, text("ab"), Vec::new());
+        ir.add_node(suffix_paint, text("status"), Vec::new());
+        ir.add_node(
+            suffix_scroll,
+            scroll(FlexDirection::Column),
+            vec![suffix_paint],
+        );
+        ir.add_node(horizontal, scroll(FlexDirection::Row), vec![paint]);
+        ir.add_node(
+            input,
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                value: Some("ab".into()),
+                ..Semantics::default()
+            }),
+            vec![horizontal, suffix_scroll],
+        );
+        ir.add_node(inner, scroll(FlexDirection::Column), vec![input]);
+        ir.add_node(outer, scroll(FlexDirection::Column), vec![inner]);
+        ir.set_root(outer);
+        assert_eq!(
+            text_scroll_nodes(&ir, input),
+            Some((horizontal, paint, FlexDirection::Row))
+        );
+
+        let mut layout = LayoutSnapshot::new(LayoutSize::new(100.0, 100.0));
+        for (id, rect, content_size) in [
+            (
+                outer,
+                LayoutRect::new(0.0, 0.0, 40.0, 35.0),
+                LayoutSize::new(40.0, 130.0),
+            ),
+            (
+                inner,
+                LayoutRect::new(0.0, 50.0, 40.0, 60.0),
+                LayoutSize::new(40.0, 205.0),
+            ),
+            (
+                horizontal,
+                LayoutRect::new(0.0, 50.0, 40.0, 200.0),
+                LayoutSize::new(100.0, 200.0),
+            ),
+            (
+                paint,
+                LayoutRect::new(0.0, 50.0, 100.0, 200.0),
+                LayoutSize::new(100.0, 200.0),
+            ),
+        ] {
+            layout
+                .nodes
+                .insert(id, LayoutNodeGeometry { rect, content_size });
+        }
+        let mut paragraph = ResolvedParagraphLayout::empty(None);
+        paragraph.caret_stops.push(ParagraphCaretStop {
+            index: 2,
+            upstream: false,
+            position: LayoutPoint::new(60.0, 130.0),
+            height: 10.0,
+        });
+        layout.paragraphs.insert(paint, paragraph);
+        let mut state = RuntimeState::default();
+        state
+            .text_edit
+            .sync_from_runtime(input, "ab", None, None, false);
+        state.text_edit.set_caret(input, 2, None);
+        let scroll = TextScrollController::new(input);
+
+        assert!(scroll
+            .apply_changed(&mut state, &ir, &layout, TextScrollCommand::Caret)
+            .unwrap());
+        assert_eq!(state.scroll.get_offset(horizontal), 22.0);
+        assert_eq!(state.scroll.get_offset(inner), 83.0);
+        assert_eq!(state.scroll.get_offset(outer), 75.0);
+        assert_eq!(state.scroll.get_offset(suffix_scroll), 0.0);
+        assert!(!scroll
+            .apply_changed(&mut state, &ir, &layout, TextScrollCommand::Caret)
+            .unwrap());
     }
 
     #[test]

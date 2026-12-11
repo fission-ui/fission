@@ -272,115 +272,8 @@ fn rich_text_widget_lowers_multiple_runs() {
     );
 }
 
-#[test]
-fn text_widgets_lower_display_breaks_without_changing_run_text() {
-    let text = "one\ntwo";
-    let display_break = TextDisplayBreak {
-        text_offset: "one\n".len(),
-        gap_after: 24.0,
-    };
-    let widgets: [Widget; 2] = [
-        Text::new(text).display_breaks(vec![display_break]).into(),
-        RichText::new(vec![RichTextRun::new("one\n"), RichTextRun::new("two")])
-            .display_breaks(vec![display_break])
-            .into(),
-    ];
-
-    for widget in widgets {
-        let ir = lower_node(widget);
-        let (runs, breaks) = paint_ops(&ir)
-            .find_map(|op| match op {
-                PaintOp::DrawRichText {
-                    runs,
-                    display_breaks,
-                    ..
-                } => Some((runs, display_breaks)),
-                _ => None,
-            })
-            .expect("rich text paint op");
-        assert_eq!(
-            runs.iter().map(|run| run.text.as_str()).collect::<String>(),
-            text
-        );
-        assert_eq!(breaks.as_slice(), &[display_break]);
-    }
-}
-
-#[test]
-fn text_input_lowers_paragraph_styles_into_shared_layout_boundaries() {
-    let text = "first paragraph\nsecond paragraph";
-    let second_start = "first paragraph\n".len();
-    let ir = lower_node(
-        TextInput {
-            value: text.into(),
-            multiline: true,
-            paragraph_styles: vec![
-                TextParagraphStyleSpan {
-                    text_offset: 0,
-                    style: TextParagraphLayoutStyle {
-                        indent: 0.0,
-                        text_align: TextAlign::Start,
-                        text_direction: TextDirection::Ltr,
-                    },
-                },
-                TextParagraphStyleSpan {
-                    text_offset: second_start,
-                    style: TextParagraphLayoutStyle {
-                        indent: 28.0,
-                        text_align: TextAlign::End,
-                        text_direction: TextDirection::Ltr,
-                    },
-                },
-            ],
-            ..Default::default()
-        }
-        .into(),
-    );
-
-    let (runs, paragraph_styles) = paint_ops(&ir)
-        .find_map(|op| match op {
-            PaintOp::DrawRichText {
-                runs,
-                paragraph_styles,
-                ..
-            } => Some((runs, paragraph_styles)),
-            _ => None,
-        })
-        .expect("TextInput rich-text paint op");
-
-    assert_eq!(
-        runs.iter().map(|run| run.text.as_str()).collect::<String>(),
-        text,
-        "paragraph layout metadata does not change the editable value"
-    );
-    assert_eq!(paragraph_styles.len(), 2);
-    assert_eq!(paragraph_styles[0].text_offset, 0);
-    assert_eq!(paragraph_styles[1].text_offset, second_start);
-    assert_eq!(paragraph_styles[1].style.indent, 28.0);
-    assert_eq!(paragraph_styles[1].style.text_align, TextAlign::End);
-    let layout_nodes = fission_core::internal::build_layout_tree(&ir, &Env::default());
-    let layout_styles = layout_nodes
-        .iter()
-        .find(|node| node.rich_text.is_some())
-        .expect("TextInput layout node")
-        .paragraph_styles
-        .clone();
-    assert_eq!(layout_styles.as_slice(), paragraph_styles.as_slice());
-    let semantic_value = ir
-        .nodes
-        .values()
-        .find_map(|node| match &node.op {
-            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
-                semantics.value.as_deref()
-            }
-            _ => None,
-        })
-        .expect("TextInput semantics");
-    assert_eq!(
-        semantic_value, text,
-        "layout styles are absent from semantics"
-    );
-}
+#[path = "text_surface_api/paragraph_projection.rs"]
+mod paragraph_projection;
 
 #[test]
 fn container_background_fill_accepts_gradients() {
@@ -1180,6 +1073,81 @@ fn text_semantics_actions_keep_text_role_and_focusability() {
     }));
     assert!(semantics.actions.entries.iter().any(|entry| {
         entry.trigger == ActionTrigger::SecondaryClick && entry.action_id == secondary.id.as_u128()
+    }));
+}
+
+#[test]
+fn text_input_tap_action_keeps_the_native_text_input_semantics_node() {
+    let tap = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_tap"),
+        payload: br#""source-input""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_tap: Some(tap.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+    assert!(semantics.focusable);
+    assert!(semantics.text_editable);
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::Default && entry.action_id == tap.id.as_u128()
+    }));
+}
+
+#[test]
+fn text_input_hover_move_action_lowers_on_the_editable_semantics_node() {
+    let hover = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_move"),
+        payload: br#""source-input-hover""#.to_vec(),
+    };
+    let exit = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_exit"),
+        payload: br#""source-input-exit""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_hover_move: Some(hover.clone()),
+            on_hover_exit: Some(exit.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverMove
+            && entry.action_id == hover.id.as_u128()
+            && entry.payload_data.as_deref() == Some(hover.payload.as_slice())
+    }));
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverExit
+            && entry.action_id == exit.id.as_u128()
+            && entry.payload_data.as_deref() == Some(exit.payload.as_slice())
     }));
 }
 

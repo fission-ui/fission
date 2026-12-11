@@ -30,7 +30,7 @@ export function fissionShowPdfPrintWindow(popup, bytes, title) {
       if (popup.closed) finish("Cancelled");
     }, 100);
     const loadTimeout = setTimeout(() => {
-      const error = new Error("The browser did not load the PDF print view.");
+      const error = new Error("The browser did not load the PDF print frame.");
       error.name = "print_load_timeout";
       finish(null, error);
     }, 30000);
@@ -42,21 +42,41 @@ export function fissionShowPdfPrintWindow(popup, bytes, title) {
       if (error) reject(error); else resolve(outcome);
     };
 
-    popup.addEventListener("load", () => {
-      if (popup.closed) return finish("Cancelled");
-      try {
-        popup.document.title = title || "Print PDF";
-        popup.addEventListener("unload", () => URL.revokeObjectURL(url), { once: true });
-        popup.focus();
-        popup.print();
-        // Browser print APIs do not report whether the user accepted or
-        // cancelled the dialog, so report presentation rather than completion.
-        finish("Presented");
-      } catch (error) {
-        finish(null, error);
-      }
-    }, { once: true });
-    popup.location.href = url;
+    try {
+      const document = popup.document;
+      document.open();
+      document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title></title>
+    <style>html,body{height:100%;margin:0}iframe{display:block;width:100%;height:100%;border:0}</style>
+  </head>
+  <body></body>
+</html>`);
+      document.close();
+      document.title = title || "Print PDF";
+      popup.addEventListener("unload", () => URL.revokeObjectURL(url), { once: true });
+
+      const frame = document.createElement("iframe");
+      frame.title = title ? `PDF to print: ${title}` : "PDF to print";
+      frame.addEventListener("load", () => {
+        if (popup.closed) return finish("Cancelled");
+        try {
+          popup.focus();
+          popup.print();
+          // Browser print APIs do not report whether the user accepted or
+          // cancelled the dialog, so report presentation rather than completion.
+          finish("Presented");
+        } catch (error) {
+          finish(null, error);
+        }
+      }, { once: true });
+      frame.src = url;
+      document.body.append(frame);
+    } catch (error) {
+      finish(null, error);
+    }
   });
 }
 "#)]
@@ -76,15 +96,18 @@ extern "C" {
 }
 
 pub(crate) fn register_web_print_capability(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_with_sync_preflight(
         PRINT_PDF,
-        |request: PrintPdfRequest, ctx: CapabilityCtx| async move {
+        |request: &PrintPdfRequest| {
             request.validate()?;
-            validate_browser_print_options(&request)?;
+            validate_browser_print_options(request)?;
 
-            // Open the surface before awaiting a potentially asynchronous data
-            // stream. This keeps the popup request in the user-action task.
-            let popup = open_print_window().map_err(js_error)?;
+            // This preflight runs synchronously from the user's activation
+            // event. Browser popup policy can block `window.open` after the
+            // operation has been scheduled onto the async executor.
+            open_print_window().map_err(js_error)
+        },
+        |request: PrintPdfRequest, popup, ctx: CapabilityCtx| async move {
             let bytes = match request.pdf {
                 FileWriteSource::Bytes(bytes) => bytes,
                 FileWriteSource::Stream(id) => {

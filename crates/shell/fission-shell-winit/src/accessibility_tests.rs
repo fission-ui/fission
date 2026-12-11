@@ -9,186 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[test]
-fn accessibility_character_geometry_comes_from_resolved_unicode_clusters() {
-    let paragraph = ResolvedParagraphLayout {
-        constraint_width: Some(40.0),
-        size: LayoutSize::new(40.0, 16.0),
-        lines: Vec::new(),
-        inline_boxes: Vec::new(),
-        clusters: vec![
-            fission_layout::ParagraphCluster {
-                start_index: 0,
-                end_index: 1,
-                line_index: 0,
-                rect: LayoutRect::new(2.0, 0.0, 5.0, 16.0),
-                is_rtl: false,
-            },
-            fission_layout::ParagraphCluster {
-                start_index: 1,
-                end_index: 3,
-                line_index: 0,
-                rect: LayoutRect::new(7.0, 0.0, 9.0, 16.0),
-                is_rtl: false,
-            },
-        ],
-        glyphs: Vec::new(),
-        caret_stops: Vec::new(),
-        selection_boxes: Vec::new(),
-        display_breaks: Vec::new(),
-    };
-
-    let (positions, widths) =
-        paragraph_character_geometry(&paragraph, "aé", fission_ir::op::TextDirection::Ltr);
-
-    assert_eq!(positions, vec![2.0, 7.0]);
-    assert_eq!(widths, vec![5.0, 9.0]);
-}
-
-#[test]
-fn rich_text_hyperlink_is_exposed_as_a_bounded_accesskit_link() {
-    let root = WidgetId::explicit("rich-link-root");
-    let paint = WidgetId::explicit("rich-link-paint");
-    let link = WidgetId::explicit("rich-link-semantics");
-    let hyperlink = fission_ir::Hyperlink::new("https://example.com/guide");
-    let mut ir = CoreIR::new();
-    add_node(
-        &mut ir,
-        link,
-        Op::Semantics(Semantics {
-            role: Role::Link,
-            label: Some("docs".into()),
-            identifier: Some("docs-link".into()),
-            hyperlink: Some(hyperlink.clone()),
-            focusable: true,
-            ..Semantics::default()
-        }),
-        Vec::new(),
-    );
-    add_node(
-        &mut ir,
-        paint,
-        Op::Paint(fission_ir::PaintOp::DrawRichText {
-            runs: vec![fission_ir::op::TextRun {
-                text: "Read docs".into(),
-                style: fission_ir::op::TextStyle {
-                    font_size: 16.0,
-                    color: fission_ir::op::Color::BLACK,
-                    underline: false,
-                    font_family: None,
-                    locale: None,
-                    font_weight: 400,
-                    font_style: fission_ir::op::FontStyle::Normal,
-                    line_height: None,
-                    letter_spacing: 0.0,
-                    background_color: None,
-                    typography: Default::default(),
-                },
-            }],
-            display_breaks: Vec::new(),
-            paragraph_styles: Vec::new(),
-            wrap: true,
-            caret_index: None,
-            caret_color: None,
-            caret_width: None,
-            caret_height: None,
-            caret_radius: None,
-            paragraph_style: None,
-        }),
-        vec![link],
-    );
-    add_node(
-        &mut ir,
-        root,
-        Op::Layout(fission_ir::LayoutOp::Box {
-            width: None,
-            height: None,
-            min_width: None,
-            max_width: None,
-            min_height: None,
-            max_height: None,
-            padding: [0.0; 4],
-            flex_grow: 0.0,
-            flex_shrink: 0.0,
-            aspect_ratio: None,
-        }),
-        vec![paint],
-    );
-    ir.root = Some(root);
-    ir.custom_render_objects.insert(
-        paint,
-        Arc::new(vec![fission_ir::op::RichTextAnnotation {
-            range: 5..9,
-            semantics_label: Some("docs".into()),
-            semantics_identifier: Some("docs-link".into()),
-            spell_out: None,
-            mouse_cursor: Some(fission_ir::op::MouseCursor::Pointer),
-            actions: Vec::new(),
-            hyperlink: Some(hyperlink.clone()),
-        }]),
-    );
-
-    let mut layout = LayoutSnapshot::new(LayoutSize::new(160.0, 40.0));
-    for (id, rect, content_size) in [
-        (
-            root,
-            LayoutRect::new(0.0, 0.0, 160.0, 40.0),
-            LayoutSize::new(160.0, 40.0),
-        ),
-        (
-            paint,
-            LayoutRect::new(10.0, 8.0, 100.0, 20.0),
-            LayoutSize::new(100.0, 20.0),
-        ),
-    ] {
-        layout
-            .nodes
-            .insert(id, LayoutNodeGeometry { rect, content_size });
-    }
-    layout.paragraphs.insert(
-        paint,
-        ResolvedParagraphLayout {
-            constraint_width: Some(100.0),
-            size: LayoutSize::new(100.0, 20.0),
-            lines: Vec::new(),
-            inline_boxes: Vec::new(),
-            clusters: Vec::new(),
-            glyphs: Vec::new(),
-            caret_stops: Vec::new(),
-            selection_boxes: vec![fission_layout::ParagraphSelectionBox {
-                start_index: 5,
-                end_index: 9,
-                line_index: 0,
-                rect: LayoutRect::new(50.0, 0.0, 40.0, 16.0),
-            }],
-            display_breaks: Vec::new(),
-        },
-    );
-
-    let built = build_tree_update(&ir, &layout, &Runtime::default(), 1.0);
-    let node = mapped_access_node(&built, link);
-    assert_eq!(node.role(), AccessRole::Link);
-    assert_eq!(node.url(), Some("https://example.com/guide"));
-    assert!(node.supports_action(Action::Click));
-    assert_eq!(node.bounds(), Some(Rect::new(60.0, 8.0, 100.0, 24.0)));
-
-    let semantics = match &ir.nodes[&link].op {
-        Op::Semantics(semantics) => semantics,
-        _ => unreachable!("link semantics node"),
-    };
-    let mut runtime = Runtime::default();
-    assert!(dispatch_semantics_action(
-        &mut runtime,
-        &ir,
-        link,
-        semantics,
-        ActionTrigger::Default,
-        ActionInput::None,
-    ));
-    assert_eq!(
-        runtime.take_pending_navigation(),
-        vec![fission_core::NavigationCommand::Open(hyperlink)]
-    );
+mod text_projection {
+    use super::*;
+    include!("accessibility/text_projection_tests.rs");
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +125,7 @@ fn dispatch_set_value_data(
         target_node: access_node,
         data: Some(data),
     };
-    dispatch_mapped_accessibility_action(request, runtime, ir, layout, &node_map)
+    dispatch_mapped_accessibility_action(request, runtime, ir, layout, &node_map, &HashMap::new())
 }
 
 fn add_scoped_text_input(
@@ -357,6 +180,63 @@ fn mapped_access_node(built: &BuiltTreeUpdate, widget_id: WidgetId) -> &Node {
         .iter()
         .find_map(|(id, node)| (*id == expected).then_some(node))
         .expect("accessibility node in update")
+}
+
+#[test]
+fn current_item_semantics_map_to_aria_current_without_marking_selection() {
+    let root = WidgetId::explicit("current-item-root");
+    let active = WidgetId::explicit("current-item-active");
+    let inactive = WidgetId::explicit("current-item-inactive");
+    let mut ir = CoreIR::new();
+    add_node(
+        &mut ir,
+        active,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Current section".into()),
+            focusable: true,
+            current_item: Some(fission_ir::semantics::CurrentItem::Location),
+            ..Semantics::default()
+        }),
+        vec![],
+    );
+    add_node(
+        &mut ir,
+        inactive,
+        Op::Semantics(Semantics {
+            role: Role::Button,
+            label: Some("Previous section".into()),
+            focusable: true,
+            current_item: Some(fission_ir::semantics::CurrentItem::False),
+            ..Semantics::default()
+        }),
+        vec![],
+    );
+    add_node(
+        &mut ir,
+        root,
+        Op::Structural(fission_ir::StructuralOp::Group { stable_hash: 1 }),
+        vec![active, inactive],
+    );
+    ir.root = Some(root);
+
+    let built = build_tree_update(
+        &ir,
+        &LayoutSnapshot::new(LayoutSize::new(320.0, 240.0)),
+        &text_dispatch_runtime(),
+        1.0,
+    );
+
+    let active_node = mapped_access_node(&built, active);
+    assert_eq!(
+        active_node.aria_current(),
+        Some(accesskit::AriaCurrent::Location)
+    );
+    assert_eq!(active_node.is_selected(), None);
+    assert_eq!(
+        mapped_access_node(&built, inactive).aria_current(),
+        Some(accesskit::AriaCurrent::False)
+    );
 }
 
 #[test]
@@ -580,6 +460,16 @@ fn maps_radio_semantics_to_accesskit_radio_button() {
     assert_eq!(access_role_for(&semantics), AccessRole::RadioButton);
 }
 
+#[test]
+fn maps_row_header_semantics_to_accesskit_row_header() {
+    let semantics = Semantics {
+        role: Role::RowHeader,
+        ..Semantics::default()
+    };
+
+    assert_eq!(access_role_for(&semantics), AccessRole::RowHeader);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct UpdateRange(String);
 
@@ -710,6 +600,7 @@ fn accesskit_range_thumbs_set_and_increment_with_contextual_input() {
         &ir,
         &layout,
         &node_map,
+        &HashMap::new(),
     ));
 
     let state = runtime.get_app_state::<RangeDispatchState>().unwrap();
@@ -1311,6 +1202,7 @@ fn accessibility_selection_dispatches_unicode_byte_offsets_in_scope() {
         target,
         &semantics,
         &selection,
+        &HashMap::new(),
     ));
 
     let state = runtime
@@ -1390,6 +1282,7 @@ fn accessibility_selection_updates_a_coordinated_read_only_region() {
         region,
         &semantics,
         &selection,
+        &HashMap::new(),
     ));
     let selected = SelectionRegionController::new(region)
         .selection(&runtime.runtime_state)

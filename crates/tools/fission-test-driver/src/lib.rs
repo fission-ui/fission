@@ -732,8 +732,20 @@ pub struct SemanticNode {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    /// UTF-8 byte range represented by a structural text node.
+    #[serde(default)]
+    pub text_range: Option<(usize, usize)>,
+    /// Heading level for a structural heading node.
+    #[serde(default)]
+    pub heading_level: Option<u8>,
+    /// Hyperlink destination for a structural link node.
+    #[serde(default)]
+    pub link_target: Option<String>,
     pub value_present: bool,
     pub focusable: bool,
+    /// Whether this node currently owns widget focus in the runtime.
+    #[serde(default)]
+    pub focused: bool,
     /// Legacy payloads omit this field and therefore default it to `true`,
     /// matching the historical behavior of focusable controls. It only has
     /// effect for an enabled, focusable node; use
@@ -748,6 +760,9 @@ pub struct SemanticNode {
     pub checked: Option<bool>,
     #[serde(default)]
     pub selected: Option<bool>,
+    /// Current-item value read from the node's `aria-current` attribute.
+    #[serde(default)]
+    pub current_item: Option<String>,
     #[serde(default)]
     pub expanded: Option<bool>,
     #[serde(default)]
@@ -1172,6 +1187,18 @@ impl LiveTestClient {
 
     pub fn tap_semantic_identifier(&self, identifier: &str) -> Result<()> {
         self.tap_selector(SelectorQuery::semantic_identifier(identifier))
+    }
+
+    /// Activate a semantic identifier without pumping before or after it.
+    ///
+    /// This is useful for latency measurements that synchronize explicitly
+    /// around the input and presentation boundary. Most tests should prefer
+    /// [`Self::tap_semantic_identifier`] so the resulting UI is fully pumped.
+    pub fn tap_semantic_identifier_without_pump(&self, identifier: &str) -> Result<()> {
+        self.send(TestCommand::TapSelector {
+            query: self.scoped_query(SelectorQuery::semantic_identifier(identifier)),
+        })?;
+        Ok(())
     }
 
     pub fn activate_selector(&self, query: SelectorQuery) -> Result<()> {

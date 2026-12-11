@@ -137,6 +137,9 @@ pub struct TextInputRuntimeConfig {
     pub spell_check_configuration: Option<SpellCheckConfiguration>,
     pub custom_input_formatters: Vec<crate::SharedTextInputFormatter>,
     pub select_all_on_focus: bool,
+    /// Marks a selection supplied by the app as authoritative during IR
+    /// reconciliation, rather than only for the current painted frame.
+    pub controlled_selection: bool,
     pub scroll_policy: TextScrollPolicy,
     pub scroll_physics: TextScrollPhysics,
     pub form_id: Option<String>,
@@ -148,6 +151,25 @@ pub fn downcast_text_input_runtime_config(
     any: &AnyRenderObject,
 ) -> Option<&TextInputRuntimeConfig> {
     any.downcast_ref::<TextInputRuntimeConfig>()
+}
+
+pub(crate) struct TextInputPlaceholder {
+    pub(crate) text: String,
+    pub(crate) is_accessible_name_fallback: bool,
+}
+
+/// Returns the resolved placeholder and whether it is also the fallback
+/// accessible name, without treating that fallback as an authored label.
+#[doc(hidden)]
+pub fn text_input_placeholder(
+    ir: &fission_ir::CoreIR,
+    input_id: fission_ir::WidgetId,
+) -> Option<(&str, bool)> {
+    let placeholder = ir
+        .custom_render_objects
+        .get(&super::text_input_text_node_id(input_id))?
+        .downcast_ref::<TextInputPlaceholder>()?;
+    Some((&placeholder.text, placeholder.is_accessible_name_fallback))
 }
 
 pub(crate) fn text_input_scroll_physics_for_node(

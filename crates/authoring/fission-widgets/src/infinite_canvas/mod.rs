@@ -256,6 +256,7 @@ impl InfiniteCanvas {
         let world = self.selection_region(canvas_id, world);
         let viewer: Widget = InteractiveViewer {
             id: Some(canvas_id),
+            semantic_label: None,
             child: world,
             initial_transform: self.initial_transform,
             transform: self.transform,

@@ -1,7 +1,8 @@
 use fission_core::{
-    ActionEnvelope, CapabilityCtx, CapabilityType, DataStreamRegistry, InlineJob,
-    JobCancellationToken, JobCtx, JobRef, JobSpec, OperationCapability, ResourceExecutionContext,
-    ServiceCtx, ServiceRunner, ServiceSpec, ServiceType,
+    ActionEnvelope, CapabilityCtx, CapabilityType, DataStreamRegistry, DownloadFileRequest,
+    DownloadFileResult, FileSystemError, FileWriteSource, InlineJob, JobCancellationToken, JobCtx,
+    JobRef, JobSpec, OperationCapability, ResourceExecutionContext, ServiceCtx, ServiceRunner,
+    ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use futures_channel::mpsc as async_mpsc;
 use futures_util::StreamExt;
@@ -169,13 +170,23 @@ pub struct AsyncRegistry {
 
 impl Default for AsyncRegistry {
     fn default() -> Self {
-        Self {
+        let mut registry = Self {
             jobs: HashMap::new(),
             services: HashMap::new(),
             operations: HashMap::new(),
             data_streams: DataStreamRegistry::new(),
             job_cancellations: Mutex::new(HashMap::new()),
-        }
+        };
+        registry.register_operation_capability(
+            DOWNLOAD_FILE,
+            |request: DownloadFileRequest, ctx| async move {
+                if let FileWriteSource::Stream(id) = request.source {
+                    ctx.release_data_stream(id);
+                }
+                Err::<DownloadFileResult, _>(FileSystemError::unsupported("download_file"))
+            },
+        );
+        registry
     }
 }
 
@@ -184,11 +195,35 @@ impl AsyncRegistry {
         Self::default()
     }
 
+    /// Releases a runtime-owned stream that a host will not consume.
+    pub fn release_data_stream(&self, id: fission_core::DataStreamId) -> bool {
+        self.data_streams.release(id)
+    }
+
     pub fn has_operation_capability<C: OperationCapability>(
         &self,
         capability: CapabilityType<C>,
     ) -> bool {
         self.operations.contains_key(capability.name)
+    }
+
+    /// Registers a host capability only when no provider is already present.
+    /// Returns `true` when this call installs the provider.
+    pub fn register_operation_capability_if_absent<C, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        handler: F,
+    ) -> bool
+    where
+        C: OperationCapability,
+        F: Fn(C::Request, CapabilityCtx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
+        if self.operations.contains_key(capability.name) {
+            return false;
+        }
+        self.register_operation_capability(capability, handler);
+        true
     }
 
     pub fn register_operation_capability<C, F, Fut>(
@@ -201,11 +236,40 @@ impl AsyncRegistry {
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
         let handler = Arc::new(handler);
+        self.register_operation_capability_with_sync_preflight(
+            capability,
+            |_| Ok::<(), C::Err>(()),
+            move |request, (), ctx| handler(request, ctx),
+        );
+    }
+
+    /// Registers an operation with a synchronous preflight before its future
+    /// is scheduled on the browser event loop.
+    ///
+    /// The preflight runs in the capability-dispatch stack, so it can perform
+    /// browser operations that require transient user activation (for example,
+    /// opening a print window). Keep it short and synchronous; asynchronous
+    /// work belongs in `handler`.
+    pub fn register_operation_capability_with_sync_preflight<C, P, Prepared, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        preflight: P,
+        handler: F,
+    ) where
+        C: OperationCapability,
+        P: Fn(&C::Request) -> Result<Prepared, C::Err> + Send + Sync + 'static,
+        Prepared: 'static,
+        F: Fn(C::Request, Prepared, CapabilityCtx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
+        let preflight = Arc::new(preflight);
+        let handler = Arc::new(handler);
         let data_streams = self.data_streams.clone();
         self.operations.insert(
             capability.name.to_string(),
             Arc::new(move |launch: CapabilityLaunch| {
                 let name = capability.name.to_string();
+                let preflight = preflight.clone();
                 let handler = handler.clone();
                 let data_streams = data_streams.clone();
                 let request = match serde_json::from_slice::<C::Request>(&launch.payload) {
@@ -216,9 +280,24 @@ impl AsyncRegistry {
                     }
                 };
 
+                let prepared = match preflight(&request) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        let (payload, message) = serde_json::to_vec(&error)
+                            .ok()
+                            .map(|payload| (Some(payload), None))
+                            .unwrap_or_else(|| {
+                                (None, Some("capability error serialization failed".into()))
+                            });
+                        send_capability_err(name, launch, payload, message);
+                        return;
+                    }
+                };
+
                 wasm_bindgen_futures::spawn_local(async move {
                     match handler(
                         request,
+                        prepared,
                         CapabilityCtx::new_runtime(launch.req_id, data_streams),
                     )
                     .await
@@ -720,9 +799,12 @@ mod tests {
     use super::{
         AsyncMessage, AsyncRegistry, ServiceControlMessage, ServiceSpec, ServiceType, WakeFn,
     };
-    use fission_core::{BoxFuture, ServiceCtx, ServiceRunner, ServiceSlot};
+    use fission_core::{
+        BoxFuture, CapabilityType, OperationCapability, ServiceCtx, ServiceRunner, ServiceSlot,
+    };
     use futures_util::StreamExt;
     use serde::{Deserialize, Serialize};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -755,6 +837,17 @@ mod tests {
     }
 
     const ECHO_SERVICE: ServiceType<EchoService> = ServiceType::new("wasm-echo-service");
+
+    struct SyncPreflightCapability;
+
+    impl OperationCapability for SyncPreflightCapability {
+        type Request = ();
+        type Ok = ();
+        type Err = String;
+    }
+
+    const SYNC_PREFLIGHT_CAPABILITY: CapabilityType<SyncPreflightCapability> =
+        CapabilityType::new("wasm-sync-preflight");
 
     struct EchoRunner;
 
@@ -861,5 +954,56 @@ mod tests {
             next_message(&message_rx, &mut wake_rx).await,
             AsyncMessage::ServiceStopped { instance_id: 7, .. }
         ));
+    }
+
+    #[wasm_bindgen_test]
+    async fn operation_sync_preflight_runs_before_async_continuation_is_scheduled() {
+        let preflight_ran = Arc::new(AtomicBool::new(false));
+        let continuation_ran = Arc::new(AtomicBool::new(false));
+        let mut registry = AsyncRegistry::new();
+        let preflight_ran_in_callback = Arc::clone(&preflight_ran);
+        let continuation_ran_in_handler = Arc::clone(&continuation_ran);
+        registry.register_operation_capability_with_sync_preflight(
+            SYNC_PREFLIGHT_CAPABILITY,
+            move |_| {
+                preflight_ran_in_callback.store(true, Ordering::SeqCst);
+                Ok::<_, String>(())
+            },
+            move |(), (), _ctx| {
+                let continuation_ran = Arc::clone(&continuation_ran_in_handler);
+                async move {
+                    continuation_ran.store(true, Ordering::SeqCst);
+                    Ok::<_, String>(())
+                }
+            },
+        );
+
+        let (message_tx, message_rx) = mpsc::channel();
+        let (wake_tx, mut wake_rx) = futures_channel::mpsc::unbounded();
+        let wake: WakeFn = Arc::new(move || {
+            let _ = wake_tx.unbounded_send(());
+        });
+        assert!(registry.spawn_capability(
+            SYNC_PREFLIGHT_CAPABILITY.name,
+            11,
+            serde_json::to_vec(&()).unwrap(),
+            None,
+            None,
+            None,
+            &message_tx,
+            wake,
+        ));
+
+        assert!(preflight_ran.load(Ordering::SeqCst));
+        assert!(!continuation_ran.load(Ordering::SeqCst));
+        assert!(matches!(
+            next_message(&message_rx, &mut wake_rx).await,
+            AsyncMessage::CapabilityOk {
+                req_id: 11,
+                capability_name,
+                ..
+            } if capability_name == SYNC_PREFLIGHT_CAPABILITY.name
+        ));
+        assert!(continuation_ran.load(Ordering::SeqCst));
     }
 }

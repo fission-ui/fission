@@ -163,6 +163,7 @@ pub fn component(input: Component) -> syn::Result<Tokens> {
                 let (__build,__view)=#rt::core::build::current::<#root>();
                 #state_lookup
                 #rt::identity::BuildSession::run(||{
+                    let __component_build_trace=#rt::identity::ComponentBuildTrace::start(#name_string);
                     let __base=#rt::identity::current_id();
                     let __owner=#rt::identity::child_id(__base,#name_string,&__scope_key);
                     #rt::identity::BuildSession::claim(__owner,#name_string);
@@ -174,6 +175,7 @@ pub fn component(input: Component) -> syn::Result<Tokens> {
                         let _=(&#editor,&#state,&#cx);
                         #(#setup)*
                         let __tree:#rt::core::Widget=(#tree).into();
+                        __component_build_trace.finish();
                         #rt::core::ui::Composite {
                             id: Some(__owner),
                             child: __tree,

@@ -1070,6 +1070,124 @@ fn focused_text_input_can_handle_tab_and_shift_tab_explicitly() {
 }
 
 #[test]
+fn focused_text_input_dispatches_function_keys_with_exact_modifiers() {
+    use crate::event::{MOD_CTRL, MOD_SHIFT};
+    use crate::KeyPressInput;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    enum FormulaShortcut {
+        InsertName,
+        FunctionArguments,
+        CycleReference,
+    }
+
+    impl Action for FormulaShortcut {
+        fn static_id() -> ActionId {
+            ActionId::from_name("fission_core::composite_keyboard_test::FormulaShortcut")
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct FormulaState(Vec<(FormulaShortcut, KeyPressInput)>);
+
+    impl GlobalState for FormulaState {}
+
+    fn on_shortcut(
+        state: &mut FormulaState,
+        action: FormulaShortcut,
+        ctx: &mut ReducerContext<'_, '_, '_, FormulaState>,
+    ) {
+        state
+            .0
+            .push((action, ctx.input.key_press().unwrap().clone()));
+    }
+
+    let shortcuts = [
+        (KeyCode::F3, 0, FormulaShortcut::InsertName),
+        (KeyCode::F3, MOD_SHIFT, FormulaShortcut::FunctionArguments),
+        (KeyCode::F4, 0, FormulaShortcut::CycleReference),
+    ];
+    let mut ir = CoreIR::default();
+    add_semantics(
+        &mut ir,
+        "formula",
+        Semantics {
+            role: Role::TextInput,
+            focusable: true,
+            text_editable: true,
+            key_actions: shortcuts
+                .iter()
+                .map(|(key, modifiers, action)| {
+                    KeyAction::with_modifiers(
+                        key.clone(),
+                        *modifiers,
+                        FormulaShortcut::static_id().as_u128(),
+                    )
+                    .payload(action.encode())
+                })
+                .collect(),
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    finish_root(&mut ir, vec![id("formula")]);
+
+    let mut runtime = Runtime::default().with_global_state(FormulaState::default());
+    let mut registry = ActionRegistry::new();
+    registry.register(reduce_with!(on_shortcut));
+    runtime.absorb_registry(registry);
+    runtime
+        .runtime_state
+        .interaction
+        .set_focused(Some(id("formula")));
+
+    for (key_code, modifiers) in [
+        (KeyCode::F3, 0),
+        (KeyCode::F3, MOD_SHIFT),
+        (KeyCode::F3, MOD_CTRL | MOD_SHIFT),
+        (KeyCode::F4, 0),
+        (KeyCode::F4, MOD_SHIFT),
+    ] {
+        for event in [
+            KeyEvent::Down {
+                key_code: key_code.clone(),
+                modifiers,
+            },
+            KeyEvent::Up {
+                key_code,
+                modifiers,
+            },
+        ] {
+            runtime
+                .handle_input(InputEvent::Keyboard(event), &ir, &layout())
+                .unwrap();
+        }
+    }
+
+    assert_eq!(
+        runtime.runtime_state.interaction.focused,
+        Some(id("formula"))
+    );
+    let expected = shortcuts
+        .into_iter()
+        .map(|(key_code, modifiers, action)| {
+            (
+                action,
+                KeyPressInput {
+                    key_code,
+                    modifiers,
+                    text: None,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        runtime.get_global_state::<FormulaState>().unwrap().0,
+        expected
+    );
+}
+
+#[test]
 fn text_input_without_a_tab_handler_uses_normal_focus_traversal() {
     let mut ir = CoreIR::default();
     add_semantics(

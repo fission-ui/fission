@@ -728,6 +728,49 @@ impl TextEditStateMap {
             self.restoration.insert(rid.to_string(), st.snapshot());
         }
     }
+
+    /// Synchronizes a complete custom text value, including selection and
+    /// platform composition state, without creating an edit-history entry.
+    pub fn sync_from_editing_value(&mut self, id: WidgetId, value: &crate::TextEditingValue) {
+        let state = self.states.entry(id).or_default();
+        if state.buffer.to_string() != value.text {
+            state.buffer = TextBuffer::from_str(&value.text);
+            state.history = TextEditHistory::default();
+            state.composition_base = None;
+        }
+        state.anchor = crate::TextPosition::floor(&value.text, value.selection.base.utf8_offset())
+            .utf8_offset();
+        state.caret = crate::TextPosition::floor(&value.text, value.selection.extent.utf8_offset())
+            .utf8_offset();
+        state.preedit = None;
+        state.platform_composing = value.composing;
+        state.pending_model_sync = false;
+        state.last_model_text = value.text.clone();
+        if value.composing.is_none() {
+            state.composition_base = None;
+        }
+    }
+
+    /// Synchronizes an app-controlled selection after the text input's newly
+    /// lowered semantic value has been accepted. The document remains owned by
+    /// the text input model; this updates the retained editing session so the
+    /// next keyboard or IME event starts from the same selection as the paint
+    /// tree.
+    pub(crate) fn sync_controlled_selection(
+        &mut self,
+        id: WidgetId,
+        semantic_value: &str,
+        anchor: usize,
+        caret: usize,
+    ) -> bool {
+        let state = self.states.entry(id).or_default();
+        let previous_selection = (state.anchor, state.caret);
+        state.sync_from_model(semantic_value);
+        state.anchor = crate::TextPosition::floor(semantic_value, anchor).utf8_offset();
+        state.caret = crate::TextPosition::floor(semantic_value, caret).utf8_offset();
+        previous_selection != (state.anchor, state.caret)
+    }
+
     pub fn persist_restoration(
         &mut self,
         id: WidgetId,
@@ -1044,6 +1087,10 @@ pub struct InteractionStateMap {
     /// Last mouse or stylus position over the window, used to refresh hover after the tree or
     /// layout changes beneath a stationary pointer.
     pub pointer_position: Option<LayoutPoint>,
+    /// Last text-input pointer position reported to a `HoverMove` action.
+    /// Repeated motion events inside the same character do not need to rebuild
+    /// the editor UI or re-run the text hit test.
+    pub text_pointer_hover: Option<(WidgetId, usize)>,
     pub pressed: HashMap<WidgetId, bool>,
     pub focused: Option<WidgetId>,
     /// Whether focus should be drawn: true after keyboard focus movement, false after pointer
@@ -1052,6 +1099,9 @@ pub struct InteractionStateMap {
     active_descendants: HashMap<WidgetId, WidgetId>,
     pub cursor: MouseCursor,
     pub last_down_point: Option<LayoutPoint>,
+    /// Stable semantic drag owner and original pan route, independent of tap capture.
+    pub(crate) gesture_drag_owner: Option<WidgetId>,
+    pub(crate) gesture_pan_anchor: Option<WidgetId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

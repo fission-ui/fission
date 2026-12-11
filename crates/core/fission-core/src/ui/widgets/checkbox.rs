@@ -54,6 +54,9 @@ pub struct Checkbox {
     /// dispatch its toggle action.
     #[serde(default)]
     pub disabled: bool,
+    /// Whether this checkbox is exposed as a required form control.
+    #[serde(default)]
+    pub required: bool,
 }
 
 impl Checkbox {
@@ -84,6 +87,12 @@ impl Checkbox {
     /// Sets whether the checkbox is disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Sets whether this checkbox is required.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 }
@@ -300,6 +309,10 @@ impl Lower for Checkbox {
             layout_id
         });
 
+        let required = self.required
+            || cx
+                .form_field_context()
+                .is_some_and(|context| context.required);
         let mut semantics = fission_ir::Semantics {
             role: fission_ir::Role::Checkbox,
             label: self.label.clone(),
@@ -312,6 +325,7 @@ impl Lower for Checkbox {
             focusable: !self.disabled,
             checked: Some(self.checked),
             disabled: self.disabled,
+            required,
             text_field_name: self.name.clone(),
             text_form_id: self.form_id.clone(),
             form_value: self.form_value.clone(),

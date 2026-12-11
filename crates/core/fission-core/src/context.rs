@@ -11,7 +11,10 @@ use crate::async_runtime::{
     ServiceSpec, ServiceStartPayload, ServiceStopPayload,
 };
 use crate::capability::{
-    CapabilityInvocationPayload, CapabilityType, OperationCapability, OperationCapabilityInvocation,
+    CapabilityInvocationPayload, CapabilityType, ForgetPersistentFileRequest,
+    OpenPersistentFileRequest, OperationCapability, OperationCapabilityInvocation,
+    PickOpenFilesRequest, FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE, PICK_OPEN_FILES,
+    PICK_OPEN_FILES_WITH_REFERENCES,
 };
 use crate::effect::{ActionInput, Effect, EffectEnvelope, RuntimeEffect, ScrollIntoViewRequest};
 use crate::platform::{
@@ -1111,6 +1114,38 @@ pub struct FileSystemEffects<'a, 'b, S: GlobalState> {
 }
 
 impl<'a, 'b, S: GlobalState> FileSystemEffects<'a, 'b, S> {
+    /// Opens the host picker for immediate use without retaining file grants.
+    pub fn pick_open_files(self, request: PickOpenFilesRequest) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(PICK_OPEN_FILES, request)
+    }
+
+    /// Opens the host picker and attempts to retain a reopenable reference to
+    /// each selected file. Use when the user expects the selection to persist.
+    pub fn pick_open_files_with_references(
+        self,
+        request: PickOpenFilesRequest,
+    ) -> EffectBuilder<'a, 'b, S> {
+        self.effects
+            .capability(PICK_OPEN_FILES_WITH_REFERENCES, request)
+    }
+
+    /// Reopens a previously selected file using its opaque host-issued token.
+    pub fn open_persistent_file(
+        self,
+        request: OpenPersistentFileRequest,
+    ) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(OPEN_PERSISTENT_FILE, request)
+    }
+
+    /// Invalidates a host-issued file reference without deleting the file.
+    /// The caller should also remove its serialized copy of the token.
+    pub fn forget_persistent_file(
+        self,
+        request: ForgetPersistentFileRequest,
+    ) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(FORGET_PERSISTENT_FILE, request)
+    }
+
     pub fn pick_directory(self, request: PickDirectoryRequest) -> EffectBuilder<'a, 'b, S> {
         self.effects.capability(PICK_DIRECTORY, request)
     }

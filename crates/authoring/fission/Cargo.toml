@@ -33,6 +33,7 @@ physics-rapier3d = ["physics", "dep:fission-physics-rapier3d"]
 charts = ["dep:fission-charts"]
 desktop = ["dep:fission-shell-desktop", "interactive-canvas"]
 desktop-tray = ["desktop", "fission-shell-desktop?/tray"]
+application-menu = ["desktop", "fission-shell-desktop?/application-menu"]
 filesystem = [
     "fission-shell-desktop?/filesystem",
     "fission-shell-mobile?/filesystem",

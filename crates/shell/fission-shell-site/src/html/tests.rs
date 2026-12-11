@@ -26,10 +26,13 @@ static TEST_FONT: [PackagedFont; 1] = [PackagedFont {
 }];
 
 fn render_test_widget(widget: impl Into<Widget>) -> RenderedHtml {
+    render_test_widget_in_env(widget, &Env::default())
+}
+
+fn render_test_widget_in_env(widget: impl Into<Widget>, env: &Env) -> RenderedHtml {
     let widget = widget.into();
-    let env = Env::default();
     let runtime = RuntimeState::default();
-    let mut lowering = fission_core::internal::LoweringContext::new(&env, &runtime, None, None);
+    let mut lowering = fission_core::internal::LoweringContext::new(env, &runtime, None, None);
     let root = fission_core::internal::lower_widget(&widget, &mut lowering);
     lowering.set_root(root);
     render_ir_to_html(lowering.ir(), &HtmlRenderOptions::default()).unwrap()
@@ -732,6 +735,90 @@ fn native_text_controls_replace_their_painted_editor_but_keep_form_messages() {
     assert!(invalid.html.contains("Enter a valid email"));
     assert!(invalid.html.contains("aria-invalid=\"true\""));
     assert!(!invalid.html.contains("fission-site-control-validation"));
+}
+
+#[test]
+fn native_text_control_placeholder_does_not_repeat_the_external_label_or_hint() {
+    let rendered = render_test_component(|| {
+        FormControlLayout::new(
+            WidgetId::explicit("email-field"),
+            TextInput {
+                placeholder: Some("you@example.com & more".into()),
+                ..Default::default()
+            },
+        )
+        .label(FormLabel::new("Email address"))
+        .into()
+    });
+
+    let html = rendered.body_html;
+    let input = html
+        .split_once("<input ")
+        .unwrap()
+        .1
+        .split_once('>')
+        .unwrap()
+        .0;
+    assert!(input.contains("placeholder=\"you@example.com &amp; more\""));
+    assert!(input.contains("aria-labelledby=\""));
+    assert_eq!(html.matches(">Email address<").count(), 1);
+    assert!(!html.contains(">you@example.com &amp; more<"));
+    assert!(!html.contains("fission-site-control-label"));
+}
+
+#[test]
+fn native_text_control_placeholder_preserves_the_accessible_name_and_prefilled_value() {
+    for (value, label) in [("", None), ("Ada", None), ("Ada", Some("Name"))] {
+        let rendered = render_test_widget(TextInput {
+            value: value.into(),
+            label: label.map(Into::into),
+            placeholder: Some("Name".into()),
+            ..Default::default()
+        });
+        let html = rendered.body_html;
+        let input = html
+            .split_once("<input ")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(input.contains("aria-label=\"Name\""));
+        assert!(input.contains("placeholder=\"Name\""));
+        assert!(input.contains(&format!("value=\"{value}\"")));
+        assert_eq!(html.contains(">Name<"), label.is_some());
+    }
+
+    let no_hint = render_test_widget(TextInput::default());
+    assert!(!no_hint.body_html.contains("placeholder=\""));
+}
+
+#[test]
+fn native_text_control_placeholder_resolves_and_escapes_textarea_hints() {
+    let mut env = Env::default();
+    env.locale = "fr".into();
+    env.i18n.add_bundle(fission_i18n::TranslationBundle {
+        locale: env.locale.clone(),
+        messages: [(
+            "notes.hint".into(),
+            "Note: \"A\" & <B> d'aujourd'hui".into(),
+        )]
+        .into(),
+    });
+    let rendered = render_test_widget_in_env(
+        TextInput {
+            multiline: true,
+            placeholder: Some(fission_core::ui::TextContent::Key("notes.hint".into())),
+            ..Default::default()
+        },
+        &env,
+    );
+    let textarea = rendered.body_html.split_once("<textarea ").unwrap().1;
+    let (attrs, value) = textarea.split_once('>').unwrap();
+    let escaped_hint = "Note: &quot;A&quot; &amp; &lt;B&gt; d&#39;aujourd&#39;hui";
+    assert!(attrs.contains(&format!("placeholder=\"{escaped_hint}\"")));
+    assert!(attrs.contains(&format!("aria-label=\"{escaped_hint}\"")));
+    assert!(value.starts_with("</textarea>"));
 }
 
 #[test]

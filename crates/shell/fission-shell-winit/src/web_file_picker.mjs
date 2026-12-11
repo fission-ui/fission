@@ -4,6 +4,7 @@ let nextPickedFile = 1;
 const fallbackFileChunkSize = 256 * 1024;
 const maxFileChunkSize = 16 * 1024 * 1024;
 const savedFileKeyNamespace = "fission.save-file";
+const openFileKeyNamespace = "fission.open-file";
 
 function permissionName(value) {
   return value === "granted" || value === "prompt" || value === "denied" ? value : "unknown";
@@ -24,19 +25,27 @@ function requireSaveFileKey(key) {
   return [savedFileKeyNamespace, normalized];
 }
 
+function openFileKey(token) {
+  const normalized = String(token || "");
+  if (!/^web-file:v1:[0-9a-f]{32}$/.test(normalized)) {
+    throw Object.assign(new Error("the persistent file reference is malformed"), { name: "invalid_reference" });
+  }
+  return [openFileKeyNamespace, normalized];
+}
+
 function openHandleDatabase() {
-    if (!globalThis.indexedDB) throw Object.assign(new Error("IndexedDB is unavailable, so save-file handles cannot be persisted"), { name: "unsupported" });
+    if (!globalThis.indexedDB) throw Object.assign(new Error("IndexedDB is unavailable, so file handles cannot be persisted"), { name: "unsupported" });
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("fission-file-system-handles", 1);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains("handles")) request.result.createObjectStore("handles");
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("failed to open the save-file handle database"));
+    request.onerror = () => reject(request.error || new Error("failed to open the file handle database"));
   });
 }
 
-async function storedSaveFileHandle(key, value, remove) {
+async function storedFileSystemHandle(key, value, remove) {
   const database = await openHandleDatabase();
   try {
     return await new Promise((resolve, reject) => {
@@ -45,10 +54,10 @@ async function storedSaveFileHandle(key, value, remove) {
       const request = remove ? store.delete(key) : (value !== undefined ? store.put(value, key) : store.get(key));
       let result;
       request.onsuccess = () => { result = request.result; };
-      request.onerror = () => reject(request.error || new Error("save-file handle persistence failed"));
+      request.onerror = () => reject(request.error || new Error("file handle persistence failed"));
       transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(transaction.error || new Error("save-file handle transaction failed"));
-      transaction.onabort = () => reject(transaction.error || new Error("save-file handle transaction was aborted"));
+      transaction.onerror = () => reject(transaction.error || new Error("file handle transaction failed"));
+      transaction.onabort = () => reject(transaction.error || new Error("file handle transaction was aborted"));
     });
   } finally {
     database.close();
@@ -63,7 +72,79 @@ function registerPickedFile(file) {
   return id;
 }
 
-export function fissionPickOpenFiles(allowMultiple, accept) {
+function persistentReferenceToken() {
+  if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== "function") {
+    throw Object.assign(new Error("secure random tokens are unavailable in this browser"), { name: "unsupported" });
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return "web-file:v1:" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function referenceUnavailable(code, message) {
+  return { status: "unavailable", code, message };
+}
+
+function canRetainPickedFiles() {
+  if (typeof globalThis.showOpenFilePicker !== "function") return false;
+  // Cross-origin embedded apps can still use a normal file input. The File
+  // System Access picker is available only in the top-level origin.
+  try {
+    return globalThis.top == null || globalThis.top.location.origin === globalThis.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+export async function fissionPickOpenFiles(allowMultiple, accept, serializedTypes, retainReference) {
+  if (retainReference && canRetainPickedFiles()) {
+    let handles;
+    try {
+      const options = { multiple: Boolean(allowMultiple) };
+      const types = JSON.parse(serializedTypes);
+      if (types.length > 0) {
+        options.types = types.map(([description, accept]) => ({ description, accept }));
+      }
+      handles = await globalThis.showOpenFilePicker(options);
+    } catch (error) {
+      if (error && error.name === "AbortError") return [];
+      throw error;
+    }
+    const selectedFiles = [];
+    try {
+      for (const handle of handles) {
+        const file = await handle.getFile();
+        selectedFiles.push({ handle, file, fileId: registerPickedFile(file) });
+      }
+    } catch (error) {
+      for (const selected of selectedFiles) fissionReleasePickedFile(selected.fileId);
+      throw error;
+    }
+
+    const selected = [];
+    for (const { handle, file, fileId } of selectedFiles) {
+      let persistentReference;
+      try {
+        const token = persistentReferenceToken();
+        await storedFileSystemHandle(openFileKey(token), handle, false);
+        persistentReference = { status: "available", token };
+      } catch (error) {
+        persistentReference = referenceUnavailable(
+          error && error.name ? String(error.name).toLowerCase() : "reference_unavailable",
+          error && error.message ? error.message : "the browser could not retain this file reference",
+        );
+      }
+      selected.push({
+        name: file.name || "selected-file",
+        contentType: file.type || null,
+        byteLen: file.size,
+        fileId,
+        persistentReference,
+      });
+    }
+    return selected;
+  }
+
   return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
@@ -84,23 +165,89 @@ export function fissionPickOpenFiles(allowMultiple, accept) {
     };
     input.oncancel = () => finish([]);
     input.onchange = () => {
+      const selected = [];
       try {
-        const selected = [];
         for (const file of Array.from(input.files || [])) {
           selected.push({
             name: file.name || "selected-file",
             contentType: file.type || null,
             byteLen: file.size,
             fileId: registerPickedFile(file),
+            persistentReference: retainReference
+              ? referenceUnavailable(
+                  "unsupported",
+                "persistent file selection is unavailable in this browser context",
+                )
+              : { status: "not_requested" },
           });
         }
         finish(selected);
       } catch (error) {
+        for (const file of selected) fissionReleasePickedFile(file.fileId);
         finish(null, error);
       }
     };
     input.click();
   });
+}
+
+export async function fissionOpenPersistentFile(token) {
+  const key = openFileKey(token);
+  let handle;
+  try {
+    handle = await storedFileSystemHandle(key, undefined, false);
+  } catch (error) {
+    throw Object.assign(
+      new Error(error && error.message ? error.message : "the stored file reference could not be read"),
+      { name: "reference_unavailable" },
+    );
+  }
+  if (!handle) {
+    throw Object.assign(new Error("the browser no longer has this persisted file reference"), {
+      name: "stale_reference",
+    });
+  }
+  if (handle.queryPermission) {
+    let permission;
+    try {
+      permission = await handle.queryPermission({ mode: "read" });
+      if (permission === "prompt" && handle.requestPermission) {
+        permission = await handle.requestPermission({ mode: "read" });
+      }
+    } catch (error) {
+      throw Object.assign(
+        new Error(error && error.message ? error.message : "browser permission to read this file was denied"),
+        { name: "permission_denied" },
+      );
+    }
+    if (permission !== "granted") {
+      throw Object.assign(new Error("browser permission to read this file was denied"), {
+        name: "permission_denied",
+      });
+    }
+  }
+  let file;
+  try {
+    file = await handle.getFile();
+  } catch (error) {
+    const name = error && ["NotAllowedError", "SecurityError"].includes(error.name)
+      ? "permission_denied"
+      : (error && error.name === "NotFoundError" ? "stale_reference" : "open_failed");
+    throw Object.assign(
+      new Error(error && error.message ? error.message : "the referenced file could not be reopened"),
+      { name },
+    );
+  }
+  return {
+    name: file.name || "selected-file",
+    contentType: file.type || null,
+    byteLen: file.size,
+    fileId: registerPickedFile(file),
+  };
+}
+
+export async function fissionForgetPersistentFile(token) {
+  await storedFileSystemHandle(openFileKey(token), undefined, true);
 }
 
 export function fissionOpenPickedFileReader(fileId, preferredChunkBytes) {
@@ -179,7 +326,7 @@ export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceK
       throw error;
     }
     const filePermission = await permission(handle, false);
-    if (persistenceKey) await storedSaveFileHandle(requireSaveFileKey(persistenceKey), handle, false);
+    if (persistenceKey) await storedFileSystemHandle(requireSaveFileKey(persistenceKey), handle, false);
     const id = nextPickedFile;
     nextPickedFile = id >= 0xffffffff ? 1 : id + 1;
     if (writableFiles.has(id)) throw Object.assign(new Error("too many save destinations are still active"), { name: "resource_exhausted" });
@@ -190,7 +337,7 @@ export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceK
 
 export async function fissionRestoreSaveFile(persistenceKey) {
   const key = requireSaveFileKey(persistenceKey);
-  const handle = await storedSaveFileHandle(key, undefined, false);
+  const handle = await storedFileSystemHandle(key, undefined, false);
   if (!handle) return null;
   const filePermission = await permission(handle, false);
   const id = nextPickedFile;
@@ -201,7 +348,7 @@ export async function fissionRestoreSaveFile(persistenceKey) {
 }
 
 export async function fissionForgetSaveFile(persistenceKey) {
-  await storedSaveFileHandle(requireSaveFileKey(persistenceKey), undefined, true);
+  await storedFileSystemHandle(requireSaveFileKey(persistenceKey), undefined, true);
 }
 
 export function fissionReleaseWritableFile(fileId) {

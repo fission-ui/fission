@@ -158,6 +158,30 @@ fn website_mode_safely_projects_forms_with_named_property_collisions() -> anyhow
 }
 
 #[test]
+fn website_mode_marks_password_fields_without_exposing_their_value() -> anyhow::Result<()> {
+    if detect_chrome().is_none() {
+        eprintln!("skipping browser site test because Chrome/Chromium is unavailable");
+        return Ok(());
+    }
+    let (url, stop, server) = fixture()?;
+    let client = LiveTestClient::launch_browser(
+        BrowserTestOptions::new(format!("{url}admin-login")).website(),
+    )?;
+    let password_query = SelectorQuery::role_label("textbox", "Password");
+
+    client.fill_text_selector(password_query.clone(), "owner-secret")?;
+    let password = client.resolve_selector(password_query)?;
+    assert!(password.masked);
+    assert_eq!(password.value, None);
+    assert!(!password.value_present);
+    assert!(!serde_json::to_string(&password)?.contains("owner-secret"));
+
+    let _ = stop.send(());
+    server.join().expect("site fixture thread panicked");
+    Ok(())
+}
+
+#[test]
 fn website_mode_focuses_offscreen_target_before_native_key_input() -> anyhow::Result<()> {
     if detect_chrome().is_none() {
         eprintln!("skipping browser site test because Chrome/Chromium is unavailable");

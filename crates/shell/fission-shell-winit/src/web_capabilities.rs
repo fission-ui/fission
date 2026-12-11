@@ -7,8 +7,7 @@ use fission_core::{
     BluetoothReadRequest, BluetoothReadResult, BluetoothScanRequest, BluetoothScanResult,
     BluetoothStopAdvertiseRequest, BluetoothWriteRequest, Bytes, CameraAvailability, CameraCapture,
     CameraCaptureRequest, CameraDevice, CameraError, CameraFacing, CameraFlashlightRequest,
-    CameraImageFormat, CameraPermission, CameraPermissionRequest, ClipboardContent, ClipboardError,
-    ClipboardItem, ClipboardText, ClipboardWriteTextRequest, GeolocationError,
+    CameraImageFormat, CameraPermission, CameraPermissionRequest, GeolocationError,
     GeolocationPermission, GeolocationPermissionRequest, GeolocationPosition,
     GeolocationPositionRequest, HapticError, HapticImpactRequest, HapticImpactStyle,
     HapticNotificationRequest, HapticPatternRequest, HapticPatternStep, MicrophoneAvailability,
@@ -25,27 +24,28 @@ use fission_core::{
     WifiPermission, ADJUST_VOLUME_LEVEL, AUTHENTICATE_BIOMETRIC, AUTHENTICATE_PASSKEY,
     CANCEL_ALL_NOTIFICATIONS, CANCEL_BARCODE_SCAN, CANCEL_BIOMETRIC_AUTHENTICATION,
     CANCEL_CAMERA_CAPTURE, CANCEL_MICROPHONE_CAPTURE, CANCEL_NFC_SESSION, CANCEL_NOTIFICATION,
-    CANCEL_PASSKEY_OPERATION, CAPTURE_MICROPHONE_AUDIO, CAPTURE_PHOTO, CLEAR_CLIPBOARD,
-    CONNECT_BLUETOOTH_DEVICE, CONNECT_WIFI_NETWORK, DECODE_BARCODE_IMAGE,
-    DISCONNECT_BLUETOOTH_DEVICE, DISCONNECT_WIFI_NETWORK, EMULATE_NFC_TAG,
-    GET_BIOMETRIC_AVAILABILITY, GET_BLUETOOTH_AVAILABILITY, GET_CAMERA_AVAILABILITY,
-    GET_CURRENT_POSITION, GET_GEOLOCATION_PERMISSION, GET_MICROPHONE_AVAILABILITY,
-    GET_NFC_AVAILABILITY, GET_NOTIFICATION_SETTINGS, GET_PASSKEY_AVAILABILITY, GET_VOLUME_LEVEL,
-    GET_WIFI_AVAILABILITY, HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN, HAPTIC_SELECTION,
-    READ_BLUETOOTH_CHARACTERISTIC, READ_CLIPBOARD_CONTENT, READ_CLIPBOARD_TEXT, REGISTER_PASSKEY,
-    REGISTER_PUSH_NOTIFICATIONS, REQUEST_BLUETOOTH_PERMISSION, REQUEST_CAMERA_PERMISSION,
-    REQUEST_GEOLOCATION_PERMISSION, REQUEST_MICROPHONE_PERMISSION, REQUEST_NOTIFICATION_PERMISSION,
-    REQUEST_WIFI_PERMISSION, SCAN_BARCODE, SCAN_BLUETOOTH_DEVICES, SCAN_NFC_TAG,
-    SCAN_WIFI_NETWORKS, SCHEDULE_NOTIFICATION, SET_BADGE_COUNT, SET_CAMERA_FLASHLIGHT,
-    SET_VOLUME_LEVEL, SHOW_NOTIFICATION, START_BLUETOOTH_ADVERTISING, STOP_BLUETOOTH_ADVERTISING,
-    UNREGISTER_PUSH_NOTIFICATIONS, WRITE_BLUETOOTH_CHARACTERISTIC, WRITE_CLIPBOARD_CONTENT,
-    WRITE_CLIPBOARD_TEXT, WRITE_NFC_TAG,
+    CANCEL_PASSKEY_OPERATION, CAPTURE_MICROPHONE_AUDIO, CAPTURE_PHOTO, CONNECT_BLUETOOTH_DEVICE,
+    CONNECT_WIFI_NETWORK, DECODE_BARCODE_IMAGE, DISCONNECT_BLUETOOTH_DEVICE,
+    DISCONNECT_WIFI_NETWORK, EMULATE_NFC_TAG, GET_BIOMETRIC_AVAILABILITY,
+    GET_BLUETOOTH_AVAILABILITY, GET_CAMERA_AVAILABILITY, GET_CURRENT_POSITION,
+    GET_GEOLOCATION_PERMISSION, GET_MICROPHONE_AVAILABILITY, GET_NFC_AVAILABILITY,
+    GET_NOTIFICATION_SETTINGS, GET_PASSKEY_AVAILABILITY, GET_VOLUME_LEVEL, GET_WIFI_AVAILABILITY,
+    HAPTIC_IMPACT, HAPTIC_NOTIFICATION, HAPTIC_PATTERN, HAPTIC_SELECTION,
+    READ_BLUETOOTH_CHARACTERISTIC, REGISTER_PASSKEY, REGISTER_PUSH_NOTIFICATIONS,
+    REQUEST_BLUETOOTH_PERMISSION, REQUEST_CAMERA_PERMISSION, REQUEST_GEOLOCATION_PERMISSION,
+    REQUEST_MICROPHONE_PERMISSION, REQUEST_NOTIFICATION_PERMISSION, REQUEST_WIFI_PERMISSION,
+    SCAN_BARCODE, SCAN_BLUETOOTH_DEVICES, SCAN_NFC_TAG, SCAN_WIFI_NETWORKS, SCHEDULE_NOTIFICATION,
+    SET_BADGE_COUNT, SET_CAMERA_FLASHLIGHT, SET_VOLUME_LEVEL, SHOW_NOTIFICATION,
+    START_BLUETOOTH_ADVERTISING, STOP_BLUETOOTH_ADVERTISING, UNREGISTER_PUSH_NOTIFICATIONS,
+    WRITE_BLUETOOTH_CHARACTERISTIC, WRITE_NFC_TAG,
 };
 use fission_core::{BiometricAvailability, BiometricError};
 use fission_shell::async_host::AsyncRegistry;
-use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Array, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+
+mod clipboard;
 
 #[wasm_bindgen(inline_js = r#"
 const fissionBluetoothDevices = new Map();
@@ -376,6 +376,90 @@ export function fissionClipboardReadText() {
 export function fissionClipboardWriteText(text) {
   if (!navigator.clipboard || !navigator.clipboard.writeText) return Promise.reject(unsupported("clipboard writeText is not available"));
   return navigator.clipboard.writeText(text);
+}
+
+export function fissionClipboardReadContent() {
+  if (!navigator.clipboard) return Promise.reject(unsupported("clipboard is not available"));
+  if (typeof navigator.clipboard.read !== "function") {
+    if (typeof navigator.clipboard.readText !== "function") {
+      return Promise.reject(unsupported("clipboard content read is not available"));
+    }
+    return navigator.clipboard.readText().then((text) => {
+      if (text.length === 0) return [];
+      return [{ contentType: "text/plain", bytes: new TextEncoder().encode(text) }];
+    });
+  }
+
+  return navigator.clipboard.read().then(async (clipboardItems) => {
+    const content = [];
+    for (const clipboardItem of clipboardItems) {
+      for (const type of ["text/html", "text/plain"]) {
+        if (!clipboardItem.types.includes(type)) continue;
+        const blob = await clipboardItem.getType(type);
+        content.push({
+          contentType: type,
+          bytes: new Uint8Array(await blob.arrayBuffer()),
+        });
+      }
+    }
+    if (clipboardItems.length > 0 && content.length === 0) {
+      throw unsupported("clipboard MIME types are not supported");
+    }
+    return content;
+  });
+}
+
+export function fissionClipboardWriteContent(items) {
+  if (!navigator.clipboard) return Promise.reject(unsupported("clipboard is not available"));
+  if (items.length === 0) return Promise.reject(unsupported("clipboard content is empty"));
+
+  const content = {};
+  for (const item of items) {
+    if (item.contentType !== "text/plain" && item.contentType !== "text/html") {
+      return Promise.reject(unsupported(`clipboard MIME type ${item.contentType} is not supported`));
+    }
+    if (Object.prototype.hasOwnProperty.call(content, item.contentType)) {
+      return Promise.reject(unsupported(`duplicate clipboard MIME type ${item.contentType}`));
+    }
+    content[item.contentType] = item;
+  }
+
+  const hasHtml = Object.prototype.hasOwnProperty.call(content, "text/html");
+  const hasPlain = Object.prototype.hasOwnProperty.call(content, "text/plain");
+  if (!hasHtml && hasPlain && typeof navigator.clipboard.writeText === "function") {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(content["text/plain"].bytes);
+    return navigator.clipboard.writeText(text);
+  }
+  if (typeof navigator.clipboard.write !== "function" || typeof ClipboardItem !== "function" || typeof Blob !== "function") {
+    return Promise.reject(unsupported(hasHtml ? "text/html clipboard write is not available" : "text/plain clipboard write is not available"));
+  }
+
+  for (const type of Object.keys(content)) {
+    if (typeof ClipboardItem.supports === "function" && !ClipboardItem.supports(type)) {
+      return Promise.reject(unsupported(`clipboard MIME type ${type} is not supported`));
+    }
+  }
+
+  const blobs = {};
+  for (const type of Object.keys(content)) {
+    blobs[type] = new Blob([content[type].bytes], { type });
+  }
+  const unsupportedType = hasHtml ? "text/html" : "text/plain";
+  let write;
+  try {
+    write = navigator.clipboard.write([new ClipboardItem(blobs)]);
+  } catch (error) {
+    if (error && error.name === "NotSupportedError") {
+      return Promise.reject(unsupported(`clipboard MIME type ${unsupportedType} is not supported`));
+    }
+    return Promise.reject(error);
+  }
+  return write.catch((error) => {
+    if (error && error.name === "NotSupportedError") {
+      throw unsupported(`clipboard MIME type ${unsupportedType} is not supported`);
+    }
+    throw error;
+  });
 }
 
 export function fissionGeolocationPermission() {
@@ -730,6 +814,10 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionClipboardWriteText(text: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
+    fn fissionClipboardReadContent() -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionClipboardWriteContent(items: &Array) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
     fn fissionGeolocationPermission() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionCurrentPosition(
@@ -807,7 +895,7 @@ extern "C" {
 
 pub(crate) fn register_web_operation_capabilities(async_registry: &mut AsyncRegistry) {
     register_notifications(async_registry);
-    register_clipboard(async_registry);
+    clipboard::register_clipboard(async_registry);
     register_geolocation(async_registry);
     register_haptics(async_registry);
     register_camera(async_registry);
@@ -945,77 +1033,26 @@ fn notification_delay_ms(schedule: &NotificationSchedule) -> u64 {
     }
 }
 
-fn register_clipboard(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(READ_CLIPBOARD_TEXT, move |(), _| async {
-        let value = await_promise(fissionClipboardReadText())
-            .await
-            .map_err(clipboard_error)?;
-        Ok(ClipboardText {
-            text: value.as_string(),
-        })
-    });
+#[cfg(test)]
+mod clipboard_content_tests {
+    use super::clipboard::supported_clipboard_content_type;
 
-    async_registry.register_operation_capability(
-        WRITE_CLIPBOARD_TEXT,
-        move |request, _| async move {
-            await_promise(fissionClipboardWriteText(&request.text))
-                .await
-                .map_err(clipboard_error)?;
-            Ok(())
-        },
-    );
+    #[test]
+    fn clipboard_content_type_accepts_plain_and_html_mime_types() {
+        assert_eq!(
+            supported_clipboard_content_type("text/plain; charset=utf-8"),
+            Some("text/plain")
+        );
+        assert_eq!(
+            supported_clipboard_content_type("TEXT/HTML"),
+            Some("text/html")
+        );
+    }
 
-    async_registry.register_operation_capability(
-        READ_CLIPBOARD_CONTENT,
-        move |(), ctx| async move {
-            let value = await_promise(fissionClipboardReadText())
-                .await
-                .map_err(clipboard_error)?;
-            let text = value.as_string().unwrap_or_default();
-            Ok(ClipboardContent {
-                items: if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![ClipboardItem {
-                        content_type: "text/plain".into(),
-                        byte_len: Some(text.len() as u64),
-                        stream: ctx.register_data_stream(single_chunk_data_stream(text)),
-                        suggested_name: None,
-                    }]
-                },
-            })
-        },
-    );
-
-    async_registry.register_operation_capability(
-        WRITE_CLIPBOARD_CONTENT,
-        move |request, ctx| async move {
-            let item = request
-                .items
-                .into_iter()
-                .find(|item| item.content_type.starts_with("text/plain"))
-                .ok_or_else(|| ClipboardError::unsupported("write_content_non_text"))?;
-            let stream = ctx
-                .open_data_stream(item.stream)
-                .map_err(|error| ClipboardError::new("stream_open_failed", error.to_string()))?;
-            let bytes = collect_data_stream(stream)
-                .await
-                .map_err(|error| ClipboardError::new("stream_read_failed", error.to_string()))?;
-            let text = String::from_utf8(bytes.to_vec())
-                .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?;
-            await_promise(fissionClipboardWriteText(&text))
-                .await
-                .map_err(clipboard_error)?;
-            Ok(())
-        },
-    );
-
-    async_registry.register_operation_capability(CLEAR_CLIPBOARD, move |(), _| async {
-        await_promise(fissionClipboardWriteText(""))
-            .await
-            .map_err(clipboard_error)?;
-        Ok(())
-    });
+    #[test]
+    fn clipboard_content_type_rejects_unimplemented_mime_types() {
+        assert_eq!(supported_clipboard_content_type("image/png"), None);
+    }
 }
 
 fn register_geolocation(async_registry: &mut AsyncRegistry) {
@@ -1656,11 +1693,6 @@ fn js_error(value: JsValue) -> (String, String) {
 fn notification_error(value: JsValue) -> NotificationError {
     let (code, message) = js_error(value);
     NotificationError::new(code, message)
-}
-
-fn clipboard_error(value: JsValue) -> ClipboardError {
-    let (code, message) = js_error(value);
-    ClipboardError::new(code, message)
 }
 
 fn geolocation_error(value: JsValue) -> GeolocationError {

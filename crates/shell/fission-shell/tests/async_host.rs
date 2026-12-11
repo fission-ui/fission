@@ -2,8 +2,9 @@
 
 use fission_core::{
     collect_data_stream, single_chunk_data_stream, AppEffect, BoxFuture, CapabilityCtx,
-    CapabilityType, DataStreamId, InlineJob, JobCtx, JobRef, JobSpec, OperationCapability,
-    ServiceCtx, ServiceRunner, ServiceSlot, ServiceSpec, ServiceType,
+    CapabilityType, DataStreamId, DownloadFileRequest, DownloadFileResult, FileSystemError,
+    FileWriteSource, InlineJob, JobCtx, JobRef, JobSpec, OperationCapability, ServiceCtx,
+    ServiceRunner, ServiceSlot, ServiceSpec, ServiceType, DOWNLOAD_FILE,
 };
 use fission_shell::async_host::{AsyncMessage, AsyncRegistry, ServiceControlMessage};
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,85 @@ impl JobSpec for CancellableJob {
 }
 
 const CANCELLABLE_JOB: JobRef<CancellableJob> = JobRef::new("cancellable-job");
+
+#[test]
+fn unavailable_download_capability_returns_a_typed_error() {
+    let registry = AsyncRegistry::new();
+    assert!(registry.has_operation_capability(DOWNLOAD_FILE));
+    let (tx, rx) = mpsc::channel();
+    assert!(registry.spawn_capability(
+        DOWNLOAD_FILE.name,
+        1,
+        serde_json::to_vec(&DownloadFileRequest {
+            filename: "report.txt".into(),
+            content_type: "text/plain".into(),
+            source: FileWriteSource::Bytes(b"text".to_vec()),
+        })
+        .unwrap(),
+        None,
+        None,
+        None,
+        &tx,
+        Arc::new(|| {}),
+    ));
+
+    let message = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let AsyncMessage::CapabilityErr {
+        payload: Some(payload),
+        ..
+    } = message
+    else {
+        panic!("an unsupported download must return a typed capability error");
+    };
+    let error: FileSystemError = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(error.code, "unsupported");
+    assert!(error.message.contains("download_file"));
+}
+
+#[test]
+fn registering_a_fallback_capability_keeps_an_existing_provider() {
+    let mut registry = AsyncRegistry::new();
+    registry.register_operation_capability(
+        DOWNLOAD_FILE,
+        |_request: DownloadFileRequest, _ctx| async move {
+            Ok::<_, FileSystemError>(DownloadFileResult { byte_len: 7 })
+        },
+    );
+    let installed = registry.register_operation_capability_if_absent(
+        DOWNLOAD_FILE,
+        |_request: DownloadFileRequest, _ctx| async move {
+            Ok::<_, FileSystemError>(DownloadFileResult { byte_len: 99 })
+        },
+    );
+
+    assert!(
+        !installed,
+        "a fallback must not replace a provider registered by the app"
+    );
+    let (tx, rx) = mpsc::channel();
+    assert!(registry.spawn_capability(
+        DOWNLOAD_FILE.name,
+        1,
+        serde_json::to_vec(&DownloadFileRequest {
+            filename: "report.txt".into(),
+            content_type: "text/plain".into(),
+            source: FileWriteSource::Bytes(b"text".to_vec()),
+        })
+        .unwrap(),
+        None,
+        None,
+        None,
+        &tx,
+        Arc::new(|| {}),
+    ));
+
+    let message = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let AsyncMessage::CapabilityOk { payload, .. } = message else {
+        panic!("the registered app provider should handle the capability");
+    };
+    let result: DownloadFileResult = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(result.byte_len, 7);
+}
 
 #[derive(Debug)]
 struct SyncService;
