@@ -43,6 +43,23 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
     let captured_target_unavailable = gesture
         .target_node
         .is_some_and(|target| interaction_target_is_unavailable(ir, target));
+    if !pointer_sequence_active {
+        interaction.gesture_drag_owner = None;
+        interaction.gesture_pan_anchor = None;
+    }
+    let mut drag_owner_unavailable = interaction
+        .gesture_drag_owner
+        .is_some_and(|target| interaction_target_is_unavailable(ir, target));
+    if drag_owner_unavailable
+        && !gesture.is_panning
+        && !captured_target_unavailable
+        && gesture.target_node.is_some()
+    {
+        // A pending drag may be retired without affecting a live tap target.
+        interaction.gesture_drag_owner = None;
+        gesture.dragging_payload = None;
+        drag_owner_unavailable = false;
+    }
     let scrollbar_target_unavailable = gesture
         .scrollbar_drag
         .is_some_and(|drag| interaction_target_is_unavailable(ir, drag.node_id));
@@ -52,13 +69,29 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         .and_then(|session| session.source_node)
         .is_some_and(|source| interaction_target_is_unavailable(ir, source));
 
-    if captured_target_unavailable || scrollbar_target_unavailable || drag_source_unavailable {
+    if captured_target_unavailable
+        && interaction.gesture_drag_owner.is_some()
+        && !drag_owner_unavailable
+    {
+        // The painted child disappeared, so it can no longer receive a tap.
+        // The semantic drag owner still owns the press, including before the threshold.
+        gesture.target_node = None;
+        interaction.pressed.clear();
+        interaction.last_down_point = None;
+    }
+    if (captured_target_unavailable && interaction.gesture_drag_owner.is_none())
+        || drag_owner_unavailable
+        || scrollbar_target_unavailable
+        || drag_source_unavailable
+    {
         gesture.start_point = None;
         gesture.last_point = None;
         gesture.press_started_at = None;
         gesture.long_press_dispatched = false;
         gesture.is_panning = false;
         gesture.target_node = None;
+        interaction.gesture_drag_owner = None;
+        interaction.gesture_pan_anchor = None;
         gesture.dragging_payload = None;
         gesture.pressed_button = None;
         gesture.scrollbar_drag = None;
@@ -219,6 +252,8 @@ impl InputController for GestureController {
                         ctx.gesture.pointer_kind = *kind;
                         ctx.gesture.modifiers = *modifiers;
                         ctx.gesture.scrollbar_drag = None;
+                        ctx.interaction.gesture_drag_owner = None;
+                        ctx.interaction.gesture_pan_anchor = None;
 
                         if matches!(button, crate::event::PointerButton::Primary) {
                             if let Some(hit) =
@@ -254,11 +289,16 @@ impl InputController for GestureController {
                             *point,
                         ) {
                             ctx.gesture.target_node = Some(hit);
-                            ctx.gesture.dragging_payload =
-                                matches!(button, crate::event::PointerButton::Primary)
-                                    .then(|| self.find_drag_payload(ctx, hit))
-                                    .flatten()
-                                    .map(|(_, payload)| payload);
+                            ctx.gesture.dragging_payload = None;
+                            if matches!(button, crate::event::PointerButton::Primary) {
+                                if let Some((owner, payload)) = self.find_drag_payload(ctx, hit) {
+                                    ctx.interaction.gesture_drag_owner = Some(owner);
+                                    ctx.gesture.dragging_payload = Some(payload);
+                                } else {
+                                    ctx.interaction.gesture_drag_owner =
+                                        self.find_drag_handler(ctx, hit);
+                                }
+                            }
                         } else {
                             ctx.gesture.target_node = None;
                             ctx.gesture.dragging_payload = None;
@@ -352,15 +392,19 @@ impl InputController for GestureController {
                                 && dist_sq > threshold
                             {
                                 ctx.gesture.is_panning = true;
+                                // Keep the original hit for taps, but route drag phases to
+                                // the semantic owner that was under the pointer on press.
+                                if let Some(owner) = ctx.interaction.gesture_drag_owner {
+                                    // An ordinary detector's start/end hooks must not
+                                    // take scrolling away from a descendant scroll view.
+                                    if ctx.gesture.dragging_payload.is_none() {
+                                        ctx.interaction.gesture_pan_anchor =
+                                            ctx.gesture.target_node;
+                                    }
+                                    ctx.gesture.target_node = Some(owner);
+                                }
                                 if let Some(payload) = ctx.gesture.dragging_payload.clone() {
-                                    // Capture the semantic payload owner, not a painted
-                                    // descendant that an active/hover visual may replace.
-                                    // Until the threshold is crossed the original hit stays
-                                    // intact so ordinary child clicks keep their behavior.
-                                    let target = ctx.gesture.target_node.and_then(|hit| {
-                                        self.find_drag_payload(ctx, hit).map(|(owner, _)| owner)
-                                    });
-                                    ctx.gesture.target_node = target;
+                                    let target = ctx.interaction.gesture_drag_owner;
                                     let source_identifier =
                                         target.and_then(|id| self.semantic_identifier(ctx, id));
                                     ctx.gesture.drag_session = Some(DragSessionState {
@@ -772,6 +816,8 @@ impl GestureController {
         ctx.gesture.press_started_at = None;
         ctx.gesture.long_press_dispatched = false;
         ctx.gesture.is_panning = false;
+        ctx.interaction.gesture_drag_owner = None;
+        ctx.interaction.gesture_pan_anchor = None;
         ctx.gesture.dragging_payload = None;
         self.clear_drag_target(ctx, point);
         ctx.gesture.drag_session = None;
@@ -801,6 +847,28 @@ impl GestureController {
             }
         }
         false
+    }
+
+    fn find_drag_handler(&self, ctx: &ControllerContext, start_node: WidgetId) -> Option<WidgetId> {
+        let mut current_id = Some(start_node);
+        while let Some(node_id) = current_id {
+            let node = ctx.ir.nodes.get(&node_id)?;
+            if let Op::Semantics(semantics) = &node.op {
+                if semantics.actions.entries.iter().any(|entry| {
+                    matches!(
+                        entry.trigger,
+                        ActionTrigger::DragStart
+                            | ActionTrigger::DragUpdate
+                            | ActionTrigger::DragEnd
+                            | ActionTrigger::DragCancel
+                    )
+                }) {
+                    return Some(node_id);
+                }
+            }
+            current_id = node.parent;
+        }
+        None
     }
 
     fn find_context_menu_owner(
@@ -1267,7 +1335,12 @@ impl GestureController {
     }
 
     fn handle_pan_update(&self, ctx: &mut ControllerContext, delta: LayoutPoint) -> bool {
-        if let Some(target) = ctx.gesture.target_node {
+        if let Some(target) = ctx
+            .interaction
+            .gesture_pan_anchor
+            .filter(|id| ctx.ir.nodes.contains_key(id))
+            .or(ctx.gesture.target_node)
+        {
             let mut current = Some(target);
             while let Some(id) = current {
                 if let Some(node) = ctx.ir.nodes.get(&id) {

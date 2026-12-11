@@ -1099,6 +1099,9 @@ pub struct InteractionStateMap {
     active_descendants: HashMap<WidgetId, WidgetId>,
     pub cursor: MouseCursor,
     pub last_down_point: Option<LayoutPoint>,
+    /// Stable semantic drag owner and original pan route, independent of tap capture.
+    pub(crate) gesture_drag_owner: Option<WidgetId>,
+    pub(crate) gesture_pan_anchor: Option<WidgetId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
