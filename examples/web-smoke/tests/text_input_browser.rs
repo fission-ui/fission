@@ -245,7 +245,7 @@ fn current_item_dom_control_exposes_state_and_activates_from_the_keyboard() -> R
     let query = SelectorQuery::semantic_identifier("web-smoke.current-section");
     client.wait_for_visible(query.clone(), 10_000)?;
 
-    let semantic = client.resolve_selector(query.clone())?;
+    let semantic = client.resolve_selector(query)?;
     assert!(semantic.focusable);
     assert!(semantic.sequential_focusable);
     assert_eq!(semantic.current_item.as_deref(), Some("location"));
@@ -270,10 +270,14 @@ fn current_item_dom_control_exposes_state_and_activates_from_the_keyboard() -> R
         })
     );
 
-    client.focus_selector(query)?;
+    // Focus the projected browser control, not the canvas runtime's semantic node.
     assert_eq!(
         client.browser_evaluate_json(
-            "document.activeElement?.getAttribute('data-fission-semantics') ?? null",
+            r#"(() => {
+                const button = document.querySelector('[data-fission-semantics="web-smoke.current-section"]');
+                button?.focus({ preventScroll: true });
+                return document.activeElement?.getAttribute('data-fission-semantics') ?? null;
+            })()"#,
         )?,
         serde_json::json!("web-smoke.current-section")
     );
