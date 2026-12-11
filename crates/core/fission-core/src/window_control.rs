@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 /// [`crate::ui::WindowDragRegion`] instead of an asynchronous command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowCommand {
+    /// Creates a new native window using the shell's registered state/root factory.
+    Create,
     Minimize,
     Maximize,
     /// Leaves maximization; restoring a minimized Wayland window belongs to its compositor.
@@ -36,3 +38,17 @@ impl OperationCapability for WindowControlCapability {
 
 pub const WINDOW_CONTROL: CapabilityType<WindowControlCapability> =
     CapabilityType::new("fission.ui.window_control");
+
+#[cfg(test)]
+mod tests {
+    use super::WindowCommand;
+
+    #[test]
+    fn create_window_command_round_trips() {
+        let encoded = serde_json::to_string(&WindowCommand::Create).expect("serialize command");
+        assert_eq!(encoded, "\"Create\"");
+
+        let decoded: WindowCommand = serde_json::from_str(&encoded).expect("deserialize command");
+        assert_eq!(decoded, WindowCommand::Create);
+    }
+}

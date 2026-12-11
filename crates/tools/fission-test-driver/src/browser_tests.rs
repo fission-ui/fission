@@ -222,14 +222,19 @@ fn resolved_node(visibility: VisibilityState, disabled: bool, value: Option<&str
             role: "text_input".into(),
             label: Some("Field".into()),
             value: value.map(str::to_owned),
+            text_range: None,
+            heading_level: None,
+            link_target: None,
             value_present: value.is_some(),
             focusable: true,
+            focused: false,
             sequential_focusable: true,
             text_editable: true,
             disabled,
             read_only: false,
             checked: None,
             selected: None,
+            current_item: None,
             expanded: None,
             has_popup: None,
             orientation: None,
@@ -449,6 +454,16 @@ fn browser_primary_shortcuts_request_native_editing_commands() {
 
 #[test]
 fn browser_key_events_use_dom_key_names() {
+    assert_eq!(
+        cdp_key_description("Shift", 0),
+        CdpKeyDescription {
+            key: "Shift".into(),
+            code: "ShiftLeft".into(),
+            text: String::new(),
+            key_code: 16,
+            location: 1,
+        }
+    );
     assert_eq!(
         cdp_key_description("Left", 0),
         CdpKeyDescription {

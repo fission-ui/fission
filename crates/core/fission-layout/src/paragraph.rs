@@ -50,12 +50,38 @@ pub fn split_text_layout_segments(
     breaks: &[TextDisplayBreak],
     paragraph_styles: &[TextParagraphStyleSpan],
 ) -> Vec<TextDisplaySegment> {
-    let mut grapheme_bytes = text
-        .grapheme_indices(true)
-        .map(|(byte_offset, _)| byte_offset)
-        .collect::<Vec<_>>();
-    grapheme_bytes.push(text.len());
-    let grapheme_count = grapheme_bytes.len().saturating_sub(1);
+    // Editor text commonly has one paragraph style for the entire value. In
+    // that case, the general boundary merger allocates a grapheme-offset table
+    // (for non-ASCII), allocates one boundary per newline, sorts the boundary
+    // list, and coalesces it again. Newlines already arrive in byte order, so
+    // split this common shape directly while preserving the general path's
+    // grapheme and CRLF ranges.
+    if breaks.is_empty() && paragraph_styles.len() == 1 && paragraph_styles[0].text_offset == 0 {
+        return split_uniform_paragraph_segments(text, paragraph_styles[0].style);
+    }
+
+    // Every byte offset is a grapheme boundary in ASCII text. Avoid allocating
+    // and filling a byte-offset table for the common source-code case.
+    let grapheme_bytes = (!text.is_ascii()).then(|| {
+        let mut offsets = text
+            .grapheme_indices(true)
+            .map(|(byte_offset, _)| byte_offset)
+            .collect::<Vec<_>>();
+        offsets.push(text.len());
+        offsets
+    });
+    let grapheme_count = grapheme_bytes
+        .as_ref()
+        .map_or(text.len(), |offsets| offsets.len().saturating_sub(1));
+    let grapheme_index_at_byte = |byte_offset: usize| match grapheme_bytes.as_ref() {
+        Some(offsets) => offsets.binary_search(&byte_offset).ok(),
+        None => (byte_offset <= text.len()).then_some(byte_offset),
+    };
+    let byte_offset_at_grapheme_index = |grapheme_index: usize| {
+        grapheme_bytes
+            .as_ref()
+            .map_or(grapheme_index, |offsets| offsets[grapheme_index])
+    };
 
     #[derive(Clone, Copy)]
     struct Boundary {
@@ -68,9 +94,7 @@ pub fn split_text_layout_segments(
         .iter()
         .copied()
         .filter_map(|display_break| {
-            let grapheme_index = grapheme_bytes
-                .binary_search(&display_break.text_offset)
-                .ok()?;
+            let grapheme_index = grapheme_index_at_byte(display_break.text_offset)?;
             let valid_gap = display_break.gap_after.is_finite() && display_break.gap_after >= 0.0;
             (valid_gap && grapheme_index > 0 && grapheme_index < grapheme_count).then_some(
                 Boundary {
@@ -83,7 +107,7 @@ pub fn split_text_layout_segments(
         .collect::<Vec<_>>();
 
     for span in paragraph_styles {
-        let Ok(grapheme_index) = grapheme_bytes.binary_search(&span.text_offset) else {
+        let Some(grapheme_index) = grapheme_index_at_byte(span.text_offset) else {
             continue;
         };
         let mut style = span.style;
@@ -100,16 +124,14 @@ pub fn split_text_layout_segments(
     }
 
     if !paragraph_styles.is_empty() {
-        for (grapheme_index, grapheme) in text.grapheme_indices(true) {
-            if grapheme == "\n" || grapheme == "\r\n" {
-                let offset = grapheme_index + grapheme.len();
-                if let Ok(boundary_index) = grapheme_bytes.binary_search(&offset) {
-                    boundaries.push(Boundary {
-                        grapheme_index: boundary_index,
-                        display_break: None,
-                        paragraph_style: None,
-                    });
-                }
+        for (newline_start, _) in text.match_indices('\n') {
+            let byte_offset = newline_start + 1;
+            if let Some(boundary_index) = grapheme_index_at_byte(byte_offset) {
+                boundaries.push(Boundary {
+                    grapheme_index: boundary_index,
+                    display_break: None,
+                    paragraph_style: None,
+                });
             }
         }
     }
@@ -149,8 +171,8 @@ pub fn split_text_layout_segments(
             continue;
         }
         let end = boundary.grapheme_index;
-        let byte_start = grapheme_bytes[start];
-        let byte_end = grapheme_bytes[end];
+        let byte_start = byte_offset_at_grapheme_index(start);
+        let byte_end = byte_offset_at_grapheme_index(end);
         let shape_end = if byte_start < byte_end && text[..byte_end].ends_with("\r\n") {
             byte_end - 2
         } else if byte_start < byte_end && text[..byte_end].ends_with('\n') {
@@ -182,10 +204,73 @@ pub fn split_text_layout_segments(
     {
         segments.push(TextDisplaySegment {
             grapheme_range: start..grapheme_count,
-            byte_range: grapheme_bytes[start]..grapheme_bytes[grapheme_count],
-            shape_byte_range: grapheme_bytes[start]..grapheme_bytes[grapheme_count],
+            byte_range: byte_offset_at_grapheme_index(start)
+                ..byte_offset_at_grapheme_index(grapheme_count),
+            shape_byte_range: byte_offset_at_grapheme_index(start)
+                ..byte_offset_at_grapheme_index(grapheme_count),
             break_after: None,
             paragraph_style: style,
+            boundary_after: false,
+        });
+    }
+
+    segments
+}
+
+fn split_uniform_paragraph_segments(
+    text: &str,
+    mut paragraph_style: TextParagraphLayoutStyle,
+) -> Vec<TextDisplaySegment> {
+    paragraph_style.indent = if paragraph_style.indent.is_finite() {
+        paragraph_style.indent.max(0.0)
+    } else {
+        0.0
+    };
+
+    let mut segments = Vec::new();
+    let mut byte_start = 0usize;
+    let mut grapheme_start = 0usize;
+
+    for text_chunk in text.split_inclusive('\n') {
+        let byte_end = byte_start + text_chunk.len();
+        let has_newline = text_chunk.ends_with('\n');
+        let shape_end = if has_newline && text_chunk.ends_with("\r\n") {
+            byte_end - 2
+        } else if has_newline {
+            byte_end - 1
+        } else {
+            byte_end
+        };
+        let grapheme_count = if text_chunk.is_ascii() {
+            text_chunk.len()
+        } else {
+            text_chunk.graphemes(true).count()
+        };
+        let grapheme_end = grapheme_start + grapheme_count;
+
+        segments.push(TextDisplaySegment {
+            grapheme_range: grapheme_start..grapheme_end,
+            byte_range: byte_start..byte_end,
+            shape_byte_range: byte_start..shape_end,
+            break_after: None,
+            paragraph_style: Some(paragraph_style),
+            boundary_after: has_newline,
+        });
+
+        byte_start = byte_end;
+        grapheme_start = grapheme_end;
+    }
+
+    // `split_inclusive` omits an empty final piece for empty input and for a
+    // value ending in a line separator. The general splitter retains both as
+    // an empty paragraph so cursor/line geometry remains stable.
+    if segments.is_empty() || text.ends_with('\n') {
+        segments.push(TextDisplaySegment {
+            grapheme_range: grapheme_start..grapheme_start,
+            byte_range: byte_start..byte_start,
+            shape_byte_range: byte_start..byte_start,
+            break_after: None,
+            paragraph_style: Some(paragraph_style),
             boundary_after: false,
         });
     }
@@ -279,6 +364,7 @@ pub struct ResolvedParagraphLayout {
     pub lines: Vec<LineMetric>,
     pub inline_boxes: Vec<RichTextInlineBox>,
     /// Visual-order glyph/cluster mapping used by hit testing and selection.
+    /// Clusters are grouped in line order, with each line retaining visual order.
     pub clusters: Vec<ParagraphCluster>,
     /// Shaped glyph positions mapped back to entries in `clusters`.
     pub glyphs: Vec<ParagraphGlyph>,
@@ -308,16 +394,140 @@ impl ResolvedParagraphLayout {
 
     /// Resolve a point to the nearest shaped cluster boundary.
     pub fn hit_test(&self, point: LayoutPoint) -> usize {
-        let Some(cluster) = self.clusters.iter().min_by(|left, right| {
-            distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
-        }) else {
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let started = trace_layout.then(std::time::Instant::now);
+        let (cluster, inspected_clusters) = self.nearest_cluster(point);
+        let Some(cluster) = cluster else {
+            if let Some(started) = started {
+                eprintln!(
+                    "[fission-layout] paragraph_hit_test clusters={} inspected={inspected_clusters} elapsed_us={}",
+                    self.clusters.len(),
+                    started.elapsed().as_micros(),
+                );
+            }
             return 0;
         };
         let after_midpoint = point.x >= cluster.rect.x() + cluster.rect.width() * 0.5;
-        match (cluster.is_rtl, after_midpoint) {
+        let caret = match (cluster.is_rtl, after_midpoint) {
             (false, false) | (true, true) => cluster.start_index,
             (false, true) | (true, false) => cluster.end_index,
+        };
+        if let Some(started) = started {
+            eprintln!(
+                "[fission-layout] paragraph_hit_test clusters={} inspected={inspected_clusters} elapsed_us={}",
+                self.clusters.len(),
+                started.elapsed().as_micros(),
+            );
         }
+        caret
+    }
+
+    fn nearest_cluster(&self, point: LayoutPoint) -> (Option<&ParagraphCluster>, usize) {
+        const INDEXED_HIT_TEST_THRESHOLD: usize = 256;
+
+        let full_scan = || {
+            self.clusters.iter().min_by(|left, right| {
+                distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
+            })
+        };
+
+        if self.clusters.len() <= INDEXED_HIT_TEST_THRESHOLD
+            || self.lines.len() < 2
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+        {
+            return (full_scan(), self.clusters.len());
+        }
+
+        // The resolver emits monotonically increasing line baselines and
+        // line-major clusters. Keep the compatibility path for custom or
+        // malformed layouts that do not satisfy that index contract.
+        let mut maximum_line_height = 0.0f32;
+        let mut previous_baseline = f32::NEG_INFINITY;
+        for line in &self.lines {
+            if !line.baseline.is_finite()
+                || !line.height.is_finite()
+                || line.baseline < previous_baseline
+            {
+                return (full_scan(), self.clusters.len());
+            }
+            previous_baseline = line.baseline;
+            maximum_line_height = maximum_line_height.max(line.height.abs());
+        }
+
+        let line_for_cluster = |cluster: &ParagraphCluster| self.lines.get(cluster.line_index);
+        let insertion = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline < point.y)
+        });
+        let left_index = insertion.saturating_sub(1);
+        let right_index = insertion.min(self.clusters.len().saturating_sub(1));
+        let left_line = self.clusters[left_index].line_index;
+        let right_line = self.clusters[right_index].line_index;
+        if left_line >= self.lines.len() || right_line >= self.lines.len() {
+            return (full_scan(), self.clusters.len());
+        }
+        let left_start = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index < left_line);
+        let left_end = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index <= left_line);
+        let right_start = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index < right_line);
+        let right_end = self
+            .clusters
+            .partition_point(|cluster| cluster.line_index <= right_line);
+        let seed_start = left_start.min(right_start);
+        let seed_end = left_end.max(right_end);
+        let seed = &self.clusters[seed_start..seed_end];
+        let Some(mut nearest) = seed.first() else {
+            return (full_scan(), self.clusters.len());
+        };
+        let mut nearest_distance = distance_to_rect(point, nearest.rect);
+        for cluster in &seed[1..] {
+            let distance = distance_to_rect(point, cluster.rect);
+            if distance < nearest_distance {
+                nearest = cluster;
+                nearest_distance = distance;
+            }
+        }
+
+        // A shaped cluster can move within its line due to ascent/descent and
+        // baseline styling. In the Vello resolver its vertical extent remains
+        // within twice the line height of the baseline. Use the closest
+        // baseline groups as a seed, then inspect every line that could still
+        // beat the current candidate. This avoids scanning every glyph in a
+        // large document while preserving the nearest-rectangle result.
+        let radius = nearest_distance.sqrt() + maximum_line_height * 2.0;
+        let first_baseline = point.y - radius;
+        let last_baseline = point.y + radius;
+        let candidate_start = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline < first_baseline)
+        });
+        let candidate_end = self.clusters.partition_point(|cluster| {
+            line_for_cluster(cluster).is_some_and(|line| line.baseline <= last_baseline)
+        });
+        let mut inspected_clusters = seed.len();
+        for (index, cluster) in self
+            .clusters
+            .iter()
+            .enumerate()
+            .take(candidate_end)
+            .skip(candidate_start)
+        {
+            if (seed_start..seed_end).contains(&index) {
+                continue;
+            }
+            inspected_clusters += 1;
+            let distance = distance_to_rect(point, cluster.rect);
+            if distance < nearest_distance {
+                nearest = cluster;
+                nearest_distance = distance;
+            }
+        }
+
+        (Some(nearest), inspected_clusters)
     }
 
     /// Return the resolved caret geometry for a byte index and affinity.
@@ -662,6 +872,76 @@ impl From<ResolvedParagraphLayout> for RichTextLayoutInfo {
 #[cfg(test)]
 mod alignment_tests {
     use super::*;
+
+    fn brute_force_hit_test(paragraph: &ResolvedParagraphLayout, point: LayoutPoint) -> usize {
+        let Some(cluster) = paragraph.clusters.iter().min_by(|left, right| {
+            distance_to_rect(point, left.rect).total_cmp(&distance_to_rect(point, right.rect))
+        }) else {
+            return 0;
+        };
+        let after_midpoint = point.x >= cluster.rect.x() + cluster.rect.width() * 0.5;
+        match (cluster.is_rtl, after_midpoint) {
+            (false, false) | (true, true) => cluster.start_index,
+            (false, true) | (true, false) => cluster.end_index,
+        }
+    }
+
+    #[test]
+    fn indexed_hit_test_matches_full_scan_for_large_multiline_text() {
+        let mut paragraph = ResolvedParagraphLayout::empty(Some(640.0));
+        let mut baseline = 0.0;
+        for line_index in 0..1_024 {
+            let height = [18.0, 20.0, 24.0][line_index % 3];
+            baseline += height;
+            paragraph.lines.push(LineMetric {
+                start_index: line_index * 32,
+                end_index: line_index * 32 + 32,
+                baseline,
+                height,
+                width: 320.0,
+            });
+            for cluster_index in 0..32 {
+                let baseline_shift = ((line_index + cluster_index) % 5) as f32 - 2.0;
+                paragraph.clusters.push(ParagraphCluster {
+                    start_index: line_index * 32 + cluster_index,
+                    end_index: line_index * 32 + cluster_index + 1,
+                    line_index,
+                    rect: LayoutRect::new(
+                        cluster_index as f32 * 10.0,
+                        baseline - height * 0.75 + baseline_shift,
+                        10.0,
+                        height * 0.8,
+                    ),
+                    is_rtl: line_index % 7 == 0,
+                });
+            }
+        }
+
+        for line_index in (0..1_024).step_by(17) {
+            let line = &paragraph.lines[line_index];
+            for point in [
+                LayoutPoint::new(-20.0, line.baseline - 12.0),
+                LayoutPoint::new(0.0, line.baseline - 4.0),
+                LayoutPoint::new(75.0, line.baseline + 2.0),
+                LayoutPoint::new(325.0, line.baseline + 8.0),
+                LayoutPoint::new(1_200.0, line.baseline + 15.0),
+            ] {
+                assert_eq!(
+                    paragraph.hit_test(point),
+                    brute_force_hit_test(&paragraph, point),
+                    "hit-test mismatch at line {line_index}, point {point:?}"
+                );
+            }
+        }
+
+        let (_, inspected) = paragraph.nearest_cluster(LayoutPoint::new(75.0, 4_000.0));
+        assert!(
+            inspected < paragraph.clusters.len() / 10,
+            "indexed hit-testing inspected {inspected} of {} clusters",
+            paragraph.clusters.len()
+        );
+    }
+
     #[test]
     fn wrapped_alignment_keeps_top_based_carets_on_their_source_line() {
         let mut paragraph = ResolvedParagraphLayout::empty(Some(80.0));

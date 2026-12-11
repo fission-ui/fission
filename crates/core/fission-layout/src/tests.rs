@@ -4,9 +4,9 @@ use super::paragraph_cache::{
 };
 use super::{
     flyout_root_position, resolve_length, resolve_position_length, split_text_display_segments,
-    LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint, LayoutRect, LayoutSize,
-    ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox, ResolvedParagraphLayout,
-    TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
+    split_text_layout_segments, LayoutEngine, LayoutGraphState, LayoutInputNode, LayoutPoint,
+    LayoutRect, LayoutSize, ParagraphCaretStop, ParagraphCluster, ParagraphSelectionBox,
+    ResolvedParagraphLayout, RichTextRunSlicer, TextMeasurer, DEFAULT_RICH_TEXT_HIT_TEST_FONT_SIZE,
 };
 use fission_ir::op::{
     BoxStyle, Color, FontStyle, GridTrack, Length, ResponsiveCondition, ResponsiveQuery, TextAlign,
@@ -329,6 +329,71 @@ fn text_run(text: &str) -> TextRun {
     }
 }
 
+fn reference_slice_text_runs(
+    runs: &[TextRun],
+    range: std::ops::Range<usize>,
+    include_end: bool,
+) -> Vec<TextRun> {
+    let mut offset = 0usize;
+    let mut sliced = Vec::new();
+    for run in runs {
+        if run.text.is_empty()
+            && offset >= range.start
+            && (offset < range.end || (include_end && offset == range.end))
+        {
+            sliced.push(run.clone());
+        }
+        let run_end = offset + run.text.len();
+        let start = offset.max(range.start);
+        let end = run_end.min(range.end);
+        if start < end {
+            sliced.push(TextRun {
+                text: run.text[start - offset..end - offset].to_owned(),
+                style: run.style.clone(),
+            });
+        }
+        offset = run_end;
+    }
+    sliced
+}
+
+#[test]
+fn rich_text_run_slicer_matches_full_scan_at_paragraph_boundaries() {
+    let mut empty_at_start = text_run("");
+    empty_at_start.style.color = Color::RED;
+    let mut empty_at_two = text_run("");
+    empty_at_two.style.color = Color::GREEN;
+    let mut empty_at_four = text_run("");
+    empty_at_four.style.color = Color::BLUE;
+    let mut empty_at_end = text_run("");
+    empty_at_end.style.color = Color::BLACK;
+    let runs = vec![
+        empty_at_start,
+        text_run("ab"),
+        empty_at_two,
+        text_run("c\n"),
+        empty_at_four,
+        text_run("def"),
+        empty_at_end,
+    ];
+    let segments = [
+        (0..0, true),
+        (0..2, true),
+        (2..4, false),
+        (4..7, true),
+        (7..7, true),
+    ];
+    let mut slicer = RichTextRunSlicer::new(&runs);
+
+    for (range, include_end) in segments {
+        assert_eq!(
+            slicer.slice(range.clone(), include_end),
+            reference_slice_text_runs(&runs, range.clone(), include_end),
+            "slicing differs for paragraph range {range:?}"
+        );
+    }
+}
+
 #[test]
 fn display_breaks_keep_logical_utf8_offsets_and_expose_gap_geometry() {
     let text = "aé👩‍👩‍👧‍👦z";
@@ -365,6 +430,34 @@ fn display_breaks_keep_logical_utf8_offsets_and_expose_gap_geometry() {
         split_text_display_segments(text, &inside_emoji_grapheme).len(),
         1
     );
+}
+
+#[test]
+fn uniform_paragraph_fast_path_matches_general_segmentation() {
+    let style = TextParagraphLayoutStyle {
+        indent: f32::NAN,
+        text_align: TextAlign::Center,
+        text_direction: TextDirection::Rtl,
+    };
+    let span = TextParagraphStyleSpan {
+        text_offset: 0,
+        style,
+    };
+
+    for text in [
+        "",
+        "plain source",
+        "first\nsecond",
+        "first\n",
+        "\n\n",
+        "first\r\nsecond\r\n",
+        "aé👩‍👩‍👧‍👦\ne\u{301}\n",
+        "\r\n",
+    ] {
+        let fast = split_text_layout_segments(text, &[], &[span]);
+        let general = split_text_layout_segments(text, &[], &[span, span]);
+        assert_eq!(fast, general, "segmentation differs for {text:?}");
+    }
 }
 
 #[test]
@@ -683,6 +776,58 @@ fn resolved_paragraph_cache_reuses_only_matching_node_runs_and_width() {
 }
 
 #[test]
+fn segmented_layout_reuses_unchanged_paragraph_geometry_after_single_line_edit() {
+    let node_id = WidgetId::from_u128(23);
+    let measurer = Arc::new(CountingParagraphMeasurer::default());
+    let engine = LayoutEngine::new();
+    let paragraph_styles = [TextParagraphStyleSpan {
+        text_offset: 0,
+        style: TextParagraphLayoutStyle::default(),
+    }];
+    let initial_runs = [text_run("first\nmiddle\nlast")];
+
+    let initial = engine.resolve_cached_rich_paragraph(
+        node_id,
+        &initial_runs,
+        &[],
+        &paragraph_styles,
+        Some(400.0),
+        measurer.as_ref(),
+    );
+    assert_eq!(measurer.resolve_calls.load(Ordering::SeqCst), 3);
+
+    let changed_runs = [text_run("first\na substantially longer middle line\nlast")];
+    engine
+        .resolved_paragraph_cache
+        .lock()
+        .unwrap()
+        .remove_full_node(node_id);
+    let changed = engine.resolve_cached_rich_paragraph(
+        node_id,
+        &changed_runs,
+        &[],
+        &paragraph_styles,
+        Some(400.0),
+        measurer.as_ref(),
+    );
+
+    assert_eq!(
+        measurer.resolve_calls.load(Ordering::SeqCst),
+        4,
+        "only the edited paragraph should be shaped again"
+    );
+    assert!(changed.size.width > initial.size.width);
+
+    let uncached = measurer.resolve_rich_text_with_paragraph_styles(
+        &changed_runs,
+        Some(400.0),
+        &[],
+        &paragraph_styles,
+    );
+    assert_eq!(changed.as_ref(), &uncached);
+}
+
+#[test]
 fn reordered_graph_reuses_unchanged_paragraphs_and_invalidates_changed_runs() {
     let root = WidgetId::from_u128(24);
     let paragraph_id = WidgetId::from_u128(25);
@@ -761,6 +906,7 @@ fn resolved_paragraph_cache_obeys_entry_and_byte_limits() {
             ResolvedParagraphCacheKey {
                 node_id: WidgetId::from_u128(10_000 + index as u128),
                 width_bits: Some(100.0f32.to_bits()),
+                segment_hash: None,
             },
             paragraph.clone(),
         );
@@ -775,6 +921,7 @@ fn resolved_paragraph_cache_obeys_entry_and_byte_limits() {
     let oversized_key = ResolvedParagraphCacheKey {
         node_id: WidgetId::from_u128(99_999),
         width_bits: Some(100.0f32.to_bits()),
+        segment_hash: None,
     };
     cache.insert(oversized_key, Arc::new(oversized));
     assert!(!cache.entries.contains_key(&oversized_key));

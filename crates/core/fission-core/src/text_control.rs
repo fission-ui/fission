@@ -145,6 +145,28 @@ pub(crate) fn text_input_scroll_node_id(ir: &CoreIR, root: WidgetId) -> Option<W
     text_scroll_nodes(ir, root).map(|(scroll_id, _, _)| scroll_id)
 }
 
+pub(crate) fn text_input_ancestor_scroll_node_id(
+    ir: &CoreIR,
+    root: WidgetId,
+    direction: FlexDirection,
+) -> Option<WidgetId> {
+    let mut current = ir.nodes.get(&root)?.parent;
+    while let Some(node_id) = current {
+        let node = ir.nodes.get(&node_id)?;
+        if matches!(
+            &node.op,
+            Op::Layout(LayoutOp::Scroll {
+                direction: scroll_direction,
+                ..
+            }) if *scroll_direction == direction
+        ) {
+            return Some(node_id);
+        }
+        current = node.parent;
+    }
+    None
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextControlError {
     MissingTextInput(WidgetId),
@@ -260,6 +282,58 @@ mod tests {
             TextRange::new("alpha", 0, 5).unwrap()
         );
         assert!(state.text_edit.get(second).is_none());
+    }
+
+    #[test]
+    fn text_input_finds_nearest_vertical_scroll_ancestor() {
+        let outer = WidgetId::explicit("editor.outer-scroll");
+        let inner = WidgetId::explicit("editor.inner-scroll");
+        let input = WidgetId::explicit("editor.text-input");
+        let mut ir = CoreIR::default();
+        text_input(&mut ir, input, "editable text");
+        ir.add_node(
+            inner,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Row,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![input],
+        );
+        ir.add_node(
+            outer,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Column,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+            }),
+            vec![inner],
+        );
+
+        assert_eq!(
+            text_input_ancestor_scroll_node_id(&ir, input, FlexDirection::Column),
+            Some(outer),
+        );
+        assert_eq!(
+            text_input_ancestor_scroll_node_id(&ir, input, FlexDirection::Row),
+            Some(inner),
+        );
     }
 
     #[test]

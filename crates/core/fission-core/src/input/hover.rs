@@ -1,5 +1,5 @@
 use crate::event::{InputEvent, PointerEvent};
-use crate::input::{ControllerContext, InputController};
+use crate::input::{text::TextInputController, ControllerContext, InputController};
 use crate::{ActionEnvelope, ActionId, ActionInput};
 use fission_ir::op::{PaintOp, RichTextAnnotation};
 use fission_ir::semantics::{ActionTrigger, MouseCursor};
@@ -13,6 +13,7 @@ pub struct HoverController;
 impl HoverController {
     pub fn clear(ctx: &mut ControllerContext, point: Option<LayoutPoint>) -> bool {
         ctx.interaction.pointer_position = None;
+        ctx.interaction.text_pointer_hover = None;
         Self::apply_hover_path(ctx, Vec::new(), point)
     }
 
@@ -24,7 +25,9 @@ impl HoverController {
             return false;
         };
         let next_path = Self::hover_path_at_point(ctx, point);
-        Self::apply_hover_path(ctx, next_path, Some(point))
+        let changed = Self::apply_hover_path(ctx, next_path.clone(), Some(point));
+        dispatch_hover_move_actions(ctx, &next_path, point);
+        changed
     }
 
     fn hover_path_at_point(ctx: &ControllerContext, point: LayoutPoint) -> Vec<WidgetId> {
@@ -126,17 +129,22 @@ impl HoverController {
 impl InputController for HoverController {
     fn handle_event(&mut self, ctx: &mut ControllerContext, event: &InputEvent) -> bool {
         match event {
+            InputEvent::Pointer(PointerEvent::Move {
+                point,
+                kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
+                ..
+            }) => {
+                ctx.interaction.pointer_position = Some(*point);
+                let next_path = Self::hover_path_at_point(ctx, *point);
+                let _ = Self::apply_hover_path(ctx, next_path.clone(), Some(*point));
+                dispatch_hover_move_actions(ctx, &next_path, *point);
+            }
             InputEvent::Pointer(PointerEvent::Down {
                 point,
                 kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
                 ..
             })
             | InputEvent::Pointer(PointerEvent::Up {
-                point,
-                kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
-                ..
-            })
-            | InputEvent::Pointer(PointerEvent::Move {
                 point,
                 kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
                 ..
@@ -149,6 +157,66 @@ impl InputController for HoverController {
             _ => {}
         }
         false
+    }
+}
+
+fn dispatch_hover_move_actions(
+    ctx: &mut ControllerContext,
+    hover_path: &[WidgetId],
+    point: LayoutPoint,
+) {
+    let mut text_input_hovered = false;
+    for node_id in hover_path {
+        let Some(node) = ctx.ir.nodes.get(node_id) else {
+            continue;
+        };
+        let Op::Semantics(semantics) = &node.op else {
+            continue;
+        };
+        let entries: Vec<_> = semantics
+            .actions
+            .entries
+            .iter()
+            .filter(|entry| entry.trigger == ActionTrigger::HoverMove)
+            .filter_map(|entry| {
+                entry
+                    .payload_data
+                    .as_ref()
+                    .map(|payload| (ActionId::from_u128(entry.action_id), payload.clone()))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+
+        let is_text_input = semantics.supports_text_editing();
+        let input = if is_text_input {
+            text_input_hovered = true;
+            let Some(byte_offset) = TextInputController::pointer_text_offset(ctx, *node_id, point)
+            else {
+                ctx.interaction.text_pointer_hover = None;
+                continue;
+            };
+            if ctx.interaction.text_pointer_hover == Some((*node_id, byte_offset)) {
+                continue;
+            }
+            ctx.interaction.text_pointer_hover = Some((*node_id, byte_offset));
+            ActionInput::TextPointerMoved {
+                byte_offset,
+                x: point.x,
+                y: point.y,
+            }
+        } else {
+            pointer_input(point)
+        };
+        let input = crate::input::scoped_action_input(ctx.ir, *node_id, input);
+        for (id, payload) in entries {
+            ctx.dispatched_actions
+                .push((*node_id, ActionEnvelope { id, payload }, input.clone()));
+        }
+    }
+    if !text_input_hovered {
+        ctx.interaction.text_pointer_hover = None;
     }
 }
 

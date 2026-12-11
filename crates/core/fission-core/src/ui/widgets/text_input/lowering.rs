@@ -1,8 +1,31 @@
 use super::*;
 
+fn text_chunks_match<'a>(text: &str, chunks: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut offset = 0;
+    for chunk in chunks {
+        let Some(remaining) = text.get(offset..) else {
+            return false;
+        };
+        let Some(remaining) = remaining.strip_prefix(chunk) else {
+            return false;
+        };
+        offset = text.len() - remaining.len();
+    }
+    offset == text.len()
+}
+
 impl Lower for TextInput {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let input_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
+        if self.coalesce_rebuilds_while_typing
+            && self.show_cursor
+            && !self.obscure_text
+            && self.highlight_ranges.is_empty()
+            && self.display_breaks.is_empty()
+            && self.paragraph_styles.is_empty()
+        {
+            cx.mark_coalesced_text_input(input_id);
+        }
         let is_focused = cx.runtime_state.interaction.is_focused(input_id);
         let is_hovered = cx.runtime_state.interaction.is_hovered(input_id);
 
@@ -13,12 +36,15 @@ impl Lower for TextInput {
             .as_ref()
             .map(|value| value.text.as_str())
             .unwrap_or(self.value.as_str());
-        let controlled_selection = self.editing_value.as_ref().map(|value| {
-            (
-                value.selection.extent.utf8_offset(),
-                value.selection.base.utf8_offset(),
-            )
-        });
+        let controlled_selection = self
+            .selection
+            .or_else(|| self.editing_value.as_ref().map(|value| value.selection))
+            .map(|selection| {
+                (
+                    clamp_text_offset(model_text, selection.extent.utf8_offset()),
+                    clamp_text_offset(model_text, selection.base.utf8_offset()),
+                )
+            });
         let session = cx.runtime_state.text_edit.get(input_id);
         let pending_model_transform = session.is_some_and(|state| {
             state.pending_model_sync
@@ -57,9 +83,8 @@ impl Lower for TextInput {
                 )
             }
         };
-        let model_selection = retained_session
-            .map(selection_for)
-            .or(controlled_selection)
+        let model_selection = controlled_selection
+            .or_else(|| retained_session.map(selection_for))
             .or_else(|| session.map(selection_for))
             .unwrap_or((model_text.len(), model_text.len()));
         let semantic_value = retained_session
@@ -374,9 +399,13 @@ impl Lower for TextInput {
                 if let Some((display, _)) = &session_display {
                     combined = display.clone();
                 }
-                let (caret, anchor) = retained_session
-                    .map(|state| (state.caret, state.anchor))
-                    .unwrap_or(model_selection);
+                let (caret, anchor) = if controlled_selection.is_some() {
+                    model_selection
+                } else {
+                    retained_session
+                        .map(|state| (state.caret, state.anchor))
+                        .unwrap_or(model_selection)
+                };
                 let masked = Self::mask_text(&combined, self.obscuring_character);
                 let mapped_caret = Self::masked_byte_offset(&combined, &masked, caret);
                 let mapped_anchor = Self::masked_byte_offset(&combined, &masked, anchor);
@@ -384,9 +413,13 @@ impl Lower for TextInput {
             } else {
                 match session_display.as_ref() {
                     Some((combined, preedit_range)) => {
-                        let (caret, anchor) = retained_session
-                            .map(|state| (state.caret, state.anchor))
-                            .unwrap_or(model_selection);
+                        let (caret, anchor) = if controlled_selection.is_some() {
+                            model_selection
+                        } else {
+                            retained_session
+                                .map(|state| (state.caret, state.anchor))
+                                .unwrap_or(model_selection)
+                        };
                         let cursor_range =
                             retained_session.and_then(|state| state.display_preedit_cursor_range());
                         let preedit_range = (*preedit_range).or_else(|| {
@@ -464,6 +497,10 @@ impl Lower for TextInput {
                 })
         };
         let needs_default_paragraph_style = !paragraph_styles_for_paint.is_empty()
+            // TextInput keeps the document as one logical value, but shaping
+            // each hard line independently lets the renderer reuse unchanged
+            // paragraph layouts after an edit elsewhere in the file.
+            || (self.multiline && !self.obscure_text && model_text.contains('\n'))
             || self.text_align != IrTextAlign::Start
             || self.text_direction != fission_ir::op::TextDirection::Auto;
         if needs_default_paragraph_style
@@ -519,11 +556,7 @@ impl Lower for TextInput {
         } else if let Some(styled) = &self.styled_runs {
             // Preserve syntax colouring while letting the widget-level typography
             // define the default family/weight/spacing.
-            let styled_text = styled
-                .iter()
-                .map(|run| run.text.as_str())
-                .collect::<String>();
-            if styled_text == display_text {
+            if text_chunks_match(&display_text, styled.iter().map(|run| run.text.as_str())) {
                 runs = styled
                     .iter()
                     .cloned()
@@ -1161,6 +1194,13 @@ impl Lower for TextInput {
                 );
             }
         }
+        if let Some(env) = &self.on_tap {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::Default,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
         if let Some(env) = &self.on_input {
             semantics.actions.entries.push(fission_ir::ActionEntry {
                 trigger: fission_ir::semantics::ActionTrigger::TextChanged,
@@ -1171,6 +1211,20 @@ impl Lower for TextInput {
         if let Some(env) = &self.on_cursor_change {
             semantics.actions.entries.push(fission_ir::ActionEntry {
                 trigger: fission_ir::semantics::ActionTrigger::CursorChange,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
+        if let Some(env) = &self.on_hover_move {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::HoverMove,
+                action_id: env.id.as_u128(),
+                payload_data: Some(env.payload.clone()),
+            });
+        }
+        if let Some(env) = &self.on_hover_exit {
+            semantics.actions.entries.push(fission_ir::ActionEntry {
+                trigger: fission_ir::semantics::ActionTrigger::HoverExit,
                 action_id: env.id.as_u128(),
                 payload_data: Some(env.payload.clone()),
             });
@@ -1235,6 +1289,7 @@ impl Lower for TextInput {
                 spell_check_configuration: self.spell_check_configuration.clone(),
                 custom_input_formatters: self.custom_input_formatters.clone(),
                 select_all_on_focus: self.select_all_on_focus,
+                controlled_selection: self.selection.is_some() || self.editing_value.is_some(),
                 scroll_policy: self.scroll_policy,
                 scroll_physics: self.scroll_physics,
                 form_id: self.form_id.clone(),
@@ -1242,5 +1297,23 @@ impl Lower for TextInput {
             }),
         );
         semantics_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text_chunks_match;
+
+    #[test]
+    fn text_chunks_match_without_joining_and_respect_utf8_boundaries() {
+        assert!(text_chunks_match("café 🦀", ["ca", "fé ", "🦀"]));
+        assert!(text_chunks_match("", std::iter::empty()));
+    }
+
+    #[test]
+    fn text_chunks_reject_mismatch_and_incomplete_values() {
+        assert!(!text_chunks_match("café", ["ca", "fo"]));
+        assert!(!text_chunks_match("café", ["ca"]));
+        assert!(!text_chunks_match("café", ["café", "!"]));
     }
 }

@@ -10,6 +10,15 @@ fn generated_starter_teaches_compose_as_the_default_authoring_api() {
     assert!(!APP_RS.contains("#[fission_reducer(Increment)]"));
 }
 
+#[test]
+fn generated_android_handoff_keeps_the_entry_symbol_out_of_the_app_crate() {
+    assert!(APP_LIB.contains("pub use fission::shell::AndroidApp;"));
+    assert!(APP_LIB.contains("pub fn run_with_android_app(app_handle: AndroidApp)"));
+    assert!(!APP_LIB.contains("unsafe"));
+    assert!(!APP_LIB.contains("#[no_mangle]"));
+    assert!(!APP_LIB.contains("#[unsafe(no_mangle)]"));
+}
+
 fn unique_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "fission-command-core-{name}-{}",
@@ -273,8 +282,12 @@ fn android_scaffold_uses_game_activity_text_host() {
     .unwrap();
     assert!(activity.contains("extends GameActivity"));
     assert!(activity.contains("com.google.androidgamesdk.GameActivity"));
+    assert!(activity.contains("onNewIntent(Intent intent)"));
+    assert!(activity.contains("nativeIncomingFile"));
+    assert!(activity.contains("descriptor.detachFd()"));
 
     let gradle = fs::read_to_string(dir.join("platforms/android/app/build.gradle.kts")).unwrap();
+    assert!(gradle.contains("abiFilters += listOf(\"arm64-v8a\")"));
     assert!(gradle.contains("org.jetbrains.kotlin:kotlin-bom:1.8.22"));
     assert!(gradle.contains("androidx.appcompat:appcompat:1.7.0"));
     assert!(gradle.contains("androidx.games:games-activity:4.4.0"));
@@ -283,13 +296,63 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(manifest.contains("rs.fission.runtime.FissionActivity"));
     assert!(manifest.contains("android:hasCode=\"true\""));
 
+    let entry_manifest =
+        fs::read_to_string(dir.join("platforms/android/native-entry/Cargo.toml")).unwrap();
+    assert!(entry_manifest.contains("[workspace]"));
+    assert!(entry_manifest.contains("path = \"../../..\""));
+    let entrypoint =
+        fs::read_to_string(dir.join("platforms/android/native-entry/src/lib.rs")).unwrap();
+    assert!(entrypoint.contains("#[unsafe(no_mangle)]"));
+    assert!(entrypoint.contains(
+        "// SAFETY: Android activity loading requires this unique exported symbol and signature."
+    ));
+    assert!(!entrypoint.contains("unsafe {"));
+    assert!(entrypoint.contains("run_with_android_app(app_handle)"));
+
     for script in ["package-apk.sh", "package-aab.sh"] {
         let package = fs::read_to_string(dir.join("platforms/android").join(script)).unwrap();
         assert!(package.contains("CXX_aarch64_linux_android"));
         assert!(package.contains("aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang++"));
+        assert!(package.contains("--manifest-path \"$SCRIPT_DIR/native-entry/Cargo.toml\""));
     }
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn incoming_file_associations_are_opt_in_for_native_targets() {
+    let project = FissionProject {
+        app: AppConfig {
+            name: "Incoming File Demo".to_string(),
+            app_id: "com.example.incoming_file".to_string(),
+            splash: None,
+        },
+        targets: BTreeSet::from([Target::Android, Target::Ios]),
+        capabilities: BTreeSet::from([PlatformCapability::IncomingFiles]),
+        native: NativeConfig::default(),
+    };
+
+    let android = render_android_manifest(&project);
+    assert!(android.contains("android.intent.action.VIEW"));
+    assert!(android.contains("android.intent.action.SEND_MULTIPLE"));
+    assert!(android.contains("android:mimeType=\"application/pdf\""));
+
+    let ios = render_ios_plist(&project, "incoming_file");
+    assert!(ios.contains("CFBundleDocumentTypes"));
+    assert!(ios.contains("com.adobe.pdf"));
+    let ios_host = render_ios_host_native_capabilities_swift();
+    assert!(ios_host.contains("sceneWillConnect(options:"));
+    assert!(ios_host.contains("sceneOpenURLContexts"));
+    assert!(ios_host.contains("fission_ios_receive_opened_file"));
+
+    let project_without_file_association = FissionProject {
+        capabilities: BTreeSet::new(),
+        ..project
+    };
+    assert!(!render_android_manifest(&project_without_file_association)
+        .contains("android.intent.action.VIEW"));
+    assert!(!render_ios_plist(&project_without_file_association, "incoming_file")
+        .contains("CFBundleDocumentTypes"));
 }
 
 #[test]

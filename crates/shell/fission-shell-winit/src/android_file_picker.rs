@@ -229,7 +229,7 @@ pub(crate) fn register_android_file_picker_capabilities(
     context: AndroidHostContext,
 ) {
     let host = context.clone();
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_if_absent(
         PICK_OPEN_FILES,
         move |request: PickOpenFilesRequest, ctx: CapabilityCtx| {
             let host = host.clone();
@@ -260,7 +260,7 @@ pub(crate) fn register_android_file_picker_capabilities(
     );
 
     let host = context.clone();
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_if_absent(
         PICK_SAVE_FILE,
         move |request: PickSaveFileRequest, _| {
             let host = host.clone();
@@ -284,7 +284,7 @@ pub(crate) fn register_android_file_picker_capabilities(
         },
     );
 
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_if_absent(
         WRITE_PICKED_FILE,
         move |request: WritePickedFileRequest, ctx| {
             let host = context.clone();
@@ -313,7 +313,7 @@ pub(crate) fn register_android_file_picker_capabilities(
         },
     );
 
-    async_registry.register_operation_capability(
+    async_registry.register_operation_capability_if_absent(
         RELEASE_WRITABLE_FILE,
         |request: ReleaseWritableFileRequest, _| async move {
             saved_documents().lock().unwrap().remove(&request.file);

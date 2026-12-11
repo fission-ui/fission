@@ -13,19 +13,19 @@ use crate::effect::{
 };
 use crate::env::{RuntimeState, VideoStatus};
 use crate::registry::{
-    ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind, TimerResource,
-    VideoRegistration,
+    ActionRegistry, ResourcePolicy, RuntimeResourceDeclaration, RuntimeResourceKind,
+    TimerMissedTickPolicy, TimerResource, VideoRegistration,
 };
-use crate::ui::custom_render::downcast_render_object;
 use crate::{BoxedReducer, EffectCallbackRegistry};
 use crate::{
     Clipboard, Clock, CurrentTime, ImeHandler, InputEvent, KeyCode, KeyEvent, PointerButton,
-    PointerEvent, ResourceExecutionContext,
+    PointerEvent, PointerId, ResourceExecutionContext,
 };
 use anyhow::{anyhow, Context, Result};
 use fission_diagnostics::prelude as diag;
 use fission_ir::{CoreIR, FlexDirection, FocusPolicy, LayoutOp, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect, LayoutSize, LayoutSnapshot, TextMeasurer};
+use glam::{Mat4, Vec4};
 use serde_json;
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -52,6 +52,7 @@ enum ActiveResourceKind {
         payload: Vec<u8>,
         on_tick: Option<ActionEnvelope>,
         next_fire_at: CurrentTime,
+        missed_tick_policy: TimerMissedTickPolicy,
     },
 }
 
@@ -96,6 +97,15 @@ fn focus_semantic_anchor(ir: &CoreIR, node_id: WidgetId) -> Option<FocusSemantic
     })?
 }
 
+fn intersect_layout_rect(first: LayoutRect, second: LayoutRect) -> Option<LayoutRect> {
+    let left = first.x().max(second.x());
+    let top = first.y().max(second.y());
+    let right = first.right().min(second.right());
+    let bottom = first.bottom().min(second.bottom());
+    (right > left && bottom > top)
+        .then(|| LayoutRect::new(left, top, right - left, bottom - top))
+}
+
 fn focus_candidates(
     ir: &CoreIR,
     anchor: &FocusSemanticAnchor,
@@ -127,6 +137,16 @@ enum ScrollIntoViewOutcome {
     Applied { changed: bool },
     Retry,
     Ignored,
+}
+
+/// Outcome metadata from processing one input event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputOutcome {
+    /// A custom render object consumed the event.
+    ///
+    /// Native shells should rebuild after a consumed pointer move because the
+    /// render object may have changed state outside the ordinary widget tree.
+    pub custom_render_object_handled: bool,
 }
 
 /// The core runtime that owns application state, reducers, and the effect queue.
@@ -206,18 +226,36 @@ pub struct Runtime {
     pending_text_form_validation: Vec<String>,
     /// Last completed viewport for the currently focused text input. A resize
     /// can hide its retained caret without generating a new text-edit event.
-    last_focused_text_input_viewport: Option<(WidgetId, LayoutSize)>,
+    last_focused_text_input_viewport: Option<(WidgetId, Vec<(WidgetId, LayoutSize)>)>,
     /// Active focus barriers and the targets restored as each barrier closes.
     focus_barriers: Vec<FocusBarrierFrame>,
     /// Semantic identity used to restore focus when a responsive rebuild
     /// replaces the focused widget with another widget serving the same role.
     focus_semantic_anchor: Option<FocusSemanticAnchor>,
+    /// Autofocus controls currently present in the last reconciled tree.
+    /// Newly mounted controls may request focus once without stealing it on
+    /// every later rebuild after the user deliberately moves elsewhere.
+    autofocus_nodes: HashSet<WidgetId>,
+    /// Custom render objects that own active pointer sequences.
+    custom_pointer_captures: HashMap<PointerId, CustomPointerCapture>,
     /// Monotonically increasing counter for deterministic request id generation.
     pub next_req_id: u64,
     /// Declarative runtime resources that currently exist.
     active_resources: HashMap<String, ActiveResource>,
     /// Monotonically increasing generation counter for runtime resources.
     next_resource_generation: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CustomPointerCapture {
+    node_id: WidgetId,
+    button: PointerButton,
+    forward_touch_to_viewport: bool,
+    viewport_node_id: Option<WidgetId>,
+    viewport_claimed: bool,
+    kind: crate::event::PointerKind,
+    last_point: LayoutPoint,
+    modifiers: u8,
 }
 
 impl Default for Runtime {
@@ -245,6 +283,8 @@ impl Default for Runtime {
             last_focused_text_input_viewport: None,
             focus_barriers: Vec::new(),
             focus_semantic_anchor: None,
+            autofocus_nodes: HashSet::new(),
+            custom_pointer_captures: HashMap::new(),
             next_req_id: 0,
             active_resources: HashMap::new(),
             next_resource_generation: 1,
@@ -374,7 +414,7 @@ impl Runtime {
         }
 
         let current = self.runtime_state.interaction.focused;
-        let next = if let Some(barrier_id) = active_barriers.last().copied() {
+        let mut next = if let Some(barrier_id) = active_barriers.last().copied() {
             current
                 .filter(|id| {
                     is_enabled_focus_node(ir, *id) && is_descendant_or_self(ir, *id, barrier_id)
@@ -404,6 +444,33 @@ impl Runtime {
         } else {
             current.filter(|id| is_enabled_focus_node(ir, *id))
         };
+
+        let focusable_nodes = get_all_focusable_nodes(ir);
+        let newly_mounted_autofocus = focusable_nodes.iter().copied().find(|id| {
+            let is_autofocus = matches!(
+                ir.nodes.get(id).map(|node| &node.op),
+                Some(Op::Semantics(semantics))
+                    if semantics.autofocus && !semantics.disabled
+            );
+            is_autofocus
+                && !self.autofocus_nodes.contains(id)
+                && active_barriers
+                    .last()
+                    .is_none_or(|barrier| is_descendant_or_self(ir, *id, *barrier))
+        });
+        self.autofocus_nodes = focusable_nodes
+            .into_iter()
+            .filter(|id| {
+                matches!(
+                    ir.nodes.get(id).map(|node| &node.op),
+                    Some(Op::Semantics(semantics))
+                        if semantics.autofocus && !semantics.disabled
+                )
+            })
+            .collect();
+        if let Some(autofocus_id) = newly_mounted_autofocus {
+            next = Some(autofocus_id);
+        }
 
         if current == next {
             return Ok(focus_changed);
@@ -835,6 +902,7 @@ impl Runtime {
                 payload,
                 on_tick,
                 next_fire_at,
+                missed_tick_policy,
             } = &mut resource.kind
             {
                 let Some(action) = on_tick.clone() else {
@@ -842,9 +910,25 @@ impl Runtime {
                 };
 
                 let interval_ms = (*interval_ms).max(1);
-                while now >= *next_fire_at {
-                    ticks.push((action.clone(), payload.clone()));
-                    *next_fire_at = next_fire_at.saturating_add(interval_ms);
+                if now >= *next_fire_at {
+                    match missed_tick_policy {
+                        TimerMissedTickPolicy::CatchUp => {
+                            while now >= *next_fire_at {
+                                ticks.push((action.clone(), payload.clone()));
+                                *next_fire_at = next_fire_at.saturating_add(interval_ms);
+                            }
+                        }
+                        TimerMissedTickPolicy::Coalesce => {
+                            ticks.push((action.clone(), payload.clone()));
+                            // Deadline-style UI timers carry no value for old
+                            // intervals. Skip elapsed deadlines before the
+                            // current reducer can reconcile its next state.
+                            let elapsed = now.saturating_sub(*next_fire_at);
+                            let elapsed_intervals = (elapsed / interval_ms).saturating_add(1);
+                            *next_fire_at = next_fire_at
+                                .saturating_add(interval_ms.saturating_mul(elapsed_intervals));
+                        }
+                    }
                 }
             }
         }
@@ -991,13 +1075,55 @@ impl Runtime {
         // from the controlled model value rather than reviving a stale edit buffer. Text meant to
         // survive removal is kept by its restoration id, not its session.
         self.runtime_state.text_edit.states.retain(|id, _| {
-            ir.nodes.get(id).is_some_and(|node| {
+            let semantic_input = ir.nodes.get(id).is_some_and(|node| {
                 matches!(
                     &node.op,
                     Op::Semantics(semantics) if semantics.supports_text_editing()
                 )
-            })
+            });
+            let mut current_id = Some(*id);
+            let mut custom_input = false;
+            while let Some(node_id) = current_id {
+                if ir
+                    .custom_render_objects
+                    .get(&node_id)
+                    .and_then(crate::ui::custom_render::downcast_render_object)
+                    .is_some_and(|render_object| render_object.uses_text_edit_pipeline())
+                {
+                    custom_input = true;
+                    break;
+                }
+                current_id = ir.nodes.get(&node_id).and_then(|node| node.parent);
+            }
+            semantic_input || custom_input
         });
+        for (id, node) in &ir.nodes {
+            let Op::Semantics(semantics) = &node.op else {
+                continue;
+            };
+            if !semantics.supports_text_editing()
+                || !ir
+                    .custom_render_objects
+                    .get(id)
+                    .and_then(crate::ui::widgets::text_input::downcast_text_input_runtime_config)
+                    .is_some_and(|config| config.controlled_selection)
+            {
+                continue;
+            }
+            let Some((anchor, caret)) = semantics.text_selection else {
+                continue;
+            };
+            let selection_changed = self.runtime_state.text_edit.sync_controlled_selection(
+                *id,
+                semantics.value.as_deref().unwrap_or_default(),
+                anchor,
+                caret,
+            );
+            if selection_changed && self.runtime_state.interaction.is_focused(*id) {
+                self.pending_text_scroll
+                    .push((*id, crate::TextScrollCommand::Caret));
+            }
+        }
         self.runtime_state.viewport.reconcile(ir);
         self.runtime_state.range_slider.reconcile(ir);
         crate::selection::reconcile_selection_state(&mut self.runtime_state.selectable_text, ir);
@@ -1065,8 +1191,28 @@ impl Runtime {
         needs_follow_up_frame |= self.reveal_new_active_descendants(ir, layout);
         needs_follow_up_frame |= self.apply_pending_selection_regions(ir);
         needs_follow_up_frame |= self.apply_pending_text_editing(ir, layout);
-        needs_follow_up_frame |=
-            self.auto_scroll_focused_text_input_after_viewport_change(ir, layout);
+        let focused_text_edit_before_layout = self
+            .runtime_state
+            .interaction
+            .focused
+            .filter(|input_id| {
+                crate::text_control::text_input_scroll_node_id(ir, *input_id).is_some()
+            })
+            .filter(|input_id| {
+                self.runtime_state
+                    .text_edit
+                    .get(*input_id)
+                    .is_some_and(|state| state.pending_model_sync)
+            });
+        needs_follow_up_frame |= self.auto_scroll_focused_text_input_after_layout(ir, layout);
+        if focused_text_edit_before_layout.is_some_and(|input_id| {
+            self.runtime_state
+                .text_edit
+                .get(input_id)
+                .is_some_and(|state| !state.pending_model_sync)
+        }) {
+            self.update_focused_ime_state(ir, layout);
+        }
         needs_follow_up_frame |= self.apply_pending_text_scroll(ir, layout);
         needs_follow_up_frame |= self.apply_pending_text_form_validation(ir);
         let current_time = self.clock().current_time();
@@ -1149,7 +1295,7 @@ impl Runtime {
         changed
     }
 
-    fn auto_scroll_focused_text_input_after_viewport_change(
+    fn auto_scroll_focused_text_input_after_layout(
         &mut self,
         ir: &CoreIR,
         layout: &LayoutSnapshot,
@@ -1162,7 +1308,7 @@ impl Runtime {
             self.last_focused_text_input_viewport = None;
             return false;
         };
-        let Some(viewport_size) = layout
+        let Some(inner_viewport_size) = layout
             .get_node_geometry(scroll_id)
             .map(|geometry| geometry.rect.size)
         else {
@@ -1170,10 +1316,49 @@ impl Runtime {
             return false;
         };
 
+        let mut viewport_sizes = vec![(scroll_id, inner_viewport_size)];
+        if let Some(ancestor_scroll_id) = crate::text_control::text_input_ancestor_scroll_node_id(
+            ir,
+            input_id,
+            FlexDirection::Column,
+        ) {
+            if let Some(size) = layout
+                .get_node_geometry(ancestor_scroll_id)
+                .map(|geometry| geometry.rect.size)
+            {
+                viewport_sizes.push((ancestor_scroll_id, size));
+            }
+        }
+
         let viewport_changed =
-            self.last_focused_text_input_viewport != Some((input_id, viewport_size));
-        self.last_focused_text_input_viewport = Some((input_id, viewport_size));
-        if !viewport_changed {
+            self.last_focused_text_input_viewport != Some((input_id, viewport_sizes.clone()));
+        self.last_focused_text_input_viewport = Some((input_id, viewport_sizes));
+        let current_text_layout = self
+            .runtime_state
+            .text_edit
+            .get(input_id)
+            .map(|state| {
+                if !state.pending_model_sync {
+                    return (true, false);
+                }
+                let model_value_changed = ir
+                    .nodes
+                    .get(&input_id)
+                    .and_then(|node| match &node.op {
+                        Op::Semantics(semantics) => semantics.value.as_deref(),
+                        _ => None,
+                    })
+                    .is_some_and(|value| value != state.last_model_text);
+                let has_current_composition =
+                    state.preedit.is_some() || state.platform_composing.is_some();
+                let layout_matches_edit = model_value_changed || has_current_composition;
+                (layout_matches_edit, layout_matches_edit)
+            })
+            // A text field without a retained editing session still has a
+            // current declarative value. Preserve viewport-change scrolling
+            // for that initial/unfocused-session case.
+            .unwrap_or((true, false));
+        if !current_text_layout.0 || (!viewport_changed && !current_text_layout.1) {
             return false;
         }
 
@@ -1194,7 +1379,10 @@ impl Runtime {
             measurer: self.measurer.as_ref(),
             dispatched_actions: Vec::new(),
         };
-        crate::input::text::TextInputController::auto_scroll_textinput(&mut context, input_id)
+        crate::input::text::TextInputController::auto_scroll_textinput_after_layout(
+            &mut context,
+            input_id,
+        )
     }
 
     fn apply_pending_selection_regions(&mut self, ir: &CoreIR) -> bool {
@@ -1399,6 +1587,19 @@ impl Runtime {
         Ok(handled)
     }
 
+    /// Patches the current live text value into an opted-in TextInput's IR.
+    ///
+    /// Native shells use this between full component rebuilds while a large
+    /// editor is being typed into. Unsupported TextInput projections return
+    /// `false`, requiring the shell to use its normal rebuild path.
+    #[doc(hidden)]
+    pub fn patch_coalesced_text_input(&self, ir: &mut CoreIR, input_id: WidgetId) -> bool {
+        let Some(state) = self.runtime_state.text_edit.get(input_id) else {
+            return false;
+        };
+        crate::ui::widgets::text_input::patch_live_text_input(ir, input_id, state)
+    }
+
     fn apply_pending_text_scroll(&mut self, ir: &CoreIR, layout: &LayoutSnapshot) -> bool {
         let pending = std::mem::take(&mut self.pending_text_scroll);
         let mut changed = false;
@@ -1461,6 +1662,21 @@ impl Runtime {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
     ) -> Result<()> {
+        self.handle_input_with_outcome(event, ir, layout)
+            .map(|_| ())
+    }
+
+    /// Handles input and reports whether a custom render object consumed it.
+    ///
+    /// Shells can use this to avoid rebuilding the retained widget tree for
+    /// pointer movement that did not change hover state, while still
+    /// invalidating when an app-owned render object handles the raw event.
+    pub fn handle_input_with_outcome(
+        &mut self,
+        event: InputEvent,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+    ) -> Result<InputOutcome> {
         use crate::hit_test::{
             find_neighbor_focus_node, find_next_focus_node, hit_test_with_viewports, FocusDirection,
         };
@@ -1474,6 +1690,8 @@ impl Runtime {
         use crate::ui::custom_render::downcast_render_object;
 
         self.reconcile_focus_with_layout(ir, layout)?;
+        self.custom_pointer_captures
+            .retain(|_, capture| ir.custom_render_objects.contains_key(&capture.node_id));
         crate::input::update_focus_modality(&mut self.runtime_state.interaction, &event);
         let cancelled_pointer_sequence = crate::input::gesture::cancel_unavailable_pointer_sequence(
             ir,
@@ -1482,7 +1700,7 @@ impl Runtime {
         );
         if cancelled_pointer_sequence && matches!(&event, InputEvent::Pointer(_)) {
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
         let input_time = self.clock().current_time();
 
@@ -1549,7 +1767,7 @@ impl Runtime {
                     &input,
                 )?;
                 self.update_focused_ime_state(ir, layout);
-                return Ok(());
+                return Ok(InputOutcome::default());
             }
         }
 
@@ -1583,133 +1801,330 @@ impl Runtime {
         // check whether any ancestor carries a custom render object.  The
         // first one that returns `handled = true` short-circuits the entire
         // standard controller chain.
-        let pointer_targets_scrollbar = match &event {
-            InputEvent::Pointer(PointerEvent::Down { point, button, .. })
-                if matches!(button, PointerButton::Primary) =>
-            {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Move { .. })
-            | InputEvent::Pointer(PointerEvent::Up { .. }) => {
-                self.runtime_state.gesture.scrollbar_drag.is_some()
-            }
-            InputEvent::Pointer(PointerEvent::Scroll { point, .. }) => {
-                scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
-            }
+        let pointer_has_custom_capture = match &event {
+            InputEvent::Pointer(pointer_event) => Self::pointer_event_id(pointer_event)
+                .is_some_and(|pointer_id| self.custom_pointer_captures.contains_key(&pointer_id)),
             _ => false,
         };
+        let pointer_targets_scrollbar = !pointer_has_custom_capture
+            && match &event {
+                InputEvent::Pointer(PointerEvent::Down { point, button, .. })
+                    if matches!(button, PointerButton::Primary) =>
+                {
+                    scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
+                }
+                InputEvent::Pointer(PointerEvent::Move { pointer_id, .. })
+                | InputEvent::Pointer(PointerEvent::Up { pointer_id, .. }) => self
+                    .runtime_state
+                    .gesture
+                    .scrollbar_drag
+                    .is_some_and(|drag| drag.pointer_id == *pointer_id),
+                InputEvent::Pointer(PointerEvent::Scroll { point, .. }) => {
+                    scrollbar_hit_test(ir, layout, &self.runtime_state.scroll, *point).is_some()
+                }
+                _ => false,
+            };
 
         if !pointer_targets_scrollbar {
-            if let Some(point) = Self::event_point(&event) {
-                if let Some(hit_node_id) = hit_test_with_viewports(
-                    ir,
-                    layout,
-                    &self.runtime_state.scroll,
-                    &self.runtime_state.viewport,
-                    point,
-                ) {
-                    // Find the custom render object for this click.  Walk up from the
-                    // hit node first; if not found, check all registered render objects
-                    // by rect containment (the hit may be on a wrapper node above the
-                    // InternalRenderNode's lowered subtree).
-                    let mut target_ro: Option<(WidgetId, &fission_ir::AnyRenderObject)> = None;
-                    {
-                        let mut walk = Some(hit_node_id);
-                        while let Some(nid) = walk {
-                            if let Some(ro) = ir.custom_render_objects.get(&nid) {
-                                target_ro = Some((nid, ro));
+            if let (Some(point), InputEvent::Pointer(pointer_event)) =
+                (Self::event_point(&event), &event)
+            {
+                let pointer_id = Self::pointer_event_id(pointer_event);
+                let captured_node_id = pointer_id.and_then(|id| {
+                    self.custom_pointer_captures
+                        .get(&id)
+                        .map(|capture| capture.node_id)
+                });
+                let mut hit_node_id = None;
+                let mut target_ro: Option<(WidgetId, &fission_ir::AnyRenderObject)> =
+                    captured_node_id.and_then(|id| {
+                        ir.custom_render_objects.get(&id).map(|object| (id, object))
+                    });
+
+                if target_ro.is_none() {
+                    hit_node_id = hit_test_with_viewports(
+                        ir,
+                        layout,
+                        &self.runtime_state.scroll,
+                        &self.runtime_state.viewport,
+                        point,
+                    );
+                    if let Some(hit_node) = hit_node_id {
+                        let mut walk = Some(hit_node);
+                        while let Some(node_id) = walk {
+                            if let Some(object) = ir.custom_render_objects.get(&node_id) {
+                                target_ro = Some((node_id, object));
                                 break;
                             }
-                            walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                        }
-                    }
-                    if target_ro.is_none() {
-                        for (ro_nid, ro) in &ir.custom_render_objects {
-                            if let Some(rect) = layout.get_node_rect(*ro_nid) {
-                                if rect.contains(point) {
-                                    target_ro = Some((*ro_nid, ro));
-                                    break;
-                                }
-                            }
+                            walk = ir.nodes.get(&node_id).and_then(|node| node.parent);
                         }
                     }
 
-                    if let Some((nid, any_ro)) = target_ro {
-                        if let Some(render_obj) = downcast_render_object(any_ro) {
-                            let mut node_rect = layout
-                                .get_node_rect(nid)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                            // Adjust node_rect by ancestor scroll offsets so it reflects
-                            // the VISUAL position, matching the screen-coordinate click.
+                    if target_ro.is_none() {
+                        for (node_id, object) in &ir.custom_render_objects {
+                            if Self::visual_node_rect(
+                                ir,
+                                layout,
+                                &self.runtime_state.scroll,
+                                &self.runtime_state.viewport,
+                                *node_id,
+                            )
+                            .is_some_and(|rect| rect.contains(point))
                             {
-                                let mut walk = ir.nodes.get(&nid).and_then(|n| n.parent);
-                                while let Some(pid) = walk {
-                                    if let Some(pnode) = ir.nodes.get(&pid) {
-                                        if let fission_ir::Op::Layout(
-                                            fission_ir::LayoutOp::Scroll { direction, .. },
-                                        ) = &pnode.op
-                                        {
-                                            let off = self.runtime_state.scroll.get_offset(pid);
-                                            match direction {
-                                                fission_ir::FlexDirection::Row => {
-                                                    node_rect.origin.x -= off
-                                                }
-                                                fission_ir::FlexDirection::Column => {
-                                                    node_rect.origin.y -= off
-                                                }
+                                target_ro = Some((*node_id, object));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some((node_id, any_object)) = target_ro {
+                    if let Some(render_object) = downcast_render_object(any_object) {
+                        let node_layout_rect = layout
+                            .get_node_rect(node_id)
+                            .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+                        let node_rect = Self::visual_node_rect(
+                            ir,
+                            layout,
+                            &self.runtime_state.scroll,
+                            &self.runtime_state.viewport,
+                            node_id,
+                        )
+                        .unwrap_or(node_layout_rect);
+                        let node_space_point = crate::hit_test::point_to_node_space(
+                            ir,
+                            layout,
+                            &self.runtime_state.scroll,
+                            &self.runtime_state.viewport,
+                            node_id,
+                            point,
+                        );
+                        let local_point = LayoutPoint::new(
+                            node_space_point.x - node_layout_rect.origin.x,
+                            node_space_point.y - node_layout_rect.origin.y,
+                        );
+                        let hit_result = render_object.hit_test(local_point, node_layout_rect);
+                        let captured = pointer_id.is_some_and(|id| {
+                            self.custom_pointer_captures
+                                .get(&id)
+                                .is_some_and(|capture| capture.node_id == node_id)
+                        });
+
+                        if hit_result.hit || captured {
+                            let existing_capture = pointer_id.and_then(|id| {
+                                self.custom_pointer_captures.get(&id).cloned()
+                            });
+                            let is_touch_event = matches!(
+                                pointer_event,
+                                PointerEvent::Down {
+                                    kind: crate::event::PointerKind::Touch,
+                                    ..
+                                } | PointerEvent::Move {
+                                    kind: crate::event::PointerKind::Touch,
+                                    ..
+                                } | PointerEvent::Up {
+                                    kind: crate::event::PointerKind::Touch,
+                                    ..
+                                } | PointerEvent::Cancel {
+                                    kind: crate::event::PointerKind::Touch,
+                                    ..
+                                }
+                            );
+                            if let (Some(pointer_id), Some(capture)) =
+                                (pointer_id, existing_capture.as_ref())
+                            {
+                                if capture.forward_touch_to_viewport && is_touch_event {
+                                    if let Some(active) =
+                                        self.custom_pointer_captures.get_mut(&pointer_id)
+                                    {
+                                        match pointer_event {
+                                            PointerEvent::Down {
+                                                point, modifiers, ..
                                             }
+                                            | PointerEvent::Move {
+                                                point, modifiers, ..
+                                            }
+                                            | PointerEvent::Up {
+                                                point, modifiers, ..
+                                            }
+                                            | PointerEvent::Cancel {
+                                                point, modifiers, ..
+                                            } => {
+                                                active.last_point = *point;
+                                                active.modifiers = *modifiers;
+                                            }
+                                            _ => {}
                                         }
-                                        walk = pnode.parent;
-                                    } else {
-                                        break;
+                                    }
+                                    let viewport_handled =
+                                        self.handle_viewport_input(ir, layout, &event)?;
+                                    if viewport_handled {
+                                        if let Some(viewport_id) = capture.viewport_node_id {
+                                            self.cancel_viewport_custom_pointer_captures(
+                                                ir,
+                                                layout,
+                                                viewport_id,
+                                            )?;
+                                        }
+                                    }
+                                    let claimed = self
+                                        .custom_pointer_captures
+                                        .get(&pointer_id)
+                                        .is_some_and(|active| active.viewport_claimed);
+                                    if claimed {
+                                        if matches!(
+                                            pointer_event,
+                                            PointerEvent::Up { .. } | PointerEvent::Cancel { .. }
+                                        ) {
+                                            self.custom_pointer_captures.remove(&pointer_id);
+                                            self.runtime_state.interaction.pressed.clear();
+                                            self.runtime_state.interaction.last_down_point = None;
+                                        }
+                                        self.update_focused_ime_state(ir, layout);
+                                        return Ok(InputOutcome {
+                                            custom_render_object_handled: true,
+                                        });
                                     }
                                 }
                             }
-                            let result = render_obj.handle_event(nid, &event, node_rect);
-                            if result.handled {
-                                // Set focus to this node so keyboard events route here
+
+                            let pointer = crate::ui::custom_render::CustomPointerEvent {
+                                event: pointer_event.clone(),
+                                local_point,
+                                hit_result,
+                                captured,
+                            };
+                            let crate::ui::custom_render::CustomPointerEventResult {
+                                result,
+                                capture_pointer,
+                                forward_touch_to_viewport,
+                                focus_target,
+                            } = render_object.handle_pointer_event(node_id, &pointer, node_rect);
+                            let handled = result.handled || captured;
+                            let is_down = matches!(pointer_event, PointerEvent::Down { .. });
+                            let mut forward_viewport_down = None;
+                            if let Some(pointer_id) = pointer_id {
+                                if is_down
+                                    && result.handled
+                                    && capture_pointer
+                                    && !self.custom_pointer_captures.contains_key(&pointer_id)
+                                {
+                                    if let PointerEvent::Down {
+                                        button,
+                                        kind,
+                                        point,
+                                        modifiers,
+                                        ..
+                                    } = pointer_event
+                                    {
+                                        let viewport_node_id =
+                                            (forward_touch_to_viewport
+                                                && matches!(
+                                                    kind,
+                                                    crate::event::PointerKind::Touch
+                                                ))
+                                            .then(|| Self::interactive_viewport_ancestor(ir, node_id))
+                                            .flatten();
+                                        let forward_touch_to_viewport =
+                                            viewport_node_id.is_some();
+                                        self.custom_pointer_captures.insert(
+                                            pointer_id,
+                                            CustomPointerCapture {
+                                                node_id,
+                                                button: (*button).clone(),
+                                                forward_touch_to_viewport,
+                                                viewport_node_id,
+                                                viewport_claimed: false,
+                                                kind: *kind,
+                                                last_point: *point,
+                                                modifiers: *modifiers,
+                                            },
+                                        );
+                                        if forward_touch_to_viewport {
+                                            forward_viewport_down =
+                                                viewport_node_id.map(|id| (pointer_id, id));
+                                        }
+                                    }
+                                }
+                                let release_capture = match pointer_event {
+                                    PointerEvent::Up { button, .. } => self
+                                        .custom_pointer_captures
+                                        .get(&pointer_id)
+                                        .is_some_and(|capture| capture.button == (*button).clone()),
+                                    PointerEvent::Cancel { .. } => true,
+                                    _ => false,
+                                };
+                                if release_capture {
+                                    self.custom_pointer_captures.remove(&pointer_id);
+                                }
+                            }
+
+                            if handled {
                                 if matches!(
-                                    event,
-                                    InputEvent::Pointer(PointerEvent::Down {
+                                    pointer_event,
+                                    PointerEvent::Down {
                                         button: PointerButton::Primary,
                                         ..
-                                    })
+                                    }
                                 ) {
+                                    let focus_source = hit_node_id.unwrap_or(node_id);
+                                    let requested_focus_target = focus_target.filter(|target| {
+                                        crate::hit_test::is_enabled_focus_node(ir, *target)
+                                    });
                                     self.set_focused_widget(
                                         ir,
-                                        Some(nid),
+                                        Some(requested_focus_target.unwrap_or_else(|| {
+                                            Self::custom_render_focus_target(
+                                                ir,
+                                                focus_source,
+                                                node_id,
+                                            )
+                                        })),
                                         crate::TextEditSource::Pointer,
                                     )?;
-                                    if let Some(ime_handler) = &self.ime_handler {
-                                        let accepts_text = render_obj.accepts_text_input();
-                                        ime_handler.set_ime_allowed(accepts_text);
-                                        if accepts_text {
-                                            if let Some(rect) =
-                                                render_obj.ime_cursor_area(node_rect)
-                                            {
-                                                ime_handler.set_ime_cursor_area(rect);
+                                    if requested_focus_target.is_none() {
+                                        if let Some(ime_handler) = &self.ime_handler {
+                                            let accepts_text = render_object.accepts_text_input();
+                                            ime_handler.set_ime_allowed(accepts_text);
+                                            if accepts_text {
+                                                if let Some(local_rect) = render_object
+                                                    .ime_cursor_area(node_layout_rect)
+                                                {
+                                                    if let Some(rect) = self
+                                                        .map_custom_render_local_rect(
+                                                            ir,
+                                                            layout,
+                                                            node_id,
+                                                            local_rect,
+                                                        )
+                                                    {
+                                                        ime_handler.set_ime_cursor_area(rect);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                                // Dispatch any actions the render object produced.
-                                for (target, envelope) in result.actions {
-                                    self.dispatch_node(envelope, target)?;
+                                self.dispatch_custom_event_result(ir, result)?;
+                                if let Some((pointer_id, viewport_node_id)) = forward_viewport_down
+                                {
+                                    let viewport_handled =
+                                        self.handle_viewport_input(ir, layout, &event)?;
+                                    self.runtime_state
+                                        .viewport
+                                        .allow_pan_for_pointer(pointer_id);
+                                    if viewport_handled {
+                                        self.cancel_viewport_custom_pointer_captures(
+                                            ir,
+                                            layout,
+                                            viewport_node_id,
+                                        )?;
+                                    }
                                 }
-                                self.dispatch_input_actions(
-                                    result
-                                        .input_actions
-                                        .into_iter()
-                                        .map(|(target, envelope, input)| {
-                                            let input = crate::input::scoped_action_input(
-                                                ir, target, input,
-                                            );
-                                            (target, envelope, input)
-                                        })
-                                        .collect(),
-                                )?;
                                 self.update_focused_ime_state(ir, layout);
-                                return Ok(());
+                                return Ok(InputOutcome {
+                                    custom_render_object_handled: true,
+                                });
                             }
                         }
                     }
@@ -1734,6 +2149,9 @@ impl Runtime {
                 while let Some(nid) = walk_id {
                     if let Some(any_ro) = ir.custom_render_objects.get(&nid) {
                         if let Some(render_obj) = downcast_render_object(any_ro) {
+                            if render_obj.uses_text_edit_pipeline() {
+                                break;
+                            }
                             let node_rect = layout
                                 .get_node_rect(nid)
                                 .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
@@ -1755,7 +2173,9 @@ impl Runtime {
                                         .collect(),
                                 )?;
                                 self.update_focused_ime_state(ir, layout);
-                                return Ok(());
+                                return Ok(InputOutcome {
+                                    custom_render_object_handled: true,
+                                });
                             }
                         }
                     }
@@ -1824,7 +2244,7 @@ impl Runtime {
                     Some(controller),
                     "editable combobox activation must retain controller focus"
                 );
-                return Ok(());
+                return Ok(InputOutcome::default());
             }
         }
 
@@ -1852,7 +2272,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         let (viewport_handled, viewport_actions) = {
@@ -1872,6 +2292,16 @@ impl Runtime {
         };
         self.dispatch_input_actions(viewport_actions)?;
         if viewport_handled {
+            let captured_viewport = match &event {
+                InputEvent::Pointer(pointer_event) => Self::pointer_event_id(pointer_event)
+                    .and_then(|pointer_id| {
+                        self.runtime_state.viewport.captured_viewport(pointer_id)
+                    }),
+                _ => None,
+            };
+            if let Some(viewport_id) = captured_viewport {
+                self.cancel_viewport_custom_pointer_captures(ir, layout, viewport_id)?;
+            }
             if matches!(
                 event,
                 InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
@@ -1880,7 +2310,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         let mut pointer_select_all_target = None;
@@ -1928,6 +2358,15 @@ impl Runtime {
                             }
                             break;
                         }
+                    }
+                    if ir
+                        .custom_render_objects
+                        .get(&node_id)
+                        .and_then(crate::ui::custom_render::downcast_render_object)
+                        .is_some_and(|render_object| render_object.uses_text_edit_pipeline())
+                    {
+                        next = Some(node_id);
+                        break;
                     }
                     candidate = node.parent;
                 }
@@ -2003,7 +2442,7 @@ impl Runtime {
                 self.runtime_state.interaction.last_down_point = None;
             }
             self.update_focused_ime_state(ir, layout);
-            return Ok(());
+            return Ok(InputOutcome::default());
         }
 
         match event {
@@ -2071,7 +2510,10 @@ impl Runtime {
                                     eprintln!(
                                         "[scroll-trace] scroll_node={} axis={} offset={:.1}->{:.1} max={:.1} viewport=({:.1},{:.1}) content=({:.1},{:.1})",
                                         node_id.as_u128(),
-                                        match direction { FlexDirection::Row => "x", FlexDirection::Column => "y" },
+                                        match direction {
+                                            FlexDirection::Row => "x",
+                                            FlexDirection::Column => "y",
+                                        },
                                         current_offset,
                                         new_offset,
                                         max_offset,
@@ -2182,7 +2624,7 @@ impl Runtime {
                         // An open context menu is the topmost surface, so Escape closes it first.
                         if self.runtime_state.context_menu.owner.is_some() {
                             self.runtime_state.context_menu.close();
-                            return Ok(());
+                            return Ok(InputOutcome::default());
                         }
                         if let Some((node_id, action)) = crate::hit_test::topmost_semantics_action(
                             ir,
@@ -2212,7 +2654,8 @@ impl Runtime {
                             };
                             let input =
                                 crate::input::scoped_action_input(ir, node_id, ActionInput::None);
-                            return self.dispatch_node_with_input(envelope, node_id, &input);
+                            self.dispatch_node_with_input(envelope, node_id, &input)?;
+                            return Ok(InputOutcome::default());
                         }
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
@@ -2227,14 +2670,15 @@ impl Runtime {
                                     controller,
                                     ActionInput::None,
                                 );
-                                return self.dispatch_node_with_input(
+                                self.dispatch_node_with_input(
                                     ActionEnvelope {
                                         id: ActionId::from_u128(action.action_id),
                                         payload: action.payload_data.unwrap_or_default(),
                                     },
                                     controller,
                                     &input,
-                                );
+                                )?;
+                                return Ok(InputOutcome::default());
                             }
                             if let Some(focused) = old_focus {
                                 let runtime_active =
@@ -2258,7 +2702,7 @@ impl Runtime {
                                         )?;
                                     }
                                     self.update_focused_ime_state(ir, layout);
-                                    return Ok(());
+                                    return Ok(InputOutcome::default());
                                 }
                             }
                         }
@@ -2423,7 +2867,7 @@ impl Runtime {
                                                     &input,
                                                 )?;
                                             }
-                                            return Ok(());
+                                            return Ok(InputOutcome::default());
                                         }
                                     }
                                     current_id = node.parent;
@@ -2593,9 +3037,10 @@ impl Runtime {
                                                 node_id,
                                                 ActionInput::None,
                                             );
-                                            return self.dispatch_node_with_input(
+                                            self.dispatch_node_with_input(
                                                 envelope, node_id, &input,
-                                            );
+                                            )?;
+                                            return Ok(InputOutcome::default());
                                         }
                                     }
                                 }
@@ -2610,7 +3055,7 @@ impl Runtime {
             _ => {}
         }
         self.update_focused_ime_state(ir, layout);
-        Ok(())
+        Ok(InputOutcome::default())
     }
 
     fn dispatch_input_actions(
@@ -2619,6 +3064,140 @@ impl Runtime {
     ) -> Result<()> {
         for (target, action, input) in dispatched_actions {
             self.dispatch_node_with_input(action, target, &input)?;
+        }
+        Ok(())
+    }
+
+    fn interactive_viewport_ancestor(ir: &CoreIR, node_id: WidgetId) -> Option<WidgetId> {
+        let mut current = Some(node_id);
+        while let Some(id) = current {
+            let node = ir.nodes.get(&id)?;
+            if matches!(node.op, Op::Layout(LayoutOp::InteractiveViewport { .. })) {
+                return Some(id);
+            }
+            current = node.parent;
+        }
+        None
+    }
+
+    fn handle_viewport_input(
+        &mut self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        event: &InputEvent,
+    ) -> Result<bool> {
+        let current_time = self.clock().current_time();
+        let (handled, actions) = {
+            let mut context = crate::input::viewport::ViewportControllerContext {
+                ir,
+                layout,
+                scroll: &self.runtime_state.scroll,
+                viewport: &mut self.runtime_state.viewport,
+                gesture: &mut self.runtime_state.gesture,
+                current_time,
+                dispatched_actions: Vec::new(),
+            };
+            let mut controller = crate::input::viewport::ViewportController;
+            let handled = controller.handle_event(&mut context, event);
+            (handled, context.dispatched_actions)
+        };
+        self.dispatch_input_actions(actions)?;
+        Ok(handled)
+    }
+
+    fn dispatch_custom_event_result(
+        &mut self,
+        ir: &CoreIR,
+        result: crate::ui::custom_render::CustomEventResult,
+    ) -> Result<()> {
+        for (target, envelope) in result.actions {
+            self.dispatch_node(envelope, target)?;
+        }
+        self.dispatch_input_actions(
+            result
+                .input_actions
+                .into_iter()
+                .map(|(target, envelope, input)| {
+                    let input = crate::input::scoped_action_input(ir, target, input);
+                    (target, envelope, input)
+                })
+                .collect(),
+        )
+    }
+
+    fn dispatch_custom_pointer_cancel(
+        &mut self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        pointer_id: PointerId,
+        capture: &CustomPointerCapture,
+    ) -> Result<()> {
+        let Some(any_object) = ir.custom_render_objects.get(&capture.node_id) else {
+            return Ok(());
+        };
+        let Some(render_object) = crate::ui::custom_render::downcast_render_object(any_object)
+        else {
+            return Ok(());
+        };
+        let node_layout_rect = layout
+            .get_node_rect(capture.node_id)
+            .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+        let node_rect = Self::visual_node_rect(
+            ir,
+            layout,
+            &self.runtime_state.scroll,
+            &self.runtime_state.viewport,
+            capture.node_id,
+        )
+        .unwrap_or(node_layout_rect);
+        let node_space_point = crate::hit_test::point_to_node_space(
+            ir,
+            layout,
+            &self.runtime_state.scroll,
+            &self.runtime_state.viewport,
+            capture.node_id,
+            capture.last_point,
+        );
+        let local_point = LayoutPoint::new(
+            node_space_point.x - node_layout_rect.origin.x,
+            node_space_point.y - node_layout_rect.origin.y,
+        );
+        let pointer = crate::ui::custom_render::CustomPointerEvent {
+            event: PointerEvent::Cancel {
+                pointer_id,
+                kind: capture.kind,
+                point: capture.last_point,
+                modifiers: capture.modifiers,
+            },
+            local_point,
+            hit_result: render_object.hit_test(local_point, node_layout_rect),
+            captured: true,
+        };
+        let result = render_object.handle_pointer_event(capture.node_id, &pointer, node_rect);
+        self.dispatch_custom_event_result(ir, result.result)
+    }
+
+    fn cancel_viewport_custom_pointer_captures(
+        &mut self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        viewport_id: WidgetId,
+    ) -> Result<()> {
+        let captures: Vec<_> = self
+            .custom_pointer_captures
+            .iter()
+            .filter_map(|(pointer_id, capture)| {
+                (capture.forward_touch_to_viewport
+                    && capture.viewport_node_id == Some(viewport_id)
+                    && !capture.viewport_claimed)
+                    .then_some((*pointer_id, capture.clone()))
+            })
+            .collect();
+        for (pointer_id, capture) in captures {
+            if let Some(active) = self.custom_pointer_captures.get_mut(&pointer_id) {
+                active.viewport_claimed = true;
+            }
+            self.dispatch_custom_pointer_cancel(ir, layout, pointer_id, &capture)?;
         }
         Ok(())
     }
@@ -2640,11 +3219,21 @@ impl Runtime {
                     let accepts_text = render_obj.accepts_text_input();
                     ime_handler.set_ime_allowed(accepts_text);
                     if accepts_text {
-                        let rect =
-                            Self::visual_node_rect(ir, layout, &self.runtime_state.scroll, node_id)
-                                .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
-                        if let Some(cursor_area) = render_obj.ime_cursor_area(rect) {
-                            ime_handler.set_ime_cursor_area(cursor_area);
+                        if let Some(value) = render_obj.editing_value() {
+                            ime_handler.set_editing_value(&value);
+                        }
+                        let node_rect = layout
+                            .get_node_rect(node_id)
+                            .unwrap_or(LayoutRect::new(0.0, 0.0, 0.0, 0.0));
+                        if let Some(local_cursor_area) = render_obj.ime_cursor_area(node_rect) {
+                            if let Some(cursor_area) = self.map_custom_render_local_rect(
+                                ir,
+                                layout,
+                                node_id,
+                                local_cursor_area,
+                            ) {
+                                ime_handler.set_ime_cursor_area(cursor_area);
+                            }
                         }
                     }
                     return;
@@ -2726,24 +3315,201 @@ impl Runtime {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
         scroll: &crate::env::ScrollStateMap,
+        viewport: &crate::input::viewport::ViewportStateMap,
         node_id: WidgetId,
     ) -> Option<LayoutRect> {
-        let mut rect = layout.get_node_rect(node_id)?;
+        Self::map_layout_rect_through_ancestors(
+            ir,
+            layout,
+            scroll,
+            viewport,
+            node_id,
+            layout.get_node_rect(node_id)?,
+        )
+    }
+
+    fn map_layout_rect_through_ancestors(
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        scroll: &crate::env::ScrollStateMap,
+        viewport: &crate::input::viewport::ViewportStateMap,
+        node_id: WidgetId,
+        rect: LayoutRect,
+    ) -> Option<LayoutRect> {
+        let mut corners = [
+            rect.origin,
+            LayoutPoint::new(rect.right(), rect.y()),
+            LayoutPoint::new(rect.right(), rect.bottom()),
+            LayoutPoint::new(rect.x(), rect.bottom()),
+        ];
         let mut walk = ir.nodes.get(&node_id).and_then(|node| node.parent);
         while let Some(parent_id) = walk {
             let Some(parent) = ir.nodes.get(&parent_id) else {
                 break;
             };
-            if let Op::Layout(LayoutOp::Scroll { direction, .. }) = &parent.op {
-                let offset = scroll.get_offset(parent_id);
-                match direction {
-                    FlexDirection::Row => rect.origin.x -= offset,
-                    FlexDirection::Column => rect.origin.y -= offset,
-                }
-            }
             walk = parent.parent;
+            let Some(geometry) = layout.get_node_geometry(parent_id) else {
+                continue;
+            };
+            match &parent.op {
+                Op::Layout(LayoutOp::Scroll { direction, .. }) => {
+                    let offset = scroll.get_offset(parent_id);
+                    for point in &mut corners {
+                        match direction {
+                            FlexDirection::Row => point.x -= offset,
+                            FlexDirection::Column => point.y -= offset,
+                        }
+                    }
+                }
+                Op::Layout(LayoutOp::Transform { transform }) => {
+                    let matrix = Mat4::from_cols_array(transform);
+                    for point in &mut corners {
+                        let local = Vec4::new(
+                            point.x - geometry.rect.origin.x,
+                            point.y - geometry.rect.origin.y,
+                            0.0,
+                            1.0,
+                        );
+                        let transformed = matrix * local;
+                        *point = LayoutPoint::new(
+                            transformed.x + geometry.rect.origin.x,
+                            transformed.y + geometry.rect.origin.y,
+                        );
+                    }
+                }
+                Op::Layout(LayoutOp::InteractiveViewport { .. }) => {
+                    if let Some(transform) = viewport.transform(parent_id) {
+                        for point in &mut corners {
+                            let local = [
+                                point.x - geometry.rect.origin.x,
+                                point.y - geometry.rect.origin.y,
+                            ];
+                            let screen = transform.world_to_screen(local);
+                            *point = LayoutPoint::new(
+                                screen[0] + geometry.rect.origin.x,
+                                screen[1] + geometry.rect.origin.y,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-        Some(rect)
+
+        let left = corners
+            .iter()
+            .map(|point| point.x)
+            .fold(f32::INFINITY, f32::min);
+        let top = corners
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        let right = corners
+            .iter()
+            .map(|point| point.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let bottom = corners
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        Some(LayoutRect::new(left, top, right - left, bottom - top))
+    }
+
+    /// Maps a custom render object's owner-local geometry to runtime window
+    /// layout coordinates. The local rectangle origin is relative to the
+    /// owner's top-left before ancestor scroll, transform, or viewport mapping.
+    #[doc(hidden)]
+    pub fn map_custom_render_local_rect(
+        &self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        node_id: WidgetId,
+        local_rect: LayoutRect,
+    ) -> Option<LayoutRect> {
+        let owner_rect = layout.get_node_rect(node_id)?;
+        let rect = LayoutRect::new(
+            owner_rect.x() + local_rect.x(),
+            owner_rect.y() + local_rect.y(),
+            local_rect.width(),
+            local_rect.height(),
+        );
+        Self::map_layout_rect_through_ancestors(
+            ir,
+            layout,
+            &self.runtime_state.scroll,
+            &self.runtime_state.viewport,
+            node_id,
+            rect,
+        )
+    }
+
+    /// Clips window-layout geometry to the window and every clipping ancestor
+    /// of a custom render object. IME caret geometry uses the mapping helper
+    /// directly so a caret at a clipped edge remains available to the platform.
+    #[doc(hidden)]
+    pub fn clip_custom_render_geometry_rect(
+        &self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        node_id: WidgetId,
+        rect: LayoutRect,
+    ) -> Option<LayoutRect> {
+        intersect_layout_rect(
+            rect,
+            self.custom_render_geometry_clip_bounds(ir, layout, node_id)?,
+        )
+    }
+
+    /// Clips custom text character geometry and collapses a fully clipped
+    /// character to the nearest point on its effective clip boundary.
+    #[doc(hidden)]
+    pub fn clip_custom_render_geometry_rect_or_caret(
+        &self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        node_id: WidgetId,
+        rect: LayoutRect,
+    ) -> Option<LayoutRect> {
+        let clip = self.custom_render_geometry_clip_bounds(ir, layout, node_id)?;
+        if let Some(visible) = intersect_layout_rect(rect, clip) {
+            return Some(visible);
+        }
+        let x = rect.x().clamp(clip.x(), clip.right());
+        let y = rect.y().clamp(clip.y(), clip.bottom());
+        Some(LayoutRect::new(x, y, 0.0, 0.0))
+    }
+
+    fn custom_render_geometry_clip_bounds(
+        &self,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+        node_id: WidgetId,
+    ) -> Option<LayoutRect> {
+        let window = LayoutRect::new(0.0, 0.0, layout.viewport_size.width, layout.viewport_size.height);
+        let mut clip_bounds = window;
+        let mut current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+        while let Some(parent_id) = current {
+            let parent = ir.nodes.get(&parent_id)?;
+            let clips = match &parent.op {
+                Op::Layout(LayoutOp::Scroll { .. } | LayoutOp::Clip { .. }) => true,
+                Op::Layout(LayoutOp::InteractiveViewport { clip, .. }) => {
+                    !matches!(clip, fission_ir::ViewportClip::None)
+                }
+                _ => false,
+            };
+            if clips {
+                let clip_rect = Self::visual_node_rect(
+                    ir,
+                    layout,
+                    &self.runtime_state.scroll,
+                    &self.runtime_state.viewport,
+                    parent_id,
+                )?;
+                clip_bounds = intersect_layout_rect(clip_bounds, clip_rect)?;
+            }
+            current = parent.parent;
+        }
+        Some(clip_bounds)
     }
 
     fn dispatch_text_session_action(
@@ -2830,17 +3596,25 @@ impl Runtime {
 
         if let Some(ime_handler) = &self.ime_handler {
             let accepts_text = next.is_some_and(|id| {
-                matches!(
-                    ir.nodes.get(&id).map(|node| &node.op),
-                    Some(Op::Semantics(semantics))
-                        if semantics.supports_text_editing()
-                            && !semantics.disabled
-                            && !semantics.read_only
-                ) || ir
-                    .custom_render_objects
-                    .get(&id)
-                    .and_then(downcast_render_object)
-                    .is_some_and(|render_object| render_object.accepts_text_input())
+                if let Some(Op::Semantics(semantics)) = ir.nodes.get(&id).map(|node| &node.op) {
+                    if semantics.supports_text_editing() {
+                        return !semantics.disabled && !semantics.read_only;
+                    }
+                }
+
+                let mut current = Some(id);
+                while let Some(node_id) = current {
+                    if ir
+                        .custom_render_objects
+                        .get(&node_id)
+                        .and_then(crate::ui::custom_render::downcast_render_object)
+                        .is_some_and(|render_object| render_object.accepts_text_input())
+                    {
+                        return true;
+                    }
+                    current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+                }
+                false
             });
             ime_handler.set_ime_allowed(accepts_text);
         }
@@ -2936,6 +3710,16 @@ impl Runtime {
         }
     }
 
+    fn pointer_event_id(event: &PointerEvent) -> Option<PointerId> {
+        match event {
+            PointerEvent::Down { pointer_id, .. }
+            | PointerEvent::Move { pointer_id, .. }
+            | PointerEvent::Up { pointer_id, .. }
+            | PointerEvent::Cancel { pointer_id, .. } => Some(*pointer_id),
+            PointerEvent::Scroll { .. } | PointerEvent::Magnify { .. } => None,
+        }
+    }
+
     fn find_autofocus_node(ir: &CoreIR) -> Option<WidgetId> {
         fn walk(ir: &CoreIR, node_id: WidgetId) -> Option<WidgetId> {
             let node = ir.nodes.get(&node_id)?;
@@ -2953,6 +3737,27 @@ impl Runtime {
         }
 
         ir.root.and_then(|root| walk(ir, root))
+    }
+
+    fn custom_render_focus_target(
+        ir: &CoreIR,
+        hit_node_id: WidgetId,
+        render_object_id: WidgetId,
+    ) -> WidgetId {
+        let mut current = Some(hit_node_id);
+        while let Some(node_id) = current {
+            if node_id == render_object_id {
+                break;
+            }
+            if matches!(
+                ir.nodes.get(&node_id).map(|node| &node.op),
+                Some(Op::Semantics(semantics)) if semantics.focusable && !semantics.disabled
+            ) {
+                return node_id;
+            }
+            current = ir.nodes.get(&node_id).and_then(|node| node.parent);
+        }
+        render_object_id
     }
 
     pub fn reconcile_resources(
@@ -3079,6 +3884,7 @@ impl Runtime {
             } else {
                 now.saturating_add(interval_ms)
             },
+            missed_tick_policy: timer.missed_tick_policy,
         }
     }
 
@@ -3108,17 +3914,17 @@ impl Runtime {
 
 impl ActiveResource {
     fn matches_kind(&self, kind: &RuntimeResourceKind) -> bool {
-        matches!(
-            (&self.kind, kind),
-            (ActiveResourceKind::Job, RuntimeResourceKind::Job(_))
-                | (
-                    ActiveResourceKind::Timer { .. },
-                    RuntimeResourceKind::Timer(_)
-                )
-                | (
-                    ActiveResourceKind::Service { .. },
-                    RuntimeResourceKind::Service(_)
-                )
-        )
+        match (&self.kind, kind) {
+            (ActiveResourceKind::Job, RuntimeResourceKind::Job(_)) => true,
+            (
+                ActiveResourceKind::Timer {
+                    missed_tick_policy: active_policy,
+                    ..
+                },
+                RuntimeResourceKind::Timer(timer),
+            ) => active_policy == &timer.missed_tick_policy,
+            (ActiveResourceKind::Service { .. }, RuntimeResourceKind::Service(_)) => true,
+            _ => false,
+        }
     }
 }

@@ -26,10 +26,12 @@ use unicode_segmentation::UnicodeSegmentation;
 mod config;
 mod decoration;
 mod display_breaks;
+mod live_update;
 mod lowering;
 mod text_runs;
 pub use config::*;
 use display_breaks::{map_display_breaks_through_preedit, map_paragraph_styles_through_preedit};
+pub(crate) use live_update::patch_live_text_input;
 use text_runs::{clamp_text_offset, split_runs_for_range};
 
 #[cfg(debug_assertions)]
@@ -131,6 +133,14 @@ pub struct TextInput {
     /// When supplied, text, directional selection, and composing range are
     /// reconciled atomically. `value` remains as the compatibility shorthand.
     pub editing_value: Option<crate::TextEditingValue>,
+    /// Optional controlled selection for large documents that should not need
+    /// to copy their complete text into a [`crate::TextEditingValue`].
+    ///
+    /// When present, the selection is authoritative for both the painted caret
+    /// and the retained editing session. Offsets are UTF-8 byte positions in
+    /// `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<crate::TextSelection>,
     /// Optional label shown above the field.
     pub label: Option<TextContent>,
     /// Placeholder text shown when `value` is empty.
@@ -141,11 +151,28 @@ pub struct TextInput {
     pub error_text: Option<TextContent>,
     /// Optional explicit counter text shown below the field.
     pub counter_text: Option<TextContent>,
+    /// Action dispatched when the field is clicked or tapped. Pointer
+    /// activations expose held modifier keys through
+    /// [`crate::ActionInput::pointer_modifiers`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_tap: Option<ActionEnvelope>,
     /// Action dispatched when the text changes.
     ///
     /// The bound action payload is preserved. The reducer reads the live text,
     /// widget identity, caret, and anchor from [`crate::ActionInput::text_change`].
     pub on_input: Option<ActionEnvelope>,
+    /// Coalesces full authored-tree rebuilds while this input is being edited.
+    ///
+    /// The input action still runs for every edit, and the text value, caret,
+    /// selection, layout, and paint remain live. Other UI that reads the same
+    /// application state is refreshed after 100 ms of input inactivity, when
+    /// focus or another control is changed, or when an effect explicitly asks
+    /// for a rebuild. Use this for large code/content editors whose companion
+    /// UI can tolerate that short refresh delay. Unsupported text configurations
+    /// (for example masked inputs or placeholder-only initial content) fall
+    /// back to the normal immediate rebuild path.
+    #[serde(default)]
+    pub coalesce_rebuilds_while_typing: bool,
     /// Action dispatched when the user submits the field (for example by pressing Enter
     /// on a single-line input).
     pub on_submit: Option<ActionEnvelope>,
@@ -233,6 +260,17 @@ pub struct TextInput {
     pub auto_indent: bool,
     /// Action dispatched when the caret or selection anchor changes.
     pub on_cursor_change: Option<ActionEnvelope>,
+    /// Action dispatched when the pointer moves over the editable text.
+    ///
+    /// The action receives [`crate::ActionInput::TextPointerMoved`] with the
+    /// UTF-8 byte offset beneath the pointer. Pointer moves are frequent; use
+    /// this for lightweight hit testing or schedule expensive work after a
+    /// short delay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hover_move: Option<ActionEnvelope>,
+    /// Action dispatched when the pointer leaves the editable text input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hover_exit: Option<ActionEnvelope>,
     /// Ranges to highlight in the text (e.g. find-match results).
     ///
     /// Each entry is `(start_byte, end_byte, background_color)`.
@@ -408,7 +446,18 @@ impl TextInput {
 
     pub fn editing_value(mut self, value: crate::TextEditingValue) -> Self {
         self.value = value.text.clone();
+        self.selection = Some(value.selection);
         self.editing_value = Some(value);
+        self
+    }
+
+    /// Controls the caret/selection without copying the complete document.
+    ///
+    /// This is useful for source editors that already own a large text buffer
+    /// and need to move the caret programmatically, such as after navigating to
+    /// a symbol or diagnostic.
+    pub fn selection(mut self, selection: crate::TextSelection) -> Self {
+        self.selection = Some(selection);
         self
     }
 
@@ -675,6 +724,26 @@ impl TextInput {
         self
     }
 
+    /// Handles pointer activation without adding a separate focusable wrapper
+    /// around the text field.
+    pub fn on_tap(mut self, action: ActionEnvelope) -> Self {
+        self.on_tap = Some(action);
+        self
+    }
+
+    /// Handles pointer movement over the editable text without changing the
+    /// caret or selection.
+    pub fn on_hover_move(mut self, action: ActionEnvelope) -> Self {
+        self.on_hover_move = Some(action);
+        self
+    }
+
+    /// Handles the pointer leaving the editable text input.
+    pub fn on_hover_exit(mut self, action: ActionEnvelope) -> Self {
+        self.on_hover_exit = Some(action);
+        self
+    }
+
     /// Handles Tab and Shift+Tab instead of allowing focus traversal to move
     /// away from this field. Inspect `ctx.input.key_press().modifiers` to
     /// distinguish forward from reverse navigation.
@@ -792,12 +861,15 @@ impl Default for TextInput {
             semantics: None,
             value: String::new(),
             editing_value: None,
+            selection: None,
             label: None,
             placeholder: None,
             helper_text: None,
             error_text: None,
             counter_text: None,
+            on_tap: None,
             on_input: None,
+            coalesce_rebuilds_while_typing: false,
             on_submit: None,
             on_tab: None,
             on_editing_complete: None,
@@ -828,6 +900,8 @@ impl Default for TextInput {
             capture_tab: false,
             auto_indent: false,
             on_cursor_change: None,
+            on_hover_move: None,
+            on_hover_exit: None,
             highlight_ranges: Vec::new(),
             background_fill: None,
             border_color: None,

@@ -1,11 +1,11 @@
+use crate::Badge;
 use crate::motion_support::{
-    dedupe, exit_for, fade_in, push_enter_with_exit, resolve_motion, slide_x_in, slot_id,
-    SLOT_CONTENT, SLOT_INDICATOR,
+    SLOT_CONTENT, SLOT_INDICATOR, dedupe, exit_for, fade_in, push_enter_with_exit, resolve_motion,
+    slide_x_in, slot_id,
 };
 use crate::stack::VStack;
-use crate::Badge;
 use fission_core::authoring::{IrBuilder, LowerWidget, LoweringContext};
-use fission_core::motion::{follow_x_and_width, Motion, MotionTrack, Presence};
+use fission_core::motion::{Motion, MotionTrack, Presence, follow_x_and_width};
 use fission_core::op::{
     AlignItems, BorderSides, BoxAlignment, BoxStyle, Fill, FlexDirection, FlexWrap, JustifyContent,
     LayoutOp, Length, Op, PaintOp, Stroke,
@@ -654,9 +654,14 @@ impl TabsLayout {
 impl From<TabsLayout> for Widget {
     fn from(layout: TabsLayout) -> Self {
         let (_, view) = fission_core::build::current::<()>();
+        let content = Container::new(layout.content)
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .min_width(0.0)
+            .min_height(0.0);
         VStack {
             spacing: Some(view.env().theme.tokens.spacing.s),
-            children: vec![layout.list.into(), layout.content],
+            children: vec![layout.list.into(), content.into()],
         }
         .into()
     }

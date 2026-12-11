@@ -1,10 +1,11 @@
 use crate::web_backend::WebSurfaceFrame;
+mod animation;
 mod transform_matrix;
 use anyhow::Result;
 use fission_core::diff::diff_ir;
 use fission_core::env::{Env, VideoStateMap, WebStateMap};
-use fission_core::internal::build_layout_tree;
 use fission_core::internal::downcast_render_object;
+use fission_core::internal::{build_layout_tree, update_layout_tree};
 use fission_core::scrollbar::{scrollbar_geometry_for_node, ScrollbarPalette, ScrollbarStyle};
 use fission_core::{LayoutPoint, ScrollStateMap, ViewportStateMap};
 use fission_core::{MotionPropertyId, MotionStateMap};
@@ -194,6 +195,7 @@ pub struct Pipeline {
     pub layout_full_rebuild_count: u32,
     retained_scene: Option<RenderScene>,
     retained_dynamic_ops: RetainedDynamicOps,
+    pending_paint_nodes: HashSet<WidgetId>,
     layout_input_nodes: Vec<LayoutInputNode>,
     pending_layout_dirty_nodes: HashSet<WidgetId>,
     pending_layout_invalidated: bool,
@@ -232,6 +234,7 @@ impl Pipeline {
             layout_full_rebuild_count: 0,
             retained_scene: None,
             retained_dynamic_ops: RetainedDynamicOps::default(),
+            pending_paint_nodes: HashSet::new(),
             layout_input_nodes: Vec::new(),
             pending_layout_dirty_nodes: HashSet::new(),
             pending_layout_invalidated: false,
@@ -275,15 +278,28 @@ impl Pipeline {
 
     pub fn replace_ir(&mut self, next_ir: CoreIR, env: &Env) -> InvalidationSet {
         let mut invalidation = InvalidationSet::default();
+        let mut changed_nodes = HashSet::new();
+        let mut changed_layout_nodes = HashSet::new();
+        let mut changed_paint_nodes = HashSet::new();
+        let mut paint_only_change = false;
         self.scrollbar_paint.set_theme(&env.theme.tokens);
         let mut rebuild_layout_tree = self.prev_ir.is_none();
 
         if let Some(prev_ir) = &self.prev_ir {
             let diff = diff_ir(prev_ir, &next_ir);
+            changed_nodes.extend(diff.dirty_layout.iter().copied());
+            changed_nodes.extend(diff.dirty_paint.iter().copied());
+            changed_nodes.extend(diff.dirty_composite.iter().copied());
+            changed_paint_nodes.extend(diff.dirty_paint.iter().copied());
+            paint_only_change = !diff.dirty_paint.is_empty()
+                && diff.dirty_layout.is_empty()
+                && diff.dirty_composite.is_empty();
             if !diff.dirty_layout.is_empty() {
                 invalidation.mark_layout();
                 self.pending_layout_invalidated = true;
-                self.pending_layout_dirty_nodes.extend(diff.dirty_layout);
+                changed_layout_nodes.extend(diff.dirty_layout.iter().copied());
+                self.pending_layout_dirty_nodes
+                    .extend(diff.dirty_layout.iter().copied());
             }
             if !diff.dirty_paint.is_empty() {
                 invalidation.mark_paint();
@@ -299,32 +315,41 @@ impl Pipeline {
         }
 
         if rebuild_layout_tree {
-            self.layout_input_nodes = build_layout_tree(&next_ir, env);
+            if self.prev_ir.is_none() {
+                self.layout_input_nodes = build_layout_tree(&next_ir, env);
+            } else {
+                let updated_nodes = update_layout_tree(
+                    &next_ir,
+                    &mut self.layout_input_nodes,
+                    &changed_layout_nodes,
+                    env,
+                );
+                self.pending_layout_dirty_nodes.extend(updated_nodes);
+            }
         }
 
         if invalidation.layout {
             self.pending_layout_full |= self.prev_ir.is_none();
-            self.clear_render_caches();
-        } else if invalidation.paint || invalidation.composite {
-            self.clear_render_caches();
         }
 
         self.prev_ir = Some(next_ir);
-        self.refresh_retained_metadata();
-        invalidation
-    }
-
-    pub fn classify_animation_updates(
-        &self,
-        changed: &[(WidgetId, MotionPropertyId)],
-    ) -> InvalidationSet {
-        let mut invalidation = InvalidationSet::default();
-        for key in changed {
-            if self.compositor_animation_keys.contains(key) {
-                invalidation.mark_composite();
-            } else {
-                invalidation.mark_build();
-            }
+        self.invalidate_boundary_cache_for_nodes(&changed_nodes);
+        let dynamic_metadata_changed = self.refresh_retained_metadata();
+        if dynamic_metadata_changed {
+            invalidation.mark_paint();
+        }
+        if dynamic_metadata_changed {
+            self.invalidate_retained_scene();
+        } else if paint_only_change && self.retained_scene.is_some() {
+            // Paint updates do not change layer geometry or composite bindings.
+            // Keep the retained scene and replace only the changed nodes' local
+            // display lists during prepare_current. Invalidated ancestor cache
+            // entries are already removed above, so a later full rebuild cannot
+            // reuse stale descendants.
+            self.pending_paint_nodes.extend(changed_paint_nodes);
+            self.retained_texture_plans.clear();
+        } else if invalidation.any() {
+            self.invalidate_retained_scene();
         }
         invalidation
     }
@@ -394,7 +419,15 @@ impl Pipeline {
         self.pending_layout_dirty_nodes.clear();
         self.pending_layout_invalidated = false;
         self.pending_layout_full = false;
-        self.clear_render_caches();
+        if needs_full {
+            // A full layout can change resolved paragraph geometry without a
+            // corresponding IR or node-bounds change (for example after a
+            // viewport or font-metric change). Incremental layout updates are
+            // protected by the node hash and bounds in each cache key.
+            self.paint_cache.clear();
+            self.boundary_cache.clear();
+        }
+        self.invalidate_retained_scene();
 
         let duration = start_layout.elapsed().as_nanos() as u64;
         diag::emit(
@@ -474,6 +507,62 @@ impl Pipeline {
             );
         }
         stats.video_surfaces = self.video_surfaces.len();
+
+        if self.retained_scene.is_some() && !self.pending_paint_nodes.is_empty() {
+            let dirty_nodes = std::mem::take(&mut self.pending_paint_nodes);
+            let mut paint_updates = HashMap::with_capacity(dirty_nodes.len());
+            let mut paint_patch_failed = false;
+            for node_id in dirty_nodes {
+                let Some(node) = ir.nodes.get(&node_id) else {
+                    paint_patch_failed = true;
+                    break;
+                };
+                let Some(geom) = snapshot.nodes.get(&node_id) else {
+                    paint_patch_failed = true;
+                    break;
+                };
+                let local_hash = local_paint_hash(node, geom.rect);
+                let paint = build_local_paint_list(
+                    ir,
+                    node_id,
+                    node,
+                    geom.rect,
+                    snapshot.get_resolved_paragraph(node_id),
+                );
+                if let Some(list) = &paint {
+                    self.paint_cache.insert(node_id, (local_hash, list.clone()));
+                } else {
+                    self.paint_cache.remove(&node_id);
+                }
+                paint_updates.insert(node_id, paint);
+            }
+
+            if paint_patch_failed {
+                self.retained_scene = None;
+                self.retained_dynamic_ops = RetainedDynamicOps::default();
+                self.pending_paint_nodes.clear();
+                self.retained_texture_plans.clear();
+                self.retained_texture_root_transform = None;
+            } else if self.retained_scene.is_some() {
+                let patched_node_count = paint_updates.len();
+                let patched = self
+                    .retained_scene
+                    .as_mut()
+                    .is_some_and(|scene| patch_render_scene_paints(scene, &mut paint_updates));
+                if patched {
+                    stats.paint_misses += patched_node_count;
+                    stats.paint_hits += self.paint_cache.len().saturating_sub(patched_node_count);
+                } else {
+                    // A missing retained layer means this IR change cannot be
+                    // patched safely. Fall back to the normal full scene build.
+                    self.retained_scene = None;
+                    self.retained_dynamic_ops = RetainedDynamicOps::default();
+                    self.pending_paint_nodes.clear();
+                    self.retained_texture_plans.clear();
+                    self.retained_texture_root_transform = None;
+                }
+            }
+        }
 
         if self.retained_scene.is_none() {
             if render_trace_enabled() {
@@ -611,16 +700,35 @@ impl Pipeline {
         Ok(stats)
     }
 
-    fn refresh_retained_metadata(&mut self) {
+    fn refresh_retained_metadata(&mut self) -> bool {
         self.compositor_animation_keys.clear();
-        self.runtime_dynamic_nodes.clear();
         self.scroll_nodes.clear();
-        self.runtime_dynamic_subtrees.clear();
-        self.boundary_cache.clear();
 
         let Some(ir) = self.prev_ir.as_ref() else {
-            return;
+            let changed = !self.runtime_dynamic_nodes.is_empty()
+                || self
+                    .runtime_dynamic_subtrees
+                    .values()
+                    .any(|dynamic| *dynamic);
+            self.runtime_dynamic_nodes.clear();
+            self.runtime_dynamic_subtrees.clear();
+            if changed {
+                self.boundary_cache.clear();
+            }
+            self.paint_cache.clear();
+            self.boundary_cache.clear();
+            return changed;
         };
+
+        self.paint_cache.retain(|node_id, _| {
+            ir.nodes
+                .get(node_id)
+                .is_some_and(|node| matches!(node.op, Op::Paint(_)))
+        });
+        self.boundary_cache
+            .retain(|node_id, _| ir.nodes.contains_key(node_id));
+
+        let mut dynamic_nodes_changed = false;
 
         for node in ir.nodes.values() {
             let mut node_is_runtime_dynamic = matches!(
@@ -700,14 +808,62 @@ impl Pipeline {
                 node_is_runtime_dynamic = true;
             }
             if node_is_runtime_dynamic {
-                self.runtime_dynamic_nodes.insert(node.id);
+                dynamic_nodes_changed |= self.runtime_dynamic_nodes.insert(node.id);
+            } else {
+                dynamic_nodes_changed |= self.runtime_dynamic_nodes.remove(&node.id);
+            }
+        }
+        let dynamic_nodes_before_prune = self.runtime_dynamic_nodes.len();
+        self.runtime_dynamic_nodes
+            .retain(|node_id| ir.nodes.contains_key(node_id));
+        dynamic_nodes_changed |= dynamic_nodes_before_prune != self.runtime_dynamic_nodes.len();
+
+        let previous_dynamic_subtrees = &self.runtime_dynamic_subtrees;
+        if let Some(root) = ir.root {
+            let mut memo = HashMap::with_capacity(ir.nodes.len());
+            let _ = self.compute_runtime_dynamic_subtree(root, ir, &mut memo);
+            let dynamic_subtrees_changed = previous_dynamic_subtrees
+                .iter()
+                .any(|(node_id, dynamic)| *dynamic && memo.get(node_id).copied() != Some(true))
+                || memo.iter().any(|(node_id, dynamic)| {
+                    *dynamic && previous_dynamic_subtrees.get(node_id).copied() != Some(true)
+                });
+            self.runtime_dynamic_subtrees = memo;
+            if dynamic_nodes_changed || dynamic_subtrees_changed {
+                self.boundary_cache.clear();
+                return true;
+            }
+        } else {
+            let dynamic_subtrees_changed =
+                previous_dynamic_subtrees.values().any(|dynamic| *dynamic);
+            self.runtime_dynamic_subtrees.clear();
+            if dynamic_nodes_changed || dynamic_subtrees_changed {
+                self.boundary_cache.clear();
+                return true;
             }
         }
 
-        if let Some(root) = ir.root {
-            let mut memo = HashMap::new();
-            let _ = self.compute_runtime_dynamic_subtree(root, ir, &mut memo);
-            self.runtime_dynamic_subtrees = memo;
+        dynamic_nodes_changed
+    }
+
+    fn invalidate_boundary_cache_for_nodes(&mut self, changed_nodes: &HashSet<WidgetId>) {
+        let Some(ir) = self.prev_ir.as_ref() else {
+            return;
+        };
+
+        let mut invalidated = HashSet::new();
+        for node_id in changed_nodes {
+            let mut current = Some(*node_id);
+            while let Some(current_id) = current {
+                if !invalidated.insert(current_id) {
+                    break;
+                }
+                current = ir.nodes.get(&current_id).and_then(|node| node.parent);
+            }
+        }
+
+        for node_id in invalidated {
+            self.boundary_cache.remove(&node_id);
         }
     }
 
@@ -769,6 +925,7 @@ impl Pipeline {
         dynamic
     }
 
+    #[cfg(test)]
     fn clear_render_caches(&mut self) {
         if render_trace_enabled() {
             eprintln!(
@@ -780,8 +937,13 @@ impl Pipeline {
         }
         self.paint_cache.clear();
         self.boundary_cache.clear();
+        self.invalidate_retained_scene();
+    }
+
+    fn invalidate_retained_scene(&mut self) {
         self.retained_scene = None;
         self.retained_dynamic_ops = RetainedDynamicOps::default();
+        self.pending_paint_nodes.clear();
         self.retained_texture_plans.clear();
         self.retained_texture_root_transform = None;
     }
@@ -1763,7 +1925,7 @@ fn generate_render_layer_recursive(
         layer.style.transform = Some(transform);
     }
 
-    let local_hash = local_paint_hash(node);
+    let local_hash = local_paint_hash(node, rect);
     let local_paint = if let Some((cached_hash, cached_ops)) = paint_cache.get(&node_id) {
         if *cached_hash == local_hash {
             *hit_count += 1;
@@ -1996,6 +2158,53 @@ fn generate_render_layer_recursive(
     }
 
     Some(layer)
+}
+
+fn patch_render_scene_paints(
+    scene: &mut RenderScene,
+    paint_updates: &mut HashMap<WidgetId, Option<DisplayList>>,
+) -> bool {
+    fn patch_nodes(
+        nodes: &mut [RenderNode],
+        paint_updates: &mut HashMap<WidgetId, Option<DisplayList>>,
+    ) {
+        for node in nodes {
+            let RenderNode::Layer(layer) = node else {
+                continue;
+            };
+
+            if let Some(node_id) = layer.node_id {
+                if let Some(paint) = paint_updates.remove(&node_id) {
+                    let paint_index = layer
+                        .children
+                        .iter()
+                        .position(|child| matches!(child, RenderNode::Paint(_)));
+                    match (paint_index, paint) {
+                        (Some(index), Some(paint)) => {
+                            layer.children[index] = RenderNode::Paint(paint);
+                        }
+                        (Some(index), None) => {
+                            layer.children.remove(index);
+                        }
+                        (None, Some(paint)) => {
+                            layer.children.insert(0, RenderNode::Paint(paint));
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+
+            if !paint_updates.is_empty() {
+                patch_nodes(&mut layer.children, paint_updates);
+            }
+            if paint_updates.is_empty() {
+                return;
+            }
+        }
+    }
+
+    patch_nodes(&mut scene.roots, paint_updates);
+    paint_updates.is_empty()
 }
 
 fn push_video_surface(
@@ -2338,9 +2547,13 @@ fn collect_video_surfaces_with_visited(
     }
 }
 
-fn local_paint_hash(node: &fission_ir::CoreNode) -> u64 {
+fn local_paint_hash(node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     node.op.hash(&mut hasher);
+    rect.origin.x.to_bits().hash(&mut hasher);
+    rect.origin.y.to_bits().hash(&mut hasher);
+    rect.size.width.to_bits().hash(&mut hasher);
+    rect.size.height.to_bits().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -2824,3 +3037,6 @@ fn translate_rect(rect: LayoutRect, offset: LayoutPoint) -> LayoutRect {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cache_tests;

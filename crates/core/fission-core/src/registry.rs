@@ -676,6 +676,20 @@ pub struct TimerResource {
     pub deps: Option<Vec<u8>>,
     pub immediate: bool,
     pub policy: ResourcePolicy,
+    /// What to do when the runtime wakes after one or more timer deadlines.
+    pub missed_tick_policy: TimerMissedTickPolicy,
+}
+
+/// Scheduling behavior for timer deadlines that elapsed while the runtime was
+/// not being ticked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimerMissedTickPolicy {
+    /// Dispatch one action for every elapsed interval.
+    #[default]
+    CatchUp,
+    /// Dispatch once and move the deadline to the next future interval.
+    /// Useful for UI debounce/poll timers where stale ticks have no value.
+    Coalesce,
 }
 
 impl TimerResource {
@@ -689,6 +703,7 @@ impl TimerResource {
             deps: None,
             immediate: false,
             policy: ResourcePolicy::RestartOnChange,
+            missed_tick_policy: TimerMissedTickPolicy::CatchUp,
         }
     }
 
@@ -715,6 +730,16 @@ impl TimerResource {
 
     pub fn on_tick(mut self, action: ActionEnvelope) -> Self {
         self.on_tick = Some(action);
+        self
+    }
+
+    /// Coalesce missed deadlines into one action when the runtime resumes.
+    ///
+    /// The default remains [`TimerMissedTickPolicy::CatchUp`] for compatibility
+    /// with timers that represent elapsed work rather than a latest-state
+    /// notification.
+    pub fn coalesce_missed_ticks(mut self) -> Self {
+        self.missed_tick_policy = TimerMissedTickPolicy::Coalesce;
         self
     }
 }

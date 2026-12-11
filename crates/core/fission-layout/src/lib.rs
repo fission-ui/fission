@@ -38,10 +38,12 @@ use fission_ir::{FlexDirection as IrFlexDirection, FlexWrap as IrFlexWrap, Widge
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 mod geometry;
 mod paragraph;
 mod paragraph_cache;
+mod rich_text_slicer;
 mod spotlight;
 use geometry::{intersect_rect, union_rect};
 mod stack;
@@ -51,6 +53,7 @@ pub use paragraph::{
     ResolvedParagraphLayout, RichTextInlineBox, RichTextLayoutInfo, TextDisplaySegment,
 };
 use paragraph_cache::{ResolvedParagraphCache, ResolvedParagraphCacheKey};
+use rich_text_slicer::RichTextRunSlicer;
 use spotlight::spotlight_regions;
 
 mod flyout;
@@ -1363,25 +1366,81 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
     display_breaks: &[TextDisplayBreak],
     paragraph_styles: &[TextParagraphStyleSpan],
 ) -> ResolvedParagraphLayout {
+    resolve_rich_text_with_paragraph_styles_using(
+        measurer,
+        runs,
+        available_width,
+        display_breaks,
+        paragraph_styles,
+        |measurer, run_slicer, range, include_end, segment_width, style| {
+            let segment_runs = run_slicer.slice(range, include_end);
+            let mut part = if let Some(style) = style {
+                measurer.resolve_rich_text_with_paragraph_style(&segment_runs, segment_width, style)
+            } else {
+                measurer.resolve_rich_text(&segment_runs, segment_width)
+            };
+            if let Some(style) = style {
+                paragraph::inset_resolved_paragraph(&mut part, style.indent, style.text_direction);
+            }
+            Arc::new(part)
+        },
+    )
+    .as_ref()
+    .clone()
+}
+
+fn resolve_rich_text_with_paragraph_styles_using<M, F>(
+    measurer: &M,
+    runs: &[TextRun],
+    available_width: Option<f32>,
+    display_breaks: &[TextDisplayBreak],
+    paragraph_styles: &[TextParagraphStyleSpan],
+    mut resolve_segment: F,
+) -> Arc<ResolvedParagraphLayout>
+where
+    M: TextMeasurer + ?Sized,
+    F: FnMut(
+        &M,
+        &mut RichTextRunSlicer<'_>,
+        std::ops::Range<usize>,
+        bool,
+        Option<f32>,
+        Option<TextParagraphLayoutStyle>,
+    ) -> Arc<ResolvedParagraphLayout>,
+{
+    let text_len = runs.iter().map(|run| run.text.len()).sum();
+    let mut run_slicer = RichTextRunSlicer::new(runs);
     if display_breaks.is_empty() && paragraph_styles.is_empty() {
-        return measurer.resolve_rich_text(runs, available_width);
+        return resolve_segment(
+            measurer,
+            &mut run_slicer,
+            0..text_len,
+            true,
+            available_width,
+            None,
+        );
     }
 
+    let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+    let segmentation_started = trace_layout.then(Instant::now);
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
     let segments = split_text_layout_segments(&text, display_breaks, paragraph_styles);
+    let segmentation_ms = segmentation_started
+        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+        .unwrap_or_default();
 
     let mut resolved = ResolvedParagraphLayout::empty(available_width);
     let mut paragraph_y = 0.0;
     let mut line_base = 0usize;
     let mut cluster_base = 0usize;
     let mut width = 0.0f32;
+    let mut segment_resolve_ms = 0.0;
+    let mut segment_merge_ms = 0.0;
 
     for (segment_index, segment) in segments.iter().enumerate() {
         let shaped_byte_len = segment.shape_byte_range.end - segment.shape_byte_range.start;
         let trailing_separator = segment.byte_range.end - segment.shape_byte_range.end;
         let include_shape_end = segment_index + 1 == segments.len() || trailing_separator > 0;
-        let segment_runs =
-            slice_text_runs(runs, segment.shape_byte_range.clone(), include_shape_end);
         let indent = segment
             .paragraph_style
             .map(|style| style.indent)
@@ -1389,45 +1448,39 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
             .unwrap_or(0.0)
             .max(0.0);
         let segment_width = available_width.map(|width| (width - indent).max(0.0));
-        let mut part = if let Some(style) = segment.paragraph_style {
-            measurer.resolve_rich_text_with_paragraph_style(&segment_runs, segment_width, style)
-        } else {
-            measurer.resolve_rich_text(&segment_runs, segment_width)
-        };
-        if let Some(style) = segment.paragraph_style {
-            paragraph::inset_resolved_paragraph(&mut part, indent, style.text_direction);
+        let segment_resolve_started = trace_layout.then(Instant::now);
+        let part = resolve_segment(
+            measurer,
+            &mut run_slicer,
+            segment.shape_byte_range.clone(),
+            include_shape_end,
+            segment_width,
+            segment.paragraph_style,
+        );
+        if let Some(started) = segment_resolve_started {
+            segment_resolve_ms += started.elapsed().as_secs_f64() * 1000.0;
         }
-        if part.size.height <= 0.0 && segment.shape_byte_range.is_empty() {
-            let font_size = runs.first().map(|run| run.style.font_size).unwrap_or(16.0);
-            let line_height = measurer.measure(" ", font_size, None).1.max(1.0);
-            part.size.height = line_height;
-            part.lines.push(LineMetric {
-                start_index: 0,
-                end_index: 0,
-                baseline: line_height * 0.8,
-                height: line_height,
-                width: 0.0,
+        let segment_merge_started = trace_layout.then(Instant::now);
+        let empty_line =
+            (part.size.height <= 0.0 && segment.shape_byte_range.is_empty()).then(|| {
+                let font_size = runs.first().map(|run| run.style.font_size).unwrap_or(16.0);
+                let line_height = measurer.measure(" ", font_size, None).1.max(1.0);
+                let caret_x = if segment
+                    .paragraph_style
+                    .is_some_and(|style| style.text_direction != fission_ir::op::TextDirection::Rtl)
+                {
+                    indent
+                } else {
+                    0.0
+                };
+                (line_height, caret_x)
             });
-            part.caret_stops.push(ParagraphCaretStop {
-                index: 0,
-                upstream: false,
-                position: LayoutPoint::new(
-                    if segment.paragraph_style.is_some_and(|style| {
-                        style.text_direction != fission_ir::op::TextDirection::Rtl
-                    }) {
-                        indent
-                    } else {
-                        0.0
-                    },
-                    0.0,
-                ),
-                height: line_height,
-            });
-        }
+        let part_height = empty_line.map_or(part.size.height, |(height, _)| height);
         width = width.max(part.size.width);
 
         let trailing_separator_caret = if segment.boundary_after && trailing_separator > 0 {
-            part.caret_stops
+            let stop = part
+                .caret_stops
                 .iter()
                 .find(|stop| stop.index == shaped_byte_len && stop.upstream)
                 .or_else(|| {
@@ -1436,32 +1489,56 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
                         .find(|stop| stop.index == shaped_byte_len)
                 })
                 .copied()
-                .map(|mut stop| {
-                    stop.index = segment.byte_range.end;
-                    stop.upstream = true;
-                    stop.position.y += paragraph_y;
-                    stop
-                })
+                .or_else(|| {
+                    empty_line.map(|(height, x)| ParagraphCaretStop {
+                        index: 0,
+                        upstream: false,
+                        position: LayoutPoint::new(x, 0.0),
+                        height,
+                    })
+                });
+            stop.map(|mut stop| {
+                stop.index = segment.byte_range.end;
+                stop.upstream = true;
+                stop.position.y += paragraph_y;
+                stop
+            })
         } else {
             None
         };
 
-        for line in &mut part.lines {
+        for line in &part.lines {
+            let mut line = line.clone();
             line.start_index += segment.byte_range.start;
             line.end_index += segment.byte_range.start;
             line.baseline += paragraph_y;
+            resolved.lines.push(line);
         }
-        for cluster in &mut part.clusters {
+        if let Some((line_height, _)) = empty_line {
+            resolved.lines.push(LineMetric {
+                start_index: segment.byte_range.start,
+                end_index: segment.byte_range.start,
+                baseline: paragraph_y + line_height * 0.8,
+                height: line_height,
+                width: 0.0,
+            });
+        }
+        for cluster in &part.clusters {
+            let mut cluster = *cluster;
             cluster.start_index += segment.byte_range.start;
             cluster.end_index += segment.byte_range.start;
             cluster.line_index += line_base;
             cluster.rect.origin.y += paragraph_y;
+            resolved.clusters.push(cluster);
         }
-        for glyph in &mut part.glyphs {
+        for glyph in &part.glyphs {
+            let mut glyph = *glyph;
             glyph.cluster_index += cluster_base;
             glyph.position.y += paragraph_y;
+            resolved.glyphs.push(glyph);
         }
-        for caret in &mut part.caret_stops {
+        for caret in &part.caret_stops {
+            let mut caret = *caret;
             caret.index += segment.byte_range.start;
             caret.position.y += paragraph_y;
             if segment_index > 0 && caret.index == segment.byte_range.start {
@@ -1470,29 +1547,36 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
             if segment.boundary_after && caret.index == segment.byte_range.end {
                 caret.upstream = true;
             }
+            resolved.caret_stops.push(caret);
         }
-        for selection in &mut part.selection_boxes {
+        if let Some((line_height, caret_x)) = empty_line {
+            resolved.caret_stops.push(ParagraphCaretStop {
+                index: segment.byte_range.start,
+                upstream: false,
+                position: LayoutPoint::new(caret_x, paragraph_y),
+                height: line_height,
+            });
+        }
+        for selection in &part.selection_boxes {
+            let mut selection = *selection;
             selection.start_index += segment.byte_range.start;
             selection.end_index += segment.byte_range.start;
             selection.line_index += line_base;
             selection.rect.origin.y += paragraph_y;
+            resolved.selection_boxes.push(selection);
         }
-        for inline_box in &mut part.inline_boxes {
+        for inline_box in &part.inline_boxes {
+            let mut inline_box = *inline_box;
             inline_box.y += paragraph_y;
+            resolved.inline_boxes.push(inline_box);
         }
 
-        paragraph_y += part.size.height;
-        line_base += part.lines.len();
+        paragraph_y += part_height;
+        line_base += part.lines.len() + if empty_line.is_some() { 1 } else { 0 };
         cluster_base += part.clusters.len();
-        resolved.lines.extend(part.lines);
-        resolved.inline_boxes.extend(part.inline_boxes);
-        resolved.clusters.extend(part.clusters);
-        resolved.glyphs.extend(part.glyphs);
-        resolved.caret_stops.extend(part.caret_stops);
         if let Some(stop) = trailing_separator_caret {
             resolved.caret_stops.push(stop);
         }
-        resolved.selection_boxes.extend(part.selection_boxes);
 
         if segment.boundary_after {
             let gap = segment
@@ -1505,6 +1589,9 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
             });
             paragraph_y += gap;
         }
+        if let Some(started) = segment_merge_started {
+            segment_merge_ms += started.elapsed().as_secs_f64() * 1000.0;
+        }
     }
 
     resolved.size = LayoutSize::new(width, paragraph_y);
@@ -1512,35 +1599,13 @@ fn resolve_rich_text_with_paragraph_styles<M: TextMeasurer + ?Sized>(
     for display_break in &mut resolved.display_breaks {
         display_break.gap_rect.size.width = gap_width;
     }
-    resolved
-}
-
-fn slice_text_runs(
-    runs: &[TextRun],
-    range: std::ops::Range<usize>,
-    include_end: bool,
-) -> Vec<TextRun> {
-    let mut offset = 0usize;
-    let mut sliced = Vec::new();
-    for run in runs {
-        if run.text.is_empty()
-            && offset >= range.start
-            && (offset < range.end || (include_end && offset == range.end))
-        {
-            sliced.push(run.clone());
-        }
-        let run_end = offset + run.text.len();
-        let start = offset.max(range.start);
-        let end = run_end.min(range.end);
-        if start < end {
-            sliced.push(TextRun {
-                text: run.text[start - offset..end - offset].to_owned(),
-                style: run.style.clone(),
-            });
-        }
-        offset = run_end;
+    if trace_layout {
+        eprintln!(
+            "[fission-layout] rich_text_phases segments={} segmentation_ms={segmentation_ms:.3} cache_resolve_ms={segment_resolve_ms:.3} merge_ms={segment_merge_ms:.3}",
+            segments.len(),
+        );
     }
-    sliced
+    Arc::new(resolved)
 }
 
 /// The constraint-based layout solver.
@@ -1670,7 +1735,7 @@ impl LayoutEngine {
         if !update.changed_rich_text.is_empty() {
             let mut cache = self.resolved_paragraph_cache.lock().unwrap();
             for node_id in update.changed_rich_text {
-                cache.remove_node(node_id);
+                cache.remove_full_node(node_id);
             }
         }
 
@@ -1806,6 +1871,8 @@ impl LayoutEngine {
         viewport_size: LayoutSize,
         scroll_source: &impl ScrollDataSource,
     ) -> Result<LayoutSnapshot> {
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let pass_started = trace_layout.then(Instant::now);
         self.prepare_directional_layout();
         self.active_viewport = viewport_size;
         self.resolved_paragraphs.lock().unwrap().clear();
@@ -1827,6 +1894,7 @@ impl LayoutEngine {
 
         let mut snapshot = LayoutSnapshot::new(viewport_size);
         let mut measure_cache = HashMap::new();
+        let root_started = trace_layout.then(Instant::now);
         self.layout_node_constraints(
             root_node_id,
             constraints,
@@ -1838,14 +1906,22 @@ impl LayoutEngine {
             true,
             0,
         )?;
+        let root_layout_ms = root_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let flyout_width_started = trace_layout.then(Instant::now);
         self.apply_flyout_width_policies(
             viewport_size,
             &mut snapshot,
             &mut measure_cache,
             scroll_source,
         )?;
+        let flyout_width_ms = flyout_width_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let overlays_started = trace_layout.then(Instant::now);
         let visual_location = |node_id: WidgetId| -> Option<LayoutPoint> {
             let mut pos = snapshot.nodes.get(&node_id)?.rect.origin;
             let mut current = self.graph_state.parent_of(node_id);
@@ -1915,7 +1991,11 @@ impl LayoutEngine {
         }
 
         self.apply_flyout_absolute_overrides(&mut snapshot, flyout_abs_overrides)?;
+        let overlays_ms = overlays_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
 
+        let snapshot_started = trace_layout.then(Instant::now);
         snapshot.paragraphs = self
             .resolved_paragraphs
             .lock()
@@ -1923,6 +2003,16 @@ impl LayoutEngine {
             .iter()
             .map(|(node_id, paragraph)| (*node_id, paragraph.as_ref().clone()))
             .collect();
+        let snapshot_ms = snapshot_started
+            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or_default();
+        if let Some(started) = pass_started {
+            eprintln!(
+                "[fission-layout] nodes={} root_ms={root_layout_ms:.3} flyout_width_ms={flyout_width_ms:.3} overlays_ms={overlays_ms:.3} snapshot_ms={snapshot_ms:.3} total_ms={:.3}",
+                self.graph_state.ordered_nodes().count(),
+                started.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
         self.graph_state.mark_layout_complete();
         self.incremental_reuse = None;
 
@@ -2357,21 +2447,79 @@ impl LayoutEngine {
         let key = ResolvedParagraphCacheKey {
             node_id,
             width_bits: available_width.map(f32::to_bits),
+            segment_hash: None,
         };
-        if let Some(paragraph) = self.resolved_paragraph_cache.lock().unwrap().get(key) {
+        let mut paragraph_cache = self.resolved_paragraph_cache.lock().unwrap();
+        if let Some(paragraph) = paragraph_cache.get(key) {
             return paragraph;
         }
 
-        let paragraph = Arc::new(measurer.resolve_rich_text_with_paragraph_styles(
+        let trace_layout = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+        let resolve_started = trace_layout.then(Instant::now);
+        let mut segment_cache_hits = 0usize;
+        let mut segment_cache_misses = 0usize;
+        let paragraph = resolve_rich_text_with_paragraph_styles_using(
+            measurer,
             runs,
             available_width,
             display_breaks,
             paragraph_styles,
-        ));
-        self.resolved_paragraph_cache
-            .lock()
-            .unwrap()
-            .insert(key, paragraph.clone());
+            |measurer, run_slicer, range, include_end, segment_width, style| {
+                let segment = run_slicer.segment(range, include_end);
+                let (segment_hash, cursor) = segment.clone().fingerprint(style);
+                run_slicer.set_cursor(cursor);
+                let key = ResolvedParagraphCacheKey {
+                    node_id,
+                    width_bits: segment_width.map(f32::to_bits),
+                    segment_hash: Some(segment_hash),
+                };
+                if let Some(cached) = paragraph_cache
+                    .get_segment(key, style, |expected| segment.clone().matches(expected))
+                {
+                    if trace_layout {
+                        segment_cache_hits += 1;
+                    }
+                    return cached;
+                }
+                if trace_layout {
+                    segment_cache_misses += 1;
+                }
+
+                let segment_runs = segment.into_owned_runs();
+                let mut part = if let Some(style) = style {
+                    measurer.resolve_rich_text_with_paragraph_style(
+                        &segment_runs,
+                        segment_width,
+                        style,
+                    )
+                } else {
+                    measurer.resolve_rich_text(&segment_runs, segment_width)
+                };
+                if let Some(style) = style {
+                    paragraph::inset_resolved_paragraph(
+                        &mut part,
+                        style.indent.max(0.0),
+                        style.text_direction,
+                    );
+                }
+                let part = Arc::new(part);
+                paragraph_cache.insert_segment(key, part.clone(), &segment_runs, style);
+                part
+            },
+        );
+        if let Some(started) = resolve_started {
+            let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+            if duration_ms >= 0.25 || segment_cache_misses > 1 {
+                let text_bytes = runs.iter().map(|run| run.text.len()).sum::<usize>();
+                eprintln!(
+                    "[fission-layout] rich_text node={} bytes={text_bytes} segments_hit={segment_cache_hits} segments_miss={segment_cache_misses} cache_entries={} cache_bytes={} resolve_ms={duration_ms:.3}",
+                    node_id.as_u128(),
+                    paragraph_cache.entries.len(),
+                    paragraph_cache.estimated_bytes,
+                );
+            }
+        }
+        paragraph_cache.insert(key, paragraph.clone());
         paragraph
     }
 

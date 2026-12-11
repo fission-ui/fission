@@ -4,8 +4,8 @@ use super::{
     Pipeline,
 };
 use fission_core::env::{Env, VideoState, VideoStateMap, WebState, WebStateMap};
-use fission_core::MotionPropertyId;
 use fission_core::ScrollStateMap;
+use fission_core::{MotionPropertyId, MotionStateMap};
 use fission_ir::op::{
     Color, Fill, ImageAlignment, ImageFit, ImageRequest, ImageSource, RichTextAnnotation, TextRun,
     TextStyle,
@@ -558,8 +558,10 @@ fn compositor_bound_opacity_animation_is_composite_only() {
 
     let mut pipeline = Pipeline::new();
     pipeline.replace_ir(ir, &Env::default());
-    let invalidation = pipeline
-        .classify_animation_updates(&[(WidgetId::explicit("fade"), MotionPropertyId::Opacity)]);
+    let invalidation = pipeline.classify_animation_updates(
+        &[(WidgetId::explicit("fade"), MotionPropertyId::Opacity)],
+        &MotionStateMap::default(),
+    );
     assert_eq!(
         invalidation,
         InvalidationSet {
@@ -573,11 +575,14 @@ fn compositor_bound_opacity_animation_is_composite_only() {
 
 #[test]
 fn unbound_custom_animation_requires_build() {
-    let pipeline = Pipeline::new();
-    let invalidation = pipeline.classify_animation_updates(&[(
-        WidgetId::explicit("custom"),
-        MotionPropertyId::custom("phase"),
-    )]);
+    let mut pipeline = Pipeline::new();
+    let invalidation = pipeline.classify_animation_updates(
+        &[(
+            WidgetId::explicit("custom"),
+            MotionPropertyId::custom("phase"),
+        )],
+        &MotionStateMap::default(),
+    );
     assert!(invalidation.build);
     assert!(invalidation.layout);
 }
@@ -628,8 +633,10 @@ fn compositor_bound_translate_animation_is_composite_only() {
 
     let mut pipeline = Pipeline::new();
     pipeline.replace_ir(ir, &Env::default());
-    let invalidation = pipeline
-        .classify_animation_updates(&[(WidgetId::explicit("slide"), MotionPropertyId::TranslateX)]);
+    let invalidation = pipeline.classify_animation_updates(
+        &[(WidgetId::explicit("slide"), MotionPropertyId::TranslateX)],
+        &MotionStateMap::default(),
+    );
     assert_eq!(
         invalidation,
         InvalidationSet {

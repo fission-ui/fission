@@ -18,12 +18,22 @@ use fission_ir::{
     Semantics, WidgetId,
 };
 use serde_json;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct TextInputController;
 
 impl InputController for TextInputController {
     fn handle_event(&mut self, ctx: &mut ControllerContext, event: &InputEvent) -> bool {
+        if !matches!(
+            event,
+            InputEvent::Pointer(PointerEvent::Move {
+                kind: crate::event::PointerKind::Mouse | crate::event::PointerKind::Stylus,
+                ..
+            })
+        ) {
+            ctx.interaction.text_pointer_hover = None;
+        }
         match event {
             InputEvent::Keyboard(KeyEvent::Down {
                 key_code,
@@ -51,6 +61,21 @@ impl InputController for TextInputController {
                     ctx.viewport,
                     *point,
                 );
+                let trace_pointer = std::env::var_os("FISSION_LAYOUT_TRACE").is_some();
+                if trace_pointer {
+                    eprintln!(
+                        "[fission-layout] text_input_pointer_down point=({:.1},{:.1}) focused={} hit={} measurer={}",
+                        point.x,
+                        point.y,
+                        ctx.interaction
+                            .focused
+                            .map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                        hit.map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                        ctx.measurer.is_some(),
+                    );
+                }
 
                 if let Some(focused_id) = ctx.interaction.focused {
                     if let Some(node) = ctx.ir.nodes.get(&focused_id) {
@@ -209,6 +234,14 @@ impl InputController for TextInputController {
                         None
                     })
                 };
+                if trace_pointer {
+                    eprintln!(
+                        "[fission-layout] text_input_pointer_route effective_focused={}",
+                        effective_focused
+                            .map(|id| id.as_u128().to_string())
+                            .unwrap_or_else(|| "none".into()),
+                    );
+                }
                 if let Some(focused_id) = effective_focused {
                     if let Some(node) = ctx.ir.nodes.get(&focused_id) {
                         if let Op::Semantics(sem) = &node.op {
@@ -278,11 +311,21 @@ impl InputController for TextInputController {
                                     // the click is on this TextInput
                                     let _ = visual_rect;
                                 }
-                                let scroll_result = Self::find_scroll_container_and_text_op(
-                                    ctx.ir,
-                                    focused_id,
-                                    sem.multiline,
-                                );
+                                let scroll_result =
+                                    Self::find_scroll_container_and_text_op(ctx.ir, focused_id);
+                                if trace_pointer {
+                                    eprintln!(
+                                        "[fission-layout] text_input_pointer_geometry node={} scroll={}",
+                                        focused_id.as_u128(),
+                                        scroll_result
+                                            .map(|(scroll_id, text_id, direction)| format!(
+                                                "{}:{}:{direction:?}",
+                                                scroll_id.as_u128(),
+                                                text_id.as_u128(),
+                                            ))
+                                            .unwrap_or_else(|| "none".into()),
+                                    );
+                                }
                                 if let Some((scroll_id, text_op_node_id, scroll_direction)) =
                                     scroll_result
                                 {
@@ -311,6 +354,17 @@ impl InputController for TextInputController {
                                                 scroll_geom,
                                                 *point,
                                             );
+                                            if trace_pointer {
+                                                eprintln!(
+                                                    "[fission-layout] text_input_pointer_local node={} scroll_origin=({:.1},{:.1}) scroll_offset={:.1} local=({:.1},{:.1})",
+                                                    focused_id.as_u128(),
+                                                    scroll_geom.rect.origin.x,
+                                                    scroll_geom.rect.origin.y,
+                                                    ctx.scroll.get_offset(scroll_id),
+                                                    local_point.x,
+                                                    local_point.y,
+                                                );
+                                            }
 
                                             let masked_caret = Self::hit_test_text(
                                                 measurer,
@@ -347,6 +401,13 @@ impl InputController for TextInputController {
                                                 point.x,
                                             )
                                         };
+                                        if trace_pointer && ctx.measurer.is_none() {
+                                            eprintln!(
+                                                "[fission-layout] text_input_pointer_caret path=no_measurer_fallback caret={caret} point=({:.1},{:.1})",
+                                                point.x,
+                                                point.y,
+                                            );
+                                        }
                                         let anchor = {
                                             let st = ctx.text_edit.get_mut_or_default(focused_id);
                                             st.caret = caret;
@@ -383,11 +444,7 @@ impl InputController for TextInputController {
                                     .and_then(|state| state.affordances.active_handle);
                                 if let Some(active_handle) = active_handle {
                                     if let Some((scroll_id, text_op_node_id, scroll_direction)) =
-                                        Self::find_scroll_container_and_text_op(
-                                            ctx.ir,
-                                            focused_id,
-                                            sem.multiline,
-                                        )
+                                        Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                                     {
                                         if let Some(scroll_geom) =
                                             ctx.layout.get_node_geometry(scroll_id)
@@ -494,9 +551,7 @@ impl InputController for TextInputController {
                                             text_op_node_id,
                                             scroll_direction,
                                         )) = Self::find_scroll_container_and_text_op(
-                                            ctx.ir,
-                                            focused_id,
-                                            sem.multiline,
+                                            ctx.ir, focused_id,
                                         ) {
                                             if let Some(scroll_geom) =
                                                 ctx.layout.get_node_geometry(scroll_id)
@@ -695,6 +750,10 @@ impl TextInputController {
             return true;
         };
         if matches!(result.phase, crate::TextEditPhase::Submitted) {
+            if Self::custom_text_input_render_object(ctx.ir, focused_id).is_some() {
+                self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                return true;
+            }
             Self::dispatch_action_for_trigger(
                 ctx,
                 &semantics,
@@ -705,6 +764,10 @@ impl TextInputController {
             return true;
         }
         if matches!(result.phase, crate::TextEditPhase::EditingCompleted) {
+            if Self::custom_text_input_render_object(ctx.ir, focused_id).is_some() {
+                self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                return true;
+            }
             Self::dispatch_action_for_trigger(
                 ctx,
                 &semantics,
@@ -719,46 +782,75 @@ impl TextInputController {
         // reconciliation as acknowledgement, not a second application edit.
         // Selection-only changes still flow through below so caret state stays
         // synchronized with the native control.
-        if result.new_value == result.old_value {
+        if result.new_value == result.old_value
+            && !matches!(
+                result.phase,
+                crate::TextEditPhase::CompositionStarted
+                    | crate::TextEditPhase::CompositionUpdated
+                    | crate::TextEditPhase::CompositionCancelled
+                    | crate::TextEditPhase::CompositionCommitted
+            )
+        {
             return true;
         }
         let text_changed = result.new_value.text != result.old_value.text;
         let source = result.source;
         let mut caret = result.new_value.selection.extent.utf8_offset();
         let mut anchor = result.new_value.selection.base.utf8_offset();
+        let mut auto_scroll_was_run = false;
         match result.phase {
             crate::TextEditPhase::Selection => {
                 let state = ctx.text_edit.get_mut_or_default(focused_id);
                 state.caret = caret;
                 state.anchor = anchor;
+                state.platform_composing = result.new_value.composing;
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             crate::TextEditPhase::CompositionCancelled => {
-                let state = ctx.text_edit.get_mut_or_default(focused_id);
-                state.clear_preedit();
-                // The current IR may contain the projected composing value from
-                // the preceding frame. Keep the restored base authoritative
-                // until the next declarative rebuild supplies the model value.
-                state.pending_model_sync = true;
-                state.last_model_text = semantics.value.clone().unwrap_or_default();
-                caret = state.caret;
-                anchor = state.anchor;
+                let new_value = {
+                    let state = ctx.text_edit.get_mut_or_default(focused_id);
+                    state.clear_preedit();
+                    // The current IR may contain the projected composing value
+                    // from the preceding frame. Keep the restored base
+                    // authoritative until the next declarative rebuild supplies
+                    // the model value.
+                    state.pending_model_sync = true;
+                    state.last_model_text = semantics.value.clone().unwrap_or_default();
+                    caret = state.caret;
+                    anchor = state.anchor;
+                    state.editing_value()
+                };
+                // Cancellation restores the composition base, which can differ
+                // from the pipeline's proposed value containing the preedit.
+                let result = crate::TextEditResult {
+                    new_value,
+                    ..result
+                };
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             crate::TextEditPhase::CompositionStarted | crate::TextEditPhase::CompositionUpdated => {
                 ctx.interaction.clear_active_descendant(focused_id);
                 let state = ctx.text_edit.get_mut_or_default(focused_id);
-                state.sync_composing_value(result.new_value);
+                state.sync_composing_value(result.new_value.clone());
+                auto_scroll_was_run =
+                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             _ => {
                 ctx.text_edit
                     .get_mut_or_default(focused_id)
                     .apply_editing_value(result.new_value.clone());
-                if text_changed {
-                    self.dispatch_edit_result(ctx, &semantics, focused_id, result);
+                if text_changed || result.phase == crate::TextEditPhase::CompositionCommitted {
+                    auto_scroll_was_run =
+                        self.dispatch_edit_result(ctx, &semantics, focused_id, result);
                 }
             }
         }
         Self::dispatch_cursor_change_from(ctx, &semantics, focused_id, caret, anchor, source);
-        Self::auto_scroll_textinput(ctx, focused_id);
+        if !auto_scroll_was_run {
+            Self::auto_scroll_textinput(ctx, focused_id);
+        }
         true
     }
 
@@ -854,7 +946,13 @@ impl TextInputController {
                     }
                 };
                 if let Some((next, next_caret, next_anchor)) = edit {
-                    self.dispatch_change(ctx, &semantics, focused_id, next);
+                    self.dispatch_change(
+                        ctx,
+                        &semantics,
+                        focused_id,
+                        next,
+                        crate::TextEditSource::Keyboard,
+                    );
                     Self::dispatch_cursor_change(
                         ctx,
                         &semantics,
@@ -869,7 +967,7 @@ impl TextInputController {
         let displayed_value = ctx
             .text_edit
             .get(focused_id)
-            .map(|state| state.committed_text().to_owned())
+            .map(|state| state.committed_text())
             .unwrap_or(value);
         Self::sync_text_input_affordances(
             ctx,
@@ -891,9 +989,61 @@ impl TextInputController {
                     return Some(semantics.clone());
                 }
             }
+            if let Some(render_object) = ctx
+                .ir
+                .custom_render_objects
+                .get(&node_id)
+                .and_then(crate::ui::custom_render::downcast_render_object)
+            {
+                if render_object.uses_text_edit_pipeline() {
+                    if let Some(semantics) = render_object.text_input_semantics() {
+                        return Some(semantics);
+                    }
+                }
+            }
             current_id = node.parent;
         }
         None
+    }
+
+    fn custom_text_input_render_object(
+        ir: &fission_ir::CoreIR,
+        focused_id: WidgetId,
+    ) -> Option<(
+        WidgetId,
+        Arc<dyn crate::ui::custom_render::CustomRenderObject>,
+    )> {
+        let mut current_id = Some(focused_id);
+        while let Some(node_id) = current_id {
+            let node = ir.nodes.get(&node_id)?;
+            if let Some(render_object) = ir
+                .custom_render_objects
+                .get(&node_id)
+                .and_then(crate::ui::custom_render::downcast_render_object)
+                .filter(|render_object| render_object.uses_text_edit_pipeline())
+            {
+                return Some((node_id, Arc::clone(render_object)));
+            }
+            current_id = node.parent;
+        }
+        None
+    }
+
+    fn dispatch_custom_text_edit_result(
+        ctx: &mut ControllerContext,
+        render_node_id: WidgetId,
+        render_object: &dyn crate::ui::custom_render::CustomRenderObject,
+        result: &crate::TextEditResult,
+    ) {
+        let outcome = render_object.on_text_edit_result(render_node_id, result);
+        for (target, envelope) in outcome.actions {
+            let input = crate::input::scoped_action_input(ctx.ir, target, crate::ActionInput::None);
+            ctx.dispatched_actions.push((target, envelope, input));
+        }
+        for (target, envelope, input) in outcome.input_actions {
+            let input = crate::input::scoped_action_input(ctx.ir, target, input);
+            ctx.dispatched_actions.push((target, envelope, input));
+        }
     }
 
     fn dispatch_text_entry(ctx: &mut ControllerContext, input: crate::TextEntryInput) -> bool {
@@ -997,25 +1147,7 @@ impl TextInputController {
             return false;
         };
 
-        let mut semantics_node = None;
-        let mut current_id = Some(focused_id);
-        while let Some(node_id) = current_id {
-            if let Some(node) = ctx.ir.nodes.get(&node_id) {
-                if let Op::Semantics(s) = &node.op {
-                    if s.supports_text_editing() {
-                        semantics_node = Some(s);
-                        break;
-                    }
-                }
-                current_id = node.parent;
-            } else {
-                break;
-            }
-        }
-
-        let semantics = if let Some(s) = semantics_node {
-            s
-        } else {
+        let Some(semantics) = Self::text_input_semantics(ctx, focused_id) else {
             if key_code == KeyCode::Space && modifiers == 0 {
                 return Self::dispatch_text_entry(
                     ctx,
@@ -1029,6 +1161,7 @@ impl TextInputController {
             }
             return false;
         };
+        let semantics = &semantics;
 
         let (value, mut caret, mut anchor) =
             Self::resolve_editing_value(ctx, focused_id, semantics.value.as_deref().unwrap_or(""));
@@ -1450,6 +1583,24 @@ impl TextInputController {
         let runtime = Self::runtime_config(ctx, focused_id);
         let masked =
             Self::text_input_semantics(ctx, focused_id).is_some_and(|semantics| semantics.masked);
+        if let Some((_, render_object)) = Self::custom_text_input_render_object(ctx.ir, focused_id)
+        {
+            if let Some(value) = render_object.editing_value() {
+                ctx.text_edit.sync_from_runtime(
+                    focused_id,
+                    &value.text,
+                    runtime
+                        .as_ref()
+                        .and_then(|cfg| cfg.restoration_id.as_deref()),
+                    runtime
+                        .as_ref()
+                        .and_then(|cfg| cfg.undo_controller.as_ref().map(|undo| undo.capacity)),
+                    masked,
+                );
+                ctx.text_edit.sync_from_editing_value(focused_id, &value);
+                return;
+            }
+        }
         ctx.text_edit.sync_from_runtime(
             focused_id,
             semantic_value,
@@ -1655,14 +1806,35 @@ impl TextInputController {
         semantics: &Semantics,
         node_id: WidgetId,
         result: crate::TextEditResult,
-    ) {
+    ) -> bool {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let selection = (
+                result.new_value.selection.extent.utf8_offset(),
+                result.new_value.selection.base.utf8_offset(),
+            );
+            Self::dispatch_custom_text_edit_result(
+                ctx,
+                render_node_id,
+                render_object.as_ref(),
+                &result,
+            );
+            if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
+                state.last_dispatched_cursor = Some(selection);
+            }
+            return true;
+        }
         if let Some((envelope, input)) =
             crate::input::prepare_scoped_text_input_edit(ctx.ir, semantics, node_id, result)
         {
             ctx.dispatched_actions.push((node_id, envelope, input));
             Self::auto_scroll_textinput(ctx, node_id);
+            true
+        } else {
+            false
         }
     }
 
@@ -1672,9 +1844,28 @@ impl TextInputController {
         semantics: &fission_ir::Semantics,
         node_id: WidgetId,
         new_text: String,
+        source: crate::TextEditSource,
     ) {
         ctx.interaction.clear_active_descendant(node_id);
         Self::persist_runtime_state(ctx, node_id);
+        if let Some((_, render_object)) = Self::custom_text_input_render_object(ctx.ir, node_id) {
+            let old_value = render_object
+                .editing_value()
+                .unwrap_or_else(|| crate::TextEditingValue::from_text(new_text.clone()));
+            let new_value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            self.dispatch_edit_result(
+                ctx,
+                semantics,
+                node_id,
+                crate::TextEditResult {
+                    old_value,
+                    new_value,
+                    source,
+                    phase: crate::TextEditPhase::Committed,
+                },
+            );
+            return;
+        }
         let (new_caret, new_anchor) = ctx
             .text_edit
             .get(node_id)
@@ -1725,6 +1916,41 @@ impl TextInputController {
             }
         }
 
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let old_value = render_object
+                .editing_value()
+                .unwrap_or_else(|| ctx.text_edit.get_mut_or_default(node_id).editing_value());
+            let mut new_value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            if let Ok(selection) = crate::TextSelection::new(
+                &new_value.text,
+                new_anchor,
+                new_caret,
+                crate::TextAffinity::Downstream,
+            ) {
+                new_value.selection = selection;
+            }
+            if old_value != new_value {
+                let result = crate::TextEditResult {
+                    old_value,
+                    new_value,
+                    source,
+                    phase: crate::TextEditPhase::Selection,
+                };
+                Self::dispatch_custom_text_edit_result(
+                    ctx,
+                    render_node_id,
+                    render_object.as_ref(),
+                    &result,
+                );
+            }
+            if let Some(state) = ctx.text_edit.states.get_mut(&node_id) {
+                state.last_dispatched_cursor = Some((new_caret, new_anchor));
+            }
+            return;
+        }
+
         Self::persist_runtime_state(ctx, node_id);
 
         if let Some(action_entry) = semantics
@@ -1771,6 +1997,24 @@ impl TextInputController {
         node_id: WidgetId,
         current_value: &str,
     ) -> bool {
+        if let Some((render_node_id, render_object)) =
+            Self::custom_text_input_render_object(ctx.ir, node_id)
+        {
+            let value = ctx.text_edit.get_mut_or_default(node_id).editing_value();
+            let result = crate::TextEditResult {
+                old_value: value.clone(),
+                new_value: value,
+                source: crate::TextEditSource::Keyboard,
+                phase: crate::TextEditPhase::Submitted,
+            };
+            Self::dispatch_custom_text_edit_result(
+                ctx,
+                render_node_id,
+                render_object.as_ref(),
+                &result,
+            );
+            return true;
+        }
         let mut dispatched = false;
         for trigger in [
             fission_ir::semantics::ActionTrigger::Validation,
@@ -1877,4 +2121,161 @@ impl TextInputController {
 
 mod geometry;
 mod ime;
+mod pointer_hover;
 pub use geometry::caret_from_point_in_text;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{
+        ContextMenuState, GestureState, InteractionStateMap, ScrollStateMap,
+        SelectableTextStateMap, TextEditStateMap,
+    };
+    use crate::input::{viewport::ViewportStateMap, TextEditingConvention};
+    use crate::ActionInput;
+    use crate::{
+        TextEditCommand, TextEditingValue, TextPosition, TextRange, TextSelection, UpdateTextInput,
+    };
+    use fission_ir::{ActionEntry, ActionSet, ActionTrigger, CoreIR, Op, Role, Semantics};
+    use fission_layout::{LayoutSize, LayoutSnapshot};
+
+    fn run_composition_command(
+        model_text: &str,
+        initial_value: TextEditingValue,
+        command: TextEditCommand,
+    ) -> Vec<UpdateTextInput> {
+        let input_id = WidgetId::explicit("composition-cancel.input");
+        let mut ir = CoreIR::default();
+        ir.add_node(
+            input_id,
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                value: Some(model_text.into()),
+                actions: ActionSet {
+                    entries: vec![
+                        ActionEntry {
+                            trigger: ActionTrigger::TextChanged,
+                            action_id: 1,
+                            payload_data: Some(Vec::new()),
+                        },
+                        ActionEntry {
+                            trigger: ActionTrigger::CursorChange,
+                            action_id: 2,
+                            payload_data: Some(Vec::new()),
+                        },
+                    ],
+                },
+                ..Semantics::default()
+            }),
+            Vec::new(),
+        );
+        ir.set_root(input_id);
+
+        let mut text_edit = TextEditStateMap::default();
+        let initial_caret = initial_value.selection.extent.utf8_offset();
+        let initial_anchor = initial_value.selection.base.utf8_offset();
+        let state = text_edit.get_mut_or_default(input_id);
+        state.sync_from_model(model_text);
+        state.caret = initial_caret;
+        state.anchor = initial_anchor;
+        state.sync_composing_value(initial_value);
+        state.last_dispatched_cursor = Some((initial_caret, initial_anchor));
+
+        let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 40.0));
+        let mut selectable_text = SelectableTextStateMap::default();
+        let mut context_menu = ContextMenuState::default();
+        let mut interaction = InteractionStateMap::default();
+        interaction.set_focused(Some(input_id));
+        let mut scroll = ScrollStateMap::default();
+        let viewport = ViewportStateMap::default();
+        let mut gesture = GestureState::default();
+        let mut ctx = ControllerContext {
+            ir: &ir,
+            layout: &layout,
+            text_edit: &mut text_edit,
+            selectable_text: &mut selectable_text,
+            context_menu: &mut context_menu,
+            interaction: &mut interaction,
+            scroll: &mut scroll,
+            viewport: &viewport,
+            gesture: &mut gesture,
+            editing_convention: TextEditingConvention::Standard,
+            current_time: 0,
+            clipboard: None,
+            measurer: None,
+            dispatched_actions: Vec::new(),
+        };
+
+        assert!(TextInputController.handle_text_edit_command_for(&mut ctx, input_id, command));
+        ctx.dispatched_actions
+            .into_iter()
+            .filter_map(|(_, _, input)| match input {
+                ActionInput::TextChanged(update) => Some(update),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn composition_value(text: &str, start: usize, end: usize, caret: usize) -> TextEditingValue {
+        TextEditingValue::new(
+            text,
+            TextSelection::collapsed(TextPosition::from_utf8(text, caret).unwrap()),
+            Some(TextRange::new(text, start, end).unwrap()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn composition_cancel_dispatches_when_the_cursor_is_unchanged() {
+        let updates = run_composition_command(
+            "ab",
+            composition_value("aXb", 1, 2, 2),
+            TextEditCommand::CancelComposition,
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionCancelled);
+        assert_eq!(update.new_caret, update.new_anchor);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert!(update.old_value.composing.is_some());
+        assert!(update.new_value.composing.is_none());
+        assert_eq!(update.new_value.text, "ab");
+    }
+
+    #[test]
+    fn composition_commit_dispatches_when_text_and_cursor_are_unchanged() {
+        let updates = run_composition_command(
+            "ab",
+            composition_value("ab", 2, 2, 2),
+            TextEditCommand::CommitComposition {
+                text: String::new(),
+                source: crate::TextEditSource::Ime,
+            },
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionCommitted);
+        assert_eq!(update.old_value.text, update.new_value.text);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert!(update.old_value.composing.is_some());
+        assert!(update.new_value.composing.is_none());
+    }
+
+    #[test]
+    fn composition_range_update_dispatches_without_text_or_selection_changes() {
+        let text = "aXb";
+        let updates = run_composition_command(
+            "ab",
+            composition_value(text, 1, 2, 2),
+            TextEditCommand::SetComposing {
+                range: TextRange::new(text, 0, 1).unwrap(),
+            },
+        );
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert_eq!(update.phase, crate::TextEditPhase::CompositionUpdated);
+        assert_eq!(update.old_value.text, update.new_value.text);
+        assert_eq!(update.old_value.selection, update.new_value.selection);
+        assert_ne!(update.old_value.composing, update.new_value.composing);
+    }
+}

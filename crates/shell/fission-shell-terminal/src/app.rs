@@ -391,6 +391,10 @@ where
             node_tree = self.build_widget_tree(viewport)?;
         }
         self.process_navigation()?;
+        #[cfg(not(feature = "store"))]
+        if self.fail_unsupported_download_effects()? {
+            node_tree = self.build_widget_tree(viewport)?;
+        }
         if self.env.current_route != route_before_build {
             node_tree = self.build_widget_tree(viewport)?;
         }
@@ -451,6 +455,8 @@ where
         self.process_navigation()?;
         #[cfg(feature = "store")]
         self.launch_store_effects();
+        #[cfg(not(feature = "store"))]
+        self.fail_unsupported_download_effects()?;
         Ok(())
     }
 
@@ -661,7 +667,7 @@ where
         #[cfg(feature = "store")]
         let mut changed = self.drain_store_results()?;
         #[cfg(not(feature = "store"))]
-        let mut changed = false;
+        let mut changed = self.fail_unsupported_download_effects()?;
         let Some(update) = &mut self.state_update else {
             return Ok(changed);
         };
@@ -672,6 +678,62 @@ where
             .context("terminal app state is missing")?;
         changed |= update(state, &mut self.runtime.runtime_state, &self.env);
         self.runtime.app_states = app_states;
+        Ok(changed)
+    }
+
+    #[cfg(not(feature = "store"))]
+    fn fail_unsupported_download_effects(&mut self) -> Result<bool> {
+        use fission_core::CapabilityInvocationPayload;
+
+        let mut retained = Vec::new();
+        let mut changed = false;
+        for envelope in std::mem::take(&mut self.runtime.pending_effects) {
+            let Effect::Capability(CapabilityInvocationPayload::Operation(operation)) = &envelope.effect else {
+                retained.push(envelope);
+                continue;
+            };
+            if operation.capability_name != fission_core::DOWNLOAD_FILE.name {
+                retained.push(envelope);
+                continue;
+            }
+            let request: fission_core::DownloadFileRequest =
+                serde_json::from_slice(&operation.request)?;
+            if let fission_core::FileWriteSource::Stream(id) = request.source {
+                self.async_registry.release_data_stream(id);
+            }
+            if envelope
+                .resource
+                .as_ref()
+                .is_some_and(|resource| !self.runtime.is_resource_current(resource))
+            {
+                continue;
+            }
+            if let Some(action) = envelope.on_err {
+                let error = fission_core::FileSystemError::unsupported("download_file");
+                let (payload, message) = serde_json::to_vec(&error)
+                    .map(|payload| (Some(payload), None))
+                    .unwrap_or_else(|_| {
+                        (
+                            None,
+                            Some("capability error serialization failed".to_string()),
+                        )
+                    });
+                self.runtime.dispatch_with_input(
+                    action,
+                    WidgetId::from_u128(0),
+                    &fission_core::ActionInput::CapabilityErr {
+                        capability: fission_core::DOWNLOAD_FILE.name.into(),
+                        req_id: envelope.req_id,
+                        payload,
+                        message,
+                    },
+                )?;
+                changed = true;
+            }
+        }
+        let mut newly_enqueued = std::mem::take(&mut self.runtime.pending_effects);
+        retained.append(&mut newly_enqueued);
+        self.runtime.pending_effects = retained;
         Ok(changed)
     }
 

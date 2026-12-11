@@ -13,6 +13,7 @@ const CODE_LINE_HEIGHT: f32 = 52.0;
 const CODE_LETTER_SPACING: f32 = 22.0;
 const CODE_PADDING: [f32; 4] = [9.0, 0.0, 2.0, 0.0];
 const VERIFICATION_LABEL: &str = "Verification code";
+const STRUCTURED_TEXT_VALUE: &str = "Title 🙂 item li\nnk";
 
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CounterState {
@@ -21,6 +22,7 @@ pub struct CounterState {
     pub secondary_text: String,
     pub password: String,
     pub verification_code: String,
+    pub current_item_activations: usize,
     pub primary_edits: usize,
     pub secondary_edits: usize,
 }
@@ -30,6 +32,11 @@ impl GlobalState for CounterState {}
 #[fission_reducer(Increment)]
 fn on_increment(state: &mut CounterState) {
     state.count += 1;
+}
+
+#[fission_reducer(ActivateCurrentItem)]
+fn activate_current_item(state: &mut CounterState) {
+    state.current_item_activations += 1;
 }
 
 #[fission_reducer(EditPrimary)]
@@ -75,11 +82,13 @@ fission_component! {
                     gap: tokens.spacing.m,
                     children: [
                         SmokeHeader(),
+                        CurrentItemButton(),
                         CounterSection(),
                         PrimaryField(),
                         SecondaryField(),
                         PasswordField(),
                         VerificationCodeField(),
+                        StructuredTextSample(),
                         PerformanceRows(),
                         ScrolledCounterButton(),
                     ],
@@ -100,6 +109,233 @@ fission_component! {
     .height_length(Length::vh(100.0))
     .padding_lengths(Length::all(Length::points(tokens.spacing.l)))
     .bg(tokens.colors.background)
+}
+
+fission_component! {
+    CurrentItemButton<CounterState> |_button, state, cx| {
+        let label = format!("Current section (Activations: {})", state.current_item_activations);
+    } =>
+    Button(
+        semantics: Some(Semantics {
+            role: Role::Button,
+            label: Some(label.clone()),
+            identifier: Some("web-smoke.current-section".into()),
+            focusable: true,
+            current_item: Some(CurrentItem::Location),
+            ..Semantics::default()
+        }),
+        on_press: with_reducer!(cx.build, ActivateCurrentItem, activate_current_item),
+        child: Text(label),
+    )
+}
+
+fission_component! {
+    StructuredTextSample<CounterState> |_sample, _state, cx| {
+        let tokens = &cx.view.env().theme.tokens;
+    } =>
+    Column(
+        gap: tokens.spacing.xs,
+        children: [
+            Text("Structured draft")
+                .size(tokens.typography.font_size_sm),
+            custom_widget_with_render_object(
+                "StructuredTextSample",
+                StructuredTextLowerer,
+                StructuredTextSurface,
+            ),
+        ],
+    )
+}
+
+#[derive(Debug)]
+struct StructuredTextLowerer;
+
+impl LowerWidget for StructuredTextLowerer {
+    fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
+        let paint = IrBuilder::new(
+            cx.next_node_id(),
+            Op::Paint(PaintOp::DrawRichText {
+                runs: vec![fission::op::TextRun {
+                    text: STRUCTURED_TEXT_VALUE.into(),
+                    style: fission::op::TextStyle {
+                        font_size: 16.0,
+                        color: fission::op::Color::BLACK,
+                        underline: false,
+                        font_family: None,
+                        locale: None,
+                        font_weight: 400,
+                        font_style: fission::op::FontStyle::Normal,
+                        line_height: None,
+                        letter_spacing: 0.0,
+                        background_color: None,
+                        typography: Default::default(),
+                    },
+                }],
+                display_breaks: Vec::new(),
+                paragraph_styles: Vec::new(),
+                wrap: true,
+                caret_index: None,
+                caret_color: None,
+                caret_width: None,
+                caret_height: None,
+                caret_radius: None,
+                paragraph_style: None,
+            }),
+        )
+        .build(cx);
+        let mut layout = IrBuilder::new(
+            cx.next_node_id(),
+            Op::Layout(LayoutOp::Box {
+                width: Some(360.0),
+                height: Some(40.0),
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                aspect_ratio: None,
+            }),
+        );
+        layout.add_child(paint);
+        let mut input = IrBuilder::new(
+            cx.next_node_id(),
+            Op::Semantics(Semantics {
+                role: Role::TextInput,
+                label: Some("Structured draft".into()),
+                identifier: Some("web-smoke.text.structured".into()),
+                value: Some(STRUCTURED_TEXT_VALUE.into()),
+                text_selection: Some((0, 0)),
+                focusable: true,
+                text_editable: true,
+                multiline: true,
+                text_field_name: Some("structured-draft".into()),
+                ..Semantics::default()
+            }),
+        );
+        input.add_child(layout.build(cx));
+        input.build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        Some(WidgetId::explicit("web-smoke.structured-surface"))
+    }
+}
+
+#[derive(Debug)]
+struct StructuredTextSurface;
+
+impl CustomRenderObject for StructuredTextSurface {
+    fn accepts_text_input(&self) -> bool {
+        true
+    }
+
+    fn editing_value(&self) -> Option<TextEditingValue> {
+        Some(TextEditingValue::from_text(STRUCTURED_TEXT_VALUE))
+    }
+
+    fn text_input_semantics(&self) -> Option<Semantics> {
+        Some(Semantics {
+            role: Role::TextInput,
+            label: Some("Structured draft".into()),
+            value: Some(STRUCTURED_TEXT_VALUE.into()),
+            text_editable: true,
+            focusable: true,
+            multiline: true,
+            text_field_name: Some("structured-draft".into()),
+            ..Semantics::default()
+        })
+    }
+
+    fn accessibility_text_geometry(
+        &self,
+        text: &str,
+        _node_rect: LayoutRect,
+    ) -> Option<Vec<CustomTextCharacterGeometry>> {
+        let mut line = 0;
+        let mut column = 0;
+        Some(
+            text.chars()
+                .map(|character| {
+                    let bounds = if character == '\n' {
+                        LayoutRect::new(column as f32 * 8.0, line as f32 * 18.0 + 2.0, 0.0, 16.0)
+                    } else {
+                        let bounds = LayoutRect::new(
+                            column as f32 * 8.0,
+                            line as f32 * 18.0 + 2.0,
+                            8.0,
+                            16.0,
+                        );
+                        column += 1;
+                        bounds
+                    };
+                    if character == '\n' {
+                        line += 1;
+                        column = 0;
+                    }
+                    CustomTextCharacterGeometry {
+                        bounds,
+                        direction: CustomTextDirection::LeftToRight,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    fn accessibility_text_semantic_spans(
+        &self,
+        text: &str,
+    ) -> Option<Vec<CustomTextSemanticSpan>> {
+        let heading_start = text.find("Title")?;
+        let list_start = text.find("item li\nnk")?;
+        let link_start = text.find("li\nnk")?;
+        let paragraph_id = WidgetId::explicit("web-structured-paragraph");
+        let list_id = WidgetId::explicit("web-structured-list");
+        let item_id = WidgetId::explicit("web-structured-list-item");
+        Some(vec![
+            CustomTextSemanticSpan {
+                id: paragraph_id,
+                identifier: None,
+                parent: None,
+                range: 0..text.len(),
+                role: CustomTextSemanticRole::Paragraph,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: WidgetId::explicit("web-structured-heading"),
+                identifier: None,
+                parent: Some(paragraph_id),
+                range: heading_start..heading_start + "Title".len(),
+                role: CustomTextSemanticRole::Heading { level: 2 },
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: list_id,
+                identifier: None,
+                parent: Some(paragraph_id),
+                range: list_start..text.len(),
+                role: CustomTextSemanticRole::List,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: item_id,
+                identifier: None,
+                parent: Some(list_id),
+                range: list_start..text.len(),
+                role: CustomTextSemanticRole::ListItem,
+                hyperlink: None,
+            },
+            CustomTextSemanticSpan {
+                id: WidgetId::explicit("web-structured-link"),
+                identifier: None,
+                parent: Some(item_id),
+                range: link_start..text.len(),
+                role: CustomTextSemanticRole::Link,
+                hyperlink: Some(Hyperlink::new("https://example.com/section")),
+            },
+        ])
+    }
 }
 
 fission_component! {

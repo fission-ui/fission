@@ -5,9 +5,46 @@ use std::{
     collections::HashSet,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
+    time::Instant,
 };
+
+/// Opt-in timing for generated component conversions. This is diagnostic-only;
+/// with the environment flag unset, conversions do not start a timer or log.
+#[doc(hidden)]
+pub struct ComponentBuildTrace {
+    name: &'static str,
+    started_at: Option<Instant>,
+}
+
+impl ComponentBuildTrace {
+    pub fn start(name: &'static str) -> Self {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        let enabled = *ENABLED.get_or_init(|| {
+            std::env::var("FISSION_COMPONENT_BUILD_TRACE").is_ok_and(|value| {
+                matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+            })
+        });
+        Self {
+            name,
+            started_at: enabled.then(Instant::now),
+        }
+    }
+
+    pub fn finish(self) {
+        let Some(started_at) = self.started_at else {
+            return;
+        };
+        let elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+        if elapsed_ms >= 0.1 {
+            eprintln!(
+                "[fission-component-perf] name={} elapsed_ms={elapsed_ms:.3}",
+                self.name
+            );
+        }
+    }
+}
 
 /// A stable logical key used to retain component and control identity.
 ///

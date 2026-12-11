@@ -383,6 +383,68 @@ fn text_input_lowers_paragraph_styles_into_shared_layout_boundaries() {
 }
 
 #[test]
+fn multiline_text_input_adds_neutral_paragraph_boundaries_for_rendering() {
+    let text = "first line\nsecond line";
+    let multiline = lower_node(
+        TextInput {
+            value: text.into(),
+            multiline: true,
+            ..Default::default()
+        }
+        .into(),
+    );
+    let single_line = lower_node(TextInput::default().value(text).into());
+
+    let paragraph_styles = |ir: &CoreIR| {
+        paint_ops(ir)
+            .find_map(|op| match op {
+                PaintOp::DrawRichText {
+                    paragraph_styles, ..
+                } => Some(paragraph_styles.clone()),
+                _ => None,
+            })
+            .expect("TextInput rich-text paint op")
+    };
+
+    assert_eq!(
+        paragraph_styles(&multiline),
+        vec![TextParagraphStyleSpan {
+            text_offset: 0,
+            style: TextParagraphLayoutStyle::default(),
+        }],
+        "a neutral initial style activates hard-line paragraph segmentation"
+    );
+    assert!(
+        paragraph_styles(&single_line).is_empty(),
+        "single-line inputs retain their existing layout path"
+    );
+
+    let layout_nodes = fission_core::internal::build_layout_tree(&multiline, &Env::default());
+    let layout_styles = layout_nodes
+        .iter()
+        .find(|node| node.rich_text.is_some())
+        .expect("multiline TextInput layout node")
+        .paragraph_styles
+        .clone();
+    assert_eq!(layout_styles, paragraph_styles(&multiline));
+
+    let semantic_value = multiline
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                semantics.value.as_deref()
+            }
+            _ => None,
+        })
+        .expect("TextInput semantics");
+    assert_eq!(
+        semantic_value, text,
+        "segmentation does not change the value"
+    );
+}
+
+#[test]
 fn container_background_fill_accepts_gradients() {
     let gradient = Fill::LinearGradient {
         start: (0.0, 0.0),
@@ -1180,6 +1242,81 @@ fn text_semantics_actions_keep_text_role_and_focusability() {
     }));
     assert!(semantics.actions.entries.iter().any(|entry| {
         entry.trigger == ActionTrigger::SecondaryClick && entry.action_id == secondary.id.as_u128()
+    }));
+}
+
+#[test]
+fn text_input_tap_action_keeps_the_native_text_input_semantics_node() {
+    let tap = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_tap"),
+        payload: br#""source-input""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_tap: Some(tap.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+    assert!(semantics.focusable);
+    assert!(semantics.text_editable);
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::Default && entry.action_id == tap.id.as_u128()
+    }));
+}
+
+#[test]
+fn text_input_hover_move_action_lowers_on_the_editable_semantics_node() {
+    let hover = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_move"),
+        payload: br#""source-input-hover""#.to_vec(),
+    };
+    let exit = ActionEnvelope {
+        id: ActionId::from_name("tests::source_input_hover_exit"),
+        payload: br#""source-input-exit""#.to_vec(),
+    };
+    let ir = lower_node(
+        TextInput {
+            value: "fn main() {}".into(),
+            on_hover_move: Some(hover.clone()),
+            on_hover_exit: Some(exit.clone()),
+            ..TextInput::default()
+        }
+        .into(),
+    );
+
+    let semantics = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Semantics(semantics) if semantics.role == fission_ir::Role::TextInput => {
+                Some(semantics)
+            }
+            _ => None,
+        })
+        .expect("text input semantics");
+
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverMove
+            && entry.action_id == hover.id.as_u128()
+            && entry.payload_data.as_deref() == Some(hover.payload.as_slice())
+    }));
+    assert!(semantics.actions.entries.iter().any(|entry| {
+        entry.trigger == ActionTrigger::HoverExit
+            && entry.action_id == exit.id.as_u128()
+            && entry.payload_data.as_deref() == Some(exit.payload.as_slice())
     }));
 }
 

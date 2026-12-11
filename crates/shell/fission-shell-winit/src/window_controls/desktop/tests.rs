@@ -228,11 +228,98 @@ fn shutdown_cancels_queued_operations() {
             command: WindowCommand::Maximize,
             completion,
         }])),
+        create_requests: Arc::new(Mutex::new(Vec::new())),
     };
     let weak = Arc::downgrade(&controls.pending);
     drop(controls);
     assert!(weak.upgrade().is_none());
     assert!(response.try_recv().is_err());
+}
+
+#[test]
+fn create_window_completion_waits_for_the_event_loop() {
+    let (completion, mut response) = oneshot::channel();
+    let outcome = apply_pending_commands(
+        vec![PendingCommand {
+            command: WindowCommand::Create,
+            completion,
+        }],
+        None,
+    );
+
+    assert!(outcome.changed);
+    assert!(!outcome.close);
+    assert_eq!(outcome.create_windows.len(), 1);
+    assert!(response.try_recv().is_err());
+
+    outcome
+        .create_windows
+        .into_iter()
+        .next()
+        .expect("the create request should be returned to the event loop")
+        .complete(Ok(()));
+    assert_eq!(response.try_recv().expect("completion should be delivered"), Ok(()));
+}
+
+#[test]
+fn create_window_after_close_is_rejected() {
+    let (close_completion, mut close_response) = oneshot::channel();
+    let (create_completion, mut create_response) = oneshot::channel();
+    let outcome = apply_pending_commands(
+        vec![
+            PendingCommand {
+                command: WindowCommand::Close,
+                completion: close_completion,
+            },
+            PendingCommand {
+                command: WindowCommand::Create,
+                completion: create_completion,
+            },
+        ],
+        None,
+    );
+
+    assert!(outcome.close);
+    assert!(outcome.create_windows.is_empty());
+    assert_eq!(close_response.try_recv().expect("close should complete"), Ok(()));
+    assert_eq!(
+        create_response.try_recv().expect("creation should be rejected"),
+        Err(WindowControlError::Unavailable)
+    );
+}
+
+#[test]
+fn window_contexts_route_by_id_and_keep_independent_state() {
+    let first = WindowId::from(1_u64);
+    let second = WindowId::from(2_u64);
+    let mut contexts = WindowContextMap::default();
+    contexts.insert(first, 1_u32);
+    contexts.insert(second, 2_u32);
+    assert_eq!(contexts.active_id(), Some(second));
+
+    let updated = contexts.with_window_mut(second, |value| *value += 10);
+
+    assert_eq!(updated, Some(()));
+    assert_eq!(contexts.active_id(), Some(second));
+    let mut values = Vec::new();
+    contexts.for_each_mut(|id, value| values.push((id, *value)));
+    assert_eq!(values, vec![(first, 1), (second, 12)]);
+}
+
+#[test]
+fn window_context_removal_exits_only_after_the_last_window() {
+    let first = WindowId::from(1_u64);
+    let second = WindowId::from(2_u64);
+    let mut contexts = WindowContextMap::default();
+    contexts.insert(first, ());
+    contexts.insert(second, ());
+
+    contexts.with_window_mut(first, |_| {});
+    assert_eq!(contexts.remove(first).map(|(_, last)| last), Some(false));
+    assert_eq!(contexts.active_id(), Some(second));
+    assert_eq!(contexts.remove(second).map(|(_, last)| last), Some(true));
+    assert!(contexts.is_empty());
+    assert_eq!(contexts.len(), 0);
 }
 
 #[test]

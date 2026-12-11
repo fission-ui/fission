@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn current_items_use_aria_current_and_selected_is_limited_to_supported_roles() {
+    let current = render_test_widget(
+        SemanticsRegion::new(Text::new("Current page"))
+            .role(Role::Button)
+            .current_item(fission_ir::CurrentItem::Page),
+    );
+    assert!(current.body_html.contains("aria-current=\"page\""));
+
+    let selected_tab = render_test_widget(
+        SemanticsRegion::new(Text::new("Overview"))
+            .role(Role::Tab)
+            .selected(true),
+    );
+    assert!(selected_tab.body_html.contains("aria-selected=\"true\""));
+
+    let selected_cell = render_test_widget(
+        SemanticsRegion::new(Text::new("A1"))
+            .role(Role::TableCell)
+            .selected(true),
+    );
+    assert!(selected_cell.body_html.contains("role=\"cell\""));
+    assert!(!selected_cell.body_html.contains("aria-selected"));
+
+    let selected_row_header = render_test_widget(
+        SemanticsRegion::new(Text::new("Row 1"))
+            .role(Role::RowHeader)
+            .selected(true),
+    );
+    assert!(selected_row_header.body_html.contains("role=\"rowheader\""));
+    assert!(selected_row_header.body_html.contains("aria-selected=\"true\""));
+}
+
+#[test]
 fn rich_text_hyperlink_wraps_its_visible_words_once_with_complete_metadata() {
     let rendered = render_test_widget(RichText::new(vec![
         fission_core::ui::RichTextRun::new("Read "),

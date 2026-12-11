@@ -10,11 +10,14 @@ use fission_render::LayoutPoint;
 use fission_shell::async_host::AsyncRegistry;
 use fission_test_driver::TestEvent;
 use futures_channel::oneshot;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::{
+    event::{Event, WindowEvent},
+    event_loop::ActiveEventLoop,
     event_loop::EventLoopProxy,
-    window::{ResizeDirection, Window},
+    window::{ResizeDirection, Window, WindowId},
 };
 
 struct PendingCommand {
@@ -24,16 +27,35 @@ struct PendingCommand {
 
 pub(crate) struct WindowControls {
     pending: Arc<Mutex<Vec<PendingCommand>>>,
+    create_requests: Arc<Mutex<Vec<CreateWindowRequest>>>,
 }
 
 #[derive(Default)]
 pub(crate) struct CommandOutcome {
     pub changed: bool,
     pub close: bool,
+    pub create_windows: Vec<CreateWindowRequest>,
+}
+
+/// A create request stays pending until the event loop creates the new context.
+pub(crate) struct CreateWindowRequest {
+    completion: oneshot::Sender<Result<(), WindowControlError>>,
+}
+
+pub(crate) type CreateWindowQueue = Arc<Mutex<Vec<CreateWindowRequest>>>;
+
+impl CreateWindowRequest {
+    pub(crate) fn complete(self, result: Result<(), WindowControlError>) {
+        let _ = self.completion.send(result);
+    }
 }
 
 impl WindowControls {
-    pub(crate) fn new(registry: &mut AsyncRegistry, proxy: EventLoopProxy<TestEvent>) -> Self {
+    pub(crate) fn new(
+        registry: &mut AsyncRegistry,
+        proxy: EventLoopProxy<TestEvent>,
+        create_requests: Arc<Mutex<Vec<CreateWindowRequest>>>,
+    ) -> Self {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let weak = Arc::downgrade(&pending);
         registry.register_operation_capability(WINDOW_CONTROL, move |command, _| {
@@ -59,7 +81,10 @@ impl WindowControls {
                     .unwrap_or(Err(WindowControlError::Unavailable))
             }
         });
-        Self { pending }
+        Self {
+            pending,
+            create_requests,
+        }
     }
 
     /// Called only by the native event loop. No background worker invokes winit UI.
@@ -69,24 +94,199 @@ impl WindowControls {
             .lock()
             .map(|mut queue| std::mem::take(&mut *queue))
             .unwrap_or_default();
-        let mut outcome = CommandOutcome::default();
-        for pending in commands {
-            if outcome.close {
-                let _ = pending
-                    .completion
-                    .send(Err(WindowControlError::Unavailable));
-                continue;
+        let mut outcome = apply_pending_commands(commands, Some(window));
+        if !outcome.create_windows.is_empty() {
+            if let Ok(mut requests) = self.create_requests.lock() {
+                requests.append(&mut outcome.create_windows);
             }
-            match pending.command {
-                WindowCommand::Minimize => window.set_minimized(true),
-                WindowCommand::Maximize => window.set_maximized(true),
-                WindowCommand::Restore => window.set_maximized(false),
-                WindowCommand::Close => outcome.close = true,
-            }
-            outcome.changed = true;
-            let _ = pending.completion.send(Ok(()));
         }
         outcome
+    }
+}
+
+fn apply_pending_commands(
+    commands: Vec<PendingCommand>,
+    window: Option<&Window>,
+) -> CommandOutcome {
+    let mut outcome = CommandOutcome::default();
+    for pending in commands {
+        if outcome.close {
+            let _ = pending
+                .completion
+                .send(Err(WindowControlError::Unavailable));
+            continue;
+        }
+        match pending.command {
+            WindowCommand::Create => {
+                outcome.create_windows.push(CreateWindowRequest {
+                    completion: pending.completion,
+                });
+                outcome.changed = true;
+            }
+            WindowCommand::Minimize | WindowCommand::Maximize | WindowCommand::Restore => {
+                let Some(window) = window else {
+                    let _ = pending
+                        .completion
+                        .send(Err(WindowControlError::Unsupported));
+                    continue;
+                };
+                match pending.command {
+                    WindowCommand::Minimize => window.set_minimized(true),
+                    WindowCommand::Maximize => window.set_maximized(true),
+                    WindowCommand::Restore => window.set_maximized(false),
+                    WindowCommand::Create | WindowCommand::Close => {}
+                }
+                outcome.changed = true;
+                let _ = pending.completion.send(Ok(()));
+            }
+            WindowCommand::Close => {
+                outcome.close = true;
+                outcome.changed = true;
+                let _ = pending.completion.send(Ok(()));
+            }
+        }
+    }
+    outcome
+}
+
+/// A complete per-window event handler and its native surface.
+pub(crate) struct WinitWindowContext {
+    pub(crate) window: Arc<Window>,
+    pub(crate) handler: Box<dyn FnMut(Event<TestEvent>, &ActiveEventLoop)>,
+    pub(crate) close_requested: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Routes window events to the independent state captured by each context handler.
+pub(crate) struct WindowContextMap<C> {
+    contexts: HashMap<WindowId, C>,
+    order: Vec<WindowId>,
+    active: Option<WindowId>,
+}
+
+impl<C> Default for WindowContextMap<C> {
+    fn default() -> Self {
+        Self {
+            contexts: HashMap::new(),
+            order: Vec::new(),
+            active: None,
+        }
+    }
+}
+
+impl<C> WindowContextMap<C> {
+    pub(crate) fn insert(&mut self, window_id: WindowId, context: C) -> Option<C> {
+        if !self.contexts.contains_key(&window_id) {
+            self.order.push(window_id);
+            self.active = Some(window_id);
+        }
+        self.contexts.insert(window_id, context)
+    }
+
+    pub(crate) fn active_id(&self) -> Option<WindowId> {
+        self.active
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.contexts.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.contexts.is_empty()
+    }
+
+    pub(crate) fn with_window_mut<R>(
+        &mut self,
+        window_id: WindowId,
+        use_context: impl FnOnce(&mut C) -> R,
+    ) -> Option<R> {
+        let context = self.contexts.get_mut(&window_id)?;
+        self.active = Some(window_id);
+        self.order.retain(|candidate| *candidate != window_id);
+        self.order.push(window_id);
+        Some(use_context(context))
+    }
+
+    pub(crate) fn with_active_mut<R>(
+        &mut self,
+        use_context: impl FnOnce(&mut C) -> R,
+    ) -> Option<R> {
+        let window_id = self.active?;
+        self.with_window_mut(window_id, use_context)
+    }
+
+    pub(crate) fn for_each_mut(&mut self, mut use_context: impl FnMut(WindowId, &mut C)) {
+        for window_id in &self.order {
+            if let Some(context) = self.contexts.get_mut(window_id) {
+                use_context(*window_id, context);
+            }
+        }
+    }
+
+    pub(crate) fn for_each_inactive_mut(&mut self, mut use_context: impl FnMut(WindowId, &mut C)) {
+        let active = self.active;
+        for window_id in &self.order {
+            if Some(*window_id) != active {
+                if let Some(context) = self.contexts.get_mut(window_id) {
+                    use_context(*window_id, context);
+                }
+            }
+        }
+    }
+
+    /// Removes one context and reports whether the caller should stop the event loop.
+    pub(crate) fn remove(&mut self, window_id: WindowId) -> Option<(C, bool)> {
+        let context = self.contexts.remove(&window_id)?;
+        self.order.retain(|candidate| *candidate != window_id);
+        if self.active == Some(window_id) {
+            self.active = self.order.last().copied();
+        }
+        Some((context, self.contexts.is_empty()))
+    }
+}
+
+impl WindowContextMap<WinitWindowContext> {
+    pub(crate) fn is_close_requested(&self, window_id: WindowId) -> bool {
+        self.contexts
+            .get(&window_id)
+            .is_some_and(|context| context.close_requested.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(crate) fn dispatch_window_event(
+        &mut self,
+        event: Event<TestEvent>,
+        event_loop: &ActiveEventLoop,
+    ) -> bool {
+        let Event::WindowEvent {
+            window_id,
+            event: window_event,
+        } = &event
+        else {
+            return false;
+        };
+        let window_id = *window_id;
+        let activates = matches!(window_event, WindowEvent::Focused(true));
+        let Some(context) = self.contexts.get_mut(&window_id) else {
+            return false;
+        };
+        if context.window.id() != window_id {
+            return false;
+        }
+        if activates {
+            self.active = Some(window_id);
+            self.order.retain(|candidate| *candidate != window_id);
+            self.order.push(window_id);
+        }
+        (context.handler)(event, event_loop);
+        true
+    }
+
+    pub(crate) fn dispatch_active_event(
+        &mut self,
+        event: Event<TestEvent>,
+        event_loop: &ActiveEventLoop,
+    ) -> bool {
+        self.with_active_mut(|context| (context.handler)(event, event_loop))
+            .is_some()
     }
 }
 

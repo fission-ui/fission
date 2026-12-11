@@ -3007,12 +3007,132 @@ impl<'a> VelloRenderer<'a> {
                                         .as_ref()
                                         .is_some_and(|layout| layout.constraint_width.is_some()));
                             let mut fallback_y = 0.0;
+                            let needs_auto_direction_for_indent = segments.iter().any(|segment| {
+                                segment.paragraph_style.is_some_and(|style| {
+                                    style.indent.is_finite()
+                                        && style.indent > 0.0
+                                        && style.text_direction == TextDirection::Auto
+                                })
+                            });
+                            let mut resolved_segment_rtl =
+                                needs_auto_direction_for_indent.then(|| vec![None; segments.len()]);
+                            if needs_auto_direction_for_indent {
+                                if let Some(layout) = resolved_layout {
+                                    let mut segment_index = 0;
+                                    for cluster in &layout.clusters {
+                                        while segment_index < segments.len()
+                                            && cluster.start_index
+                                                >= segments[segment_index].byte_range.end
+                                        {
+                                            segment_index += 1;
+                                        }
+                                        if segment_index == segments.len() {
+                                            break;
+                                        }
+                                        let segment = &segments[segment_index];
+                                        if cluster.start_index >= segment.byte_range.start
+                                            && cluster.start_index < segment.byte_range.end
+                                        {
+                                            if let Some(directions) = &mut resolved_segment_rtl {
+                                                directions[segment_index]
+                                                    .get_or_insert(cluster.is_rtl);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             for (segment_index, segment) in segments.iter().enumerate() {
+                                let style = segment.paragraph_style;
+                                let indent = style
+                                    .map(|style| style.indent)
+                                    .filter(|indent| indent.is_finite())
+                                    .unwrap_or(0.0)
+                                    .max(0.0);
+                                let indent_x = if indent == 0.0 {
+                                    0.0
+                                } else {
+                                    match style.map(|style| style.text_direction) {
+                                        Some(TextDirection::Rtl) => 0.0,
+                                        Some(TextDirection::Auto)
+                                            if resolved_segment_rtl
+                                                .as_ref()
+                                                .and_then(|resolved| {
+                                                    resolved.get(segment_index).copied().flatten()
+                                                })
+                                                .unwrap_or(false) =>
+                                        {
+                                            0.0
+                                        }
+                                        _ => indent,
+                                    }
+                                };
+                                let segment_y = if segment_index == 0 {
+                                    0.0
+                                } else {
+                                    resolved_layout
+                                        .as_ref()
+                                        .and_then(|layout| {
+                                            let index = layout
+                                                .display_breaks
+                                                .binary_search_by_key(
+                                                    &segment.byte_range.start,
+                                                    |display_break| display_break.text_offset,
+                                                )
+                                                .ok()?;
+                                            layout.display_breaks.get(index)
+                                        })
+                                        .map(|display_break| display_break.gap_rect.bottom())
+                                        .unwrap_or(fallback_y)
+                                };
+                                let resolved_segment_bottom =
+                                    resolved_layout.as_ref().map(|layout| {
+                                        segment
+                                            .boundary_after
+                                            .then(|| {
+                                                let index = layout
+                                                    .display_breaks
+                                                    .binary_search_by_key(
+                                                        &segment.byte_range.end,
+                                                        |resolved| resolved.text_offset,
+                                                    )
+                                                    .ok()?;
+                                                layout.display_breaks.get(index)
+                                            })
+                                            .flatten()
+                                            .map(|display_break| display_break.gap_rect.y())
+                                            .unwrap_or(layout.size.height)
+                                    });
+                                let resolved_segment_height = resolved_segment_bottom
+                                    .map(|bottom| (bottom - segment_y).max(0.0));
+                                if let Some(segment_height) = resolved_segment_height {
+                                    let visibility_bounds = Rect::new(
+                                        bounds.origin.x as f64,
+                                        (bounds.origin.y + segment_y - TEXT_CULL_PADDING) as f64,
+                                        (bounds.origin.x + bounds.size.width) as f64,
+                                        (bounds.origin.y
+                                            + segment_y
+                                            + segment_height
+                                            + TEXT_CULL_PADDING)
+                                            as f64,
+                                    );
+                                    if !self.local_rect_visible(visibility_bounds) {
+                                        fallback_y = segment_y + segment_height;
+                                        if let Some(display_break) = segment.break_after {
+                                            fallback_y += display_break.gap_after;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 let text = &rich.text[segment.shape_byte_range.clone()];
-                                let styles = rich
-                                    .styles
+                                let style_start = rich.styles.partition_point(|(range, _)| {
+                                    range.end <= segment.shape_byte_range.start
+                                });
+                                let styles = rich.styles[style_start..]
                                     .iter()
+                                    .take_while(|(range, _)| {
+                                        range.start < segment.shape_byte_range.end
+                                    })
                                     .filter_map(|(range, style)| {
                                         let start = range.start.max(segment.shape_byte_range.start);
                                         let end = range.end.min(segment.shape_byte_range.end);
@@ -3025,9 +3145,15 @@ impl<'a> VelloRenderer<'a> {
                                         })
                                     })
                                     .collect::<Vec<_>>();
-                                let inline_boxes = rich
-                                    .inline_boxes
+                                let inline_box_start =
+                                    rich.inline_boxes.partition_point(|inline_box| {
+                                        inline_box.index < segment.shape_byte_range.start
+                                    });
+                                let inline_boxes = rich.inline_boxes[inline_box_start..]
                                     .iter()
+                                    .take_while(|inline_box| {
+                                        inline_box.index <= segment.shape_byte_range.end
+                                    })
                                     .filter(|inline_box| {
                                         inline_box.index >= segment.shape_byte_range.start
                                             && (inline_box.index < segment.shape_byte_range.end
@@ -3044,73 +3170,21 @@ impl<'a> VelloRenderer<'a> {
                                         height: inline_box.height,
                                     })
                                     .collect::<Vec<_>>();
-                                let style = segment.paragraph_style;
-                                let indent = style
-                                    .map(|style| style.indent)
-                                    .filter(|indent| indent.is_finite())
-                                    .unwrap_or(0.0)
-                                    .max(0.0);
-                                let is_rtl =
-                                    style.is_some_and(|style| match style.text_direction {
-                                        TextDirection::Ltr => false,
-                                        TextDirection::Rtl => true,
-                                        TextDirection::Auto => resolved_layout
-                                            .as_ref()
-                                            .and_then(|layout| {
-                                                layout.clusters.iter().find(|cluster| {
-                                                    cluster.start_index >= segment.byte_range.start
-                                                        && cluster.start_index
-                                                            < segment.byte_range.end
-                                                })
-                                            })
-                                            .is_some_and(|cluster| cluster.is_rtl),
-                                    });
-                                let indent_x = if is_rtl { 0.0 } else { indent };
-                                let segment_y = if segment_index == 0 {
-                                    0.0
-                                } else {
-                                    resolved_layout
-                                        .as_ref()
-                                        .and_then(|layout| {
-                                            layout.display_breaks.iter().find(|display_break| {
-                                                display_break.text_offset
-                                                    == segment.byte_range.start
-                                            })
-                                        })
-                                        .map(|display_break| display_break.gap_rect.bottom())
-                                        .unwrap_or(fallback_y)
-                                };
-                                let resolved_segment_bottom =
-                                    resolved_layout.as_ref().map(|layout| {
-                                        segment
-                                            .boundary_after
-                                            .then(|| {
-                                                layout.display_breaks.iter().find(|resolved| {
-                                                    resolved.text_offset == segment.byte_range.end
-                                                })
-                                            })
-                                            .flatten()
-                                            .map(|display_break| display_break.gap_rect.y())
-                                            .unwrap_or(layout.size.height)
-                                    });
-                                let segment_height = resolved_segment_bottom
-                                    .map(|bottom| (bottom - segment_y).max(0.0))
-                                    .unwrap_or_else(|| {
-                                        let segment_layout = self.measurer.layout_rich(
-                                            text,
-                                            rich.base_size,
-                                            rich.base_color,
-                                            &styles,
-                                            &inline_boxes,
-                                            if segment_wrap {
-                                                available_width
-                                                    .map(|width| (width - indent).max(0.0))
-                                            } else {
-                                                None
-                                            },
-                                        );
-                                        VelloTextMeasurer::layout_measured_size(&segment_layout).1
-                                    });
+                                let segment_height = resolved_segment_height.unwrap_or_else(|| {
+                                    let segment_layout = self.measurer.layout_rich(
+                                        text,
+                                        rich.base_size,
+                                        rich.base_color,
+                                        &styles,
+                                        &inline_boxes,
+                                        if segment_wrap {
+                                            available_width.map(|width| (width - indent).max(0.0))
+                                        } else {
+                                            None
+                                        },
+                                    );
+                                    VelloTextMeasurer::layout_measured_size(&segment_layout).1
+                                });
                                 let segment_position = fission_render::LayoutPoint::new(
                                     position.x + indent_x,
                                     position.y + segment_y,

@@ -13,7 +13,7 @@ use std::time::Instant;
 use web_time::Instant;
 
 use anyhow::{anyhow, Result};
-use fission_render::{Color as RenderColor, RenderScene, Renderer};
+use fission_render::{Color as RenderColor, DisplayOp, RenderNode, RenderScene, Renderer};
 use vello_cpu::kurbo::{Affine, Rect};
 use vello_cpu::peniko::{Color, ImageAlphaType};
 use vello_cpu::{PaintType, Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -111,6 +111,12 @@ impl CpuRenderer {
         // Images are registered for this frame while glyph preparation data is
         // retained by Resources for later frames.
         self.resources.clear_images();
+        // A software fallback only needs the rasterized background layer when
+        // the scene actually samples it through a backdrop filter. Avoid that
+        // extra full-window layer for ordinary scenes, even when the renderer
+        // remains configured to preserve filters when they are present.
+        let backdrop_filters_enabled =
+            self.backdrop_filters_enabled && scene_contains_active_backdrop_filter(scene);
 
         let (pixmap, mut timings) = render_scene_to_pixmap(
             self.context.as_mut().expect("context initialized above"),
@@ -121,9 +127,9 @@ impl CpuRenderer {
             background,
             scale_factor,
             measurer,
-            self.backdrop_filters_enabled,
+            backdrop_filters_enabled,
             self.exact_root_clip_elision
-                && !self.backdrop_filters_enabled
+                && !backdrop_filters_enabled
                 && target_matches_scene_bounds(scene, width, height, scale_factor),
         )?;
         let copy_started = Instant::now();
@@ -136,6 +142,39 @@ impl CpuRenderer {
             crate::trace_web_test_stage(377, timings.output_copy.as_millis() as u32);
         }
         Ok((rgba, timings))
+    }
+}
+
+fn scene_contains_active_backdrop_filter(scene: &RenderScene) -> bool {
+    scene
+        .roots
+        .iter()
+        .any(render_node_contains_active_backdrop_filter)
+}
+
+fn render_node_contains_active_backdrop_filter(node: &RenderNode) -> bool {
+    match node {
+        RenderNode::Layer(layer) => layer
+            .children
+            .iter()
+            .any(render_node_contains_active_backdrop_filter),
+        RenderNode::Paint(list) => list
+            .ops
+            .iter()
+            .any(display_op_contains_active_backdrop_filter),
+    }
+}
+
+fn display_op_contains_active_backdrop_filter(op: &DisplayOp) -> bool {
+    match op {
+        DisplayOp::BackdropFilter { filter, .. } => {
+            crate::painter::backdrop_filter(filter).is_some()
+        }
+        DisplayOp::CachedScene { list, .. } => list
+            .ops
+            .iter()
+            .any(display_op_contains_active_backdrop_filter),
+        _ => false,
     }
 }
 
@@ -362,6 +401,82 @@ mod tests {
             .unwrap();
 
         assert_eq!(cleared_background, rasterized_background);
+    }
+
+    #[test]
+    fn backdrop_filter_detection_walks_layers_and_cached_scenes() {
+        let bounds = LayoutRect::new(0.0, 0.0, 24.0, 16.0);
+        let mut cached_list = fission_render::DisplayList::new(bounds);
+        cached_list.push(fission_render::DisplayOp::BackdropFilter {
+            rect: bounds,
+            filter: fission_ir::op::BackdropFilter::Blur(4.0),
+            corner_radius: 0.0,
+            bounds,
+            node_id: None,
+            corner_radii: None,
+        });
+        let mut list = fission_render::DisplayList::new(bounds);
+        list.push(fission_render::DisplayOp::CachedScene {
+            cache_key: 1,
+            bounds,
+            list: Box::new(cached_list),
+        });
+        let mut layer = fission_render::RenderLayer::new(bounds);
+        layer.children.push(RenderNode::Paint(list));
+        let scene = RenderScene {
+            bounds,
+            roots: vec![RenderNode::Layer(layer)],
+        };
+
+        assert!(scene_contains_active_backdrop_filter(&scene));
+        assert!(!scene_contains_active_backdrop_filter(&RenderScene::new(
+            bounds
+        )));
+    }
+
+    #[test]
+    fn exact_viewport_clip_elision_matches_the_default_for_filter_free_scenes() {
+        let bounds = LayoutRect::new(0.0, 0.0, 24.0, 16.0);
+        let mut content = fission_render::DisplayList::new(bounds);
+        content.push(fission_render::DisplayOp::DrawRect {
+            rect: LayoutRect::new(-4.0, 3.0, 32.0, 10.0),
+            fill: Some(fission_render::Fill::Solid(fission_render::Color {
+                r: 240,
+                g: 80,
+                b: 24,
+                a: 128,
+            })),
+            stroke: None,
+            corner_radius: 0.0,
+            shadow: None,
+            bounds: LayoutRect::new(-4.0, 3.0, 32.0, 10.0),
+            node_id: None,
+            corner_radii: None,
+            border_sides: None,
+        });
+        let mut root = fission_render::RenderLayer::new(bounds);
+        root.style.clip = Some(fission_render::LayerClip::Rect(bounds));
+        root.children.push(RenderNode::Paint(content));
+        let scene = RenderScene {
+            bounds,
+            roots: vec![RenderNode::Layer(root)],
+        };
+        let background = RenderColor {
+            r: 12,
+            g: 34,
+            b: 56,
+            a: 255,
+        };
+        let measurer = measurer();
+        let default = CpuRenderer::new()
+            .render_to_rgba8(&scene, 24, 16, background, 1.0, measurer.clone())
+            .unwrap();
+        let optimized = CpuRenderer::new()
+            .with_exact_root_clip_elision(true)
+            .render_to_rgba8(&scene, 24, 16, background, 1.0, measurer)
+            .unwrap();
+
+        assert_eq!(optimized, default);
     }
 
     #[test]

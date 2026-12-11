@@ -378,6 +378,90 @@ export function fissionClipboardWriteText(text) {
   return navigator.clipboard.writeText(text);
 }
 
+export function fissionClipboardReadContent() {
+  if (!navigator.clipboard) return Promise.reject(unsupported("clipboard is not available"));
+  if (typeof navigator.clipboard.read !== "function") {
+    if (typeof navigator.clipboard.readText !== "function") {
+      return Promise.reject(unsupported("clipboard content read is not available"));
+    }
+    return navigator.clipboard.readText().then((text) => {
+      if (text.length === 0) return [];
+      return [{ contentType: "text/plain", bytes: new TextEncoder().encode(text) }];
+    });
+  }
+
+  return navigator.clipboard.read().then(async (clipboardItems) => {
+    const content = [];
+    for (const clipboardItem of clipboardItems) {
+      for (const type of ["text/html", "text/plain"]) {
+        if (!clipboardItem.types.includes(type)) continue;
+        const blob = await clipboardItem.getType(type);
+        content.push({
+          contentType: type,
+          bytes: new Uint8Array(await blob.arrayBuffer()),
+        });
+      }
+    }
+    if (clipboardItems.length > 0 && content.length === 0) {
+      throw unsupported("clipboard MIME types are not supported");
+    }
+    return content;
+  });
+}
+
+export function fissionClipboardWriteContent(items) {
+  if (!navigator.clipboard) return Promise.reject(unsupported("clipboard is not available"));
+  if (items.length === 0) return Promise.reject(unsupported("clipboard content is empty"));
+
+  const content = {};
+  for (const item of items) {
+    if (item.contentType !== "text/plain" && item.contentType !== "text/html") {
+      return Promise.reject(unsupported(`clipboard MIME type ${item.contentType} is not supported`));
+    }
+    if (Object.prototype.hasOwnProperty.call(content, item.contentType)) {
+      return Promise.reject(unsupported(`duplicate clipboard MIME type ${item.contentType}`));
+    }
+    content[item.contentType] = item;
+  }
+
+  const hasHtml = Object.prototype.hasOwnProperty.call(content, "text/html");
+  const hasPlain = Object.prototype.hasOwnProperty.call(content, "text/plain");
+  if (!hasHtml && hasPlain && typeof navigator.clipboard.writeText === "function") {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(content["text/plain"].bytes);
+    return navigator.clipboard.writeText(text);
+  }
+  if (typeof navigator.clipboard.write !== "function" || typeof ClipboardItem !== "function" || typeof Blob !== "function") {
+    return Promise.reject(unsupported(hasHtml ? "text/html clipboard write is not available" : "text/plain clipboard write is not available"));
+  }
+
+  for (const type of Object.keys(content)) {
+    if (typeof ClipboardItem.supports === "function" && !ClipboardItem.supports(type)) {
+      return Promise.reject(unsupported(`clipboard MIME type ${type} is not supported`));
+    }
+  }
+
+  const blobs = {};
+  for (const type of Object.keys(content)) {
+    blobs[type] = new Blob([content[type].bytes], { type });
+  }
+  const unsupportedType = hasHtml ? "text/html" : "text/plain";
+  let write;
+  try {
+    write = navigator.clipboard.write([new ClipboardItem(blobs)]);
+  } catch (error) {
+    if (error && error.name === "NotSupportedError") {
+      return Promise.reject(unsupported(`clipboard MIME type ${unsupportedType} is not supported`));
+    }
+    return Promise.reject(error);
+  }
+  return write.catch((error) => {
+    if (error && error.name === "NotSupportedError") {
+      throw unsupported(`clipboard MIME type ${unsupportedType} is not supported`);
+    }
+    throw error;
+  });
+}
+
 export function fissionGeolocationPermission() {
   if (!navigator.geolocation) return Promise.resolve("unsupported");
   if (!navigator.permissions || !navigator.permissions.query) return Promise.resolve("unknown");
@@ -730,6 +814,10 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionClipboardWriteText(text: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
+    fn fissionClipboardReadContent() -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionClipboardWriteContent(items: &Array) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
     fn fissionGeolocationPermission() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionCurrentPosition(
@@ -968,42 +1056,84 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(
         READ_CLIPBOARD_CONTENT,
         move |(), ctx| async move {
-            let value = await_promise(fissionClipboardReadText())
+            let value = await_promise(fissionClipboardReadContent())
                 .await
                 .map_err(clipboard_error)?;
-            let text = value.as_string().unwrap_or_default();
-            Ok(ClipboardContent {
-                items: if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![ClipboardItem {
-                        content_type: "text/plain".into(),
-                        byte_len: Some(text.len() as u64),
-                        stream: ctx.register_data_stream(single_chunk_data_stream(text)),
-                        suggested_name: None,
-                    }]
-                },
-            })
+            let entries = Array::from(&value);
+            let mut items = Vec::with_capacity(entries.length() as usize);
+            for entry in entries.iter() {
+                let raw_content_type = string_prop(&entry, "contentType").ok_or_else(|| {
+                    ClipboardError::new(
+                        "invalid_clipboard_content",
+                        "clipboard item has no content type",
+                    )
+                })?;
+                let content_type =
+                    supported_clipboard_content_type(&raw_content_type).ok_or_else(|| {
+                        ClipboardError::unsupported(format!("read_content_mime:{raw_content_type}"))
+                    })?;
+                let value =
+                    Reflect::get(&entry, &JsValue::from_str("bytes")).map_err(clipboard_error)?;
+                let bytes = Uint8Array::new(&value).to_vec();
+                let byte_len = bytes.len() as u64;
+                items.push(ClipboardItem {
+                    content_type: content_type.into(),
+                    byte_len: Some(byte_len),
+                    stream: ctx.register_data_stream(single_chunk_data_stream(Bytes::from(bytes))),
+                    suggested_name: None,
+                });
+            }
+            Ok(ClipboardContent { items })
         },
     );
 
     async_registry.register_operation_capability(
         WRITE_CLIPBOARD_CONTENT,
         move |request, ctx| async move {
-            let item = request
-                .items
-                .into_iter()
-                .find(|item| item.content_type.starts_with("text/plain"))
-                .ok_or_else(|| ClipboardError::unsupported("write_content_non_text"))?;
-            let stream = ctx
-                .open_data_stream(item.stream)
-                .map_err(|error| ClipboardError::new("stream_open_failed", error.to_string()))?;
-            let bytes = collect_data_stream(stream)
-                .await
-                .map_err(|error| ClipboardError::new("stream_read_failed", error.to_string()))?;
-            let text = String::from_utf8(bytes.to_vec())
-                .map_err(|error| ClipboardError::new("invalid_text", error.to_string()))?;
-            await_promise(fissionClipboardWriteText(&text))
+            let mut requested_items = Vec::with_capacity(request.items.len());
+            for item in request.items {
+                let stream = ctx.open_data_stream(item.stream).map_err(|error| {
+                    ClipboardError::new("stream_open_failed", error.to_string())
+                })?;
+                let bytes = collect_data_stream(stream).await.map_err(|error| {
+                    ClipboardError::new("stream_read_failed", error.to_string())
+                })?;
+                requested_items.push((item.content_type, bytes));
+            }
+
+            let payload = Array::new();
+            let mut seen_types = Vec::with_capacity(requested_items.len());
+            for (raw_content_type, bytes) in requested_items {
+                let Some(content_type) = supported_clipboard_content_type(&raw_content_type) else {
+                    return Err(ClipboardError::unsupported(format!(
+                        "write_content_mime:{}",
+                        raw_content_type
+                    )));
+                };
+                if seen_types.contains(&content_type) {
+                    return Err(ClipboardError::unsupported(format!(
+                        "write_content_duplicate_mime:{content_type}"
+                    )));
+                }
+                seen_types.push(content_type);
+
+                let browser_item = Object::new();
+                Reflect::set(
+                    browser_item.as_ref(),
+                    &JsValue::from_str("contentType"),
+                    &JsValue::from_str(content_type),
+                )
+                .map_err(clipboard_error)?;
+                let bytes = Uint8Array::from(bytes.as_ref());
+                Reflect::set(
+                    browser_item.as_ref(),
+                    &JsValue::from_str("bytes"),
+                    bytes.as_ref(),
+                )
+                .map_err(clipboard_error)?;
+                payload.push(browser_item.as_ref());
+            }
+            await_promise(fissionClipboardWriteContent(&payload))
                 .await
                 .map_err(clipboard_error)?;
             Ok(())
@@ -1016,6 +1146,39 @@ fn register_clipboard(async_registry: &mut AsyncRegistry) {
             .map_err(clipboard_error)?;
         Ok(())
     });
+}
+
+fn supported_clipboard_content_type(content_type: &str) -> Option<&'static str> {
+    let mime_type = content_type.split(';').next().unwrap_or_default().trim();
+    if mime_type.eq_ignore_ascii_case("text/plain") {
+        Some("text/plain")
+    } else if mime_type.eq_ignore_ascii_case("text/html") {
+        Some("text/html")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod clipboard_content_tests {
+    use super::supported_clipboard_content_type;
+
+    #[test]
+    fn clipboard_content_type_accepts_plain_and_html_mime_types() {
+        assert_eq!(
+            supported_clipboard_content_type("text/plain; charset=utf-8"),
+            Some("text/plain")
+        );
+        assert_eq!(
+            supported_clipboard_content_type("TEXT/HTML"),
+            Some("text/html")
+        );
+    }
+
+    #[test]
+    fn clipboard_content_type_rejects_unimplemented_mime_types() {
+        assert_eq!(supported_clipboard_content_type("image/png"), None);
+    }
 }
 
 fn register_geolocation(async_registry: &mut AsyncRegistry) {
