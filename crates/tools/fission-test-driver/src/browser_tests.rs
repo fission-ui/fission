@@ -496,3 +496,25 @@ fn browser_key_events_use_dom_key_names() {
     );
     assert_eq!(cdp_key_description("7", 4).text, "");
 }
+
+#[test]
+fn browser_function_keys_have_vk_codes_and_do_not_produce_text() {
+    for number in 1..=24 {
+        let name = format!("F{number}");
+        for modifiers in [0, 1] {
+            assert_eq!(
+                cdp_key_description(&name, modifiers),
+                CdpKeyDescription {
+                    key: name.clone(),
+                    code: name.clone(),
+                    text: String::new(),
+                    key_code: 0x6f + number,
+                    location: 0,
+                }
+            );
+        }
+    }
+    for unsupported in ["F0", "F01", "F+3", "F25"] {
+        assert_eq!(cdp_key_description(unsupported, 0).key_code, 0);
+    }
+}

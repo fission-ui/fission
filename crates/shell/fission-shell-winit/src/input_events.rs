@@ -858,7 +858,12 @@ pub(super) fn parse_key_code(key: &str) -> KeyCode {
         "Insert" => KeyCode::Insert,
         "Space" => KeyCode::Space,
         s if s.len() == 1 => KeyCode::Char(s.chars().next().unwrap()),
-        _ => KeyCode::Space,
+        _ => key
+            .strip_prefix('F')
+            .filter(|number| !number.starts_with('0') && number.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|number| number.parse().ok())
+            .and_then(KeyCode::from_function_number)
+            .unwrap_or(KeyCode::Space),
     }
 }
 
@@ -882,6 +887,30 @@ pub(super) fn winit_named_key_code(key: &winit::keyboard::NamedKey) -> Option<Ke
         NamedKey::PageUp => Some(KeyCode::PageUp),
         NamedKey::PageDown => Some(KeyCode::PageDown),
         NamedKey::Insert => Some(KeyCode::Insert),
+        NamedKey::F1 => Some(KeyCode::F1),
+        NamedKey::F2 => Some(KeyCode::F2),
+        NamedKey::F3 => Some(KeyCode::F3),
+        NamedKey::F4 => Some(KeyCode::F4),
+        NamedKey::F5 => Some(KeyCode::F5),
+        NamedKey::F6 => Some(KeyCode::F6),
+        NamedKey::F7 => Some(KeyCode::F7),
+        NamedKey::F8 => Some(KeyCode::F8),
+        NamedKey::F9 => Some(KeyCode::F9),
+        NamedKey::F10 => Some(KeyCode::F10),
+        NamedKey::F11 => Some(KeyCode::F11),
+        NamedKey::F12 => Some(KeyCode::F12),
+        NamedKey::F13 => Some(KeyCode::F13),
+        NamedKey::F14 => Some(KeyCode::F14),
+        NamedKey::F15 => Some(KeyCode::F15),
+        NamedKey::F16 => Some(KeyCode::F16),
+        NamedKey::F17 => Some(KeyCode::F17),
+        NamedKey::F18 => Some(KeyCode::F18),
+        NamedKey::F19 => Some(KeyCode::F19),
+        NamedKey::F20 => Some(KeyCode::F20),
+        NamedKey::F21 => Some(KeyCode::F21),
+        NamedKey::F22 => Some(KeyCode::F22),
+        NamedKey::F23 => Some(KeyCode::F23),
+        NamedKey::F24 => Some(KeyCode::F24),
         _ => None,
     }
 }

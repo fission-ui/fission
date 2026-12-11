@@ -1304,6 +1304,7 @@ fn map_key_code(key: &KeyCode) -> Option<TermKeyCode> {
         KeyCode::PageDown => TermKeyCode::PageDown,
         KeyCode::Insert => TermKeyCode::Insert,
         KeyCode::Char(ch) => TermKeyCode::Char(*ch),
+        key => TermKeyCode::Function(key.function_number()?),
     })
 }
 
@@ -1466,6 +1467,14 @@ mod tests {
     #[test]
     fn terminal_key_mapping_preserves_insert() {
         assert_eq!(map_key_code(&KeyCode::Insert), Some(TermKeyCode::Insert));
+    }
+
+    #[test]
+    fn terminal_key_mapping_preserves_function_numbers() {
+        for number in 1..=24 {
+            let key = KeyCode::from_function_number(number).unwrap();
+            assert_eq!(map_key_code(&key), Some(TermKeyCode::Function(number)));
+        }
     }
 
     #[test]

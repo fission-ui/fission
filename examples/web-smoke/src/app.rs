@@ -1,3 +1,4 @@
+use fission::core::event::MOD_SHIFT;
 use fission::prelude::*;
 
 #[path = "pdf_print_probe.rs"]
@@ -29,6 +30,8 @@ pub struct CounterState {
     pub current_item_activations: usize,
     pub primary_edits: usize,
     pub secondary_edits: usize,
+    primary_shortcut: String,
+    primary_shortcuts: usize,
     print_pending: bool,
     print_status: Option<String>,
 }
@@ -51,6 +54,12 @@ fn edit_primary(state: &mut CounterState, ctx: &mut ReducerContext<CounterState>
         state.primary_text = change.new_text.clone();
         state.primary_edits += 1;
     }
+}
+
+#[fission_reducer(InvokePrimaryShortcut)]
+fn invoke_primary_shortcut(state: &mut CounterState, shortcut: String) {
+    state.primary_shortcut = shortcut;
+    state.primary_shortcuts += 1;
 }
 
 #[fission_reducer(EditSecondary)]
@@ -438,27 +447,54 @@ fn shown(value: &str) -> &str {
 }
 
 fission_component! {
-/// Exercises spell checking, suggestions and a required field.
-    PrimaryField<CounterState> |_field, state, cx| {} =>
-        EchoedField(
-            TextInput(
-                id: WidgetId::explicit("web-smoke.text.primary"),
-                semantics_identifier: "web-smoke.text.primary".to_string(),
-                name: "primary".to_string(),
-                label: Some("Primary field".into()),
-                placeholder: Some("Type to test spell checking".into()),
-                value: state.primary_text.clone(),
-                on_input: with_reducer!(cx.build, EditPrimary, edit_primary),
-                required: true,
-                autocorrect: true,
-                enable_suggestions: true,
-                spell_check: true,
-            ),
-            format!(
-                "Primary value: {} (edits: {})",
-                shown(&state.primary_text),
-                state.primary_edits,
-            ),
+    /// Exercises suggestions, spell checking and focus-scoped function shortcuts.
+    PrimaryField<CounterState>
+    view(_field, state, cx) {
+        let tokens = &cx.view.env().theme.tokens;
+        let key_actions = [
+            (KeyCode::F3, 0, "Insert name"),
+            (KeyCode::F3, MOD_SHIFT, "Function arguments"),
+            (KeyCode::F4, 0, "Cycle reference"),
+        ]
+        .into_iter()
+        .map(|(key, modifiers, label)| {
+            let action = with_reducer!(
+                cx.build,
+                InvokePrimaryShortcut(label.to_owned()),
+                invoke_primary_shortcut
+            );
+            KeyAction::with_modifiers(key, modifiers, action.id.as_u128()).payload(action.payload)
+        })
+        .collect();
+    } =>
+        Column(
+            gap: tokens.spacing.m,
+            children: [
+                EchoedField(
+                    TextInput(
+                        id: WidgetId::explicit("web-smoke.text.primary"),
+                        semantics_identifier: "web-smoke.text.primary".to_string(),
+                        semantics: Semantics { key_actions, ..Default::default() },
+                        name: "primary".to_string(),
+                        label: Some("Primary field".into()),
+                        placeholder: Some("Type to test spell checking".into()),
+                        value: state.primary_text.clone(),
+                        on_input: with_reducer!(cx.build, EditPrimary, edit_primary),
+                        required: true,
+                        autocorrect: true,
+                        enable_suggestions: true,
+                        spell_check: true,
+                    ),
+                    format!(
+                        "Primary value: {} (edits: {})",
+                        shown(&state.primary_text),
+                        state.primary_edits,
+                    ),
+                ),
+                if state.primary_shortcuts != 0 {
+                    Text(format!("{} (shortcuts: {})", state.primary_shortcut, state.primary_shortcuts))
+                },
+            ],
         )
 }
 

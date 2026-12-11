@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use fission::core::event::MOD_SHIFT;
 use fission_test_driver::{BrowserTestOptions, LiveTestClient, SelectorQuery};
 use serde_json::Value;
 
@@ -207,6 +208,30 @@ fn physical_key_on_the_ime_bridge_is_applied_once() -> Result<()> {
     client.focus_selector(SelectorQuery::semantic_identifier("web-smoke.text.primary"))?;
     client.press_key("q", 0)?;
     client.wait_for_text("Primary value: q (edits: 1)", 5_000)?;
+    Ok(())
+}
+
+#[test]
+fn focused_text_input_routes_function_key_shortcuts() -> Result<()> {
+    let Some(url) = browser_url() else {
+        eprintln!("set FISSION_WEB_SMOKE_URL to run the browser function-key conformance test");
+        return Ok(());
+    };
+    let client = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+
+    client.focus_selector(SelectorQuery::semantic_identifier("web-smoke.text.primary"))?;
+    client.press_key("q", 0)?;
+    client.wait_for_text("Primary value: q (edits: 1)", 5_000)?;
+
+    for (key, modifiers, expected) in [
+        ("F3", 0, "Insert name (shortcuts: 1)"),
+        ("F4", 0, "Cycle reference (shortcuts: 2)"),
+        ("F3", MOD_SHIFT, "Function arguments (shortcuts: 3)"),
+    ] {
+        client.press_key(key, modifiers)?;
+        client.wait_for_text(expected, 5_000)?;
+    }
+    client.assert_text_visible("Primary value: q (edits: 1)")?;
     Ok(())
 }
 

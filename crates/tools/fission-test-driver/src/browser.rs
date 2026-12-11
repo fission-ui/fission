@@ -1092,7 +1092,14 @@ fn cdp_key_description(key: &str, modifiers: u8) -> CdpKeyDescription {
         "Right" => Some(("ArrowRight", "ArrowRight", "", 39)),
         "Down" => Some(("ArrowDown", "ArrowDown", "", 40)),
         "Delete" => Some(("Delete", "Delete", "", 46)),
-        _ => None,
+        // CDP uses Windows virtual-key codes for special keys regardless of
+        // the host OS. VK_F1 .. VK_F24 are contiguous starting at 0x70.
+        _ => key
+            .strip_prefix('F')
+            .filter(|number| matches!(number.as_bytes().first(), Some(b'1'..=b'9')))
+            .and_then(|number| number.parse::<u32>().ok())
+            .filter(|number| (1..=24).contains(number))
+            .map(|number| (key, key, "", 0x6f + number)),
     };
     if let Some((dom_key, code, text, key_code)) = named {
         return CdpKeyDescription {

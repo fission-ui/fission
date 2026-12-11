@@ -43,6 +43,75 @@ pub enum KeyCode {
     Shift,
     /// The Insert key.
     Insert,
+    // Append named function keys to keep the serialized indices of older keys.
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+}
+
+impl KeyCode {
+    const FUNCTION_KEYS: [Self; 24] = [
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::F13,
+        Self::F14,
+        Self::F15,
+        Self::F16,
+        Self::F17,
+        Self::F18,
+        Self::F19,
+        Self::F20,
+        Self::F21,
+        Self::F22,
+        Self::F23,
+        Self::F24,
+    ];
+
+    /// Returns the key for a numbered function key (F1 through F24).
+    pub fn from_function_number(number: u8) -> Option<Self> {
+        Self::FUNCTION_KEYS
+            .get(usize::from(number.checked_sub(1)?))
+            .cloned()
+    }
+
+    /// Returns the number of a function key, or `None` for other keys.
+    pub fn function_number(&self) -> Option<u8> {
+        Self::FUNCTION_KEYS
+            .iter()
+            .position(|key| key == self)
+            .map(|index| index as u8 + 1)
+    }
 }
 
 /// Shift modifier bit.
@@ -475,8 +544,24 @@ pub enum ActionTrigger {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActionTrigger, CurrentItem, PopupKind, Role, SemanticOrientation, Semantics};
+    use super::{
+        ActionTrigger, CurrentItem, KeyCode, PopupKind, Role, SemanticOrientation, Semantics,
+    };
     use crate::WidgetId;
+
+    #[test]
+    fn function_keys_round_trip_with_stable_names() {
+        for number in 1..=24 {
+            let key = KeyCode::from_function_number(number).unwrap();
+            let name = format!("\"F{number}\"");
+            assert_eq!(key.function_number(), Some(number));
+            assert_eq!(serde_json::to_string(&key).unwrap(), name);
+            assert_eq!(serde_json::from_str::<KeyCode>(&name).unwrap(), key);
+        }
+        assert_eq!(KeyCode::from_function_number(0), None);
+        assert_eq!(KeyCode::from_function_number(25), None);
+        assert_eq!(KeyCode::Char('F').function_number(), None);
+    }
 
     #[test]
     fn text_changed_round_trips_through_ir_serialization() {
