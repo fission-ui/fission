@@ -1042,19 +1042,26 @@ fn dispatch(command: TestCommand, proxy: &EventLoopProxy<TestEvent>) -> PendingR
         ),
         TestCommand::ImeCommit { text } => ready_after(proxy, [TestEvent::ImeCommit { text }]),
         TestCommand::ImeCancel {} => ready_after(proxy, [TestEvent::ImeCancel]),
-        TestCommand::PressKey { key, modifiers } => ready_after(
-            proxy,
-            [
-                TestEvent::KeyDown {
-                    key_code: key.clone(),
-                    modifiers,
-                },
-                TestEvent::KeyUp {
-                    key_code: key,
-                    modifiers,
-                },
-            ],
-        ),
+        TestCommand::PressKey { key, modifiers } => {
+            if crate::input_events::parse_key_code(&key).is_none() {
+                return PendingResponse::Ready(crate::input_events::unsupported_live_test_key(
+                    &key,
+                ));
+            }
+            ready_after(
+                proxy,
+                [
+                    TestEvent::KeyDown {
+                        key_code: key.clone(),
+                        modifiers,
+                    },
+                    TestEvent::KeyUp {
+                        key_code: key,
+                        modifiers,
+                    },
+                ],
+            )
+        }
         TestCommand::PauseAnimations {} => query(proxy, |response_tx| TestEvent::PauseAnimations {
             response_tx,
         }),

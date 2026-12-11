@@ -188,11 +188,18 @@ pub use fission_ir::{KeyAction, KeyBinding, KeyCode, MOD_ALT, MOD_CTRL, MOD_SHIF
 
 /// A keyboard key press or release event.
 ///
+/// `key_code` is the logical key in the active layout, not a physical
+/// key position or platform scan code. Both [`Self::Down`] and
+/// [`Self::DownWithText`] are key presses; shortcut handlers should not
+/// match only the first variant. Use [`Self::as_press`] to handle both.
+///
 /// The `modifiers` field is a bitmask: bit 0 = Shift, bit 1 = Alt,
 /// bit 2 = Ctrl, bit 3 = Super/Meta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum KeyEvent {
-    /// A key was pressed.
+    /// A key was pressed without a separate platform text payload.
+    ///
+    /// Navigation keys and non-text shortcuts typically use this variant.
     Down {
         key_code: KeyCode,
         /// Modifier bitmask (Shift=1, Alt=2, Ctrl=4, Super=8).
@@ -200,8 +207,10 @@ pub enum KeyEvent {
     },
     /// A key press carrying the complete text produced by the platform.
     ///
-    /// `key_code` remains the logical shortcut/navigation identity. `text` is
-    /// inserted as one edit and may contain several scalars or graphemes.
+    /// `key_code` remains the logical shortcut/navigation identity. A text
+    /// consumer can insert `text` as one edit, even if it contains several
+    /// scalars or graphemes. Do not also insert `key_code` as text. IME
+    /// composition is delivered separately through [`ImeEvent`].
     DownWithText {
         key_code: KeyCode,
         modifiers: u8,
@@ -209,6 +218,39 @@ pub enum KeyEvent {
     },
     /// A key was released.
     Up { key_code: KeyCode, modifiers: u8 },
+}
+
+impl KeyEvent {
+    /// Returns logical identity, modifier bits, and any host-produced text
+    /// for either press variant. Releases return `None`.
+    ///
+    /// ```
+    /// use fission_core::event::{KeyCode, KeyEvent};
+    ///
+    /// let key = KeyEvent::DownWithText {
+    ///     key_code: KeyCode::Char('e'),
+    ///     modifiers: 0,
+    ///     text: "é".into(),
+    /// };
+    /// let (logical, modifiers, text) = key.as_press().unwrap();
+    /// assert_eq!(*logical, KeyCode::Char('e'));
+    /// assert_eq!(modifiers, 0);
+    /// assert_eq!(text, Some("é"));
+    /// ```
+    pub fn as_press(&self) -> Option<(&KeyCode, u8, Option<&str>)> {
+        match self {
+            Self::Down {
+                key_code,
+                modifiers,
+            } => Some((key_code, *modifiers, None)),
+            Self::DownWithText {
+                key_code,
+                modifiers,
+                text,
+            } => Some((key_code, *modifiers, Some(text.as_str()))),
+            Self::Up { .. } => None,
+        }
+    }
 }
 
 /// Semantic text-editing commands produced by a platform shell.
@@ -336,6 +378,39 @@ pub enum ImeEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_press_access_preserves_identity_and_existing_wire_shape() {
+        let shortcut = KeyEvent::Down {
+            key_code: KeyCode::F3,
+            modifiers: MOD_SHIFT,
+        };
+        assert_eq!(shortcut.as_press(), Some((&KeyCode::F3, MOD_SHIFT, None)));
+
+        let native_text = KeyEvent::DownWithText {
+            key_code: KeyCode::Char('e'),
+            modifiers: 0,
+            text: "e\u{301}".into(),
+        };
+        assert_eq!(
+            native_text.as_press(),
+            Some((&KeyCode::Char('e'), 0, Some("e\u{301}")))
+        );
+        let value = serde_json::json!({
+            "DownWithText": { "key_code": {"Char": "e"}, "modifiers": 0, "text": "e\u{301}" }
+        });
+        assert_eq!(serde_json::to_value(&native_text).unwrap(), value);
+        assert_eq!(
+            serde_json::from_value::<KeyEvent>(value).unwrap(),
+            native_text
+        );
+
+        let release = KeyEvent::Up {
+            key_code: KeyCode::F3,
+            modifiers: MOD_SHIFT,
+        };
+        assert_eq!(release.as_press(), None);
+    }
 
     #[test]
     fn pointer_contact_identity_round_trips() {

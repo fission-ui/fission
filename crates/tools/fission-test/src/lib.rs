@@ -210,18 +210,18 @@ fn build_vello_measurer_with_fonts(
             );
         }
     }
-    register_packaged_fonts(&font_cx, fonts);
-    Arc::new(VelloTextMeasurer::new_with_default_family(
+    let measurer = Arc::new(VelloTextMeasurer::new_with_default_family(
         font_cx,
         DEFAULT_TEST_FONT_FAMILY,
-    ))
+    ));
+    register_packaged_fonts(&measurer, fonts);
+    measurer
 }
 
 fn register_packaged_fonts(
-    font_cx: &Arc<Mutex<FontContext>>,
+    measurer: &VelloTextMeasurer,
     fonts: &'static [fission_theme::PackagedFont],
 ) {
-    let mut font_cx = font_cx.lock().unwrap();
     for font in fonts {
         let axes = font
             .axes
@@ -233,15 +233,15 @@ fn register_packaged_fonts(
             fission_theme::PackagedFontStyle::Italic => FontiqueStyle::Italic,
             fission_theme::PackagedFontStyle::Oblique => FontiqueStyle::Oblique(None),
         };
-        font_cx.collection.register_fonts(
+        measurer.register_font_data(
             Blob::from(font.data.to_vec()),
-            Some(FontInfoOverride {
+            FontInfoOverride {
                 family_name: Some(font.family),
                 style: Some(style),
                 weight: Some(FontWeight::new(f32::from(font.weight))),
                 axes: (!axes.is_empty()).then_some(axes.as_slice()),
                 ..Default::default()
-            }),
+            },
         );
     }
 }

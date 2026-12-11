@@ -685,7 +685,9 @@ pub(super) fn handle_tap_text(
             TestResponse::Ok {}
         } else {
             TestResponse::Error {
-                message: format!("text '{}' not found", text),
+                message: format!(
+                    "no visible match for text {text:?}; it may be hidden or off-screen"
+                ),
             }
         }
     } else {

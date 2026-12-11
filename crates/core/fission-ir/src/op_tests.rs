@@ -1,9 +1,9 @@
 use crate::op::{
     decode_inline_widget_marker, decode_text_paragraph_style, encode_inline_widget_marker,
-    encode_text_paragraph_style, AlignItems, BoxAlignment, Color, FlexDirection, FlexWrap,
-    HttpHeader, ImageBatchInstance, ImageCachePolicy, ImageRequest, ImageSampling, ImageSource,
-    InlineWidgetMarker, JustifyContent, LayoutDirection, LayoutOp, TextAlign, TextDirection,
-    TextHeightBehavior, TextOverflow, TextParagraphStyle, TextWidthBasis,
+    encode_inline_widget_overlay_marker, encode_text_paragraph_style, AlignItems, BoxAlignment,
+    Color, FlexDirection, FlexWrap, HttpHeader, ImageBatchInstance, ImageCachePolicy, ImageRequest,
+    ImageSampling, ImageSource, InlineWidgetMarker, JustifyContent, LayoutDirection, LayoutOp,
+    TextAlign, TextDirection, TextHeightBehavior, TextOverflow, TextParagraphStyle, TextWidthBasis,
     TEXT_PARAGRAPH_MAX_ENCODED_LINES,
 };
 use crate::{CoreIR, FlyoutAlignment};
@@ -158,8 +158,14 @@ fn inline_widget_marker_round_trips() {
             id: 7,
             width: 24.5,
             height: 12.0,
+            overlay: false,
         })
     );
+    let encoded = encode_inline_widget_overlay_marker(7, 24.5, 12.0);
+    let marker = decode_inline_widget_marker(Some(&encoded)).unwrap();
+    assert!(marker.overlay);
+    assert_eq!((marker.id, marker.width, marker.height), (7, 24.5, 12.0));
+    assert!(decode_inline_widget_marker(Some(&format!("{encoded}:extra"))).is_none());
 }
 
 #[test]

@@ -160,3 +160,54 @@ fn disabled_controls_use_design_system_colors() {
     assert!(colors.contains(&env.theme.tokens.colors.text_muted));
     assert!(!colors.contains(&env.theme.tokens.colors.primary));
 }
+
+#[test]
+fn disabled_switch_does_not_paint_a_stale_enabled_animation_color() {
+    use fission_core::motion::{MotionPropertyId, MotionValue};
+    use fission_ir::op::Color;
+
+    let env = Env::default();
+    let mut runtime = RuntimeState::default();
+    let id = WidgetId::explicit("switch-with-stale-color");
+    runtime.motion.values.insert(
+        (id, MotionPropertyId::BackgroundColor),
+        MotionValue::Color(Color::GREEN),
+    );
+    let switch = Switch {
+        id: Some(id),
+        checked: true,
+        ..Default::default()
+    }
+    .track_colors(Color::RED, Color::GREEN)
+    .disabled(true);
+
+    let mut cx = LoweringContext::new(&env, &runtime, None, None);
+    switch.lower(&mut cx);
+    let colors = painted_colors(&cx.into_ir());
+    assert!(colors.contains(&env.theme.tokens.colors.surface_sunken));
+    assert!(!colors.contains(&Color::GREEN));
+}
+
+#[test]
+fn switch_overrides_enabled_colors_without_overriding_disabled_colors() {
+    use fission_ir::op::Color;
+
+    let switch = Switch::default()
+        .track_colors(Color::RED, Color::GREEN)
+        .thumb_color(Color::BLUE);
+    for (checked, track) in [(false, Color::RED), (true, Color::GREEN)] {
+        let (_, ir, _) = lowered(&Switch {
+            checked,
+            ..switch.clone()
+        });
+        let colors = painted_colors(&ir);
+        assert!(colors.contains(&track));
+        assert!(colors.contains(&Color::BLUE));
+    }
+    let (env, ir, _) = lowered(&switch.disabled(true));
+    let colors = painted_colors(&ir);
+    assert!(colors.contains(&env.theme.tokens.colors.surface_sunken));
+    assert!(colors.contains(&env.theme.tokens.colors.text_muted));
+    assert!(!colors.contains(&Color::RED));
+    assert!(!colors.contains(&Color::BLUE));
+}

@@ -1,7 +1,7 @@
 use fission_core::authoring::BuildCtx;
 use fission_core::ui::{Container, Responsive, ResponsiveCase, Spacer};
 use fission_core::{build, Env, Length, RuntimeState, Widget, WidgetId};
-use fission_ir::op::{BackdropFilter, BoxShadow, Color, LayoutOp, Op, PaintOp};
+use fission_ir::op::{BackdropFilter, BoxAlignment, BoxShadow, Color, LayoutOp, Op, PaintOp};
 
 fn lower(widget: impl Into<Widget>) -> fission_ir::CoreIR {
     let runtime = RuntimeState::default();
@@ -33,6 +33,20 @@ fn lowering_rejects_duplicate_explicit_ids_across_responsive_branches() {
     };
 
     let _ = lower(Responsive::new(branch.clone()).case(ResponsiveCase::max_width(600.0, branch)));
+}
+
+#[test]
+fn container_constructor_and_default_keep_their_child_alignment_contracts() {
+    let literal = Container {
+        child: Some(Spacer::default().into()),
+        ..Container::default()
+    };
+    let constructed = Container::new(Spacer::default());
+    let centred = Container::new(Spacer::default()).align_child(BoxAlignment::Center);
+
+    assert_eq!(literal.box_style.alignment, BoxAlignment::Start);
+    assert_eq!(constructed.box_style.alignment, BoxAlignment::Stretch);
+    assert_eq!(centred.box_style.alignment, BoxAlignment::Center);
 }
 
 #[test]

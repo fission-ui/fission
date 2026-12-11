@@ -5,6 +5,50 @@ use crate::semantic_records::{
 };
 
 #[test]
+fn tap_text_explains_why_text_below_the_viewport_can_be_missing() {
+    let label = WidgetId::explicit("offscreen-text");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        label,
+        Op::Paint(fission_ir::PaintOp::DrawText {
+            text: "Scroll to see this".into(),
+            size: 14.0,
+            color: fission_ir::op::Color::BLACK,
+            underline: false,
+            locale: None,
+            wrap: false,
+            caret_index: None,
+            caret_color: None,
+            caret_width: None,
+            caret_height: None,
+            caret_radius: None,
+            paragraph_style: None,
+        }),
+        Vec::new(),
+    );
+    ir.set_root(label);
+    let mut snapshot = LayoutSnapshot::new(LayoutSize::new(320.0, 240.0));
+    snapshot.nodes.insert(
+        label,
+        LayoutNodeGeometry {
+            rect: LayoutRect::new(20.0, 400.0, 160.0, 32.0),
+            content_size: LayoutSize::new(160.0, 32.0),
+        },
+    );
+    let mut pipeline = crate::pipeline::Pipeline::new();
+    pipeline.prev_ir = Some(ir);
+    pipeline.last_snapshot = Some(snapshot);
+
+    let response = crate::live_test_interaction::handle_tap_text(
+        "Scroll to see this",
+        &mut Runtime::default(),
+        &pipeline,
+    );
+    assert!(matches!(response, TestResponse::Error { message }
+        if message.contains("hidden or off-screen")));
+}
+
+#[test]
 fn get_tree_metadata_keeps_identifier_separate_and_masks_value() {
     let input = WidgetId::from_u128(10);
     let mut ir = CoreIR::new();

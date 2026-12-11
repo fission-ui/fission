@@ -171,6 +171,10 @@ impl<'a> LoweringContext<'a> {
         }
     }
 
+    pub(crate) fn current_identity_scope(&self) -> Option<WidgetId> {
+        self.id_stack.last().map(|(root, _)| *root)
+    }
+
     pub fn next_node_id(&mut self) -> WidgetId {
         if let Some((base_id, seq)) = self.id_stack.last_mut() {
             let next_id = WidgetId::derived(base_id.as_u128(), &[*seq]);
@@ -851,11 +855,23 @@ fn build_layout_nodes(ir: &CoreIR, ordered_ids: Vec<WidgetId>) -> Vec<LayoutInpu
                 rich_text_content = Some(runs.clone());
                 display_breaks_content = display_breaks.clone();
                 paragraph_styles_content = paragraph_styles.clone();
-                if !runs.iter().any(|run| {
-                    decode_inline_widget_marker(run.style.font_family.as_deref()).is_some()
-                }) {
-                    children_to_visit.clear(); // Leaf node for layout
-                }
+                // The paint node also owns virtual link semantics. They stay in
+                // IR and get geometry from the annotation's shaped text range,
+                // not from the count/order of concrete embedded widgets.
+                let mut inline_indices = runs
+                    .iter()
+                    .filter(|run| run.text.is_empty())
+                    .filter_map(|run| decode_inline_widget_marker(run.style.font_family.as_deref()))
+                    .filter_map(|marker| usize::try_from(marker.id).ok())
+                    .collect::<Vec<_>>();
+                inline_indices.sort_unstable();
+                inline_indices.dedup();
+                children_to_visit.clear();
+                children_to_visit.extend(
+                    inline_indices
+                        .into_iter()
+                        .filter_map(|index| node.children.get(index).copied()),
+                );
                 (
                     LayoutOp::Box {
                         width: inherit_width,

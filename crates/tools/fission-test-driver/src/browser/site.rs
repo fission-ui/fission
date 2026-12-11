@@ -124,7 +124,7 @@ const SITE_COMMAND: &str = r#"(command => {
     case 'SelectOption': {const el=resolved(command.query);if(!el)return selectorResponse(command.query);if(el.tagName!=='OPTION')return {status:'Error',message:'SelectOption requires an option element'};el.parentElement.value=el.value;el.parentElement.dispatchEvent(new Event('input',{bubbles:true}));el.parentElement.dispatchEvent(new Event('change',{bubbles:true}));return {status:'Ok'};}
     case 'GetTree': return {status:'Tree',nodes:all().map(node)};
     case 'GetText': return {status:'Text',items:Array.from(document.querySelectorAll('body *')).filter(el=>visible(el)&&el.children.length===0&&(el.innerText||el.textContent||'').trim()).map(el=>{const r=rect(el);return {text:(el.innerText||el.textContent||'').trim(),...r};})};
-    case 'TapText': {const el=all().find(el=>visible(el)&&label(el).includes(command.text));if(!el)return {status:'Error',message:`text \`${command.text}\` was not found`};el.click();return {status:'Ok'};}
+    case 'TapText': {const el=all().find(el=>visible(el)&&label(el).includes(command.text));if(!el)return {status:'Error',message:`no visible match for text ${JSON.stringify(command.text)}; it may be hidden or off-screen`};el.click();return {status:'Ok'};}
     case 'Pump': return {status:'Ok'};
     case 'WaitForIdle': return {status:'MotionStatus',finite:0,repeating:0,ripples:0};
     default:return {status:'Error',message:`unsupported_site_command: ${command.cmd}`};
@@ -207,6 +207,10 @@ impl BrowserController {
                 self.site_mouse_click(x, y, "left")?;
                 Ok(TestResponse::Ok {})
             }
+            TestCommand::SimulateMouseMove { x, y } => {
+                self.site_mouse_move(x, y)?;
+                Ok(TestResponse::Ok {})
+            }
             TestCommand::Scroll { x, y, dx, dy } => {
                 self.client.send(
                     "Input.dispatchMouseEvent",
@@ -250,10 +254,7 @@ impl BrowserController {
         let b = node.visible_bounds.unwrap_or(node.logical_bounds);
         let x = b.x + b.width / 2.0;
         let y = b.y + b.height / 2.0;
-        self.client.send(
-            "Input.dispatchMouseEvent",
-            json!({"type":"mouseMoved","x":x,"y":y}),
-        )?;
+        self.site_mouse_move(x, y)?;
         if let Some(button) = button {
             self.site_mouse_click(x, y, button)?;
         }
@@ -283,6 +284,14 @@ impl BrowserController {
         }
         self.paint_boundary()?;
         self.send_site_command(TestCommand::FocusSelector { query })
+    }
+
+    fn site_mouse_move(&mut self, x: f32, y: f32) -> Result<()> {
+        self.client.send(
+            "Input.dispatchMouseEvent",
+            json!({"type":"mouseMoved","x":x,"y":y}),
+        )?;
+        Ok(())
     }
 
     fn site_mouse_click(&mut self, x: f32, y: f32, button: &str) -> Result<()> {

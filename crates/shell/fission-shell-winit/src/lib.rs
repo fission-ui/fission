@@ -328,6 +328,8 @@ mod ios_print;
 mod macos_capabilities;
 #[cfg(target_os = "macos")]
 mod macos_file_picker;
+#[cfg(all(feature = "tray", target_os = "macos"))]
+mod macos_reopen;
 #[cfg(target_arch = "wasm32")]
 mod web_capabilities;
 #[cfg(target_arch = "wasm32")]
@@ -1273,9 +1275,8 @@ fn present_startup_clear_frame(
     render_cx: &RenderContext,
     window: &Window,
     clear_color: wgpu::Color,
-) -> anyhow::Result<()> {
-    let surface_texture = acquire_surface_texture(&render_state.surface.surface)
-        .map_err(|error| anyhow::anyhow!("failed to get startup surface texture: {error}"))?;
+) -> Result<(), SurfaceAcquireError> {
+    let surface_texture = acquire_surface_texture(&render_state.surface.surface)?;
     let target_view = surface_texture
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1347,6 +1348,22 @@ fn should_present_startup_clear_frame(linux_wayland: bool) -> bool {
     // servicing the dispatch it is waiting for. The normal first redraw is
     // already requested and presents the authored frame instead.
     !linux_wayland
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn redraw_occluded_surface_on_focus(
+    surface_occluded: &mut bool,
+    invalidations: &mut InvalidationSet,
+) -> bool {
+    // Not all native hosts report an unocclusion event. Let focus re-arm one
+    // normal paint; acquisition sets the flag again if the surface is still
+    // unavailable, so focus does not start a polling loop.
+    if std::mem::take(surface_occluded) {
+        invalidations.mark_paint();
+        true
+    } else {
+        false
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -3900,6 +3917,8 @@ where
     startup_action: Option<ActionEnvelope>,
     #[cfg(feature = "tray")]
     tray_config: Option<tray::TrayConfig<S>>,
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    macos_reopen_main_window: bool,
     #[cfg(all(feature = "application-menu", target_os = "macos"))]
     application_menu_config: Option<application_menu::ApplicationMenuConfig>,
     deep_link_config: DeepLinkConfig,
@@ -3929,11 +3948,11 @@ where
         runtime.add_global_state(Box::new(global_state)).unwrap();
 
         let font_cx = Arc::new(Mutex::new(build_font_context()));
-        register_packaged_fonts(&font_cx, fonts::default_font_faces());
         let measurer = Arc::new(VelloTextMeasurer::new_with_default_family(
-            font_cx.clone(),
+            font_cx,
             fonts::DEFAULT_FONT_FAMILY,
         ));
+        register_packaged_fonts(&measurer, fonts::default_font_faces());
         let env = Env::new(measurer.clone() as Arc<dyn fission_layout::TextMeasurer>);
         let clipboard = Arc::new(DesktopClipboard::new());
 
@@ -3991,6 +4010,8 @@ where
             startup_action: None,
             #[cfg(feature = "tray")]
             tray_config: None,
+            #[cfg(all(feature = "tray", target_os = "macos"))]
+            macos_reopen_main_window: false,
             #[cfg(all(feature = "application-menu", target_os = "macos"))]
             application_menu_config: None,
             deep_link_config: DeepLinkConfig::default(),
@@ -4128,7 +4149,7 @@ where
         mut self,
         mode: fission_theme::DesignMode,
     ) -> Self {
-        register_packaged_fonts(&self.measurer.font_cx(), D::font_faces());
+        register_packaged_fonts(&self.measurer, D::font_faces());
         self.env.theme = D::theme(mode);
         self
     }
@@ -4145,7 +4166,7 @@ where
         mode: fission_theme::DesignMode,
     ) -> Self {
         let platform = self.env.host_platform;
-        register_packaged_fonts(&self.measurer.font_cx(), look.font_faces(platform));
+        register_packaged_fonts(&self.measurer, look.font_faces(platform));
         self.env.platform_look = look;
         self.env.theme = look.theme(platform, mode);
         self
@@ -4154,7 +4175,7 @@ where
     /// Registers packaged application font faces with both text measurement
     /// and rendering before the first frame.
     pub fn with_fonts(self, fonts: &'static [fission_theme::PackagedFont]) -> Self {
-        register_packaged_fonts(&self.measurer.font_cx(), fonts);
+        register_packaged_fonts(&self.measurer, fonts);
         self
     }
 
@@ -4420,6 +4441,17 @@ where
         self
     }
 
+    /// Restores the existing main tray window when macOS reopens this app.
+    ///
+    /// Off by default and requires [`Self::with_tray`]. Opting in makes Fission
+    /// the app's exclusive handler for the reopen Apple event, replacing the
+    /// AppKit default. Do not install another handler for this event.
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    pub fn with_macos_reopen_main_window(mut self) -> Self {
+        self.macos_reopen_main_window = true;
+        self
+    }
+
     #[cfg(all(feature = "application-menu", target_os = "macos"))]
     /// Installs a native application menu that dispatches app-owned actions.
     pub fn with_application_menu(
@@ -4623,6 +4655,11 @@ where
         mut self,
         #[cfg(target_os = "android")] android_app: Option<AndroidApp>,
     ) -> Result<()> {
+        #[cfg(all(feature = "tray", target_os = "macos"))]
+        if self.macos_reopen_main_window && self.tray_config.is_none() {
+            anyhow::bail!("macOS main-window reopen requires a tray; configure with_tray first");
+        }
+
         #[cfg(target_arch = "wasm32")]
         web_console::install();
         diag::init_from_env();
@@ -4714,6 +4751,15 @@ where
         #[cfg(target_arch = "wasm32")]
         let web_navigation_config = self.web_navigation.clone();
         let event_proxy = event_loop.create_proxy();
+        #[cfg(all(feature = "tray", target_os = "macos"))]
+        let (macos_reopen_pending, _macos_reopen_registration) = if self.macos_reopen_main_window {
+            let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let registration =
+                macos_reopen::Registration::install(event_proxy.clone(), pending.clone())?;
+            (Some(pending), Some(registration))
+        } else {
+            (None, None)
+        };
         #[cfg(any(target_os = "android", target_os = "ios"))]
         incoming_files::install_event_proxy(event_proxy.clone());
         #[cfg(target_os = "ios")]
@@ -4938,6 +4984,8 @@ where
             let tray_config = shared_tray_config.clone();
             #[cfg(feature = "tray")]
             let active_tray = shared_active_tray.clone();
+            #[cfg(all(feature = "tray", target_os = "macos"))]
+            let macos_reopen_pending = macos_reopen_pending.clone();
             #[cfg(all(feature = "application-menu", target_os = "macos"))]
             let active_application_menu = shared_active_application_menu.clone();
             #[cfg(all(
@@ -5584,11 +5632,15 @@ where
                             let Some(window) = platform_window.active_window() else {
                                 return;
                             };
-                            let code = parse_key_code(&key_code);
+                            let Some(code) = parse_key_code(&key_code) else {
+                                return;
+                            };
+                            let produced_text =
+                                live_test_keyboard_text(&code, &key_code, modifiers);
                             handle_key_down::<S>(
                                 code.into(),
                                 modifiers,
-                                None,
+                                produced_text,
                                 &mut runtime,
                                 &pipeline,
                                 &effect_result_tx,
@@ -5619,8 +5671,11 @@ where
                             let Some(window) = platform_window.active_window() else {
                                 return;
                             };
+                            let Some(code) = parse_key_code(&key_code) else {
+                                return;
+                            };
                             handle_key_up(
-                                parse_key_code(&key_code),
+                                code,
                                 modifiers,
                                 &mut runtime,
                                 &pipeline,
@@ -6790,6 +6845,32 @@ where
                                         elwt.exit();
                                     }
                                 }
+                                #[cfg(all(feature = "tray", target_os = "macos"))]
+                                if let Some(pending) = macos_reopen_pending.as_deref() {
+                                    let closing = outcome.close
+                                        || close_signal.load(std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(policy) = tray::take_main_window_reopen(
+                                        pending,
+                                        _is_initial,
+                                        closing,
+                                        || {
+                                            // Copy the policy out before invoking AppKit.
+                                            let policy = active_tray
+                                                .lock()
+                                                .ok()?
+                                                .as_ref()?
+                                                .app_switcher_policy();
+                                            Some((
+                                                policy,
+                                                window.is_visible(),
+                                                window.is_minimized(),
+                                            ))
+                                        },
+                                    ) {
+                                        tray::show_window_from_tray(window, policy);
+                                        log::debug!(target: macos_reopen::LOG_TARGET, "restored-primary");
+                                    }
+                                }
                             }
                             #[cfg(target_arch = "wasm32")]
                             {
@@ -7020,13 +7101,22 @@ where
                                         if should_present_startup_clear_frame(
                                             is_linux_wayland_event_loop(elwt),
                                         ) {
-                                            if let Err(err) = present_startup_clear_frame(
+                                            match present_startup_clear_frame(
                                                 &mut state,
                                                 &render_cx,
                                                 window,
                                                 theme_background_wgpu_color(&env),
                                             ) {
-                                                eprintln!("startup clear frame failed: {err}");
+                                                Ok(()) => {}
+                                                Err(SurfaceAcquireError::Occluded) => {
+                                                    // The first authored redraw below still gets
+                                                    // one chance. It paints a fresh frame, not
+                                                    // the contents of the old drawable.
+                                                    log::debug!("startup surface is covered; deferring presentation");
+                                                }
+                                                Err(err) => {
+                                                    eprintln!("startup clear frame failed: {err}")
+                                                }
                                             }
                                         }
                                         render_state = Some(state);
@@ -8242,7 +8332,17 @@ where
                                 request_redraw_once(window, &mut frame_trace);
                                 redraw_pending = true;
                             }
-                            WindowEvent::Focused(true) => {}
+                            WindowEvent::Focused(true) => {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if redraw_occluded_surface_on_focus(
+                                    &mut surface_occluded,
+                                    &mut invalidations,
+                                ) {
+                                    frame_trace.note_redraw_reason("window_focus_resumes_surface");
+                                    request_redraw_once(window, &mut frame_trace);
+                                    redraw_pending = true;
+                                }
+                            }
                             WindowEvent::Occluded(occluded) => {
                                 surface_occluded = occluded;
                                 if occluded {
@@ -11458,10 +11558,9 @@ fn build_font_context() -> FontContext {
 }
 
 fn register_packaged_fonts(
-    font_cx: &Arc<Mutex<FontContext>>,
+    measurer: &VelloTextMeasurer,
     fonts: &'static [fission_theme::PackagedFont],
 ) {
-    let mut font_cx = font_cx.lock().unwrap();
     for font in fonts {
         let axes = font
             .axes
@@ -11480,9 +11579,7 @@ fn register_packaged_fonts(
             axes: (!axes.is_empty()).then_some(axes.as_slice()),
             ..Default::default()
         };
-        font_cx
-            .collection
-            .register_fonts(Blob::new(Arc::new(font.data)), Some(info_override));
+        measurer.register_font_data(Blob::new(Arc::new(font.data)), info_override);
     }
 }
 

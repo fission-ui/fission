@@ -7,10 +7,11 @@
 use crate::action::ActionEnvelope;
 use crate::authoring::LowerWidget;
 use crate::event::{PointerEvent, PointerId};
+use crate::lowering::{IrBuilder, LoweringContext};
 use crate::text_editing::{TextEditResult, TextEditingValue};
 use crate::ui::node::InternalRenderNode;
 use crate::ui::Widget;
-use fission_ir::{AnyRenderObject, Hyperlink, Role, Semantics, WidgetId};
+use fission_ir::{AnyRenderObject, Hyperlink, Op, Role, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect};
 use std::sync::Arc;
 use std::{fmt::Debug, ops::Range};
@@ -486,7 +487,11 @@ pub trait CustomRenderObject: Send + Sync + Debug {
     /// Handle an input event targeted at (or bubbling through) this node.
     ///
     /// `node_id` is the IR node that owns this render object.
-    /// `event` is the original input event.
+    /// `event` is the original input event. For keyboard shortcuts match
+    /// both press variants via [`crate::event::KeyEvent::as_press`]. If a
+    /// press carries host-produced text, use that text once rather than
+    /// deriving a second character from the logical key. Text editors can
+    /// opt into the normalized edit pipeline instead.
     ///
     /// Returning `CustomEventResult { handled: true, .. }` prevents further
     /// propagation through the standard controller chain.
@@ -624,6 +629,7 @@ pub struct CustomRender {
     debug_tag: String,
     lowerer: Arc<dyn LowerWidget>,
     render_object: Option<Arc<dyn CustomRenderObject>>,
+    semantics: Option<Semantics>,
 }
 
 impl CustomRender {
@@ -633,6 +639,7 @@ impl CustomRender {
             debug_tag: debug_tag.into(),
             lowerer,
             render_object: None,
+            semantics: None,
         }
     }
 
@@ -641,13 +648,71 @@ impl CustomRender {
         self.render_object = Some(render_object);
         self
     }
+
+    /// Exposes semantics for this surface *inside* the custom render wrapper.
+    ///
+    /// To make the surface a keyboard focus stop, set `semantics.focusable`
+    /// and provide an accessible label. Keyboard routing can then reach the
+    /// custom render object through the normal focus ancestry. An outside
+    /// `SemanticsRegion` describes its own region and does not forward input
+    /// down the subtree.
+    ///
+    /// The semantic node's identity is derived from the wrapper. Give the
+    /// lowerer a stable [`LowerWidget::widget_id`] when this surface can move.
+    /// The semantic node does not replace the render owner's identity or the
+    /// content already emitted by the lowerer. Do not opt in if that content
+    /// already has a semantic focus target for this surface.
+    pub fn with_semantics(mut self, semantics: Semantics) -> Self {
+        self.semantics = Some(semantics);
+        self
+    }
+}
+
+#[derive(Debug)]
+struct SemanticRenderLowerer {
+    lowerer: Arc<dyn LowerWidget>,
+    semantics: Semantics,
+}
+
+impl LowerWidget for SemanticRenderLowerer {
+    fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
+        let owner = cx
+            .current_identity_scope()
+            .expect("custom render lowering runs inside its wrapper's identity scope");
+        // Use a fixed sub-identity without consuming an allocation from the
+        // lowerer's node sequence. Its existing content IDs remain unchanged.
+        let semantic_id = WidgetId::derived(owner.as_u128(), &[0x4355_5354, 0x5345_4d41]);
+        let child = self.lowerer.lower_dyn(cx);
+        let mut builder = IrBuilder::new(semantic_id, Op::Semantics(self.semantics.clone()));
+        builder.add_child(child);
+        builder.build(cx)
+    }
+
+    fn widget_id(&self) -> Option<WidgetId> {
+        self.lowerer.widget_id()
+    }
+
+    fn stable_key(&self) -> u64 {
+        self.lowerer.stable_key()
+    }
+
+    fn children(&self) -> Vec<&Widget> {
+        self.lowerer.children()
+    }
 }
 
 impl From<CustomRender> for Widget {
     fn from(widget: CustomRender) -> Self {
+        let lowerer: Arc<dyn LowerWidget> = match widget.semantics {
+            Some(semantics) => Arc::new(SemanticRenderLowerer {
+                lowerer: widget.lowerer,
+                semantics,
+            }),
+            None => widget.lowerer,
+        };
         Widget::custom(InternalRenderNode {
             debug_tag: widget.debug_tag,
-            lowerer: Some(widget.lowerer),
+            lowerer: Some(lowerer),
             render_object: widget.render_object,
         })
     }

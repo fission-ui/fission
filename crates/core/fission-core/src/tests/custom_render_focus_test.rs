@@ -43,6 +43,239 @@ impl LowerWidget for TextSurfaceLowerer {
     }
 }
 
+#[derive(Debug, Default)]
+struct FocusableRenderRecorder {
+    keys: AtomicUsize,
+    clicks: AtomicUsize,
+}
+
+impl CustomRenderObject for FocusableRenderRecorder {
+    fn handle_event(
+        &self,
+        _node_id: WidgetId,
+        event: &InputEvent,
+        _node_rect: LayoutRect,
+    ) -> CustomEventResult {
+        match event {
+            InputEvent::Keyboard(
+                KeyEvent::Down {
+                    key_code: KeyCode::Char('k'),
+                    ..
+                }
+                | KeyEvent::DownWithText {
+                    key_code: KeyCode::Char('k'),
+                    ..
+                },
+            ) => {
+                self.keys.fetch_add(1, Ordering::Relaxed);
+                CustomEventResult::consumed()
+            }
+            InputEvent::Pointer(PointerEvent::Down { .. }) => {
+                self.clicks.fetch_add(1, Ordering::Relaxed);
+                CustomEventResult::consumed()
+            }
+            _ => CustomEventResult::ignored(),
+        }
+    }
+}
+
+fn labeled_render_surface(
+    id: WidgetId,
+    label: &str,
+    recorder: Arc<FocusableRenderRecorder>,
+) -> crate::Widget {
+    crate::authoring::CustomRender::new("Keyboard fixture", Arc::new(TextSurfaceLowerer { id }))
+        .with_render_object(recorder)
+        .with_semantics(Semantics {
+            identifier: Some("custom-keyboard-surface".into()),
+            label: Some(label.into()),
+            focusable: true,
+            ..Default::default()
+        })
+        .into()
+}
+
+fn keyboard_fixture_layout(ir: &CoreIR) -> LayoutSnapshot {
+    let nodes = crate::lowering::build_layout_tree(ir, &Env::default());
+    let mut engine = LayoutEngine::new();
+    engine.rebuild(&nodes).unwrap();
+    engine
+        .compute_layout(
+            &nodes,
+            ir.root.unwrap(),
+            LayoutSize::new(640.0, 480.0),
+            &|_| 0.0,
+        )
+        .unwrap()
+}
+
+#[test]
+fn authored_custom_semantics_routes_both_press_variants_and_keeps_separate_tab_stops() {
+    use crate::ui::widgets::{Column, SemanticsRegion};
+
+    let owner = WidgetId::explicit("custom-keyboard-owner");
+    let other_owner = WidgetId::explicit("other-custom-keyboard-owner");
+    let outside = WidgetId::explicit("outside-semantic-focus");
+    let recorder = Arc::new(FocusableRenderRecorder::default());
+    let other_recorder = Arc::new(FocusableRenderRecorder::default());
+    let plain = |id, observer| -> crate::Widget {
+        crate::authoring::CustomRender::new(
+            "Unadorned fixture",
+            Arc::new(TextSurfaceLowerer { id }),
+        )
+        .with_render_object(observer)
+        .into()
+    };
+
+    let undecorated = crate::authoring::lower_widget_to_ir(&plain(owner, recorder.clone()));
+    let content = undecorated.nodes[&owner].children[0];
+    let standalone = crate::authoring::lower_widget_to_ir(&labeled_render_surface(
+        owner,
+        "Control",
+        recorder.clone(),
+    ));
+    let semantic = standalone.nodes[&owner].children[0];
+    assert_eq!(
+        keyboard_fixture_layout(&standalone).get_node_rect(owner),
+        keyboard_fixture_layout(&undecorated).get_node_rect(owner)
+    );
+
+    let widget: crate::Widget = Column::default()
+        .children(vec![
+            labeled_render_surface(owner, "Renamed control", recorder.clone()),
+            SemanticsRegion::new(plain(other_owner, other_recorder.clone()))
+                .id(outside)
+                .focusable(true)
+                .into(),
+        ])
+        .into();
+    let ir = crate::authoring::lower_widget_to_ir(&widget);
+    let layout = keyboard_fixture_layout(&ir);
+
+    assert_eq!(ir.nodes[&owner].children, [semantic]);
+    assert_eq!(ir.nodes[&semantic].parent, Some(owner));
+    assert_eq!(ir.nodes[&semantic].children, [content]);
+    assert_eq!(ir.nodes[&content].hash, undecorated.nodes[&content].hash);
+    assert!(matches!(&ir.nodes[&semantic].op,
+        Op::Semantics(s) if s.label.as_deref() == Some("Renamed control") && s.focusable));
+    assert!(ir.custom_render_objects.contains_key(&owner));
+    assert!(!ir.custom_render_objects.contains_key(&semantic));
+
+    let mut runtime = Runtime::default();
+    let tab = InputEvent::Keyboard(KeyEvent::Down {
+        key_code: KeyCode::Tab,
+        modifiers: 0,
+    });
+    let pressed = InputEvent::Keyboard(KeyEvent::Down {
+        key_code: KeyCode::Char('k'),
+        modifiers: 0,
+    });
+    let with_text = InputEvent::Keyboard(KeyEvent::DownWithText {
+        key_code: KeyCode::Char('k'),
+        modifiers: 0,
+        text: "k".into(),
+    });
+
+    runtime.handle_input(tab.clone(), &ir, &layout).unwrap();
+    assert_eq!(runtime.runtime_state.interaction.focused, Some(semantic));
+    for event in [pressed, with_text.clone()] {
+        assert!(
+            runtime
+                .handle_input_with_outcome(event, &ir, &layout)
+                .unwrap()
+                .custom_render_object_handled
+        );
+    }
+    assert_eq!(recorder.keys.load(Ordering::Relaxed), 2);
+
+    runtime.handle_input(tab, &ir, &layout).unwrap();
+    assert_eq!(runtime.runtime_state.interaction.focused, Some(outside));
+    assert!(
+        !runtime
+            .handle_input_with_outcome(with_text, &ir, &layout)
+            .unwrap()
+            .custom_render_object_handled
+    );
+    assert_eq!(recorder.keys.load(Ordering::Relaxed), 2);
+    assert_eq!(other_recorder.keys.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn authored_custom_semantics_preserves_clip_and_inert_boundaries() {
+    let owner = WidgetId::explicit("clipped-custom-keyboard-owner");
+    let clip = WidgetId::explicit("custom-keyboard-clip");
+    let inert = WidgetId::explicit("custom-keyboard-inert");
+    let recorder = Arc::new(FocusableRenderRecorder::default());
+    let widget = labeled_render_surface(owner, "Clipped control", recorder.clone());
+    let mut ir = crate::authoring::lower_widget_to_ir(&widget);
+    let root = ir.root.unwrap();
+    let semantic = ir.nodes[&owner].children[0];
+    ir.add_node(clip, Op::Layout(LayoutOp::Clip { path: None }), vec![root]);
+    ir.set_root(clip);
+    let mut layout = LayoutSnapshot::new(LayoutSize::new(320.0, 180.0));
+    for id in ir.nodes.keys() {
+        let size = if *id == clip {
+            LayoutSize::new(20.0, 20.0)
+        } else {
+            LayoutSize::new(320.0, 180.0)
+        };
+        layout.nodes.insert(
+            *id,
+            LayoutNodeGeometry {
+                rect: LayoutRect::new(0.0, 0.0, size.width, size.height),
+                content_size: size,
+            },
+        );
+    }
+    let pointer = |x, y| {
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point: LayoutPoint::new(x, y),
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    };
+    let mut runtime = Runtime::default();
+    runtime
+        .handle_input(pointer(80.0, 40.0), &ir, &layout)
+        .unwrap();
+    assert_eq!(recorder.clicks.load(Ordering::Relaxed), 0);
+    runtime
+        .handle_input(pointer(10.0, 10.0), &ir, &layout)
+        .unwrap();
+    assert_eq!(recorder.clicks.load(Ordering::Relaxed), 1);
+
+    ir.add_node(
+        inert,
+        Op::Structural(fission_ir::StructuralOp::InteractionInert { stable_hash: 0 }),
+        vec![clip],
+    );
+    ir.set_root(inert);
+    layout.nodes.insert(inert, layout.nodes[&clip].clone());
+    runtime
+        .runtime_state
+        .interaction
+        .set_focused(Some(semantic));
+    runtime
+        .handle_input(
+            InputEvent::Keyboard(KeyEvent::DownWithText {
+                key_code: KeyCode::Char('k'),
+                modifiers: 0,
+                text: "k".into(),
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    assert_eq!(runtime.runtime_state.interaction.focused, None);
+    assert_eq!(recorder.keys.load(Ordering::Relaxed), 0);
+    runtime
+        .handle_input(pointer(10.0, 10.0), &ir, &layout)
+        .unwrap();
+    assert_eq!(recorder.clicks.load(Ordering::Relaxed), 1);
+}
+
 #[derive(Debug)]
 struct TextSurfaceRenderObject;
 

@@ -29,11 +29,12 @@ All commands are serialized with `#[serde(tag = "cmd")]`:
 
 | Command | Fields | Description |
 |---------|--------|-------------|
-| `Tap` | `x: f32, y: f32` | Simulate a pointer down + up at the given logical coordinates. |
+| `Tap` | `x: f32, y: f32` | Simulate a pointer down + up at the given logical coordinates. Does not clear mouse hover. |
+| `SimulateMouseMove` | `x: f32, y: f32` | Move the mouse without clicking. |
 | `TapText` | `text: String` | Find visible text matching the string and tap its center. |
 | `Scroll` | `x, y, dx, dy: f32` | Simulate a scroll event at logical position `(x, y)` with logical delta `(dx, dy)`. |
 | `TypeText` | `text: String` | Type each character as a keyboard event into the focused input. |
-| `PressKey` | `key: String, modifiers: u8` | Press a named key (e.g., `"Enter"`, `"Escape"`, `"Tab"`, `"a"`) with modifier flags. |
+| `PressKey` | `key: String, modifiers: u8` | Press a character or a [documented key name](https://fission.rs/reference/core/live-test-command-api/#presskey). Unknown names return an error. Modifier bits: Shift 1, Alt/Option 2, Control 4, Super/Meta 8. |
 | `Screenshot` | `path: String` | Capture the current frame to a PNG file at the given path. The PNG dimensions are in logical test-space pixels so they align with `GetText` / `GetTree` coordinates. |
 | `GetText` | (none) | Return all visible text items with bounding rects in logical test-space pixels. |
 | `GetTree` | (none) | Return the semantic accessibility tree with bounds in logical test-space pixels. |
@@ -41,6 +42,34 @@ All commands are serialized with `#[serde(tag = "cmd")]`:
 | `Pump` | (none) | Force a frame render and wait for it to complete. |
 | `Quit` | (none) | Exit the application. |
 | `SimulateResize` | `width: u32, height: u32` | Resize the test viewport to the given logical size. |
+
+### Capturing a tap without hover styling
+
+A tap does not clear mouse hover. To capture the result without the clicked
+control's hover styling, move the mouse to a visible, non-interactive point,
+then pump before capturing. For example, if `(8, 8)` is empty:
+
+```json
+{"cmd":"SimulateMouseMove","x":8,"y":8}
+```
+
+```json
+{"cmd":"Pump"}
+```
+
+In a Rust test that is `client.simulate_mouse_move(8.0, 8.0)?;` followed by
+`client.pump()?;`. Keep hover in tests that need to inspect it.
+
+For native or Fission Web bridge tests that need explicit pointer identity or
+modifiers, the equivalent low-level mouse command is:
+
+```json
+{"cmd":"PointerMove","pointer_id":0,"kind":"mouse","x":8,"y":8,"modifiers":0}
+```
+
+Keep the same `pointer_id` for each step of a contact sequence. `kind` is
+`mouse`, `touch`, `stylus`, or `unknown`; `modifiers` uses the same bits
+as `PressKey`.
 
 ### `TestResponse`
 

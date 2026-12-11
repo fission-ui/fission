@@ -2,7 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use fission_core::{
     registry::{VideoRegistration, WebRegistration},
-    ui::widgets::text_input::text_input_placeholder,
+    ui::widgets::text_input::{downcast_text_input_runtime_config, text_input_placeholder},
     MotionDeclaration, MotionDeclarationKind, MotionEasing, MotionExpr, MotionPredicate,
     MotionPropertyId, MotionStartValue, MotionTrack, MotionTransition, MotionValue,
 };
@@ -2505,6 +2505,15 @@ impl HtmlRenderer<'_> {
                 )
             };
             if semantics.multiline {
+                if self
+                    .ir
+                    .custom_render_objects
+                    .get(&node.id)
+                    .and_then(downcast_text_input_runtime_config)
+                    .is_some_and(|config| config.submit_on_enter)
+                {
+                    attrs.push_str(" data-fission-submit-on-enter=\"true\"");
+                }
                 let value = semantics.value.as_deref().unwrap_or_default();
                 return Ok(format!(
                     "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<textarea class=\"fission-site-input\"{attrs}>{}</textarea>{validation}</label>",
@@ -3582,7 +3591,22 @@ impl HtmlRenderer<'_> {
                     if let Ok(child_index) = usize::try_from(marker.id) {
                         if let Some(child_id) = node.children.get(child_index) {
                             if rendered_inline_children.insert(*child_id) {
-                                content.push_str(&self.render_node(*child_id)?);
+                                let child = self.render_node(*child_id)?;
+                                if marker.overlay {
+                                    let width = px(marker.width.max(0.0));
+                                    let height = px(marker.height.max(0.0));
+                                    let font_size = px(run.style.font_size);
+                                    // A zero-size inline-block is still atomic and creates
+                                    // wrapping opportunities. Keep a plain zero-metric
+                                    // inline anchor with only out-of-flow content. Its
+                                    // bottom edge is the baseline; restore a usable font
+                                    // on the positioned subtree instead of inheriting zero.
+                                    content.push_str(&format!(
+                                        "<span style=\"position:relative;font-size:0;line-height:0;vertical-align:baseline\"><span style=\"position:absolute;left:0;bottom:0;width:{width}px;height:{height}px;font-size:{font_size}px;line-height:normal\">{child}</span></span>"
+                                    ));
+                                } else {
+                                    content.push_str(&child);
+                                }
                             }
                         }
                     }

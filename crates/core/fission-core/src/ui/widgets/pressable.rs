@@ -42,7 +42,7 @@ impl PressableRole {
 /// Partial visual style used by a [`Pressable`] interaction state.
 ///
 /// Every property is opt-in. An empty style adds no fill, padding, border,
-/// shadow, opacity, scale, or geometry.
+/// shadow, opacity, scale, translation, or geometry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PressableStyle {
     /// Background fill for the pressable's content box.
@@ -59,6 +59,12 @@ pub struct PressableStyle {
     pub opacity: Option<f32>,
     /// Uniform compositor scale; `1.0` is unchanged size.
     pub scale: Option<f32>,
+    /// Horizontal visual offset in logical points, without relaying out siblings.
+    #[serde(default)]
+    pub translate_x: Option<f32>,
+    /// Vertical visual offset in logical points, without relaying out siblings.
+    #[serde(default)]
+    pub translate_y: Option<f32>,
 }
 
 impl PressableStyle {
@@ -77,6 +83,8 @@ impl PressableStyle {
             padding: overlay.padding.clone().or_else(|| self.padding.clone()),
             opacity: overlay.opacity.or(self.opacity),
             scale: overlay.scale.or(self.scale),
+            translate_x: overlay.translate_x.or(self.translate_x),
+            translate_y: overlay.translate_y.or(self.translate_y),
         }
     }
 }
@@ -625,6 +633,19 @@ impl Pressable {
                 .transition(transition.clone()),
             );
         }
+        for property in [MotionPropertyId::TranslateX, MotionPropertyId::TranslateY] {
+            let translate = |style: &PressableStyle| match property {
+                MotionPropertyId::TranslateX => style.translate_x,
+                _ => style.translate_y,
+            };
+            if self.any_state(|style| translate(style).is_some()) {
+                let from = MotionStartValue::Explicit(px(translate(&self.style).unwrap_or(0.0)));
+                let to = self.state_value_expr(translate, 0.0, px);
+                tracks.push(
+                    MotionTrack::composite(property, from, to).transition(transition.clone()),
+                );
+            }
+        }
         let has_non_solid_background = self.any_state(|style| {
             style
                 .background
@@ -959,17 +980,38 @@ impl From<Pressable> for Widget {
         pressable.ripple = None;
         let state_transition = transition.unwrap_or(MotionTransition::Instant);
         let tracks = pressable.motion_tracks(&state_transition);
+        let disabled_style = pressable
+            .disabled
+            .then_some(pressable.disabled_style.as_ref())
+            .flatten();
+        let base_translate = |get: fn(&PressableStyle) -> Option<f32>| {
+            disabled_style
+                .and_then(get)
+                .or_else(|| get(&pressable.style))
+                .unwrap_or(0.0)
+        };
+        let base_translate_x = base_translate(|style| style.translate_x);
+        let base_translate_y = base_translate(|style| style.translate_y);
         let base = Widget::from_pressable_raw(pressable);
         let animated = if tracks.is_empty() {
             base
         } else {
-            Motion {
+            let mut composite = Motion {
                 id: Pressable::motion_id(id),
                 tracks,
                 child: base,
                 ..Default::default()
             }
-            .into()
+            .into_composite();
+            // The motion wrapper owns each transform once. Its explicit base
+            // also works when a renderer has no runtime motion sample.
+            if let Some(binding) = &mut composite.style.translate_x {
+                binding.base = base_translate_x;
+            }
+            if let Some(binding) = &mut composite.style.translate_y {
+                binding.base = base_translate_y;
+            }
+            composite.into()
         };
         if let Some(effect) = ripple {
             RippleLayer {

@@ -296,7 +296,7 @@ impl Lower for TextInput {
             recipe_padding[2] + layout_border_width,
             recipe_padding[3] + layout_border_width,
         ];
-        let base_text_style = fission_ir::op::TextStyle {
+        let mut base_text_style = fission_ir::op::TextStyle {
             font_size,
             color: text_color,
             underline: false,
@@ -312,6 +312,19 @@ impl Lower for TextInput {
             background_color: None,
             typography: Default::default(),
         };
+
+        let mut effective_line_height =
+            line_height.unwrap_or((font_size * 1.35).max(font_size + 4.0));
+        if self.line_height.is_none() && self.height.is_none() && !self.expands {
+            if let Some(font_line_height) = cx
+                .measurer()
+                .and_then(|measurer| measurer.natural_font_line_height(&base_text_style))
+                .filter(|height| height.is_finite() && *height > effective_line_height)
+            {
+                effective_line_height = font_line_height;
+                base_text_style.line_height = Some(font_line_height);
+            }
+        }
 
         let resolved_label = self
             .label
@@ -377,7 +390,17 @@ impl Lower for TextInput {
                 )
                 .build(cx),
             );
-            for shadow in component_style.shadows.iter().filter(|shadow| shadow.inset) {
+            let focus_inset_shadows = match component_state {
+                ComponentState::Focus => self.focus_inset_shadows.as_deref(),
+                _ => None,
+            };
+            for layer in focus_inset_shadows
+                .unwrap_or(&component_style.shadows)
+                .iter()
+                .filter(|layer| focus_inset_shadows.is_some() || layer.inset)
+            {
+                let mut shadow = layer.to_box_shadow();
+                shadow.inset = true;
                 ids.push(
                     IrBuilder::new(
                         cx.next_node_id(),
@@ -385,7 +408,7 @@ impl Lower for TextInput {
                             fill: None,
                             stroke: None,
                             corner_radius: border_radius,
-                            shadow: Some(shadow.to_box_shadow()),
+                            shadow: Some(shadow),
                             corner_radii: None,
                             border_sides: None,
                         }),
@@ -520,7 +543,11 @@ impl Lower for TextInput {
         }
         // Construct Runs
         let mut runs = Vec::new();
-        if is_focused && caret != anchor {
+        let selected = is_focused && caret != anchor;
+        let styled_runs = self.styled_runs.as_ref().filter(|runs| {
+            text_chunks_match(&display_text, runs.iter().map(|run| run.text.as_str()))
+        });
+        if selected && styled_runs.is_none() {
             let (s, e) = if caret < anchor {
                 (caret, anchor)
             } else {
@@ -548,36 +575,37 @@ impl Lower for TextInput {
                     style: base_text_style.clone(),
                 });
             }
-        } else if let Some(styled) = &self.styled_runs {
+        } else if let Some(styled) = styled_runs {
             // Preserve syntax colouring while letting the widget-level typography
             // define the default family/weight/spacing.
-            if text_chunks_match(&display_text, styled.iter().map(|run| run.text.as_str())) {
-                runs = styled
-                    .iter()
-                    .cloned()
-                    .map(|mut run| {
-                        if run.style.font_family.is_none() {
-                            run.style.font_family = base_text_style.font_family.clone();
-                        }
-                        if run.style.font_weight == 400 {
-                            run.style.font_weight = base_text_style.font_weight;
-                        }
-                        if run.style.font_style == fission_ir::op::FontStyle::Normal {
-                            run.style.font_style = base_text_style.font_style;
-                        }
-                        if run.style.line_height.is_none() {
-                            run.style.line_height = base_text_style.line_height;
-                        }
-                        if run.style.letter_spacing == 0.0 {
-                            run.style.letter_spacing = base_text_style.letter_spacing;
-                        }
-                        run
-                    })
-                    .collect();
-            } else {
-                runs.push(fission_ir::op::TextRun {
-                    text: display_text.clone(),
-                    style: base_text_style.clone(),
+            runs = styled
+                .iter()
+                .cloned()
+                .map(|mut run| {
+                    if run.style.font_family.is_none() {
+                        run.style.font_family = base_text_style.font_family.clone();
+                    }
+                    if run.style.font_weight == 400 {
+                        run.style.font_weight = base_text_style.font_weight;
+                    }
+                    if run.style.font_style == fission_ir::op::FontStyle::Normal {
+                        run.style.font_style = base_text_style.font_style;
+                    }
+                    if run.style.line_height.is_none() {
+                        run.style.line_height = base_text_style.line_height;
+                    }
+                    if run.style.letter_spacing == 0.0 {
+                        run.style.letter_spacing = base_text_style.letter_spacing;
+                    }
+                    run
+                })
+                .collect();
+            if selected {
+                runs = split_runs_for_range(runs, caret.min(anchor), caret.max(anchor), |style| {
+                    style.color = selection_text_color;
+                    style.background_color = Some(selection_color);
+                    style.typography.foreground = None;
+                    style.typography.background = None;
                 });
             }
         } else {
@@ -644,7 +672,7 @@ impl Lower for TextInput {
             // Text still being composed by an input method: underlined over a faint
             // wash of the design system's accent.
             let composing_background = cx.env.theme.tokens.colors.accent.with_alpha(48);
-            runs = split_runs_for_range(&runs, start, end, |style| {
+            runs = split_runs_for_range(runs, start, end, |style| {
                 style.underline = true;
                 if style.background_color.is_none() {
                     style.background_color = Some(composing_background);
@@ -822,7 +850,6 @@ impl Lower for TextInput {
         content_alignment.add_child(content_row_id);
         let content_id = content_alignment.build(cx);
 
-        let effective_line_height = line_height.unwrap_or((font_size * 1.35).max(font_size + 4.0));
         let resolved_height = component_style.height.unwrap_or(theme.height);
         let implicit_single_line_height = resolved_height
             .max(component_style.min_height.unwrap_or(0.0))
@@ -1293,6 +1320,7 @@ impl Lower for TextInput {
                 custom_input_formatters: self.custom_input_formatters.clone(),
                 select_all_on_focus: self.select_all_on_focus,
                 controlled_selection: controlled_selection.is_some(),
+                submit_on_enter: self.multiline && self.submit_on_enter,
                 scroll_policy: self.scroll_policy,
                 scroll_physics: self.scroll_physics,
                 form_id: self.form_id.clone(),

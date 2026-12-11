@@ -67,7 +67,7 @@ fn fixture() -> anyhow::Result<(String, mpsc::Sender<()>, std::thread::JoinHandl
             } else if named_value {
                 r#"<!doctype html><title>Named properties</title><main><form id="pricing"><input name="id" value="shadowed-id"><input name="name" value="shadowed-name"><input name="action" value="shadowed-action"><label>Price value<input name="value" value="12.50"></label><button type="submit">Save price</button></form></main>"#
             } else if native_focus {
-                r#"<!doctype html><title>Focus</title><style>.spacer{height:1400px}</style><main><input id="group-name" value="Initial focus"><div class="spacer"></div><button id="save-group">Save group</button><p id="focus-result">Not saved</p></main><script>document.querySelector('#group-name').focus();document.querySelector('#save-group').addEventListener('click',()=>document.querySelector('#focus-result').textContent='Saved');</script>"#
+                r#"<!doctype html><title>Focus</title><style>.spacer{height:1400px}</style><main aria-label="Focus test"><input id="group-name" value="Initial focus"><div class="spacer"></div><button id="save-group">Save group</button><p id="focus-result">Not saved</p></main><script>document.querySelector('#group-name').focus();document.querySelector('#save-group').addEventListener('click',()=>document.querySelector('#focus-result').textContent='Saved');</script>"#
             } else if native_table {
                 r#"<!doctype html><title>Services</title><style>.spacer{height:1400px}</style><main><h1>My Services</h1><div class="spacer"></div><table data-testid="services-table"><thead><tr><th scope="col">Service ID</th><th scope="col">Product</th><th scope="col">Status</th></tr></thead><tbody><tr data-service="managed-hosting"><th scope="row">SRV-001</th><td>Managed hosting</td><td>Active</td></tr><tr data-testid="object-storage-row"><th scope="row">SRV-002</th><td>Object storage</td><td id="object-storage-status">Pending</td></tr></tbody></table></main><script>document.querySelector('[data-testid="object-storage-row"]>td').addEventListener('click',()=>document.querySelector('#object-storage-status').textContent='Opened');</script>"#
             } else if frame_barrier {
@@ -107,6 +107,45 @@ fn website_mode_scroll_preserves_a_unique_visible_match() -> anyhow::Result<()> 
     );
     client.tap_selector(services)?;
     client.wait_for_text("Services opened", 2_000)?;
+
+    let _ = stop.send(());
+    server.join().expect("site fixture thread panicked");
+    Ok(())
+}
+
+#[test]
+fn website_mode_can_move_the_mouse_away_after_a_tap() -> anyhow::Result<()> {
+    if detect_chrome().is_none() {
+        eprintln!("skipping browser site test because Chrome/Chromium is unavailable");
+        return Ok(());
+    }
+    let (url, stop, server) = fixture()?;
+    let client = LiveTestClient::launch_browser(
+        BrowserTestOptions::new(format!("{url}duplicate-navigation")).website(),
+    )?;
+    let target = SelectorQuery::accessibility_identifier("dashboard-services");
+    client.hover_selector(target.clone())?;
+    let bounds = client
+        .resolve_selector(target)?
+        .visible_bounds
+        .expect("fixture link must be visible");
+    client.tap(
+        bounds.x + bounds.width / 2.0,
+        bounds.y + bounds.height / 2.0,
+    )?;
+    client.wait_for_text("Services opened", 2_000)?;
+    let link_hovered = "document.querySelector('#dashboard-services').matches(':hover')";
+    assert_eq!(
+        client.browser_evaluate_json(link_hovered)?.as_bool(),
+        Some(true)
+    );
+
+    client.simulate_mouse_move(1.0, 1.0)?;
+    client.pump()?;
+    assert_eq!(
+        client.browser_evaluate_json(link_hovered)?.as_bool(),
+        Some(false)
+    );
 
     let _ = stop.send(());
     server.join().expect("site fixture thread panicked");
@@ -199,6 +238,31 @@ fn website_mode_focuses_offscreen_target_before_native_key_input() -> anyhow::Re
         Some("group-name")
     );
     let save = SelectorQuery::accessibility_identifier("save-group");
+    assert_eq!(
+        client
+            .resolve_selector(save.clone().include_hidden())?
+            .visibility,
+        VisibilityState::Hidden
+    );
+    let before = client.browser_evaluate_json("scrollY")?;
+    let error = client
+        .tap_text("Save group")
+        .expect_err("TapText must not tap a button below the viewport");
+    assert!(error.to_string().contains("hidden or off-screen"));
+    assert_eq!(client.browser_evaluate_json("scrollY")?, before);
+
+    client.browser_evaluate_json(
+        "globalThis.receivedKeys=0;addEventListener('keydown',()=>receivedKeys++);true",
+    )?;
+    let error = client
+        .press_key("KeyK", 0)
+        .expect_err("a physical code string must not dispatch a key");
+    assert!(error.to_string().contains("unsupported PressKey name"));
+    assert_eq!(
+        client.browser_evaluate_json("receivedKeys")?.as_u64(),
+        Some(0)
+    );
+
     client.focus_selector(save)?;
     assert_eq!(
         client

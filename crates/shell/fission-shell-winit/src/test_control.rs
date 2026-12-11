@@ -422,6 +422,9 @@ fn dispatch_command(cmd: TestCommand, injector: &EventInjector) -> TestResponse 
             TestResponse::Ok {}
         }
         TestCommand::PressKey { key, modifiers } => {
+            if crate::input_events::parse_key_code(&key).is_none() {
+                return crate::input_events::unsupported_live_test_key(&key);
+            }
             inject_event(
                 injector,
                 TestEvent::KeyDown {
@@ -769,9 +772,10 @@ fn send_http_response(stream: &mut TcpStream, status: u16, body: &str) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{
-        create_pending_event_queue, request_has_bearer_token, wait_for_motion_idle, EventInjector,
+        create_pending_event_queue, dispatch_command, request_has_bearer_token,
+        wait_for_motion_idle, EventInjector,
     };
-    use fission_test_driver::{TestEvent, TestResponse};
+    use fission_test_driver::{TestCommand, TestEvent, TestResponse};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -784,6 +788,93 @@ mod tests {
             "GET /health HTTP/1.1\r\n\r\n",
             "correct"
         ));
+    }
+
+    #[test]
+    fn press_key_rejects_bad_names_before_queuing_input() {
+        let queue = create_pending_event_queue();
+        let injector = EventInjector::Queue {
+            queue: queue.clone(),
+            wake_proxy: None,
+        };
+
+        for key in ["Digit1", "KeyK", "", "F25"] {
+            let response = dispatch_command(
+                TestCommand::PressKey {
+                    key: key.into(),
+                    modifiers: 0,
+                },
+                &injector,
+            );
+            assert!(
+                matches!(response, TestResponse::Error { message }
+                    if message.contains("unsupported PressKey name")),
+                "unexpectedly accepted {key:?}"
+            );
+            assert!(queue.lock().unwrap().is_empty());
+        }
+
+        for key in ["1", "k", "ShiftRight", "Insert", "Space", "F1", "F24"] {
+            let response = dispatch_command(
+                TestCommand::PressKey {
+                    key: key.into(),
+                    modifiers: 5,
+                },
+                &injector,
+            );
+            assert!(matches!(response, TestResponse::Ok {}));
+            let mut queue = queue.lock().unwrap();
+            assert!(
+                matches!(queue.pop_front(), Some(TestEvent::KeyDown { key_code, modifiers: 5 })
+                    if key_code == key)
+            );
+            assert!(
+                matches!(queue.pop_front(), Some(TestEvent::KeyUp { key_code, modifiers: 5 })
+                    if key_code == key)
+            );
+            assert!(queue.is_empty());
+        }
+    }
+
+    #[test]
+    fn tap_then_move_pointer_preserves_the_click_and_moves_hover_to_the_given_point() {
+        let queue = create_pending_event_queue();
+        let injector = EventInjector::Queue {
+            queue: queue.clone(),
+            wake_proxy: None,
+        };
+        let response = dispatch_command(TestCommand::Tap { x: 41.0, y: 29.0 }, &injector);
+        assert!(matches!(response, TestResponse::Ok {}));
+        let response =
+            dispatch_command(TestCommand::SimulateMouseMove { x: 4.0, y: 6.0 }, &injector);
+        assert!(matches!(response, TestResponse::Ok {}));
+
+        let mut events = queue.lock().unwrap();
+        assert!(matches!(
+            events.pop_front(),
+            Some(TestEvent::MouseMove { x: 41.0, y: 29.0 })
+        ));
+        assert!(matches!(
+            events.pop_front(),
+            Some(TestEvent::MouseDown {
+                x: 41.0,
+                y: 29.0,
+                button: 0,
+            })
+        ));
+        assert!(matches!(
+            events.pop_front(),
+            Some(TestEvent::MouseUp {
+                x: 41.0,
+                y: 29.0,
+                button: 0,
+            })
+        ));
+        assert!(matches!(
+            events.pop_front(),
+            Some(TestEvent::MouseMove { x: 4.0, y: 6.0 })
+        ));
+        assert!(events.is_empty());
     }
 
     #[test]

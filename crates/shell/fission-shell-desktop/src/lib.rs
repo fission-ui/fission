@@ -92,8 +92,9 @@ where
         self
     }
 
-    /// Registers an app-wide key handler before widget routing; return `true`
-    /// to consume the key.
+    /// Registers a handler for keys delivered to this app before widget
+    /// routing; return `true` to consume the key. It is not a system-wide
+    /// hotkey or input monitor and never receives keys sent to other apps.
     pub fn with_key_handler<F>(mut self, handler: F) -> Self
     where
         F: Fn(&mut S, &fission_core::KeyCode, u8) -> bool + Send + Sync + 'static,
@@ -392,6 +393,22 @@ where
     /// Installs the desktop tray menu and window-lifecycle policy.
     pub fn with_tray(mut self, config: TrayConfig<S>) -> Self {
         self.inner = self.inner.with_tray(config);
+        self
+    }
+
+    /// Restores the existing hidden or minimized main tray window when macOS
+    /// reopens the running app (for example from the Dock or Finder).
+    ///
+    /// Off by default. Requires [`Self::with_tray`]. The Dock icon must be
+    /// visible for a user to click it; [`TrayAppSwitcherPolicy::Visible`] keeps
+    /// it available when the window is hidden to the tray.
+    ///
+    /// This opts into exclusive handling of the macOS reopen Apple event for
+    /// this app, replacing AppKit's default behavior for that event. Do not
+    /// register a second reopen handler.
+    #[cfg(all(feature = "tray", target_os = "macos"))]
+    pub fn with_macos_reopen_main_window(mut self) -> Self {
+        self.inner = self.inner.with_macos_reopen_main_window();
         self
     }
 

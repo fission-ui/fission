@@ -916,6 +916,30 @@ pub struct TypographyTokens {
     pub letter_spacing_kicker: f32,
 }
 
+/// Names the line-height ratios in the active design system's typography scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextLineHeightToken {
+    Display,
+    Heading,
+    Snug,
+    Normal,
+    Relaxed,
+}
+
+impl TypographyTokens {
+    /// Returns the unitless multiple of font size for this line-height token.
+    pub fn line_height_ratio(&self, token: TextLineHeightToken) -> f32 {
+        match token {
+            TextLineHeightToken::Display => self.line_height_display,
+            TextLineHeightToken::Heading => self.line_height_heading,
+            TextLineHeightToken::Snug => self.line_height_snug,
+            TextLineHeightToken::Normal => self.line_height_normal,
+            TextLineHeightToken::Relaxed => self.line_height_relaxed,
+        }
+    }
+}
+
 impl Default for TypographyTokens {
     fn default() -> Self {
         Tokens::default().typography

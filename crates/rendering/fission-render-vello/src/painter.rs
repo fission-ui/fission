@@ -82,6 +82,21 @@ pub trait Painter {
         glyphs: &[Glyph],
     );
 
+    /// Fill a shaped run at its normalized OpenType axis coordinates (F2Dot14).
+    /// The default retains compatibility with painters that only support the
+    /// font's default instance.
+    fn fill_variable_glyphs(
+        &mut self,
+        transform: Affine,
+        paint: PaintType,
+        font: &FontData,
+        font_size: f32,
+        _normalized_coords: &[i16],
+        glyphs: &[Glyph],
+    ) {
+        self.fill_glyphs(transform, paint, font, font_size, glyphs);
+    }
+
     /// An image source this backend can paint `image` with.
     ///
     /// The CPU paints pixmaps directly; the GPU has to upload them into its atlas first.
@@ -192,11 +207,24 @@ impl Painter for CpuPainter<'_> {
         font_size: f32,
         glyphs: &[Glyph],
     ) {
+        self.fill_variable_glyphs(transform, paint, font, font_size, &[], glyphs);
+    }
+
+    fn fill_variable_glyphs(
+        &mut self,
+        transform: Affine,
+        paint: PaintType,
+        font: &FontData,
+        font_size: f32,
+        normalized_coords: &[i16],
+        glyphs: &[Glyph],
+    ) {
         self.ctx.set_transform(transform);
         self.ctx.set_paint(paint);
         self.ctx
             .glyph_run(self.resources, font)
             .font_size(font_size)
+            .normalized_coords(normalized_coords)
             .fill_glyphs(glyphs.iter().copied());
     }
 
@@ -306,11 +334,24 @@ impl Painter for GpuPainter<'_> {
         font_size: f32,
         glyphs: &[Glyph],
     ) {
+        self.fill_variable_glyphs(transform, paint, font, font_size, &[], glyphs);
+    }
+
+    fn fill_variable_glyphs(
+        &mut self,
+        transform: Affine,
+        paint: PaintType,
+        font: &FontData,
+        font_size: f32,
+        normalized_coords: &[i16],
+        glyphs: &[Glyph],
+    ) {
         self.scene.set_transform(transform);
         self.scene.set_paint(paint);
         self.scene
             .glyph_run(self.resources, font)
             .font_size(font_size)
+            .normalized_coords(normalized_coords)
             .fill_glyphs(glyphs.iter().copied());
     }
 

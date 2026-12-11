@@ -343,10 +343,12 @@ jobs:
       - name: Diagnose iOS toolchain
         run: cargo run -p cargo-fission --bin fission -- doctor ios --project-dir examples/mobile-smoke --strict
 
-      - name: Test macOS picked-file lifetime and native menu routing
+      - name: Test macOS file access, shortcuts, and native window routing
         run: |
           cargo test --locked -p fission-shell-winit --features tray,application-menu --lib -- \
-            --test-threads=1 macos_file_picker::tests tray::tests application_menu::tests
+            --test-threads=1 macos_file_picker::tests tray::tests application_menu::tests input_events::tests::macos_option
+          cargo test --locked -p fission-shell-winit --features tray,application-menu \
+            --test macos_reopen_native -- --run-native-reopen
 
       - name: Enable iOS filesystem capability smoke coverage
         run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir examples/mobile-smoke

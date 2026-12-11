@@ -18,7 +18,7 @@ use fission_ir::{
     },
     FlexDirection, FlexWrap, Role, Semantics, WidgetId,
 };
-use fission_theme::{ComponentSize, ComponentState};
+use fission_theme::{ComponentSize, ComponentState, ShadowLayer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -206,6 +206,12 @@ pub struct TextInput {
     pub padding: Option<[f32; 4]>,
     /// When `true`, the input accepts newlines and scrolls vertically.
     pub multiline: bool,
+    /// For multiline inputs, use plain Enter to submit rather than edit. Shift+Enter
+    /// still inserts a newline. Wrapping and accessibility are unchanged.
+    /// In Static site and SSR output, an associated HTML form owns submission;
+    /// standalone fields only suppress the newline.
+    #[serde(default)]
+    pub submit_on_enter: bool,
     /// When `true`, the input requests focus automatically when mounted.
     pub autofocus: bool,
     /// Whether focus may be requested by input, traversal, accessibility, or a controller.
@@ -230,9 +236,9 @@ pub struct TextInput {
     pub mask: Option<fission_ir::semantics::InputMask>,
     /// Pre-styled text runs for syntax highlighting.
     ///
-    /// When provided and no selection is active, these runs are rendered instead
-    /// of the default single-colour text. The concatenated text of all runs
-    /// **must** match `value` exactly.
+    /// The concatenated text of all runs must match the displayed value. A
+    /// selection keeps these runs' typography and decorations while
+    /// overriding selected text and background colors.
     pub styled_runs: Option<Vec<fission_ir::op::TextRun>>,
     /// Visual-only breaks inside the logical text value.
     ///
@@ -285,6 +291,11 @@ pub struct TextInput {
     pub border_width: Option<f32>,
     /// Optional border width override when focused.
     pub focus_border_width: Option<f32>,
+    /// Replace the focus recipe's inset shadows on this field. `None` inherits;
+    /// `Some(Vec::new())` clears them. The supplied layers are painted as inset.
+    /// The focus border, outer shadows, and other visual states are unaffected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_inset_shadows: Option<Vec<ShadowLayer>>,
     /// Optional corner radius override.
     pub border_radius: Option<f32>,
     /// Optional font size override.
@@ -601,6 +612,13 @@ impl TextInput {
         self
     }
 
+    /// Use plain Enter for submission while keeping multiline layout and editing.
+    /// With no submit handler, plain Enter is still consumed.
+    pub fn submit_on_enter(mut self, submit: bool) -> Self {
+        self.submit_on_enter = submit;
+        self
+    }
+
     pub fn text_input_action(mut self, action: TextInputAction) -> Self {
         self.text_input_action = action;
         self
@@ -657,6 +675,12 @@ impl TextInput {
     }
     pub fn validation_message(mut self, message: impl Into<String>) -> Self {
         self.validation_message = Some(message.into());
+        self
+    }
+
+    /// Replace the focus recipe's inset shadows. Pass an empty list to clear them.
+    pub fn focus_inset_shadows(mut self, shadows: impl Into<Vec<ShadowLayer>>) -> Self {
+        self.focus_inset_shadows = Some(shadows.into());
         self
     }
 
@@ -882,6 +906,7 @@ impl Default for TextInput {
             size: ComponentSize::Md,
             padding: None,
             multiline: false,
+            submit_on_enter: false,
             autofocus: false,
             can_request_focus: true,
             select_all_on_focus: false,
@@ -908,6 +933,7 @@ impl Default for TextInput {
             focus_border_color: None,
             border_width: None,
             focus_border_width: None,
+            focus_inset_shadows: None,
             border_radius: None,
             font_size: None,
             text_color: None,

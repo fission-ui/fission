@@ -11,17 +11,19 @@ pub use fission_ir::op::{
 use fission_ir::semantics::Hyperlink;
 use fission_ir::{
     op::{
-        decode_inline_widget_marker, encode_inline_widget_marker, Color as IrColor,
-        FontStyle as IrFontStyle, LayoutOp, MouseCursor as IrMouseCursor, Op, PaintOp,
-        RichTextAnnotation as IrRichTextAnnotation, TextAlign as IrTextAlign,
-        TextDirection as IrTextDirection, TextHeightBehavior as IrTextHeightBehavior,
-        TextOverflow as IrTextOverflow, TextParagraphStyle as IrTextParagraphStyle,
-        TextRun as IrTextRun, TextWidthBasis as IrTextWidthBasis,
+        decode_inline_widget_marker, encode_inline_widget_marker,
+        encode_inline_widget_overlay_marker, Color as IrColor, FontStyle as IrFontStyle, LayoutOp,
+        MouseCursor as IrMouseCursor, Op, PaintOp, RichTextAnnotation as IrRichTextAnnotation,
+        TextAlign as IrTextAlign, TextDirection as IrTextDirection,
+        TextHeightBehavior as IrTextHeightBehavior, TextOverflow as IrTextOverflow,
+        TextParagraphStyle as IrTextParagraphStyle, TextRun as IrTextRun,
+        TextWidthBasis as IrTextWidthBasis,
     },
     semantics::ActionTrigger,
     ActionEntry, CompositeStyle, CoreIR, Role, Semantics, WidgetId,
 };
 use fission_layout::{LayoutRect, LayoutSnapshot};
+use fission_theme::TextLineHeightToken;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -541,12 +543,16 @@ pub struct InlineWidgetSpan {
     pub width: f32,
     pub height: f32,
     pub semantics_label: Option<String>,
+    /// Whether this widget is positioned at the baseline without advancing text.
+    #[serde(default)]
+    pub overlay: bool,
 }
 
 impl PartialEq for InlineWidgetSpan {
     fn eq(&self, other: &Self) -> bool {
         self.width == other.width
             && self.height == other.height
+            && self.overlay == other.overlay
             && self.semantics_label == other.semantics_label
             && serde_json::to_vec(&self.widget).ok() == serde_json::to_vec(&other.widget).ok()
     }
@@ -559,6 +565,22 @@ impl InlineWidgetSpan {
             width,
             height,
             semantics_label: None,
+            overlay: false,
+        }
+    }
+
+    /// Anchor the widget's bottom edge to the baseline at this insertion point.
+    /// The widget retains its declared size without affecting width, wrapping, or line height.
+    pub fn overlay(mut self) -> Self {
+        self.overlay = true;
+        self
+    }
+
+    fn encode_marker(&self, id: u64) -> String {
+        if self.overlay {
+            encode_inline_widget_overlay_marker(id, self.width, self.height)
+        } else {
+            encode_inline_widget_marker(id, self.width, self.height)
         }
     }
 
@@ -738,11 +760,7 @@ impl RichTextSpan {
                                 a: 0,
                             }),
                             underline: false,
-                            font_family: Some(encode_inline_widget_marker(
-                                inline_id,
-                                widget.width,
-                                widget.height,
-                            )),
+                            font_family: Some(widget.encode_marker(inline_id)),
                             locale: style.locale.clone(),
                             font_weight: style.font_weight,
                             font_style: style.font_style,
@@ -928,6 +946,9 @@ pub struct Text {
     pub context_menu: TextContextMenuConfig,
     pub flex_grow: f32,
     pub flex_shrink: f32,
+    /// A named line-height ratio from the active theme, when no height is explicit.
+    #[serde(default)]
+    pub line_height_token: Option<TextLineHeightToken>,
 }
 
 impl Text {
@@ -1023,6 +1044,15 @@ impl Text {
         self
     }
 
+    /// Uses an active design-system line-height ratio for this text.
+    ///
+    /// An explicit [`Self::line_height`] takes precedence. Without either
+    /// override, the default remains 1.2 times the font size.
+    pub fn line_height_token(mut self, token: TextLineHeightToken) -> Self {
+        self.line_height_token = Some(token);
+        self
+    }
+
     pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
         self.letter_spacing = Some(letter_spacing);
         self
@@ -1084,6 +1114,8 @@ impl Text {
         self
     }
 
+    /// Controls extra leading above the first and below the last visible line.
+    /// Both edges retain their leading by default.
     pub fn text_height_behavior(mut self, behavior: IrTextHeightBehavior) -> Self {
         self.text_height_behavior = behavior;
         self
@@ -1167,9 +1199,16 @@ impl Text {
     }
 
     fn resolved_style(&self, cx: &LoweringContext<'_>) -> fission_ir::op::TextStyle {
-        let base_font_size = self
-            .font_size
-            .unwrap_or(cx.env.theme.tokens.typography.body_medium_size);
+        let typography = &cx.env.theme.tokens.typography;
+        let base_font_size = self.font_size.unwrap_or(typography.body_medium_size);
+        let line_height = self.line_height.unwrap_or_else(|| {
+            let ratio = self
+                .line_height_token
+                .map(|token| typography.line_height_ratio(token))
+                .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+                .unwrap_or(1.2);
+            base_font_size * ratio
+        });
         let scaled_font_size = self.text_scaler.as_ref().map_or_else(
             || {
                 if self.text_scale.is_some() {
@@ -1198,7 +1237,7 @@ impl Text {
             locale: self.locale.clone(),
             font_weight: self.font_weight.unwrap_or(400),
             font_style: self.font_style.into(),
-            line_height: Some(self.line_height.unwrap_or(base_font_size * 1.2) * scale),
+            line_height: Some(line_height * scale),
             letter_spacing: self.letter_spacing.unwrap_or(0.0) * scale,
             background_color: None,
             typography: self.typography.clone(),
@@ -1312,11 +1351,7 @@ impl RichText {
                                 a: 0,
                             }),
                             underline: false,
-                            font_family: Some(encode_inline_widget_marker(
-                                inline_id,
-                                widget.width,
-                                widget.height,
-                            )),
+                            font_family: Some(widget.encode_marker(inline_id)),
                             locale: None,
                             font_weight: None,
                             font_style: TextFontStyle::Normal,
@@ -1440,6 +1475,8 @@ impl RichText {
         self
     }
 
+    /// Controls extra leading at the first and last visible paragraph edges.
+    /// Both edges retain their leading by default.
     pub fn text_height_behavior(mut self, behavior: IrTextHeightBehavior) -> Self {
         self.text_height_behavior = behavior;
         self
@@ -1577,7 +1614,9 @@ fn apply_selection_to_runs(
         let run_end = run_start + run.text.len();
         byte_cursor = run_end;
 
-        if end <= run_start || start >= run_end {
+        // Empty runs can carry inline widget markers. Selection only recolors
+        // text bytes and must not remove widgets between them.
+        if run.text.is_empty() || end <= run_start || start >= run_end {
             out.push(run);
             continue;
         }
@@ -1748,7 +1787,11 @@ fn rich_text_line_height(
     runs.iter()
         .map(|run| {
             if let Some(marker) = decode_inline_widget_marker(run.style.font_family.as_deref()) {
-                marker.height
+                if marker.overlay {
+                    0.0
+                } else {
+                    marker.height
+                }
             } else {
                 paragraph_line_height(
                     resolve_line_height(run.style.font_size, run.style.line_height),

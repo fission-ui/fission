@@ -98,6 +98,22 @@
   });
 
   document.addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&!e.defaultPrevented&&!e.isComposing&&e.keyCode!==229&&
+       !e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&
+       e.target instanceof HTMLTextAreaElement&&e.target.dataset.fissionSubmitOnEnter==='true'&&
+       !e.target.matches(':disabled')){
+      e.preventDefault();
+      var form=e.target.form;
+      if(form){
+        var submitter=Array.prototype.find.call(form.elements,function(control){
+          return control.type==='submit'&&!control.matches(':disabled');
+        });
+        // Use the ordinary submit event, validation, and submitter/formaction.
+        if(submitter)HTMLFormElement.prototype.requestSubmit.call(form,submitter);
+        else HTMLFormElement.prototype.requestSubmit.call(form);
+      }
+      return;
+    }
     if(e.key==='Escape'){
       setDrawer(false);
       document.querySelectorAll('.fission-site-nav-item[data-fission-site-nav-open="true"]').forEach(function(item){

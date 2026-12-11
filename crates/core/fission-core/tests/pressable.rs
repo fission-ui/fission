@@ -119,6 +119,81 @@ fn pressable_state_styles_remain_declarative_without_a_transition() {
 }
 
 #[test]
+fn pressable_translation_follows_the_pressed_state_without_layout_motion() {
+    use fission_core::motion::MotionValue;
+
+    let pressable_id = WidgetId::explicit("translated-pressable");
+    let (widget, context) = build_pressable(
+        Pressable::new(Text::new("Continue"))
+            .id(pressable_id)
+            .style(PressableStyle {
+                translate_y: Some(1.0),
+                ..Default::default()
+            })
+            .pressed(PressableStyle {
+                translate_x: Some(-1.0),
+                translate_y: Some(3.0),
+                ..Default::default()
+            }),
+    );
+    let declaration = &context.motion_declarations[0];
+    let MotionDeclarationKind::Tracks { tracks } = &declaration.kind else {
+        panic!("expected pressable state tracks");
+    };
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks
+        .iter()
+        .all(|track| track.phase == MotionPhase::Composite));
+
+    let ir = fission_core::internal::lower_widget_to_ir(&widget);
+    let translated = ir
+        .nodes
+        .values()
+        .filter(|node| node.composite.translate_x.is_some() || node.composite.translate_y.is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        translated.len(),
+        1,
+        "one node must own the complete translation"
+    );
+    let composite = &translated[0].composite;
+    for (scalar, base) in [
+        (composite.translate_x.as_ref(), 0.0),
+        (composite.translate_y.as_ref(), 1.0),
+    ] {
+        let scalar = scalar.expect("one stable binding for each configured axis");
+        assert_eq!(scalar.motion_target, Some(declaration.id));
+        assert_eq!(scalar.base, base);
+    }
+
+    let mut runtime = fission_core::Runtime::default();
+    for (pressed, expected) in [
+        (false, [0.0, 1.0]),
+        (true, [-1.0, 3.0]),
+        (false, [0.0, 1.0]),
+    ] {
+        runtime
+            .runtime_state
+            .interaction
+            .set_pressed(pressable_id, pressed);
+        runtime.sync_motion_declarations(&context.motion_declarations, None);
+        for (property, value) in [MotionPropertyId::TranslateX, MotionPropertyId::TranslateY]
+            .into_iter()
+            .zip(expected)
+        {
+            assert_eq!(
+                runtime
+                    .runtime_state
+                    .motion
+                    .values
+                    .get(&(declaration.id, property)),
+                Some(&MotionValue::Px(value)),
+            );
+        }
+    }
+}
+
+#[test]
 fn pressable_applies_the_common_box_margin() {
     let (widget, _) = build_pressable(Pressable {
         id: Some(WidgetId::explicit("margin-pressable")),

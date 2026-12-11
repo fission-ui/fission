@@ -14,6 +14,11 @@ readme = "README.md"
 [package.metadata.fission]
 platforms = ["android", "ios", "linux", "macos", "windows", "web"]
 
+[[test]]
+name = "macos_reopen_native"
+harness = false
+required-features = ["tray"]
+
 [features]
 default = []
 filesystem = []

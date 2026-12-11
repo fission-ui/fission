@@ -46,9 +46,13 @@ pub enum MouseCursor {
     Text,
 }
 
+/// Controls the extra leading at the outer edges of a paragraph.
+/// Both flags default to `true`, retaining the full line-height box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub struct TextHeightBehavior {
+    /// Keep the extra leading over the first visible line's font ascent.
     pub apply_height_to_first_ascent: bool,
+    /// Keep the extra leading below the last visible line's font descent.
     pub apply_height_to_last_descent: bool,
 }
 

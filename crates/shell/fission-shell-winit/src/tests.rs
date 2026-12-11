@@ -441,61 +441,6 @@ fn key_down_keeps_framework_navigation_keys_out_of_the_text_path() {
 }
 
 #[test]
-fn test_control_shift_key_is_not_misread_as_space() {
-    assert_eq!(super::parse_key_code("Shift"), KeyCode::Shift);
-    assert_eq!(super::parse_key_code("ShiftLeft"), KeyCode::Shift);
-    assert_eq!(super::parse_key_code("ShiftRight"), KeyCode::Shift);
-}
-
-#[test]
-fn insert_named_key_maps_to_public_insert_code() {
-    assert_eq!(
-        super::winit_named_key_code(&winit::keyboard::NamedKey::Insert),
-        Some(KeyCode::Insert)
-    );
-    assert_eq!(super::parse_key_code("Insert"), KeyCode::Insert);
-}
-
-#[test]
-fn function_keys_keep_the_same_identity_in_winit_and_live_test() {
-    use winit::keyboard::NamedKey;
-
-    for (name, named, key_code) in [
-        ("F1", NamedKey::F1, KeyCode::F1),
-        ("F2", NamedKey::F2, KeyCode::F2),
-        ("F3", NamedKey::F3, KeyCode::F3),
-        ("F4", NamedKey::F4, KeyCode::F4),
-        ("F5", NamedKey::F5, KeyCode::F5),
-        ("F6", NamedKey::F6, KeyCode::F6),
-        ("F7", NamedKey::F7, KeyCode::F7),
-        ("F8", NamedKey::F8, KeyCode::F8),
-        ("F9", NamedKey::F9, KeyCode::F9),
-        ("F10", NamedKey::F10, KeyCode::F10),
-        ("F11", NamedKey::F11, KeyCode::F11),
-        ("F12", NamedKey::F12, KeyCode::F12),
-        ("F13", NamedKey::F13, KeyCode::F13),
-        ("F14", NamedKey::F14, KeyCode::F14),
-        ("F15", NamedKey::F15, KeyCode::F15),
-        ("F16", NamedKey::F16, KeyCode::F16),
-        ("F17", NamedKey::F17, KeyCode::F17),
-        ("F18", NamedKey::F18, KeyCode::F18),
-        ("F19", NamedKey::F19, KeyCode::F19),
-        ("F20", NamedKey::F20, KeyCode::F20),
-        ("F21", NamedKey::F21, KeyCode::F21),
-        ("F22", NamedKey::F22, KeyCode::F22),
-        ("F23", NamedKey::F23, KeyCode::F23),
-        ("F24", NamedKey::F24, KeyCode::F24),
-    ] {
-        assert_eq!(super::winit_named_key_code(&named), Some(key_code.clone()));
-        assert_eq!(super::parse_key_code(name), key_code);
-    }
-    for name in ["F0", "F03", "F+3", "F25"] {
-        assert_eq!(super::parse_key_code(name), KeyCode::Space);
-    }
-    assert_eq!(super::winit_named_key_code(&NamedKey::F25), None);
-}
-
-#[test]
 fn shifted_function_key_is_a_key_event_not_text() {
     let modifiers = fission_core::event::MOD_SHIFT;
     assert_eq!(
@@ -1968,4 +1913,25 @@ fn startup_deep_link_collection_filters_to_declared_config() {
     assert!(links[1].cold_start);
 }
 
+mod live_test_keys;
 mod semantics;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_focus_retries_a_covered_surface_once_until_the_next_acquire() {
+    let mut surface_occluded = true;
+    let mut invalidations = InvalidationSet::default();
+    assert!(super::redraw_occluded_surface_on_focus(
+        &mut surface_occluded,
+        &mut invalidations,
+    ));
+    assert!(invalidations.any());
+    assert!(!surface_occluded);
+
+    let mut invalidations = InvalidationSet::default();
+    assert!(!super::redraw_occluded_surface_on_focus(
+        &mut surface_occluded,
+        &mut invalidations,
+    ));
+    assert!(!invalidations.any());
+}
