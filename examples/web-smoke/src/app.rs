@@ -304,6 +304,7 @@ impl CustomRenderObject for StructuredTextSurface {
                 parent: None,
                 range: 0..text.len(),
                 role: CustomTextSemanticRole::Paragraph,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -312,6 +313,7 @@ impl CustomRenderObject for StructuredTextSurface {
                 parent: Some(paragraph_id),
                 range: heading_start..heading_start + "Title".len(),
                 role: CustomTextSemanticRole::Heading { level: 2 },
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -320,6 +322,7 @@ impl CustomRenderObject for StructuredTextSurface {
                 parent: Some(paragraph_id),
                 range: list_start..text.len(),
                 role: CustomTextSemanticRole::List,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -328,6 +331,7 @@ impl CustomRenderObject for StructuredTextSurface {
                 parent: Some(list_id),
                 range: list_start..text.len(),
                 role: CustomTextSemanticRole::ListItem,
+                accessible_name: None,
                 hyperlink: None,
             },
             CustomTextSemanticSpan {
@@ -336,6 +340,7 @@ impl CustomRenderObject for StructuredTextSurface {
                 parent: Some(item_id),
                 range: link_start..text.len(),
                 role: CustomTextSemanticRole::Link,
+                accessible_name: None,
                 hyperlink: Some(Hyperlink::new("https://example.com/section")),
             },
         ])
