@@ -84,7 +84,7 @@ fn selectable_text_inside_button_clicks_and_still_supports_drag_selection() {
     use crate::authoring::Lower;
     use crate::env::{Env, RuntimeState};
     use crate::event::{InputEvent, PointerEvent};
-    use crate::lowering::{build_layout_tree, LoweringContext};
+    use crate::lowering::{LoweringContext, build_layout_tree};
     use crate::ui::widgets::{Button, Text};
     use crate::{PointerId, Runtime};
     use fission_layout::{LayoutPoint, LayoutSize};
@@ -221,14 +221,109 @@ fn selectable_text_inside_button_clicks_and_still_supports_drag_selection() {
             .0,
         1
     );
-    assert!(runtime
-        .runtime_state
-        .selectable_text
-        .regions
-        .values()
-        .any(|region| region
-            .selection
-            .is_some_and(|selection| selection.base != selection.extent)));
+    assert!(
+        runtime
+            .runtime_state
+            .selectable_text
+            .regions
+            .values()
+            .any(|region| region
+                .selection
+                .is_some_and(|selection| selection.base != selection.extent))
+    );
+}
+
+#[test]
+fn pointer_click_dispatches_through_nested_lazy_columns() {
+    use crate::action::{ActionEnvelope, ActionId};
+    use crate::authoring::Lower;
+    use crate::env::{Env, RuntimeState};
+    use crate::event::{InputEvent, PointerButton, PointerEvent};
+    use crate::lowering::{LoweringContext, build_layout_tree};
+    use crate::ui::widgets::{Button, LazyColumn, Text};
+    use crate::{PointerId, Runtime};
+    use fission_layout::{LayoutPoint, LayoutSize};
+
+    let outer_list_id = WidgetId::explicit("nested-lazy.outer");
+    let inner_list_id = WidgetId::explicit("nested-lazy.inner");
+    let button_id = WidgetId::explicit("nested-lazy.row");
+    let action_id = ActionId::from_name("tests::nested_lazy_row_pressed");
+    let inner = LazyColumn::with_item_builder(1, 36.0, move |_| {
+        Button {
+            id: Some(button_id),
+            on_press: Some(ActionEnvelope {
+                id: action_id,
+                payload: Vec::new(),
+            }),
+            child: Some(Text::new("alpha/src").into()),
+            width: Some(204.0),
+            height: Some(36.0),
+            ..Default::default()
+        }
+        .into()
+    })
+    .id(inner_list_id)
+    .into();
+    let widget = LazyColumn {
+        id: Some(outer_list_id),
+        children: vec![inner],
+        item_height: 36.0,
+    };
+
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut lowering = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = widget.lower(&mut lowering);
+    lowering.ir.root = Some(root);
+    let layout_nodes = build_layout_tree(&lowering.ir, &env);
+    let mut layout_engine = fission_layout::LayoutEngine::new()
+        .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
+    layout_engine.rebuild(&layout_nodes).unwrap();
+    let layout = layout_engine
+        .compute_layout(&layout_nodes, root, LayoutSize::new(220.0, 140.0), &|_| 0.0)
+        .unwrap();
+    let row_rect = layout
+        .get_node_rect(button_id)
+        .expect("the nested lazy row has layout geometry");
+    let point = LayoutPoint::new(
+        row_rect.origin.x + row_rect.size.width / 2.0,
+        row_rect.origin.y + row_rect.size.height / 2.0,
+    );
+
+    let mut runtime = Runtime::default().with_global_state(SelectableButtonState::default());
+    runtime
+        .register_reducer::<SelectableButtonState>(action_id, |state, _, _| {
+            state.0 += 1;
+            Ok(())
+        })
+        .unwrap();
+    for event in [
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+    ] {
+        runtime.handle_input(event, &lowering.ir, &layout).unwrap();
+    }
+
+    assert_eq!(
+        runtime
+            .get_global_state::<SelectableButtonState>()
+            .unwrap()
+            .0,
+        1,
+        "the row's Default action should bubble through both lazy scroll containers"
+    );
 }
 
 #[test]
@@ -358,9 +453,11 @@ fn clipped_custom_objects_do_not_receive_input_and_inert_owners_lose_capture() {
         .unwrap();
     assert!(visible.custom_render_object_handled);
     assert_eq!(visible.handled_text_input, None);
-    assert!(runtime
-        .custom_pointer_captures
-        .contains_key(&PointerId::MOUSE));
+    assert!(
+        runtime
+            .custom_pointer_captures
+            .contains_key(&PointerId::MOUSE)
+    );
 
     ir.nodes.get_mut(&viewport).unwrap().op =
         Op::Structural(StructuralOp::InteractionInert { stable_hash: 1 });

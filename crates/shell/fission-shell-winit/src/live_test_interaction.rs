@@ -342,9 +342,18 @@ pub(super) fn handle_pointer_selector(
             modifiers: 0,
         }
     };
-    let _ = runtime.handle_input(InputEvent::Pointer(event), ir, snap);
+    let down = match runtime.handle_input_with_outcome(InputEvent::Pointer(event), ir, snap) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return fission_test_driver::TestResponse::Error {
+                message: format!("pointer down for selector failed: {error:#}"),
+            };
+        }
+    };
+    let mut dispatched_actions = down.dispatched_actions;
+    let mut custom_render_handled = down.custom_render_object_handled;
     if click {
-        let _ = runtime.handle_input(
+        let up = match runtime.handle_input_with_outcome(
             InputEvent::Pointer(PointerEvent::Up {
                 pointer_id: Default::default(),
                 kind: Default::default(),
@@ -354,9 +363,51 @@ pub(super) fn handle_pointer_selector(
             }),
             ir,
             snap,
-        );
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return fission_test_driver::TestResponse::Error {
+                    message: format!("pointer up for selector failed: {error:#}"),
+                };
+            }
+        };
+        dispatched_actions |= up.dispatched_actions;
+        custom_render_handled |= up.custom_render_object_handled;
+        if !dispatched_actions
+            && !custom_render_handled
+            && has_default_activation_in_ancestry(ir, record.id)
+        {
+            return fission_test_driver::TestResponse::Error {
+                message: format!(
+                    "pointer tap resolved selector {:?} at ({:.1}, {:.1}) but did not dispatch its Default action",
+                    query, point.x, point.y
+                ),
+            };
+        }
     }
     fission_test_driver::TestResponse::Ok {}
+}
+
+fn has_default_activation_in_ancestry(ir: &CoreIR, start: WidgetId) -> bool {
+    let mut current = Some(start);
+    while let Some(node_id) = current {
+        let Some(node) = ir.nodes.get(&node_id) else {
+            break;
+        };
+        if let fission_ir::Op::Semantics(semantics) = &node.op {
+            if semantics.hyperlink.is_some()
+                || semantics
+                    .actions
+                    .entries
+                    .iter()
+                    .any(|entry| entry.trigger == ActionTrigger::Default)
+            {
+                return true;
+            }
+        }
+        current = node.parent;
+    }
+    false
 }
 
 pub(super) fn handle_activate_selector(
@@ -610,6 +661,12 @@ pub(super) fn build_get_text_response(
             }
         }
     }
+    items.sort_by(|left, right| {
+        left.y
+            .total_cmp(&right.y)
+            .then_with(|| left.x.total_cmp(&right.x))
+            .then_with(|| left.text.cmp(&right.text))
+    });
     TestResponse::Text { items }
 }
 
@@ -658,7 +715,14 @@ pub(super) fn handle_tap_text(
             find_visible_text_center(pipeline, &runtime.runtime_state.scroll, text)
         {
             let point = LayoutPoint::new(cx, cy);
-            let _ = runtime.handle_input(
+            let hit = fission_core::hit_test::hit_test_with_viewports(
+                ir,
+                snap,
+                &runtime.runtime_state.scroll,
+                &runtime.runtime_state.viewport,
+                point,
+            );
+            let down = match runtime.handle_input_with_outcome(
                 InputEvent::Pointer(PointerEvent::Down {
                     pointer_id: Default::default(),
                     kind: Default::default(),
@@ -668,8 +732,15 @@ pub(super) fn handle_tap_text(
                 }),
                 ir,
                 snap,
-            );
-            let _ = runtime.handle_input(
+            ) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    return TestResponse::Error {
+                        message: format!("pointer down for text {text:?} failed: {error:#}"),
+                    };
+                }
+            };
+            let up = match runtime.handle_input_with_outcome(
                 InputEvent::Pointer(PointerEvent::Up {
                     pointer_id: Default::default(),
                     kind: Default::default(),
@@ -679,7 +750,27 @@ pub(super) fn handle_tap_text(
                 }),
                 ir,
                 snap,
-            );
+            ) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    return TestResponse::Error {
+                        message: format!("pointer up for text {text:?} failed: {error:#}"),
+                    };
+                }
+            };
+            let custom_render_handled =
+                down.custom_render_object_handled || up.custom_render_object_handled;
+            if !down.dispatched_actions
+                && !up.dispatched_actions
+                && !custom_render_handled
+                && hit.is_some_and(|node_id| has_default_activation_in_ancestry(ir, node_id))
+            {
+                return TestResponse::Error {
+                    message: format!(
+                        "text tap {text:?} hit an actionable widget at ({cx:.1}, {cy:.1}) but did not dispatch its Default action"
+                    ),
+                };
+            }
             TestResponse::Ok {}
         } else {
             TestResponse::Error {

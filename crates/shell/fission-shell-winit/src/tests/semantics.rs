@@ -1,8 +1,125 @@
 use super::*;
 use crate::semantic_records::{
-    collect_semantic_records_with_runtime, web_text_semantic_children, web_text_semantic_role,
-    SemanticRecord, WebTextSemanticChild,
+    SemanticRecord, WebTextSemanticChild, collect_semantic_records_with_runtime,
+    web_text_semantic_children, web_text_semantic_role,
 };
+
+#[derive(Debug, Default)]
+struct NestedTapState(usize);
+
+impl fission_core::GlobalState for NestedTapState {}
+
+#[test]
+fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
+    use fission_core::action::ActionId;
+    use fission_core::event::PointerButton;
+    use fission_ir::semantics::{ActionEntry, ActionSet, ActionTrigger, Role, Semantics};
+    use fission_ir::{FlexDirection, LayoutOp};
+
+    let outer = WidgetId::explicit("nested-tap.outer-scroll");
+    let inner = WidgetId::explicit("nested-tap.inner-scroll");
+    let row = WidgetId::explicit("nested-tap.row");
+    let label = WidgetId::explicit("nested-tap.label");
+    let action_id = ActionId::from_name("tests::nested_scroll_row_pressed");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        label,
+        Op::Paint(fission_ir::PaintOp::DrawText {
+            text: "alpha/src".into(),
+            size: 14.0,
+            color: fission_ir::op::Color::BLACK,
+            underline: false,
+            locale: None,
+            wrap: false,
+            caret_index: None,
+            caret_color: None,
+            caret_width: None,
+            caret_height: None,
+            caret_radius: None,
+            paragraph_style: None,
+        }),
+        Vec::new(),
+    );
+    ir.add_node(
+        row,
+        Op::Semantics(Semantics {
+            role: Role::TreeItem,
+            identifier: Some("editor.file-tree.alpha/src".into()),
+            actions: ActionSet {
+                entries: vec![ActionEntry {
+                    trigger: ActionTrigger::Default,
+                    action_id: action_id.as_u128(),
+                    payload_data: Some(Vec::new()),
+                }],
+            },
+            ..Semantics::default()
+        }),
+        vec![label],
+    );
+    for (id, child) in [(inner, row), (outer, inner)] {
+        ir.add_node(
+            id,
+            Op::Layout(LayoutOp::Scroll {
+                direction: FlexDirection::Column,
+                show_scrollbar: false,
+                width: None,
+                height: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                padding: [0.0; 4],
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+            }),
+            vec![child],
+        );
+    }
+    ir.set_root(outer);
+
+    let mut snapshot = LayoutSnapshot::new(LayoutSize::new(220.0, 140.0));
+    for (id, rect) in [
+        (outer, LayoutRect::new(0.0, 0.0, 220.0, 140.0)),
+        (inner, LayoutRect::new(0.0, 0.0, 220.0, 140.0)),
+        (row, LayoutRect::new(8.0, 8.0, 204.0, 36.0)),
+        (label, LayoutRect::new(16.0, 14.0, 100.0, 20.0)),
+    ] {
+        snapshot.nodes.insert(
+            id,
+            LayoutNodeGeometry {
+                rect,
+                content_size: rect.size,
+            },
+        );
+    }
+
+    let mut runtime = Runtime::default().with_global_state(NestedTapState::default());
+    runtime
+        .register_reducer::<NestedTapState>(action_id, |state, _, _| {
+            state.0 += 1;
+            Ok(())
+        })
+        .unwrap();
+    let mut pipeline = crate::pipeline::Pipeline::new();
+    pipeline.prev_ir = Some(ir);
+    pipeline.last_snapshot = Some(snapshot);
+
+    let response = crate::live_test_interaction::handle_pointer_selector(
+        &fission_test_driver::SelectorQuery::semantic_identifier("editor.file-tree.alpha/src"),
+        &mut runtime,
+        &pipeline,
+        PointerButton::Primary,
+        true,
+    );
+
+    assert!(matches!(response, TestResponse::Ok {}), "{response:?}");
+    assert_eq!(runtime.get_global_state::<NestedTapState>().unwrap().0, 1);
+
+    let response =
+        crate::live_test_interaction::handle_tap_text("alpha/src", &mut runtime, &pipeline);
+    assert!(matches!(response, TestResponse::Ok {}), "{response:?}");
+    assert_eq!(runtime.get_global_state::<NestedTapState>().unwrap().0, 2);
+}
 
 #[test]
 fn tap_text_explains_why_text_below_the_viewport_can_be_missing() {
@@ -373,7 +490,7 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
 #[test]
 fn web_canvas_owns_rows_from_only_the_first_grid_with_a_valid_active_cell() {
     use crate::semantic_records::{
-        web_grid_canvas_semantics, WebCanvasAccessibilityAttributes, WebGridSemanticNode,
+        WebCanvasAccessibilityAttributes, WebGridSemanticNode, web_grid_canvas_semantics,
     };
 
     let node = |dom_id: &str,
@@ -1286,11 +1403,13 @@ fn live_test_fill_text_rejects_noneditable_combobox() {
         focused_text_input_id(&runtime, pipeline.prev_ir.as_ref()),
         None
     );
-    assert!(runtime
-        .get_global_state::<LiveTextState>()
-        .expect("live text state")
-        .edit
-        .is_none());
+    assert!(
+        runtime
+            .get_global_state::<LiveTextState>()
+            .expect("live text state")
+            .edit
+            .is_none()
+    );
 }
 
 #[test]
@@ -1311,11 +1430,13 @@ fn live_test_fill_text_fails_when_text_input_has_no_input_action() {
         }
         other => panic!("expected selector error, got {other:?}"),
     }
-    assert!(runtime
-        .get_global_state::<LiveTextState>()
-        .expect("live text state")
-        .edit
-        .is_none());
+    assert!(
+        runtime
+            .get_global_state::<LiveTextState>()
+            .expect("live text state")
+            .edit
+            .is_none()
+    );
     assert!(runtime.runtime_state.text_edit.get(target).is_none());
 }
 
@@ -1339,11 +1460,13 @@ fn live_test_fill_text_fails_and_restores_editor_state_on_dispatch_error() {
         response,
         fission_test_driver::TestResponse::SelectorError { .. }
     ));
-    assert!(runtime
-        .get_global_state::<LiveTextState>()
-        .expect("live text state")
-        .edit
-        .is_none());
+    assert!(
+        runtime
+            .get_global_state::<LiveTextState>()
+            .expect("live text state")
+            .edit
+            .is_none()
+    );
     let editor = runtime
         .runtime_state
         .text_edit
