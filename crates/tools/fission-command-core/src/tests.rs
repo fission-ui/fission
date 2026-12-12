@@ -272,6 +272,12 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(capabilities.contains("Intent.ACTION_OPEN_DOCUMENT"));
     assert!(capabilities.contains("Intent.ACTION_CREATE_DOCUMENT"));
     assert!(capabilities.contains("nativeFilePickerResult"));
+    let speech = fs::read_to_string(
+        dir.join("platforms/android/java/rs/fission/runtime/FissionSpeech.java"),
+    )
+    .unwrap();
+    assert!(speech.contains("onRangeStart"));
+    assert!(speech.contains("nativeSpeechEvent"));
     assert!(!dir
         .join("platforms/android/java/rs/fission/runtime/FissionFileSystem.java")
         .exists());

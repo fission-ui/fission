@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Text to speech** - `fission_shell_winit::speech` speaks text with the
+  device's own voices and reports each word as it is spoken
+  (`SpeechEvent::Word`, UTF-16 ranges), for read-aloud with a word
+  highlight. Android uses `TextToSpeech` through the new generated
+  `FissionSpeech.java` helper (word events on Android 8 and later), from the
+  app (`AndroidSpeechHost::new`) or from another component such as an
+  accessibility service (`AndroidSpeechHost::from_context`). Other
+  platforms report `unsupported` for now.
+
 - **Custom desktop title bars** - Opt out of native decorations with
   `DesktopApp::with_decorations(false)`, compose a native `WindowDragRegion`,
   and request minimize, maximize, restore or close through `WINDOW_CONTROL`.

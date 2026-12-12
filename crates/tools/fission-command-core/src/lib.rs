@@ -1596,7 +1596,18 @@ fn apply_platform_capability_config(root: &Path, project: &FissionProject) -> Re
 }
 
 fn ensure_android_capability_helper(root: &Path) -> Result<()> {
-    prepare_android_capability_helper(root)
+    prepare_android_capability_helper(root)?;
+    ensure_android_speech_helper(root, WritePolicy::Overwrite)
+}
+
+/// The text-to-speech helper behind `fission_shell_winit::speech`. It needs
+/// no permission, so every Android app gets it.
+fn ensure_android_speech_helper(root: &Path, write_policy: WritePolicy) -> Result<()> {
+    write_file_with_policy(
+        &root.join("platforms/android/java/rs/fission/runtime/FissionSpeech.java"),
+        render_android_speech_java(),
+        write_policy,
+    )
 }
 
 fn ensure_android_file_system_helper(root: &Path) -> Result<()> {
@@ -2795,6 +2806,7 @@ fn scaffold_android_bundle(
             write_policy,
         )?;
     }
+    ensure_android_speech_helper(root, write_policy)?;
     write_file_with_policy(
         &root.join("platforms/android/native-modules/README.md"),
         ANDROID_NATIVE_MODULES_README,
@@ -5497,6 +5509,10 @@ fn render_android_capabilities_java() -> &'static str {
 
 fn render_android_file_system_java() -> &'static str {
     include_str!("../assets/android/rs/fission/runtime/FissionFileSystem.java")
+}
+
+fn render_android_speech_java() -> &'static str {
+    include_str!("../assets/android/rs/fission/runtime/FissionSpeech.java")
 }
 
 fn render_web_index(project: &FissionProject) -> String {
