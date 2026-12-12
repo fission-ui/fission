@@ -14,6 +14,11 @@
 //! ([`AndroidSpeechHost::from_context`]). Word events need Android 8 (API
 //! 26) or later; earlier versions still speak and report start and finish.
 //!
+//! iOS: [`AppleSpeechHost`] wraps `AVSpeechSynthesizer`, with word events
+//! from its delegate. It drives the synthesizer on the main thread, so the
+//! app's main run loop must be running (it is in a Fission app), and plays
+//! through the app's audio session. macOS can share it later.
+//!
 //! Other platforms report [`SpeechError::unsupported`] for now.
 
 use std::collections::HashMap;
@@ -191,13 +196,13 @@ impl SpeechHost for UnsupportedSpeechHost {
 }
 
 /// Utterances waiting for events, by id.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))] // used by the Android engine and tests
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] // used by the engines and tests
 fn listeners() -> &'static Mutex<HashMap<u64, Arc<SpeechListener>>> {
     static LISTENERS: OnceLock<Mutex<HashMap<u64, Arc<SpeechListener>>>> = OnceLock::new();
     LISTENERS.get_or_init(Default::default)
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))] // used by the Android engine and tests
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] // used by the engines and tests
 fn next_utterance() -> SpeechUtteranceId {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     SpeechUtteranceId(NEXT.fetch_add(1, Ordering::Relaxed))
@@ -205,7 +210,7 @@ fn next_utterance() -> SpeechUtteranceId {
 
 /// Hands an event to its utterance's listener, forgetting the utterance
 /// after its last event.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))] // used by the Android engine and tests
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] // used by the engines and tests
 pub(crate) fn deliver(id: u64, event: SpeechEvent) {
     let listener = {
         let mut map = listeners().lock().unwrap();
@@ -222,6 +227,170 @@ pub(crate) fn deliver(id: u64, event: SpeechEvent) {
 
 #[cfg(target_os = "android")]
 pub use android::AndroidSpeechHost;
+
+#[cfg(target_os = "ios")]
+pub use apple::AppleSpeechHost;
+
+#[cfg(target_os = "ios")]
+mod apple {
+    use super::*;
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Class, Object, Protocol, Sel, BOOL, NO};
+    use objc::{class, msg_send, sel, sel_impl, Encode, Encoding};
+    use std::ffi::CString;
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {}
+
+    /// Foundation's `NSRange`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct NSRange {
+        location: usize,
+        length: usize,
+    }
+
+    unsafe impl Encode for NSRange {
+        fn encode() -> Encoding {
+            let code = if cfg!(target_pointer_width = "64") { "{_NSRange=QQ}" } else { "{_NSRange=II}" };
+            unsafe { Encoding::from_str(code) }
+        }
+    }
+
+    /// Apple's text to speech (`AVSpeechSynthesizer`).
+    #[derive(Clone, Debug, Default)]
+    pub struct AppleSpeechHost;
+
+    impl AppleSpeechHost {
+        /// The host; the synthesizer is made on first use, on the main thread.
+        pub fn new() -> Result<Self, SpeechError> {
+            if Class::get("AVSpeechSynthesizer").is_none() {
+                return Err(SpeechError::new("engine_unavailable", "AVSpeechSynthesizer is missing"));
+            }
+            Ok(Self)
+        }
+    }
+
+    /// Utterances being spoken: the utterance object's address, to its id.
+    fn spoken() -> &'static Mutex<HashMap<usize, u64>> {
+        static SPOKEN: OnceLock<Mutex<HashMap<usize, u64>>> = OnceLock::new();
+        SPOKEN.get_or_init(Default::default)
+    }
+
+    fn event(utterance: *mut Object, event: SpeechEvent) {
+        let id = {
+            let mut map = spoken().lock().unwrap();
+            if event.is_last() {
+                map.remove(&(utterance as usize))
+            } else {
+                map.get(&(utterance as usize)).copied()
+            }
+        };
+        if let Some(id) = id {
+            deliver(id, event);
+        }
+    }
+
+    extern "C" fn did_start(_: &Object, _: Sel, _: *mut Object, utterance: *mut Object) {
+        event(utterance, SpeechEvent::Started);
+    }
+
+    extern "C" fn will_speak(_: &Object, _: Sel, _: *mut Object, range: NSRange, utterance: *mut Object) {
+        event(utterance, SpeechEvent::Word { start: range.location, end: range.location + range.length });
+    }
+
+    extern "C" fn did_finish(_: &Object, _: Sel, _: *mut Object, utterance: *mut Object) {
+        event(utterance, SpeechEvent::Finished);
+    }
+
+    extern "C" fn did_cancel(_: &Object, _: Sel, _: *mut Object, utterance: *mut Object) {
+        event(utterance, SpeechEvent::Stopped);
+    }
+
+    /// The delegate class, declared once.
+    fn delegate_class() -> &'static Class {
+        static CLASS: OnceLock<usize> = OnceLock::new();
+        let ptr = *CLASS.get_or_init(|| {
+            let mut decl = ClassDecl::new("FissionSpeechDelegate", class!(NSObject)).expect("FissionSpeechDelegate declared once");
+            if let Some(p) = Protocol::get("AVSpeechSynthesizerDelegate") {
+                decl.add_protocol(p);
+            }
+            unsafe {
+                decl.add_method(sel!(speechSynthesizer:didStartSpeechUtterance:), did_start as extern "C" fn(&Object, Sel, *mut Object, *mut Object));
+                decl.add_method(sel!(speechSynthesizer:willSpeakRangeOfSpeechString:utterance:), will_speak as extern "C" fn(&Object, Sel, *mut Object, NSRange, *mut Object));
+                decl.add_method(sel!(speechSynthesizer:didFinishSpeechUtterance:), did_finish as extern "C" fn(&Object, Sel, *mut Object, *mut Object));
+                decl.add_method(sel!(speechSynthesizer:didCancelSpeechUtterance:), did_cancel as extern "C" fn(&Object, Sel, *mut Object, *mut Object));
+            }
+            decl.register() as *const Class as usize
+        });
+        unsafe { &*(ptr as *const Class) }
+    }
+
+    /// The one synthesizer, with its delegate (both kept for the process's
+    /// life). Main thread only.
+    unsafe fn synthesizer() -> *mut Object {
+        static SYNTH: OnceLock<usize> = OnceLock::new();
+        *SYNTH.get_or_init(|| unsafe {
+            let synth: *mut Object = msg_send![class!(AVSpeechSynthesizer), new];
+            let delegate: *mut Object = msg_send![delegate_class(), new];
+            let _: () = msg_send![synth, setDelegate: delegate];
+            synth as usize
+        }) as *mut Object
+    }
+
+    /// Runs `f` on the main thread: now if this is it, else soon.
+    fn on_main(f: impl FnOnce() + Send + 'static) {
+        let main: BOOL = unsafe { msg_send![class!(NSThread), isMainThread] };
+        if main != NO {
+            f();
+        } else {
+            dispatch::Queue::main().exec_async(f);
+        }
+    }
+
+    unsafe fn ns_string(text: &str) -> *mut Object {
+        let c = CString::new(text.replace('\0', " ")).unwrap_or_default();
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
+    }
+
+    impl SpeechHost for AppleSpeechHost {
+        fn speak(
+            &self,
+            request: SpeechRequest,
+            listener: SpeechListener,
+        ) -> Result<SpeechUtteranceId, SpeechError> {
+            let id = next_utterance();
+            listeners().lock().unwrap().insert(id.0, Arc::new(listener));
+            on_main(move || unsafe {
+                let synth = synthesizer();
+                // The utterance being spoken reports Stopped.
+                let _: BOOL = msg_send![synth, stopSpeakingAtBoundary: 0isize];
+                let utterance: *mut Object = msg_send![class!(AVSpeechUtterance), speechUtteranceWithString: ns_string(&request.text)];
+                // AVSpeechUtteranceDefaultSpeechRate is 0.5 on a 0-1 scale.
+                let rate = (0.5 * request.rate).clamp(0.0, 1.0);
+                let _: () = msg_send![utterance, setRate: rate];
+                let voice: *mut Object = match (&request.voice, &request.language) {
+                    (Some(v), _) => msg_send![class!(AVSpeechSynthesisVoice), voiceWithIdentifier: ns_string(v)],
+                    (None, Some(l)) => msg_send![class!(AVSpeechSynthesisVoice), voiceWithLanguage: ns_string(l)],
+                    (None, None) => std::ptr::null_mut(),
+                };
+                if !voice.is_null() {
+                    let _: () = msg_send![utterance, setVoice: voice];
+                }
+                spoken().lock().unwrap().insert(utterance as usize, id.0);
+                let _: () = msg_send![synth, speakUtterance: utterance];
+            });
+            Ok(id)
+        }
+
+        fn stop(&self) -> Result<(), SpeechError> {
+            on_main(|| unsafe {
+                let _: BOOL = msg_send![synthesizer(), stopSpeakingAtBoundary: 0isize];
+            });
+            Ok(())
+        }
+    }
+}
 
 #[cfg(target_os = "android")]
 mod android {

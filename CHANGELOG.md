@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   highlight. Android uses `TextToSpeech` through the new generated
   `FissionSpeech.java` helper (word events on Android 8 and later), from the
   app (`AndroidSpeechHost::new`) or from another component such as an
-  accessibility service (`AndroidSpeechHost::from_context`). Other
-  platforms report `unsupported` for now.
+  accessibility service (`AndroidSpeechHost::from_context`). iOS uses
+  `AVSpeechSynthesizer` (`AppleSpeechHost`), on the main thread and through
+  the app's audio session. Other platforms report `unsupported` for now.
 
 - **Custom desktop title bars** - Opt out of native decorations with
   `DesktopApp::with_decorations(false)`, compose a native `WindowDragRegion`,
