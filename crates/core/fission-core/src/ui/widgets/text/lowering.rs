@@ -189,6 +189,9 @@ impl Lower for RichText {
                     ),
                     identifier: Some(semantics_identifier),
                     hyperlink: Some(hyperlink),
+                    actions: ActionSet {
+                        entries: annotation.actions.clone(),
+                    },
                     focusable: true,
                     ..Semantics::default()
                 },

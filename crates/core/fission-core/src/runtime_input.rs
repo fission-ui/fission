@@ -1339,18 +1339,17 @@ impl Runtime {
                                                 node_id,
                                                 ActionInput::None,
                                             );
-                                            let navigation_already_bound =
-                                                action_entry.as_ref().is_some_and(|entry| {
-                                                    entry.id
-                                                        == crate::NavigationRequested::static_id()
-                                                });
+                                            // An explicit Default action owns activation. Link
+                                            // metadata remains available to native/web semantics,
+                                            // but must not also trigger implicit shell navigation.
+                                            let activation_action_bound = action_entry.is_some();
                                             if let Some(envelope) = action_entry {
                                                 self.dispatch_node_with_input(
                                                     envelope, node_id, &input,
                                                 )?;
                                             }
                                             if let Some(hyperlink) =
-                                                hyperlink.filter(|_| !navigation_already_bound)
+                                                hyperlink.filter(|_| !activation_action_bound)
                                             {
                                                 self.dispatch_node_with_input(
                                                     crate::NavigationRequested::new(

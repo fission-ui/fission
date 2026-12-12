@@ -4,7 +4,7 @@ use crate::scrollbar::{
     scrollbar_drag_offset, scrollbar_drag_offset_with_grab, scrollbar_geometry_for_node,
     scrollbar_hit_test, scrollbar_point_for_node, ScrollbarDragState, ScrollbarHitKind,
 };
-use crate::{Action, ActionEnvelope, ActionId, ActionInput, DragSessionPayload, DragSessionState};
+use crate::{ActionEnvelope, ActionId, ActionInput, DragSessionPayload, DragSessionState};
 use fission_ir::op::RichTextAnnotation;
 use fission_ir::{semantics::ActionTrigger, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutSnapshot};
@@ -942,11 +942,10 @@ impl GestureController {
             handled = true;
         }
 
-        let navigation_already_bound = annotation.actions.iter().any(|entry| {
-            entry.trigger == ActionTrigger::Default
-                && ActionId::from_u128(entry.action_id) == crate::NavigationRequested::static_id()
-        });
-        if trigger == ActionTrigger::Default && !navigation_already_bound {
+        // A declared Default action owns activation; retain hyperlink metadata
+        // for semantics without also dispatching implicit shell navigation.
+        let activation_action_bound = action_entry.is_some();
+        if trigger == ActionTrigger::Default && !activation_action_bound {
             if let Some(hyperlink) = annotation.hyperlink.clone() {
                 ctx.dispatched_actions.push((
                     node_id,
@@ -1267,13 +1266,12 @@ impl GestureController {
                     }
                     if trigger == ActionTrigger::Default {
                         if let Some(hyperlink) = &sem.hyperlink {
-                            let navigation_already_bound =
-                                sem.actions.entries.iter().any(|entry| {
-                                    entry.trigger == ActionTrigger::Default
-                                        && ActionId::from_u128(entry.action_id)
-                                            == crate::NavigationRequested::static_id()
-                                });
-                            if !navigation_already_bound {
+                            let activation_action_bound = sem
+                                .actions
+                                .entries
+                                .iter()
+                                .any(|entry| entry.trigger == ActionTrigger::Default);
+                            if !activation_action_bound {
                                 ctx.dispatched_actions.push((
                                     node_id,
                                     crate::NavigationRequested::new(

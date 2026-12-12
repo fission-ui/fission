@@ -294,7 +294,7 @@ pub use link::Link;
 
 /// Markdown text rendering and scrollable document presentation.
 pub mod markdown;
-pub use markdown::{MarkdownContent, MarkdownViewer};
+pub use markdown::{MarkdownContent, MarkdownLinkActivated, MarkdownViewer};
 
 /// Controlled page-number navigation.
 pub mod pagination;
