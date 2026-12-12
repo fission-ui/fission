@@ -693,7 +693,8 @@ impl<S: GlobalState> BuildCtxHandle<S> {
                   _callback_registry,
                   next_req_id|
                   -> anyhow::Result<()> {
-                let action: A = serde_json::from_slice(&envelope.payload)
+                let action: A = envelope
+                    .decode_for_handler(_input)
                     .map_err(crate::registry::ActionDeserializationError::new)?;
                 let Some(store) = app_states
                     .get_mut(&TypeId::of::<crate::state::LocalStateStore>())

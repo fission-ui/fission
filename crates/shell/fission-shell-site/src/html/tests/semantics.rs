@@ -930,6 +930,39 @@ fn markdown_rich_text_preserves_inline_links_and_emphasis() {
 }
 
 #[test]
+fn markdown_symbol_with_inline_code_keeps_one_anchor_and_route_metadata() {
+    let rendered = render_test_component(|| {
+        MarkdownContent::new("See [struct `Widget`](/guide) next.").into()
+    });
+    let body = &rendered.body_html;
+    assert_eq!(body.matches("<a ").count(), 1, "{body}");
+    let (attributes, content) = body
+        .split_once("<a ")
+        .unwrap()
+        .1
+        .split_once("</a>")
+        .unwrap()
+        .0
+        .split_once('>')
+        .unwrap();
+    assert!(attributes.contains("fission-site-markdown-link"));
+    assert!(attributes.contains("href=\"guide\""));
+    assert!(attributes.contains("data-fission-current-route="));
+    assert!(content.contains("struct ") && content.contains("Widget"));
+    assert!(!content.contains("See ") && !content.contains(" next."));
+}
+
+#[test]
+fn repeated_markdown_links_keep_the_same_destination() {
+    let rendered = render_test_component(|| {
+        MarkdownContent::new("See [Widget](/guide) and [Widget again](/guide).").into()
+    });
+    let body = &rendered.body_html;
+    assert_eq!(body.matches("<a ").count(), 2, "{body}");
+    assert_eq!(body.matches("href=\"guide\"").count(), 2, "{body}");
+}
+
+#[test]
 fn external_markdown_links_preserve_targets_and_add_safe_relationships() {
     let rendered = render_test_component(|| {
         MarkdownContent::new(

@@ -705,6 +705,17 @@ impl Runtime {
         target: WidgetId,
         input: &ActionInput,
     ) -> Result<()> {
+        // All activation paths (including accessibility and keyboard) dispatch
+        // the same semantic entry. Resolve its event before routing so raw
+        // scopes and reducers see the original bound action, not the carrier.
+        let component_input;
+        let (action, input) = match action.component_activation(target, input)? {
+            Some((bound, event)) => {
+                component_input = event;
+                (bound, &component_input)
+            }
+            None => (action, input),
+        };
         self.action_dispatch_epoch = self.action_dispatch_epoch.wrapping_add(1);
         let action_id = action.id;
 

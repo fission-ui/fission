@@ -237,7 +237,8 @@ impl<S: GlobalState> ActionRegistry<S> {
                   effects,
                   input|
                   -> Result<()> {
-                let action: A = serde_json::from_slice(&envelope.payload)
+                let action: A = envelope
+                    .decode_for_handler(input)
                     .map_err(ActionDeserializationError::new)?;
 
                 let mut ctx = ReducerContext { effects, input };
@@ -272,6 +273,11 @@ impl<S: GlobalState> ActionRegistry<S> {
     ) -> Result<Vec<EffectEnvelope>> {
         let mut effects_builder = Effects::new_headless(0);
         let target: WidgetId = target.into();
+        let activation = action.component_activation(target, input)?;
+        let (action, input) = match &activation {
+            Some((bound, event)) => (bound, event),
+            None => (action, input),
+        };
         let dispatch_result = (|| {
             if let Some(reducers) = self.handlers.get_mut(&action.id) {
                 reducers.iter_mut().try_for_each(|reducer| {
