@@ -924,12 +924,15 @@ impl CustomRenderObject for TerminalRenderNode {
     ) -> CustomEventResult {
         match event {
             InputEvent::Pointer(PointerEvent::Down { point, button, .. }) => {
+                if *button == fission_core::event::PointerButton::Secondary
+                    && !self.snapshot.mouse_grabbed
+                {
+                    return CustomEventResult::ignored();
+                }
                 self.session.set_focused(true);
                 let (row, col, x_pixel_offset, y_pixel_offset) =
                     self.point_to_cell(*point, node_rect);
-                if self.snapshot.mouse_grabbed
-                    || *button != fission_core::event::PointerButton::Primary
-                {
+                if self.snapshot.mouse_grabbed {
                     let _ = self.session.send_mouse_event(
                         row,
                         col,
@@ -959,15 +962,20 @@ impl CustomRenderObject for TerminalRenderNode {
                     );
                 } else if self.session.is_selecting() {
                     self.session.update_selection(row, col);
+                } else {
+                    return CustomEventResult::ignored();
                 }
                 CustomEventResult::consumed()
             }
             InputEvent::Pointer(PointerEvent::Up { point, button, .. }) => {
+                if *button == fission_core::event::PointerButton::Secondary
+                    && !self.snapshot.mouse_grabbed
+                {
+                    return CustomEventResult::ignored();
+                }
                 let (row, col, x_pixel_offset, y_pixel_offset) =
                     self.point_to_cell(*point, node_rect);
-                if self.snapshot.mouse_grabbed
-                    || *button != fission_core::event::PointerButton::Primary
-                {
+                if self.snapshot.mouse_grabbed {
                     let _ = self.session.send_mouse_event(
                         row,
                         col,
@@ -1689,6 +1697,10 @@ fn flush_run(
 #[cfg(test)]
 #[path = "terminal/keyboard_tests.rs"]
 mod keyboard_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal/pointer_tests.rs"]
+mod pointer_tests;
 
 #[cfg(test)]
 mod tests {
