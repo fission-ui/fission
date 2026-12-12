@@ -10,7 +10,7 @@ use crate::ui::widgets::selection_region::{
     region_runtime_config, selection_region_handle_id, SelectionRegionControls,
 };
 use crate::{TextAffinity, TextPosition};
-use fission_ir::{op::LayoutOp, Op, Semantics, WidgetId};
+use fission_ir::{op::LayoutOp, CoreIR, Op, Semantics, WidgetId};
 use fission_layout::{LayoutNodeGeometry, LayoutPoint};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,15 +47,21 @@ impl InputController for SelectableTextController {
                 modifiers,
                 kind,
                 ..
-            }) => self.pointer_down(ctx, *point, button, *modifiers, *kind),
-            InputEvent::Pointer(PointerEvent::Move { point, .. }) => self.pointer_move(ctx, *point),
+            }) => self.pointer_down(ctx, *point, button, *modifiers, *kind, event),
+            InputEvent::Pointer(PointerEvent::Move { point, .. }) => {
+                self.pointer_move(ctx, *point, event)
+            }
             InputEvent::Pointer(PointerEvent::Up {
                 point,
                 button,
                 kind,
                 ..
-            }) => self.pointer_up(ctx, *point, button, *kind),
+            }) => self.pointer_up(ctx, *point, button, *kind, event),
             InputEvent::Pointer(PointerEvent::Cancel { .. }) => {
+                if Self::active_selection_has_default_action_ancestor(ctx) {
+                    let mut gesture_controller = super::gesture::GestureController;
+                    let _ = gesture_controller.handle_event(ctx, event);
+                }
                 let Some(region_id) = Self::active_region(ctx) else {
                     return false;
                 };
@@ -81,6 +87,7 @@ impl SelectableTextController {
         button: &crate::event::PointerButton,
         modifiers: u8,
         kind: crate::event::PointerKind,
+        event: &InputEvent,
     ) -> bool {
         let hit = crate::hit_test::hit_test_with_viewports(
             ctx.ir,
@@ -205,13 +212,29 @@ impl SelectableTextController {
         ctx.interaction.set_focused(Some(target.region_id));
         ctx.context_menu.close();
         Self::sync_affordances(ctx, target.region_id, &document, false);
+        if Self::has_default_action_ancestor(ctx.ir, target.member_id) {
+            // Record the press for the enclosing control as well. Text keeps
+            // ownership of selection updates, while the gesture state decides
+            // whether release is still a click.
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
         true
     }
 
-    fn pointer_move(&mut self, ctx: &mut ControllerContext, point: LayoutPoint) -> bool {
+    fn pointer_move(
+        &mut self,
+        ctx: &mut ControllerContext,
+        point: LayoutPoint,
+        event: &InputEvent,
+    ) -> bool {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
+        if Self::active_selection_has_default_action_ancestor(ctx) {
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
         let Some(document) = document_for_selection_owner(ctx.ir, region_id) else {
             return false;
         };
@@ -311,6 +334,7 @@ impl SelectableTextController {
         point: LayoutPoint,
         button: &crate::event::PointerButton,
         kind: crate::event::PointerKind,
+        event: &InputEvent,
     ) -> bool {
         if !matches!(button, crate::event::PointerButton::Primary) {
             return false;
@@ -318,6 +342,10 @@ impl SelectableTextController {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
+        if Self::active_selection_has_default_action_ancestor(ctx) {
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
         let controls = Self::controls(ctx, region_id);
         let (down_at, down_point, drag_started) = ctx
             .selectable_text
@@ -1236,6 +1264,33 @@ impl SelectableTextController {
             .regions
             .iter()
             .find_map(|(id, state)| state.selecting.then_some(*id))
+    }
+
+    pub(crate) fn active_selection_has_default_action_ancestor(ctx: &ControllerContext) -> bool {
+        Self::active_region(ctx)
+            .is_some_and(|region_id| Self::has_default_action_ancestor(ctx.ir, region_id))
+    }
+
+    fn has_default_action_ancestor(ir: &CoreIR, node_id: WidgetId) -> bool {
+        let mut current = Some(node_id);
+        while let Some(id) = current {
+            let Some(node) = ir.nodes.get(&id) else {
+                return false;
+            };
+            if let Op::Semantics(semantics) = &node.op {
+                if !semantics.disabled
+                    && semantics
+                        .actions
+                        .entries
+                        .iter()
+                        .any(|entry| entry.trigger == fission_ir::ActionTrigger::Default)
+                {
+                    return true;
+                }
+            }
+            current = node.parent;
+        }
+        false
     }
 
     fn node_or_ancestor_matches(

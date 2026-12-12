@@ -358,7 +358,7 @@ pub struct GestureState {
     pub last_point: Option<LayoutPoint>,
     /// Monotonic millisecond timestamp for the active primary press.
     pub press_started_at: Option<crate::time::CurrentTime>,
-    /// Prevents a completed long press from also becoming a tap or drag.
+    /// Prevents a completed long press or selectable-text drag from becoming a tap.
     pub long_press_dispatched: bool,
     pub is_panning: bool,
     pub target_node: Option<WidgetId>,

@@ -327,6 +327,22 @@ impl InputController for GestureController {
                             return false;
                         }
 
+                        if crate::input::selectable_text::SelectableTextController::
+                            active_selection_has_default_action_ancestor(ctx)
+                        {
+                            if let Some(start) = ctx.gesture.start_point {
+                                let dx = point.x - start.x;
+                                let dy = point.y - start.y;
+                                if dx * dx + dy * dy > 5.0 * 5.0 {
+                                    // Selection owns this drag, but the enclosing
+                                    // control must no longer treat release as a tap.
+                                    ctx.gesture.long_press_dispatched = true;
+                                }
+                            }
+                            ctx.gesture.last_point = Some(*point);
+                            return false;
+                        }
+
                         if let Some(drag) = ctx.gesture.scrollbar_drag {
                             if let Some(geometry) = scrollbar_geometry_for_node(
                                 ctx.ir,

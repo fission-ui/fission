@@ -32,6 +32,205 @@ fn set_geometry(layout: &mut LayoutSnapshot, id: WidgetId, rect: LayoutRect) {
     );
 }
 
+#[derive(Debug, Default)]
+struct SelectableButtonState(usize);
+
+impl GlobalState for SelectableButtonState {}
+
+struct SelectionTestMeasurer;
+
+impl fission_layout::TextMeasurer for SelectionTestMeasurer {
+    fn measure(&self, text: &str, _size: f32, avail: Option<f32>) -> (f32, f32) {
+        let width = text.chars().count() as f32 * 10.0;
+        (avail.map_or(width, |available| width.min(available)), 24.0)
+    }
+
+    fn hit_test(&self, text: &str, _size: f32, _width: Option<f32>, x: f32, _y: f32) -> usize {
+        ((x / 10.0).round() as usize).min(text.len())
+    }
+
+    fn get_line_metrics(
+        &self,
+        _text: &str,
+        _size: f32,
+        _width: Option<f32>,
+    ) -> Vec<fission_layout::LineMetric> {
+        Vec::new()
+    }
+
+    fn get_caret_position(
+        &self,
+        _text: &str,
+        _size: f32,
+        _width: Option<f32>,
+        index: usize,
+    ) -> (f32, f32) {
+        (index as f32 * 10.0, 0.0)
+    }
+
+    fn measure_rich_text(
+        &self,
+        runs: &[fission_ir::op::TextRun],
+        avail: Option<f32>,
+    ) -> (f32, f32) {
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        self.measure(&text, 16.0, avail)
+    }
+}
+
+#[test]
+fn selectable_text_inside_button_clicks_and_still_supports_drag_selection() {
+    use crate::action::{ActionEnvelope, ActionId};
+    use crate::authoring::Lower;
+    use crate::env::{Env, RuntimeState};
+    use crate::event::{InputEvent, PointerEvent};
+    use crate::lowering::{build_layout_tree, LoweringContext};
+    use crate::ui::widgets::{Button, Text};
+    use crate::{PointerId, Runtime};
+    use fission_layout::{LayoutPoint, LayoutSize};
+
+    let button_id = WidgetId::explicit("selectable-button");
+    let text_id = WidgetId::explicit("selectable-button.label");
+    let action_id = ActionId::from_name("tests::selectable_button_pressed");
+    let label = Text {
+        id: Some(text_id),
+        selectable: true,
+        ..Text::new("Raw output")
+    };
+    let widget = Button {
+        id: Some(button_id),
+        child: Some(label.into()),
+        on_press: Some(ActionEnvelope {
+            id: action_id,
+            payload: Vec::new(),
+        }),
+        width: Some(180.0),
+        height: Some(48.0),
+        ..Default::default()
+    };
+    let env = Env::default();
+    let runtime_state = RuntimeState::default();
+    let mut lowering = LoweringContext::new(&env, &runtime_state, None, None);
+    let root = widget.lower(&mut lowering);
+    lowering.ir.root = Some(root);
+    let layout_nodes = build_layout_tree(&lowering.ir, &env);
+    let mut layout_engine = fission_layout::LayoutEngine::new()
+        .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
+    layout_engine.rebuild(&layout_nodes).unwrap();
+    let mut layout = layout_engine
+        .compute_layout(&layout_nodes, root, LayoutSize::new(240.0, 80.0), &|_| 0.0)
+        .unwrap();
+    // Exercise the controller's TextMeasurer fallback path rather than the
+    // production resolved-paragraph hit testing, which has its own coverage.
+    layout.paragraphs.clear();
+    let text_rect = layout.get_node_rect(text_id).expect("label has geometry");
+    let center = LayoutPoint::new(
+        text_rect.origin.x + text_rect.size.width / 2.0,
+        text_rect.origin.y + text_rect.size.height / 2.0,
+    );
+
+    let mut runtime = Runtime::default()
+        .with_global_state(SelectableButtonState::default())
+        .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
+    runtime
+        .register_reducer::<SelectableButtonState>(action_id, |state, _, _| {
+            state.0 += 1;
+            Ok(())
+        })
+        .unwrap();
+
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Down {
+                pointer_id: PointerId::MOUSE,
+                kind: PointerKind::Mouse,
+                point: center,
+                button: crate::event::PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &lowering.ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Up {
+                pointer_id: PointerId::MOUSE,
+                kind: PointerKind::Mouse,
+                point: center,
+                button: crate::event::PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &lowering.ir,
+            &layout,
+        )
+        .unwrap();
+    assert_eq!(
+        runtime
+            .get_global_state::<SelectableButtonState>()
+            .unwrap()
+            .0,
+        1
+    );
+
+    let start = LayoutPoint::new(text_rect.origin.x + 5.0, center.y);
+    let end = LayoutPoint::new(text_rect.origin.x + text_rect.size.width - 5.0, center.y);
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Down {
+                pointer_id: PointerId::MOUSE,
+                kind: PointerKind::Mouse,
+                point: start,
+                button: crate::event::PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &lowering.ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Move {
+                pointer_id: PointerId::MOUSE,
+                kind: PointerKind::Mouse,
+                point: end,
+                modifiers: 0,
+            }),
+            &lowering.ir,
+            &layout,
+        )
+        .unwrap();
+    runtime
+        .handle_input(
+            InputEvent::Pointer(PointerEvent::Up {
+                pointer_id: PointerId::MOUSE,
+                kind: PointerKind::Mouse,
+                point: end,
+                button: crate::event::PointerButton::Primary,
+                modifiers: 0,
+            }),
+            &lowering.ir,
+            &layout,
+        )
+        .unwrap();
+
+    assert_eq!(
+        runtime
+            .get_global_state::<SelectableButtonState>()
+            .unwrap()
+            .0,
+        1
+    );
+    assert!(runtime
+        .runtime_state
+        .selectable_text
+        .regions
+        .values()
+        .any(|region| region
+            .selection
+            .is_some_and(|selection| selection.base != selection.extent)));
+}
+
 #[test]
 fn hover_reducer_rebuilds_without_hover_path_change_or_custom_handling() {
     let node_id = WidgetId::explicit("outcome.hover");
