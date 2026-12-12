@@ -97,6 +97,9 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
     runtime
         .register_reducer::<NestedTapState>(action_id, |state, _, _| {
             state.0 += 1;
+            if state.0 == 3 {
+                return Err(anyhow::anyhow!("nested row activation failed"));
+            }
             Ok(())
         })
         .unwrap();
@@ -119,6 +122,16 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
         crate::live_test_interaction::handle_tap_text("alpha/src", &mut runtime, &pipeline);
     assert!(matches!(response, TestResponse::Ok {}), "{response:?}");
     assert_eq!(runtime.get_global_state::<NestedTapState>().unwrap().0, 2);
+
+    let response = crate::live_test_interaction::handle_pointer_selector(
+        &fission_test_driver::SelectorQuery::semantic_identifier("editor.file-tree.alpha/src"),
+        &mut runtime,
+        &pipeline,
+        PointerButton::Primary,
+        true,
+    );
+    assert!(matches!(response, TestResponse::Error { message }
+        if message.contains("nested row activation failed")));
 }
 
 #[test]
