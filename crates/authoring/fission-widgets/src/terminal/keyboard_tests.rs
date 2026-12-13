@@ -412,6 +412,57 @@ fn terminal_click_routes_printable_keys_before_enter_across_rebuilds() {
 }
 
 #[test]
+fn terminal_keeps_bursts_of_produced_text_and_shortcuts_in_order() {
+    let (terminal, output) = terminal_with_recorded_input();
+    // Shells often enable bracketed paste. Typed text and IME commits must
+    // still arrive as keystrokes, without paste framing.
+    terminal
+        .session
+        .inner
+        .terminal
+        .lock()
+        .unwrap()
+        .advance_bytes(b"\x1b[?2004h");
+    let mut runtime = Runtime::default();
+    runtime.editing_convention = TextEditingConvention::Apple;
+    let (ir, layout) = terminal_panel(&runtime, &terminal.session);
+    runtime.reconcile_focus_with_layout(&ir, &layout).unwrap();
+    let key = |ch, modifiers, text: &str| {
+        InputEvent::Keyboard(KeyEvent::DownWithText {
+            key_code: KeyCode::Char(ch),
+            modifiers,
+            text: text.into(),
+        })
+    };
+
+    // A native event loop doesn't wait for the PTY to echo each key. The
+    // logical key and platform text can disagree, including on shortcuts.
+    for event in [
+        key('a', 0, "a"),
+        key('e', 0, "e\u{301}"),
+        key('b', 0, "b"),
+        key('x', 0, "ø"),
+        key('b', MOD_ALT, "∫"),
+        InputEvent::Ime(ImeEvent::Commit { text: "絵".into() }),
+        key('c', MOD_CTRL, "ç"),
+        InputEvent::Keyboard(KeyEvent::Down {
+            key_code: KeyCode::Enter,
+            modifiers: 0,
+        }),
+    ] {
+        let outcome = runtime
+            .handle_input_with_outcome(event, &ir, &layout)
+            .unwrap();
+        assert!(outcome.custom_render_object_handled);
+    }
+
+    let expected = concat!("ae\u{301}bø", "\x1b", "b絵", "\x03\r");
+    assert_recorded_input(&output, &mut Vec::new(), expected.as_bytes());
+    drop(ir);
+    assert_no_more_input(terminal, output);
+}
+
+#[test]
 fn terminal_writes_produced_text_and_ime_once_without_losing_control_keys() {
     let (terminal, output) = terminal_with_recorded_input();
     let id = WidgetId::explicit("keyboard-test-terminal");
@@ -455,6 +506,14 @@ fn terminal_writes_produced_text_and_ime_once_without_losing_control_keys() {
                 text: "c".into(),
             }),
             b"\x03".as_slice(),
+        ),
+        (
+            InputEvent::Keyboard(KeyEvent::DownWithText {
+                key_code: KeyCode::Char('k'),
+                modifiers: MOD_SUPER,
+                text: "κ".into(),
+            }),
+            b"k".as_slice(),
         ),
         (
             InputEvent::Keyboard(KeyEvent::Down {

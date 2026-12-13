@@ -1027,10 +1027,9 @@ impl CustomRenderObject for TerminalRenderNode {
                 && !text.is_empty()
                 && !matches!(key_code, KeyCode::Char(key) if text.chars().eq([*key])) =>
             {
-                // A remap or multiple scalars cannot go through one logical
-                // key. A matching single character still uses the emulator's
-                // negotiated key encoder. IME commits are separate events.
-                if self.session.send_text(text).is_ok() {
+                // A remap or multiple scalars replace the logical key. A
+                // matching character keeps its negotiated key encoding below.
+                if self.session.send_committed_text(text).is_ok() {
                     CustomEventResult::consumed()
                 } else {
                     CustomEventResult::ignored()
@@ -1077,7 +1076,7 @@ impl CustomRenderObject for TerminalRenderNode {
                 CustomEventResult::ignored()
             }
             InputEvent::Ime(ImeEvent::Commit { text }) => {
-                if self.session.send_text(text).is_ok() {
+                if self.session.send_committed_text(text).is_ok() {
                     return CustomEventResult::consumed();
                 }
                 CustomEventResult::ignored()
@@ -1288,13 +1287,34 @@ impl TerminalSession {
     }
 
     pub fn send_key(&self, key: TermKeyCode, modifiers: u8) -> Result<()> {
+        self.send_keys([key], map_modifiers(modifiers))
+    }
+
+    fn send_committed_text(&self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.clear_selection();
+        // The emulator queues keys on a worker. Writing directly to the PTY
+        // here can overtake earlier keys. The input source already applied
+        // the layout and modifiers, and this isn't a bracketed paste.
+        self.send_keys(text.chars().map(TermKeyCode::Char), KeyModifiers::NONE)
+    }
+
+    fn send_keys(
+        &self,
+        keys: impl IntoIterator<Item = TermKeyCode>,
+        modifiers: KeyModifiers,
+    ) -> Result<()> {
         self.inner.scrollback_offset.store(0, Ordering::Relaxed);
         let mut terminal = self
             .inner
             .terminal
             .lock()
             .map_err(|_| anyhow::anyhow!("terminal state poisoned"))?;
-        terminal.key_down(key, map_modifiers(modifiers))?;
+        for key in keys {
+            terminal.key_down(key, modifiers)?;
+        }
         Ok(())
     }
 
