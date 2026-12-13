@@ -1,5 +1,6 @@
 //! A tooltip on the expanded parent overlaps the newly inserted row.
 use fission::prelude::*;
+use fission::widgets::Tooltip;
 use fission_core::authoring::{BuildCtx, LoweringContext};
 use fission_core::event::{InputEvent, PointerButton, PointerEvent, PointerId, PointerKind};
 use fission_core::ui::{Overlay, ZStack};
