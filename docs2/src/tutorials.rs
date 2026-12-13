@@ -70,6 +70,7 @@ pub fn check_static_goal(project_dir: &Path, app: &str) -> Result<()> {
             .context("set the shared CARGO_TARGET_DIR before building tutorials")?,
     );
     let cache_context = static_cache_context(workspace, project_dir)?;
+    let parallelism = tutorial_build_parallelism()?;
     let mut files = BTreeMap::new();
     for step in &document.steps {
         files.extend(step.files.clone());
@@ -98,6 +99,7 @@ pub fn check_static_goal(project_dir: &Path, app: &str) -> Result<()> {
                 }],
             },
             &cache_context,
+            parallelism,
         )?;
     }
     Ok(())
@@ -205,7 +207,13 @@ fn build_selected(project_dir: &Path, selected_app: Option<&str>) -> Result<()> 
     if !static_previews.is_empty() {
         let context = static_cache_context(workspace_root, project_dir)?;
         for preview in static_previews {
-            static_site::build(workspace_root, &build_cache_root, preview, &context)?;
+            static_site::build(
+                workspace_root,
+                &build_cache_root,
+                preview,
+                &context,
+                parallelism,
+            )?;
         }
     }
     if previews.is_empty() {

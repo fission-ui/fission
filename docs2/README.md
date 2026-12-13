@@ -76,7 +76,8 @@ build; it does not silently become a normal package.
 
 Compilation and packaging have separate limits:
 
-- `FISSION_TUTORIAL_BUILD_PARALLELISM` controls Cargo compilation jobs (default `2`).
+- `FISSION_TUTORIAL_BUILD_PARALLELISM` controls Cargo compilation jobs for both
+  Static site and Web checkpoints (default `2`). The two builds run in sequence.
 - `FISSION_TUTORIAL_PACKAGE_PARALLELISM` controls concurrent packaging workers
   (default `2`).
 
