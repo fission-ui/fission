@@ -1,0 +1,26 @@
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="guideTop">
+    <div class="guideHead">
+      <span class="over" id="guidePart">{{project}}</span
+      ><button type="button" class="dismiss" aria-label="{{closeGuide}}">
+        {{close}} <span aria-hidden="true">×</span>
+      </button>
+    </div>
+    <nav class="guideTabs" aria-label="{{nav}}">
+      <button data-chapter="start">{{build}}</button>
+      <button data-chapter="files">{{files}}</button>
+      <button data-chapter="test">{{test}}</button>
+      <button data-chapter="package">{{package}}</button>
+      <button data-chapter="release">{{release}}</button>
+    </nav>
+  </div>
+  <div class="guideBody" tabindex="0">
+    <h2 id="guideTitle" tabindex="-1"></h2>
+    <div id="lesson"></div>
+  </div>
+  <div class="guideActions">
+    <button id="guideBack" hidden>{{back}}</button
+    ><button class="light" id="downloadProject" hidden>{{downloadZip}}</button
+    ><button class="solid" id="guideNext">{{next}}</button>
+  </div>
+</dialog>

@@ -6,7 +6,7 @@ pub fn wait_for_photos(
     viewport: f32,
     product_ids: &[u32],
 ) -> anyhow::Result<()> {
-    let dir = ["FISSION_DOCS2_QA_OUTPUT", "FISSION_SCREENSHOT_DIR"]
+    let dir = ["FISSION_WEBSITE_QA_OUTPUT", "FISSION_SCREENSHOT_DIR"]
         .into_iter()
         .find_map(std::env::var_os)
         .map(std::path::PathBuf::from)

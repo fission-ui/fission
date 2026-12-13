@@ -1,0 +1,81 @@
+<template id="lesson-previews">
+  <div class="demo" data-panel="build" hidden>
+    <div class="bar">
+      <span class="appmark" id="previewName">{{counter}}</span><span class="cap">{{preview}}</span>
+    </div>
+    <div class="expected">
+      <div id="counterView">
+        <output id="countLabel">{{count}} 0</output
+        ><button class="solid" id="increment">{{increment}}</button>
+      </div>
+      <div id="quoteView" hidden>
+        <h3>{{quote}}</h3>
+        <p>{{base}}</p>
+        <p>{{pages}} <output id="bp">4</output></p>
+        <div class="adjust" id="pageButtons">
+          <button data-edit="pages" data-delta="-1">{{removePage}}</button
+          ><button data-edit="pages" data-delta="1">{{addPage}}</button>
+        </div>
+        <p>{{screens}} <output id="bs">3</output></p>
+        <div class="adjust" id="screenButtons">
+          <button data-edit="screens" data-delta="-1">{{removeScreen}}</button
+          ><button data-edit="screens" data-delta="1">{{addScreen}}</button>
+        </div>
+        <output class="buildTotal" aria-label="{{price}}" aria-live="polite">£1,020</output>
+        <button id="buildReset">{{reset}}</button>
+      </div>
+    </div>
+    <p class="checkpoint" id="checkpoint" aria-live="polite"></p>
+  </div>
+  <div class="demo" data-panel="test" hidden>
+    <div class="bar"><span class="appmark">{{check}}</span><span class="cap">{{walkthrough}}</span></div>
+    <div class="testPlay">
+      <p class="small">{{which}}</p>
+      <div class="choice" role="group" aria-label="{{versions}}">
+        <button data-rule="screen" aria-pressed="true">{{correct}}</button
+        ><button data-rule="page" aria-pressed="false">{{wrong}}</button>
+      </div>
+      <div class="audit" aria-live="polite">
+        <div><span>{{starting}}</span><b>{{initialCounts}}</b><strong>£1,020</strong></div>
+        <div><span>{{expected}}</span><b>{{expectedCounts}}</b><strong>£1,100</strong></div>
+        <div id="observed"><span>{{after}}</span><b>{{notRun}}</b><strong>—</strong></div>
+      </div>
+      <p id="verdict" aria-live="polite">{{beforeTest}}</p>
+      <button class="solid" id="tryTest">{{simulate}}</button>
+    </div>
+  </div>
+  <div class="demo" data-panel="package" hidden>
+    <div class="bar"><span class="appmark">{{choose}}</span><span class="cap">{{packaging}}</span></div>
+    <div class="targets">
+      <div id="targetGrid" class="outputs" role="group" aria-label="{{targetGroup}}"></div>
+      <div class="cmd" aria-live="polite">
+        <div class="cmdSwitch" role="group" aria-label="{{commands}}">
+          <button data-cmd="run" aria-pressed="true">{{run}}</button
+          ><button data-cmd="package" aria-pressed="false">{{package}}</button
+          ><button type="button" id="openKit" class="link" data-guide="package">{{setup}}</button>
+        </div>
+        <pre id="cmd"></pre>
+      </div>
+    </div>
+  </div>
+  <div class="demo" data-panel="distribute" hidden>
+    <div class="bar">
+      <span class="appmark">{{releasePath}}</span
+      ><select id="targetPick" aria-label="{{releaseTarget}}"></select>
+    </div>
+    <div class="targets">
+      <h3 id="targetTitle">Android</h3>
+      <ol class="flow">
+        <li>
+          <div><b id="artifact">Android App Bundle</b><span id="what" class="small"></span></div>
+        </li>
+        <li>
+          <div><b>{{version}}</b><span class="small">{{checksums}}</span></div>
+        </li>
+        <li>
+          <div><b id="destination">Google Play</b><span class="small" id="deliver"></span></div>
+        </li>
+      </ol>
+    </div>
+  </div>
+</template>

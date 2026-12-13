@@ -1,0 +1,7 @@
+targets = ["linux", "macos", "windows"]
+
+[app]
+name = "estimate"
+app_id = "com.example.estimate"
+version = "0.1.0"
+build = 1

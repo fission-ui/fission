@@ -1,0 +1,70 @@
+---
+title: Rust GUI Framework Wrap 2026
+description: What can you learn about a Rust GUI library from a text box and a QR code? Quite a lot, especially once you try typing in Japanese.
+slug: rust-gui-wrap-2026
+authors:
+  - fission
+tags:
+  - rust
+  - accessibility
+  - platform
+categories:
+  - Project
+---
+
+**Fission is our pick for building and shipping a Rust app.** We built it to solve a problem we had ourselves. Once the interface works on a laptop, we still need to test it, get it onto a phone and send the next build to somebody else. We want to do all of that in the same project.
+
+But what does it mean for an interface to work? Suppose you’re searching for a customer called Tanaka. You type たなか, select 田中 from the list of suggestions and press Enter. Did you just finish typing the name, or did the app open the first customer record?
+
+That one keystroke is a good reason to revisit two very different attempts to build a small Rust GUI.
+
+## A text box, a label and a QR code
+
+In [the 2025 Windows survey](https://www.boringcactus.com/2025/04/13/2025-survey-of-rust-gui-libraries.html), boringcactus built an app that copied what you typed into a label. Could Windows Narrator read the label? Could you enter Japanese text, see the choices in the right place and confirm the characters you wanted?
+
+This year [Jiayi Zhuang used a QR code generator](https://blog.wybxc.cc/blog/rust-gui-survey-2026/). Type something, let a Rust library turn it into a QR code, then show the image. Most of that work was done on macOS. Now the GUI had to move data from a text field into Rust and get the result back on screen.
+
+Neither app needs much explaining. That’s what makes them useful. Once you understand the task you can spend your time looking at how each library handles it.
+
+## What changed in a year?
+
+The 2025 list had **43 entries**. All 43 appear again in 2026, along with **11 additions**. That gives us 54 projects to look at. The list includes low-level libraries, bindings to other toolkits and complete frameworks. It isn’t a ranking of 54 interchangeable products.
+
+New to the list were Blinc, GPUI Component, Pane UI, Ply, Rosin, SDL3, Tessera, undoredo, Windows Reactor, WxDragon and Yew. New to the list, that is. Yew certainly didn’t spring into existence in August.
+
+## What did the text box tell us?
+
+In the [2026 results table](https://blog.wybxc.cc/blog/rust-gui-survey-2026/), 38 entries have a result in both the accessibility and input method columns. An input method is what lets someone compose characters such as 田中 before committing them to the text field. We counted the green marks among those 38, including results that needed extra setup.
+
+- **24** received a green mark for input method support.
+- **19** received one for accessibility.
+- **16** received both.
+- **12** received both and a green mark for usability.
+
+The twelve were cacao, Crux, Dioxus, FLTK, Flutter Rust Bridge, GemGui, GPUI Component, Rinf, Slint, Tauri, WinSafe and WxDragon. That’s our reading of the table. Zhuang’s personal favourites were Slint, egui and GPUI Component. Counting three green marks answers a different question from asking someone what they’d use.
+
+Think about Tanaka again. You could take a screenshot of a perfectly rendered name and still miss that the app opened the wrong customer. That’s why we’re as interested in the events between the first keystroke and the last as we are in the result.
+
+## Can I put the same app on both phones?
+
+I wanted to know which of the projects in the two lists would let me take a working interface to Android and iPhone. I found project-maintained routes for at least seven: [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/general/), [Makepad](https://makepad.rs/guide/appendix/packaging-guide), Blinc ([Android](https://github.com/project-blinc/Blinc/wiki/Android) and [iOS](https://github.com/project-blinc/Blinc/wiki/iOS)), [Ply](https://plyx.iz.rs/docs/cross-platform/), [Tessera](https://tessera-ui.github.io/guide/distribution), [Dioxus](https://dioxuslabs.com/learn/0.7/tutorial/bundle/) and [Tauri](https://v2.tauri.app/develop/).
+
+I counted installable apps, including ones that use a WebView. Sharing a Rust library behind two separately written phone interfaces is a different exercise. The seven are a count of the routes I could document, not a score for how well the apps work on a phone.
+
+With Fission, [set up the Android SDK and NDK](/blog/set-up-rust-android-gui-development-with-fission/) or [set up Xcode on a Mac](/blog/set-up-rust-ios-development-with-fission/). Then take [Field Inspector](https://github.com/fission-ui/fission/tree/main/examples/field-inspector) and try it for yourself. Open the compressor inspection. What should happen if the scanner returns a result just after you've moved on to the next work order?
+
+The [Rust code that decides whether to accept the result](https://github.com/fission-ui/fission/blob/main/examples/field-inspector/src/model/verification.rs) is the same on both phones. It's the kind of bug I'd like to fix once.
+
+## Where would we put Fission?
+
+Neither survey included Fission. Here’s the entry I’d like to add. Put a search box above the customer list. While someone is choosing how to spell a name, Enter should confirm that choice. Only a separate action should open the record. Select a different name and the QR code for the customer’s contact card should change too.
+
+I’d try that with a Japanese keyboard and Narrator on Windows, then with VoiceOver on macOS. I’d scan the code, change the name and scan it again. Are the characters right? Did the previous customer’s details disappear? What happened if I cancelled the edit?
+
+And then I’d keep the test. [Fission LiveTest](/docs/cookbook/write-a-live-ui-test/) can send text composition events to a running app, inspect the result and capture the screen. I’d still use a real keyboard to check where the operating system puts the candidate window. The repeatable part belongs in the project so I can run it again the next time we change the UI.
+
+## The question I’d add for 2027
+
+If I change the interface on Friday, how do I know it still works for the person who installs it on Monday?
+
+Our pick for that job is **Fission**. Try the [quote calculator](/). You’ll start with an empty folder, give the client a way to change the price, get a test to catch a button wired to the wrong field and follow the same app to a phone. If you already have Rust installed, [create your first Fission project](/docs/learn/quickstart/) and see what happens when you change it yourself.

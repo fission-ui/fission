@@ -3054,29 +3054,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fission-docs2"
-version = "0.16.0"
-dependencies = [
- "ammonia",
- "anyhow",
- "chrono",
- "comrak",
- "example-showcase",
- "fission",
- "fission-design-system-codegen",
- "fission-test-driver",
- "flate2",
- "html2md",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "shell-words",
- "tar",
- "toml 0.8.2",
-]
-
-[[package]]
 name = "fission-editor"
 version = "0.16.0"
 dependencies = [
@@ -3639,6 +3616,29 @@ dependencies = [
  "wesl-macros",
  "wgsl-parse",
  "wgsl-types",
+]
+
+[[package]]
+name = "fission-website"
+version = "0.16.0"
+dependencies = [
+ "ammonia",
+ "anyhow",
+ "chrono",
+ "comrak",
+ "example-showcase",
+ "fission",
+ "fission-design-system-codegen",
+ "fission-test-driver",
+ "flate2",
+ "html2md",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "tar",
+ "toml 0.8.2",
 ]
 
 [[package]]

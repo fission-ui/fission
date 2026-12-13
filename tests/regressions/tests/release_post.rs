@@ -8,7 +8,7 @@ use fission_core::authoring::{lower_widget_to_ir_in, BuildCtx};
 use fission_core::{build, Runtime, View};
 
 const POST: &str =
-    include_str!("../../../docs2/content/blog/2026-11-16-fission-0-16-0-compose.mdx");
+    include_str!("../../../website/content/blog/2026-11-16-fission-0-16-0-compose.mdx");
 const THIS_FILE: &str = include_str!("release_post.rs");
 const MAIN: &str = include_str!("fixtures/release_post/src/main.rs");
 const ENGLISH: &str = include_str!("fixtures/release_post/i18n/en-US.json");
