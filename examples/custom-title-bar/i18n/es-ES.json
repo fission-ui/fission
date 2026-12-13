@@ -11,5 +11,9 @@
   "window.error": "No se pudo completar la operación de ventana.",
   "window.word": "palabra",
   "window.words": "palabras",
-  "window.scope": "Solo esta ventana"
+  "window.scope": "Solo esta ventana",
+  "window.unsaved": "¿Descartar esta nota?",
+  "window.unsaved_detail": "La nota solo existe en esta ventana. Si la cierras, perderás los cambios.",
+  "window.keep_editing": "Seguir editando",
+  "window.discard": "Descartar cambios"
 }

@@ -41,3 +41,56 @@ fn only_a_native_window_exposes_chrome_and_drag_controls() -> anyhow::Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn reverting_heading_and_body_no_longer_needs_confirmation() {
+    let mut state = initial_note(&environment());
+    let original = state.note.clone();
+    assert!(!state.edited());
+    state.heading.push('!');
+    assert!(state.edited());
+    state.note.clear();
+    state.heading.pop();
+    assert!(state.edited());
+    state.note = original;
+    assert!(!state.edited());
+}
+
+#[test]
+fn cancelling_close_keeps_the_edit_at_phone_and_desktop_widths() -> anyhow::Result<()> {
+    for width in [320.0, 1000.0] {
+        let env = environment();
+        let mut note = initial_note(&env);
+        note.note = "Do not forget the plans".into();
+        let mut harness = TestHarness::new(note).with_root_widget(App);
+        harness.env = env;
+        let mut app = TestDriver::new(harness);
+        app.set_viewport(width, 620.0);
+        app.pump()?;
+        let footer = app.find_text("5 words").unwrap().bounds;
+        assert!(footer.y() > 550.0, "footer not at the bottom: {footer:?}");
+        for key in ["window.close", "window.keep_editing"] {
+            let b = app.find_semantics_identifier(key).expect(key).bounds;
+            assert!(b.width() > 0.0 && b.right() <= width + 0.5, "{b:?}");
+            app.tap_point(b.x() + b.width() / 2.0, b.y() + b.height() / 2.0)?;
+            app.pump()?;
+            let current = app.find_text("5 words").unwrap().bounds;
+            assert!(
+                (current.y() - footer.y()).abs() < 1.0,
+                "footer moved from {footer:?} to {current:?}"
+            );
+            if key == "window.close" {
+                for id in ["window.keep_editing", "window.discard"] {
+                    let target = app.find_semantics_identifier(id).expect(id).bounds;
+                    assert!(
+                        target.height() >= 44.0 && target.right() <= width + 0.5,
+                        "{id}: {target:?}"
+                    );
+                }
+            }
+        }
+        assert!(app.find_semantics_identifier("window.discard").is_none());
+        assert!(app.find_text("5 words").is_some());
+    }
+    Ok(())
+}

@@ -11,5 +11,9 @@
   "window.error": "The window operation could not be completed.",
   "window.word": "word",
   "window.words": "words",
-  "window.scope": "This window only"
+  "window.scope": "This window only",
+  "window.unsaved": "Discard this note?",
+  "window.unsaved_detail": "This note only lives in this window. Closing it will lose your changes.",
+  "window.keep_editing": "Keep editing",
+  "window.discard": "Discard changes"
 }

@@ -3,13 +3,14 @@ use fission::i18n::{Locale, TranslationBundle};
 use fission::prelude::*;
 
 mod app;
+mod close_confirmation;
 mod state;
 mod title_bar;
 mod window_button;
 mod window_buttons;
 
 pub use app::App;
-pub use state::AppState;
+pub use state::{on_close_requested, AppState};
 
 pub fn translation_bundles() -> Vec<TranslationBundle> {
     [
@@ -66,9 +67,13 @@ pub fn environment() -> Env {
 }
 
 pub fn initial_note(env: &Env) -> AppState {
+    let heading = env.tr("window.heading");
+    let note = env.tr("window.body");
     AppState {
-        heading: env.tr("window.heading"),
-        note: env.tr("window.body"),
+        original_heading: heading.clone(),
+        original_note: note.clone(),
+        heading,
+        note,
         ..AppState::default()
     }
 }

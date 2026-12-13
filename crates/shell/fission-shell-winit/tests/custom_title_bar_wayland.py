@@ -261,6 +261,14 @@ with (out/'app.log').open('wb') as log:
         wait_state(lambda s: not s['minimized'])
         report['checks'].append('native minimize button and compositor restoration')
         click_control('window.close')
+        command('Pump')
+        click_control('window.keep_editing')
+        command('Pump')
+        assert node('window.note')['value'] == 'hello world'
+        report['checks'].append('cancelling close preserves the edited note')
+        click_control('window.close')
+        command('Pump')
+        click_control('window.discard')
         app.wait(timeout=10)
         assert app.returncode == 0, app.returncode
         report['checks'].append('native close button and bounded successful shutdown')

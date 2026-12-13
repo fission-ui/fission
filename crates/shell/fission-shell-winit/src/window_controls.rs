@@ -4,7 +4,8 @@ use winit::window::Window;
 mod desktop;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) use desktop::{
-    CreateWindowQueue, WindowContextMap, WindowControls, WindowDragState, WinitWindowContext,
+    CloseEffect, CloseGroup, CreateWindowQueue, WindowContextMap, WindowControls, WindowDragState,
+    WinitWindowContext,
 };
 
 #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]

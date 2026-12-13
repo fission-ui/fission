@@ -4,6 +4,8 @@ The example is `examples/custom-title-bar`. Build it with:
 
 ```sh
 cargo build -p custom-title-bar --locked
+cargo test -p custom-title-bar --locked
+xvfb-run -a cargo test --locked -p custom-title-bar --test live_e2e -- --ignored --test-threads=1
 cargo test -p fission-core --lib --test window_drag_region --test button_focus_click --locked
 cargo test -p fission-shell-winit --lib --locked
 cargo check -p fission-shell-winit --features tray --locked
@@ -77,7 +79,8 @@ Assertions:
    and pumps a completed native frame before the screenshot.
 10. Minimize sets the compositor's minimized state; compositor restoration makes
    the window usable again.
-11. Close exits successfully within ten seconds.
+11. Close offers a choice. Keep editing restores the same note. Close again,
+    choose Discard changes and verify a successful exit within ten seconds.
 
 ## Coverage boundary
 

@@ -28,8 +28,12 @@ impl DesktopFixture {
         Ok(fixture)
     }
 
-    pub fn finish(mut self) -> anyhow::Result<()> {
+    pub fn finish(self) -> anyhow::Result<()> {
         self.client.quit()?;
+        self.wait_for_exit()
+    }
+
+    pub fn wait_for_exit(mut self) -> anyhow::Result<()> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             if let Some(status) = self.child.try_wait()? {
@@ -38,7 +42,7 @@ impl DesktopFixture {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        anyhow::bail!("fixture did not exit after Quit")
+        anyhow::bail!("fixture did not exit after the close request")
     }
 }
 

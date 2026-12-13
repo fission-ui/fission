@@ -2233,7 +2233,9 @@ dependencies = [
  "anyhow",
  "fission",
  "fission-test",
+ "fission-test-driver",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]

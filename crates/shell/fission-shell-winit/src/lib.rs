@@ -3669,6 +3669,12 @@ where
     effect_result_rx: mpsc::Receiver<AsyncMessage>,
     async_registry: AsyncRegistry,
     startup_action: Option<ActionEnvelope>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    close_requests_enabled: bool,
     #[cfg(feature = "tray")]
     tray_config: Option<tray::TrayConfig<S>>,
     #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -3762,6 +3768,12 @@ where
             effect_result_rx,
             async_registry,
             startup_action: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            close_requests_enabled: false,
             #[cfg(feature = "tray")]
             tray_config: None,
             #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -4314,6 +4326,33 @@ where
         self
     }
 
+    /// Opts in to cancellable native window-close requests.
+    ///
+    /// When a user closes a window, Fission dispatches
+    /// [`WindowCloseRequested`](fission_core::WindowCloseRequested) to that
+    /// window's runtime. No response means the request is deferred. After any
+    /// prompt or save completes, resolve that exact request with
+    /// [`fission_core::WindowCommand::ResolveCloseRequest`]. Apps without this
+    /// handler keep the existing immediate close and tray behavior.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    pub fn on_window_close_requested<H>(mut self, handler: H) -> Self
+    where
+        H: fission_core::registry::IntoHandler<S, fission_core::WindowCloseRequested>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut registry = ActionRegistry::<S>::new();
+        registry.register(handler);
+        self.runtime.absorb_persistent_registry(registry);
+        self.close_requests_enabled = true;
+        self
+    }
+
     /// Register a reducer for host/shell route changes.
     ///
     /// The host dispatches [`fission_core::ShellRouteChanged`] when navigation
@@ -4671,6 +4710,8 @@ where
             not(target_os = "ios")
         ))]
         let shared_active_window = Arc::new(Mutex::new(None::<WindowId>));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        let close_group = window_controls::CloseGroup::default();
         #[cfg(all(
             not(target_arch = "wasm32"),
             not(target_os = "android"),
@@ -4841,11 +4882,18 @@ where
             let effect_result_tx = app.effect_result_tx;
             let effect_result_rx = app.effect_result_rx;
             let mut async_registry = app.async_registry;
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            let close_requests_enabled = app.close_requests_enabled;
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             let window_controls = window_controls::WindowControls::new(
                 &mut async_registry,
                 event_proxy.clone(),
                 create_window_requests.clone(),
+                close_group.register(close_requests_enabled),
             );
             #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
             window_controls::register_unsupported(&mut async_registry);
@@ -6575,34 +6623,39 @@ where
                                     invalidations.mark_build();
                                     window.request_redraw();
                                 }
-                                if outcome.close {
-                                    #[cfg(feature = "tray")]
-                                    let hidden = _is_initial
-                                        && active_tray.lock().ok().is_some_and(|active| {
-                                            window_controls::hide_to_tray(window, active.as_ref())
-                                        });
-                                    #[cfg(not(feature = "tray"))]
-                                    let hidden = window_controls::hide_to_tray(window);
-                                    if !hidden {
-                                        #[cfg(all(
-                                            not(target_arch = "wasm32"),
-                                            not(target_os = "android"),
-                                            not(target_os = "ios")
-                                        ))]
-                                        close_signal
-                                            .store(true, std::sync::atomic::Ordering::Relaxed);
-                                        #[cfg(any(
-                                            target_arch = "wasm32",
-                                            target_os = "android",
-                                            target_os = "ios"
-                                        ))]
+                                use window_controls::CloseEffect;
+                                match outcome.close {
+                                    CloseEffect::ExitApplication => {
                                         elwt.exit();
+                                        return;
                                     }
+                                    CloseEffect::NextWindow => send_wake_event(&event_proxy),
+                                    CloseEffect::Normal | CloseEffect::Confirmed => {
+                                        #[cfg(feature = "tray")]
+                                        let hidden = outcome.close == CloseEffect::Normal
+                                            && _is_initial
+                                            && active_tray.lock().ok().is_some_and(|active| {
+                                                window_controls::hide_to_tray(
+                                                    window,
+                                                    active.as_ref(),
+                                                )
+                                            });
+                                        #[cfg(not(feature = "tray"))]
+                                        let hidden = window_controls::hide_to_tray(window);
+                                        if !hidden {
+                                            close_signal
+                                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                                        }
+                                    }
+                                    CloseEffect::None => {}
                                 }
                                 #[cfg(all(feature = "tray", target_os = "macos"))]
                                 if let Some(pending) = macos_reopen_pending.as_deref() {
-                                    let closing = outcome.close
-                                        || close_signal.load(std::sync::atomic::Ordering::Relaxed);
+                                    let closing = matches!(
+                                        outcome.close,
+                                        CloseEffect::Normal | CloseEffect::Confirmed
+                                    ) || close_signal
+                                        .load(std::sync::atomic::Ordering::Relaxed);
                                     if let Some(policy) = tray::take_main_window_reopen(
                                         pending,
                                         _is_initial,
@@ -7206,21 +7259,38 @@ where
                                 }
                                 #[cfg(feature = "tray")]
                                 tray::NativeMenuEvent::Tray(event) => {
-                                    if let Ok(mut active_tray) = active_tray.lock() {
-                                        if let Some(active) = active_tray.as_mut() {
-                                            match active.handle_event(event, window, &mut runtime) {
-                                                Ok(outcome) => {
-                                                    if outcome.quit {
+                                    let outcome = active_tray.lock().ok().and_then(|mut tray| {
+                                        tray.as_mut().map(|active| {
+                                            active.handle_event(event, window, &mut runtime)
+                                        })
+                                    });
+                                    if let Some(result) = outcome {
+                                        match result {
+                                            Ok(outcome) => {
+                                                if outcome.quit {
+                                                    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+                                                    match window_controls.close_requests.request_quit() {
+                                                        window_controls::CloseEffect::ExitApplication => {
+                                                            elwt.exit();
+                                                            return;
+                                                        }
+                                                        window_controls::CloseEffect::NextWindow => send_wake_event(&event_proxy),
+                                                        _ => {}
+                                                    }
+                                                    #[cfg(any(
+                                                        target_arch = "wasm32",
+                                                        target_os = "android",
+                                                        target_os = "ios"
+                                                    ))]
+                                                    {
                                                         elwt.exit();
                                                         return;
                                                     }
-                                                    redraw = outcome.redraw;
                                                 }
-                                                Err(error) => {
-                                                    eprintln!(
-                                                        "native tray event failed: {error:?}"
-                                                    );
-                                                }
+                                                redraw = outcome.redraw;
+                                            }
+                                            Err(error) => {
+                                                eprintln!("native tray event failed: {error:?}");
                                             }
                                         }
                                     }
@@ -7251,6 +7321,41 @@ where
                                     "application_menu_action",
                                 );
                             }
+                        }
+                        #[cfg(not(any(
+                            target_arch = "wasm32",
+                            target_os = "android",
+                            target_os = "ios"
+                        )))]
+                        if window_controls
+                            .close_requests
+                            .dispatch_pending(&mut runtime, || {
+                                #[cfg(feature = "tray")]
+                                {
+                                    let policy = active_tray.lock().ok().and_then(|tray| {
+                                        tray.as_ref().map(|active| active.app_switcher_policy())
+                                    });
+                                    if let Some(policy) = policy {
+                                        tray::show_window_from_tray(window, policy);
+                                    } else {
+                                        window.set_visible(true);
+                                        window.set_minimized(false);
+                                        window.focus_window();
+                                    }
+                                }
+                            })
+                        {
+                            invalidations.mark_build();
+                            process_pending_effects(
+                                &mut runtime,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                            );
+                            window.request_redraw();
                         }
                         let now = Instant::now();
 
@@ -10199,6 +10304,15 @@ fission_render_vello::cpu::render_to_rgba8(
                                 }
                             }
                             WindowEvent::CloseRequested => {
+                                #[cfg(not(any(
+                                    target_arch = "wasm32",
+                                    target_os = "android",
+                                    target_os = "ios"
+                                )))]
+                                if window_controls.close_requests.request_close() {
+                                    send_wake_event(&event_proxy);
+                                    return;
+                                }
                                 #[cfg(feature = "tray")]
                                 let hidden = _is_initial
                                     && active_tray.lock().ok().is_some_and(|active| {

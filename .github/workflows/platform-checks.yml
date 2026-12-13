@@ -80,7 +80,7 @@ jobs:
             --test window_drag_region --test button_focus_click \
             --test button_recipe_motion --test button_loading \
             --test control_recipe_fidelity --test focus_visible
-          cargo test --locked -p fission-shell-winit --lib window_controls::desktop::tests
+          cargo test --locked -p fission-shell-winit --lib window_controls::desktop
 
       - name: Test the examples, surface contracts and gallery regressions
         run: |
@@ -96,7 +96,7 @@ jobs:
             -p interactive-canvas-example -p product-browser -p store-sqlite -p example-showcase
           )
           cargo test --locked "${fixtures[@]}"
-          # Same packages and features, so the five display checks reuse the
+          # Same packages and features, so the eight display checks reuse the
           # compiled binaries. No hardware-only, capture-writing or online tests.
           xvfb-run -a -s '-screen 0 1600x1080x24 -nolisten tcp' \
             cargo test --locked "${fixtures[@]}" --test live_e2e -- \
@@ -105,7 +105,10 @@ jobs:
               reselecting_after_a_resize_replaces_the_plot \
               large_scroll_changes_the_first_visible_icon_label \
               animation_gallery_initial_cards_are_painted \
-              slider_track_click_uses_the_full_visible_width
+              slider_track_click_uses_the_full_visible_width \
+              dirty_note_survives_native_and_custom_close_until_discarded \
+              resizing_a_pending_prompt_keeps_the_cancel_target_and_note \
+              unedited_note_accepts_the_native_close_without_a_prompt
           # Read back the exact scenes from the gallery on Mesa at two sizes.
           cargo test --locked -p fission-shell-winit --features three-d --lib \
             surface_blitter::tests -- --include-ignored --test-threads=1

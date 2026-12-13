@@ -18,9 +18,10 @@ cargo test --locked -p chart-gallery -p fission-charts
 cargo test --locked -p animation-gallery -p icons_gallery -p widget-gallery
 ```
 
-The Linux job also runs five desktop interactions under Xvfb: scrolling the
+The Linux job also runs eight desktop interactions under Xvfb: scrolling the
 chart sidebar, reselecting a chart after resize, scrolling the icon list,
-painting the first animation cards and clicking across a slider track. Those
+painting the first animation cards, clicking across a slider track,
+resizing a pending prompt and closing Scratchpad with and without unsaved changes. Those
 tests drive the running apps, so a valid semantic tree alone isn't a pass.
 
 [regressions/tests](regressions/tests) contains tests that need no standalone

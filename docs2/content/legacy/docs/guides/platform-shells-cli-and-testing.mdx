@@ -100,8 +100,39 @@ border when the window is resizable and unmaximized. Keep custom controls inside
 that border. The bundled macOS backend does not support this resize operation.
 
 See the [complete example](https://github.com/fission-ui/fission/tree/main/examples/custom-title-bar)
-for state, reducers, translated labels, keyboard-accessible buttons, and a text
-field embedded in the title bar. Native decorations remain enabled by default.
+for state, reducers, translated labels, keyboard-accessible buttons and an
+editable note. Native decorations remain enabled by default.
+
+### What if I haven't saved my changes?
+
+It's easy enough to ask before closing a document when you've drawn the Close
+button. What happens if I press Alt+F4 instead? Register
+`.on_window_close_requested(reduce_with!(on_close_requested))` on your
+`DesktopApp`. Your reducer receives a `WindowCloseRequested` for that window.
+Keep its `request_id` while the user decides. You don't need to block the
+event loop or send a command to buy time.
+
+If there's nothing to save, the user chose Discard, or the save succeeded,
+accept the request from the reducer:
+
+```rust
+cx.effects
+    .capability(WINDOW_CONTROL, WindowCommand::ResolveCloseRequest {
+        request_id,
+        decision: WindowCloseRequestDecision::Accept,
+    })
+    .dispatch();
+```
+
+Use `Cancel` instead if the user wants to carry on editing or the save failed.
+Don't accept when the save **starts**. You still need the document if it fails.
+Always carry the ID through an asynchronous save. An answer to an old request,
+or one from another window, returns `WindowControlError::UnknownCloseRequest`.
+
+The built-in tray's Quit command asks each participating window in turn.
+One cancellation keeps the application open. Without a handler the existing
+close and tray policy still applies. [Scratchpad's reducer](https://github.com/fission-ui/fission/blob/main/examples/custom-title-bar/src/state.rs)
+handles both its own Close button and the operating system's request.
 
 ## Desktop tray switcher policy
 
