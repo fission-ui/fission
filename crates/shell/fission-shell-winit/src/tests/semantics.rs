@@ -223,6 +223,103 @@ fn get_tree_metadata_keeps_identifier_separate_and_masks_value() {
 }
 
 #[test]
+fn get_tree_keeps_button_selection_independent_of_scroll_clipping() {
+    use crate::live_test_interaction::{build_get_tree_response, clipped_visible_rect_for_node};
+    use crate::semantic_records::bounds_from_rect;
+    use fission_core::ui::{Button, Column, Container, Scroll};
+    use fission_core::{Env, internal};
+    use fission_test_driver::VisibilityState::{FullyVisible, Hidden, PartiallyVisible};
+
+    let scroll = WidgetId::explicit("choices");
+    let first = WidgetId::explicit("first");
+    let first_id = first.to_string();
+    let logical = bounds_from_rect(LayoutRect::new(56.0, 182.46, 672.0, 38.0));
+    let mut runtime = Runtime::default();
+    let mut env = Env::default();
+    env.viewport_size = LayoutSize::new(800.0, 600.0);
+    let mut pipeline = crate::pipeline::Pipeline::new();
+
+    // Rebuild with the other choice selected. Neither changing selection nor
+    // clipping a row out of view should change its logical layout bounds.
+    for selected in [true, false] {
+        let button = |id, selected| Button {
+            id: Some(id),
+            width: Some(logical.width),
+            height: Some(logical.height),
+            semantics: Some(Semantics {
+                role: Role::Button,
+                selected: Some(selected),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let choices = Column {
+            children: vec![
+                button(first, selected).into(),
+                button(WidgetId::explicit("second"), !selected).into(),
+            ],
+            ..Default::default()
+        };
+        let widget = Container::new(Scroll {
+            id: Some(scroll),
+            width: Some(680.0),
+            height: Some(logical.height),
+            child: Some(choices.into()),
+            ..Default::default()
+        })
+        .padding([logical.x, 0.0, logical.y, 0.0]);
+        let mut cx = internal::LoweringContext::new(&env, &runtime.runtime_state, None, None);
+        let root = internal::lower_widget(&widget.into(), &mut cx);
+        cx.set_root(root);
+        let ir = cx.into_ir();
+        let input = internal::build_layout_tree(&ir, &env);
+        let mut engine = fission_layout::LayoutEngine::new();
+        engine.rebuild(&input).unwrap();
+        let layout = engine
+            .compute_layout(&input, root, env.viewport_size, &|_| 0.0)
+            .unwrap();
+        pipeline.prev_ir = Some(ir);
+        pipeline.last_snapshot = Some(layout);
+
+        for (offset, visibility, height) in [
+            (0.0, FullyVisible, 38.0),
+            (12.0, PartiallyVisible, 26.0),
+            (38.0, Hidden, 0.0),
+            (0.0, FullyVisible, 38.0),
+        ] {
+            runtime.runtime_state.scroll.set_offset(scroll, offset);
+            let clipped = clipped_visible_rect_for_node(
+                pipeline.prev_ir.as_ref().unwrap(),
+                pipeline.last_snapshot.as_ref().unwrap(),
+                &runtime.runtime_state.scroll,
+                first,
+            );
+            let TestResponse::Tree { nodes } = build_get_tree_response(&pipeline, &runtime) else {
+                panic!("expected the semantic tree");
+            };
+            let row = nodes
+                .iter()
+                .find(|node| node.widget_id == first_id)
+                .unwrap();
+            assert_eq!(row.selected, Some(selected));
+            assert_eq!(row.logical_bounds, logical);
+            assert_eq!(row.visibility, visibility);
+            assert_eq!(row.visible_bounds, clipped.map(bounds_from_rect));
+            assert_eq!(
+                row.visible_bounds,
+                (height > 0.0).then_some(fission_test_driver::Bounds { height, ..logical })
+            );
+            let expected = if height > 0.0 {
+                (logical.x, logical.y, logical.width, height)
+            } else {
+                (0.0, 0.0, 0.0, 0.0)
+            };
+            assert_eq!((row.x, row.y, row.width, row.height), expected);
+        }
+    }
+}
+
+#[test]
 fn get_tree_marks_only_the_runtime_focused_semantic_node() {
     let root = WidgetId::explicit("focus-tree-root");
     let background = WidgetId::explicit("focus-tree-background");
