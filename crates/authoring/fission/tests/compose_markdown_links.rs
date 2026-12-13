@@ -242,6 +242,33 @@ fn click_dispatches_the_chosen_symbol_to_the_owning_component_once() {
     assert!(runtime.take_pending_navigation().is_empty());
 }
 
+#[test]
+fn a_symbol_click_inside_a_selection_region_does_not_select_nearby_text() {
+    let region = WidgetId::explicit("details");
+    let (mut runtime, ir, layout) = render(|| {
+        SelectionRegion::new(Column {
+            children: vec![
+                Text::new("Copy this text").selectable(true).into(),
+                Hover::new(73, MARKDOWN.to_owned()).into(),
+            ],
+            ..Default::default()
+        })
+        .controller(SelectionRegionController::new(region))
+        .into()
+    });
+    click(&mut runtime, &ir, &layout, "fission://symbol/Widget");
+    assert_eq!(
+        runtime.get_global_state::<Docs>().unwrap().opened,
+        [(73, "fission://symbol/Widget".to_owned())]
+    );
+    assert!(runtime.take_pending_navigation().is_empty());
+    assert!(runtime
+        .runtime_state
+        .selectable_text
+        .region_selection(region)
+        .is_none());
+}
+
 fn activate_next_link(runtime: &mut Runtime, ir: &CoreIR, layout: &LayoutSnapshot, href: &str) {
     for key_code in [KeyCode::Tab, KeyCode::Enter] {
         runtime

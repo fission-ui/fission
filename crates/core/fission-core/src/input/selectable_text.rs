@@ -120,8 +120,11 @@ impl SelectableTextController {
                 }
             }
         }
+        let Some(hit) = hit else {
+            return false;
+        };
         if matches!(button, crate::event::PointerButton::Secondary) {
-            let Some(target) = Self::target_at_point(ctx, point) else {
+            let Some(target) = Self::target_for_hit(ctx, hit, point) else {
                 return false;
             };
             let Some(document) = document_for_selection_owner(ctx.ir, target.region_id) else {
@@ -157,7 +160,7 @@ impl SelectableTextController {
         if !matches!(button, crate::event::PointerButton::Primary) {
             return false;
         }
-        let Some(target) = Self::target_at_point(ctx, point) else {
+        let Some(target) = Self::target_for_hit(ctx, hit, point) else {
             return false;
         };
         let Some(document) = document_for_selection_owner(ctx.ir, target.region_id) else {
@@ -214,8 +217,10 @@ impl SelectableTextController {
         ctx.interaction.set_focused(Some(target.region_id));
         ctx.context_menu.close();
         Self::sync_affordances(ctx, target.region_id, &document, false);
-        if Self::has_default_action_ancestor(ctx.ir, target.member_id) {
-            // Record the press for the enclosing control as well. Text keeps
+        if Self::has_default_action_ancestor(ctx.ir, target.member_id)
+            || Self::has_inline_activation(ctx, hit, point)
+        {
+            // Share the press with the control or inline link. Text keeps
             // ownership of selection updates, while the gesture state decides
             // whether release is still a click.
             let mut gesture_controller = super::gesture::GestureController;
@@ -950,6 +955,28 @@ impl SelectableTextController {
             ctx.viewport,
             point,
         )?;
+        Self::target_for_hit(ctx, hit, point)
+    }
+
+    // An inline link's accessible node is a child of its painted paragraph,
+    // not an ancestor of the hit. Use the same shaped range as gesture dispatch.
+    fn has_inline_activation(ctx: &ControllerContext, hit: WidgetId, point: LayoutPoint) -> bool {
+        super::hover::resolve_rich_text_annotation_at_point(ctx, &[hit], point).is_some_and(
+            |(_, annotation)| {
+                annotation.hyperlink.is_some()
+                    || annotation
+                        .actions
+                        .iter()
+                        .any(|entry| entry.trigger == ActionTrigger::Default)
+            },
+        )
+    }
+
+    fn target_for_hit(
+        ctx: &ControllerContext,
+        hit: WidgetId,
+        point: LayoutPoint,
+    ) -> Option<SelectionTarget> {
         let mut current = Some(hit);
         let mut selectable: Option<(WidgetId, Semantics)> = None;
         while let Some(node_id) = current {
@@ -965,6 +992,9 @@ impl SelectableTextController {
                             member_id,
                             semantics: member_semantics,
                         });
+                    }
+                    if Self::has_inline_activation(ctx, hit, point) {
+                        return None;
                     }
                     let document = document_for_selection_owner(ctx.ir, node_id)?;
                     return Self::nearest_target(ctx, node_id, point, &document);
