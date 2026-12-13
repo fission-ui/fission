@@ -1,172 +1,104 @@
 use crate::canvas_node_card::CanvasNodeCard;
-use crate::state::CanvasExampleState;
+use crate::state::{
+    change_camera, edit_canvas, CanvasExampleState, ChangeCamera, EditCanvas, Stage,
+};
 use fission::op::{Fill, LineCap, LineJoin, Stroke};
 use fission::prelude::*;
 
-const PORT_SIZE: f32 = 12.0;
-const PORT_BORDER_WIDTH: f32 = 2.0;
-const EDGE_WIDTH: f32 = 2.0;
-const ARROW_LENGTH: f32 = 10.0;
-const ARROW_WIDTH: f32 = 8.0;
-const GRID_SPACING: f32 = 16.0;
-const GRID_LINE_WIDTH: f32 = 1.0;
-const SNAP_THRESHOLD: f32 = 5.0;
-const INITIAL_PAN: (f32, f32) = (250.0, 210.0);
-const INITIAL_SCALE: f32 = 0.9;
-const MIN_SCALE: f32 = 0.3;
-const MAX_SCALE: f32 = 3.5;
+const GRID: f32 = 20.0;
+const PORT: f32 = 10.0;
 
 fission_component! {
     pub(crate) CanvasPanel<CanvasExampleState> {
-        instance: &'static str,
-        height: f32,
-        edit_action: ActionEnvelope,
-        camera_action: ActionEnvelope,
-    } |panel, _state, cx| {
+        compact: bool,
+        origin: ViewportTransform,
+    }
+    view(panel, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Column(
-            flex_grow: 1.0,
-            gap: tokens.spacing.s,
-            children: [
-                Text("InfiniteCanvas")
-                    .size(tokens.typography.heading2_size)
-                    .weight(tokens.typography.font_weight_bold)
-                    .color(tokens.colors.text_primary),
-                Text("Declarative nodes, ports, routed edges, group moves, and snapping")
-                    .size(tokens.typography.font_size_sm)
-                    .color(tokens.colors.text_secondary),
-                Container(NodeGraphCanvas(
-                    panel.instance,
-                    panel.edit_action,
-                    panel.camera_action,
-                ))
-                .height(panel.height)
-                .flex_grow(1.0)
-                .bg(tokens.colors.surface)
-                .border(tokens.colors.border, 1.0)
-                .border_radius(tokens.radii.xl),
-            ],
-        )
-}
-
-fission_component! {
-/// The source → transform → output graph, with selection, moves, resizes and
-/// new connections reported through `edit_action`, and pan and zoom through
-/// `camera_action`.
-    NodeGraphCanvas<CanvasExampleState> {
-        instance: &'static str,
-        edit_action: ActionEnvelope,
-        camera_action: ActionEnvelope,
-    } |canvas, state, cx| {
-        let tokens = &cx.view.env().theme.tokens;
-        let source = CanvasNodeId::explicit("source");
-        let transform = CanvasNodeId::explicit("transform");
-        let output = CanvasNodeId::explicit("output");
+        let edit = with_reducer!(cx.build, EditCanvas(panel.compact), edit_canvas);
+        let source = CanvasNodeId::explicit(Stage::Source.key());
+        let output = CanvasNodeId::explicit(Stage::Output.key());
         let input_port = CanvasPortId::explicit("input");
         let output_port = CanvasPortId::explicit("output");
-        let half_port = PORT_SIZE / 2.0;
+        let half = PORT * 0.5;
+        let nodes: Vec<_> = state.nodes.iter().map(|record| {
+            let b = record.placed(panel.compact);
+            let selected = !state.preview && state.selected_nodes.contains(&record.id);
+            // Canvas nodes own their child widgets, so key the conversion just as
+            // a Compose loop would key a regular list of cards.
+            let mut node = fission::compose::identity::with_node("stage", &record.stage.key(), || {
+                InfiniteCanvasNode::new(record.id, b, CanvasNodeCard::new(record.stage, selected))
+            });
+            node.z_index = record.z_index;
+            node.movable = !state.preview;
+            node.resizable = !state.preview;
+            let port = |id, x, y| InfiniteCanvasPort::new(
+                id,
+                LayoutRect::new(x - half, y - half, PORT, PORT),
+                CanvasNodeAnchor::Center,
+                Container::new(Spacer::default()).bg(tokens.colors.text_secondary)
+                    .border(tokens.colors.surface, 1.0).border_radius(half),
+            );
+            if record.id != source {
+                node.ports.push(port(input_port, b.width() * 0.5, 0.0));
+            }
+            if record.id != output {
+                let (x,y) = if panel.compact { (b.width() * 0.5, b.height()) }
+                    else { (b.width(), b.height() * 0.5) };
+                node.ports.push(port(output_port, x, y));
+            }
+            node
+        }).collect();
 
-        let nodes: Vec<InfiniteCanvasNode> = state
-            .nodes
-            .iter()
-            .map(|node| {
-                let mut canvas_node = InfiniteCanvasNode::new(
-                    node.id,
-                    node.bounds,
-                    CanvasNodeCard::new(node.title.clone(), node.detail.clone()),
-                );
-                canvas_node.z_index = node.z_index;
-                let port_top = node.bounds.height() * 0.5 - half_port;
-                if node.id != source {
-                    canvas_node.ports.push(InfiniteCanvasPort::new(
-                        input_port,
-                        LayoutRect::new(-half_port, port_top, PORT_SIZE, PORT_SIZE),
-                        CanvasNodeAnchor::Center,
-                        Container::new(Spacer::default())
-                            .bg(tokens.colors.surface)
-                            .border(tokens.colors.primary, PORT_BORDER_WIDTH)
-                            .border_radius(half_port),
-                    ));
-                }
-                if node.id != output {
-                    canvas_node.ports.push(InfiniteCanvasPort::new(
-                        output_port,
-                        LayoutRect::new(
-                            node.bounds.width() - half_port,
-                            port_top,
-                            PORT_SIZE,
-                            PORT_SIZE,
-                        ),
-                        CanvasNodeAnchor::Center,
-                        Container::new(Spacer::default())
-                            .bg(tokens.colors.primary)
-                            .border_radius(half_port),
-                    ));
-                }
-                canvas_node
-            })
-            .collect();
-
-        let edge = |id: &str, from, to, label: &str| InfiniteCanvasEdge {
-            id: CanvasEdgeId::explicit(id),
-            from: CanvasEdgeEndpoint::Port(CanvasPortRef::new(from, output_port)),
-            to: CanvasEdgeEndpoint::Port(CanvasPortRef::new(to, input_port)),
-            route: CanvasEdgeRoute::Straight,
-            stroke: Stroke {
-                fill: Fill::Solid(tokens.colors.primary),
-                width: EDGE_WIDTH,
-                dash_array: None,
-                dash_offset: 0.0,
-                trim: None,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-            },
-            start_marker: None,
-            end_marker: Some(CanvasEdgeMarker::Arrow {
-                length: ARROW_LENGTH,
-                width: ARROW_WIDTH,
-                fill: None,
-            }),
-            label: Some(CanvasEdgeLabel::new(
-                Text::new(label)
-                    .size(tokens.typography.font_size_sm)
-                    .color(tokens.colors.text_secondary),
-            )),
+        let edges: Vec<_> = nodes.windows(2).map(|pair| {
+            let from = &pair[0];
+            let to = &pair[1];
+            let x = to.bounds.x() + to.bounds.width() * 0.5;
+            let y = from.bounds.y() + from.bounds.height() * 0.5;
+            InfiniteCanvasEdge {
+                id: CanvasEdgeId::from_u128(from.id.0),
+                from: CanvasEdgeEndpoint::Port(CanvasPortRef::new(from.id, output_port)),
+                to: CanvasEdgeEndpoint::Port(CanvasPortRef::new(to.id, input_port)),
+                route: if panel.compact { CanvasEdgeRoute::Straight } else {
+                    CanvasEdgeRoute::Polyline { points: vec![LayoutPoint::new(x,y)] }
+                },
+                stroke: Stroke {
+                    fill: Fill::Solid(tokens.colors.text_secondary), width: 2.0,
+                    dash_array: None, dash_offset: 0.0, trim: None,
+                    line_cap: LineCap::Round, line_join: LineJoin::Round,
+                },
+                start_marker: None,
+                end_marker: Some(CanvasEdgeMarker::Arrow {length: 12.0, width: 10.0, fill: None}),
+                label: None,
+            }
+        }).collect();
+        let id = WidgetId::explicit(&format!("pipeline.{}.{}.{}", state.preview, panel.compact, state.generation));
+        let camera = state.camera.filter(|(fit, _)| !state.preview && *fit == panel.origin)
+            .map_or(panel.origin, |(_, current)| current);
+        let actions = if state.preview {
+            InfiniteCanvasActions::default()
+        } else {
+            InfiniteCanvasActions {
+                on_interaction_update: Some(with_reducer!(cx.build, ChangeCamera(panel.origin), change_camera)),
+                on_selection_change: Some(edit.clone()),
+                on_node_move: Some(edit.clone()),
+                on_node_resize: Some(edit.clone()),
+                on_edge_selection: Some(edit),
+                ..Default::default()
+            }
         };
-    } =>
-        InfiniteCanvas(
-            id: WidgetId::explicit(&format!("infinite-canvas.{}", canvas.instance)),
-            nodes: nodes,
-            edges: vec![
-                edge("source-transform", source, transform, "events"),
-                edge("transform-output", transform, output, "records"),
-            ],
-            selected_nodes: state.selected_nodes.clone(),
-            selected_edges: state.selected_edges.clone(),
-            selection_policy: CanvasSelectionPolicy::Marquee,
-            snap: CanvasSnap {
-                enabled: true,
-                spacing: GRID_SPACING,
-                threshold: SNAP_THRESHOLD,
-            },
-            grid: CanvasGrid {
-                major_every: 4,
-                major_color: Some(tokens.colors.text_secondary),
-                ..CanvasGrid::lines(GRID_SPACING, tokens.colors.border, GRID_LINE_WIDTH)
-            },
-            initial_transform: ViewportTransform::new(INITIAL_PAN.0, INITIAL_PAN.1, INITIAL_SCALE),
-            min_scale: MIN_SCALE,
-            max_scale: MAX_SCALE,
-            actions: InfiniteCanvasActions {
-                on_selection_change: Some(canvas.edit_action.clone()),
-                on_node_move: Some(canvas.edit_action.clone()),
-                on_node_resize: Some(canvas.edit_action.clone()),
-                on_edge_selection: Some(canvas.edit_action.clone()),
-                on_connection_drag: Some(canvas.edit_action.clone()),
-                on_interaction_start: Some(canvas.camera_action.clone()),
-                on_interaction_update: Some(canvas.camera_action.clone()),
-                on_interaction_end: Some(canvas.camera_action.clone()),
-            },
-        )
+    } => InfiniteCanvas(
+        id: id,
+        nodes: nodes,
+        edges: edges,
+        selected_nodes: if state.preview {Default::default()} else {state.selected_nodes.clone()},
+        selected_edges: if state.preview {Default::default()} else {state.selected_edges.clone()},
+        selection_policy: CanvasSelectionPolicy::Marquee,
+        snap: CanvasSnap {enabled: true, spacing: GRID, threshold: 5.0},
+        grid: CanvasGrid::dots(GRID, tokens.colors.border, 1.3),
+        transform: Some(camera),
+        min_scale: 0.25,
+        max_scale: 4.0,
+        actions: actions,
+    )
 }

@@ -1,92 +1,24 @@
 #!/usr/bin/env bash
+# The normal chart tests render every 2D reference and check 3D packets. This
+# adds real window input and GPU readback. The 3D window check needs hardware.
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCREENSHOT_DIR="${FISSION_SCREENSHOT_DIR:-$ROOT_DIR/.artifacts/screenshots/scripts/gallery_qa}"
-CONTROL_PORT="${FISSION_TEST_CONTROL_PORT:-9879}"
-
-mkdir -p "$SCREENSHOT_DIR"
-find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' -delete 2>/dev/null || true
-
-cleanup() {
-  echo "Cleaning up..."
-  pkill -f "target/debug/chart-gallery" >/dev/null 2>&1 || true
-  lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-}
-trap cleanup EXIT
-
-pkill -f "target/debug/chart-gallery" >/dev/null 2>&1 || true
-lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-sleep 1
-
-echo "Building chart-gallery..."
-cargo build -p chart-gallery 2>&1 | tail -2
-
-echo "Starting chart-gallery on control port $CONTROL_PORT"
-FISSION_TEST_CONTROL_PORT="$CONTROL_PORT" "$ROOT_DIR/target/debug/chart-gallery" &
-editor_pid=$!
-
-for i in $(seq 1 20); do
-  if curl -fs "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-echo "Gallery ready"
-
-cmd() { curl -s -X POST "http://127.0.0.1:$CONTROL_PORT/cmd" -H "Content-Type: application/json" -d "$1"; }
-shot() {
-  local name="$1"
-  local path="$SCREENSHOT_DIR/${name}.png"
-  cmd "{\"cmd\":\"Screenshot\",\"path\":\"$path\"}"
-  echo "  Screenshot: $name.png"
-}
-
-echo ""
-echo "=== QA Test: Chart Gallery Workflow ==="
-
-# Initialize
-cmd '{"cmd":"Pump"}'
-sleep 1
-
-# --- 1. Initial state ---
-echo "1. Initial state with Line & Bar"
-shot "01_line_and_bar"
-
-# --- 2. Switch to Pie ---
-echo "2. Open Pie chart"
-cmd '{"cmd":"TapText","text":"Pie"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.5
-shot "02_pie"
-
-# --- 3. Switch to Scatter ---
-echo "3. Open Scatter chart"
-cmd '{"cmd":"TapText","text":"Scatter"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.5
-shot "03_scatter"
-
-# --- 4. Switch to Boxplot ---
-echo "4. Open Boxplot"
-cmd '{"cmd":"TapText","text":"Boxplot"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.5
-shot "04_boxplot"
-
-# --- 5. Switch to 3D Scene ---
-echo "5. Open 3D Scene"
-cmd '{"cmd":"TapText","text":"3D Scene"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.5
-shot "05_scene3d"
-
-# Quit
-cmd '{"cmd":"Quit"}'
-wait "$editor_pid" 2>/dev/null || true
-
-echo ""
-echo "=== Captured screenshots ==="
-find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' | sort | while read -r f; do
-  echo "  $(basename "$f") ($(du -k "$f" | cut -f1)KB)"
-done
-echo ""
-echo "Done. Review ALL screenshots in $SCREENSHOT_DIR/"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+mkdir -p "${CARGO_TARGET_DIR:-target}"
+packet_dir=$(mktemp -d "${CARGO_TARGET_DIR:-target}/chart-qa.XXXXXXXX")
+export FISSION_CHART_PACKETS="$PWD/$packet_dir"
+if [[ "$packet_dir" = /* ]]; then export FISSION_CHART_PACKETS="$packet_dir"; fi
+echo "3D payloads and rendered captures: $FISSION_CHART_PACKETS"
+cargo test --locked -p chart-gallery --lib -- --test-threads=1 --nocapture
+cargo test --locked -p fission-shell-winit --features three-d --lib \
+  surface_blitter::tests::scene3d:: -- --include-ignored --test-threads=1 --nocapture
+args=(--ignored --test-threads=1 --nocapture)
+if [[ "${FISSION_UPDATE_CHART_DOCS:-0}" != 1 ]]; then
+  args+=(--skip generate_real_chart_doc_screenshots)
+fi
+if [[ "${FISSION_QA_HARDWARE_3D:-0}" != 1 ]]; then
+  echo "Hardware 3D capture not requested. Set FISSION_QA_HARDWARE_3D=1 on a GPU host."
+  args+=(--skip hardware_3d)
+fi
+cargo test --locked -p chart-gallery --test live_e2e -- "${args[@]}"
+cargo test --locked -p chart-gallery --test reference_images

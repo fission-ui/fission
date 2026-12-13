@@ -22,7 +22,7 @@ macro_rules! eprintln {
 
 use anyhow::Result;
 use fission_core::authoring::BuildCtx;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 #[cfg(any(target_arch = "wasm32", test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -76,8 +76,6 @@ use fission_ir::semantics::{ActionTrigger, MouseCursor, Role, Semantics};
 use fission_ir::{CoreIR, Op, WidgetId};
 use fission_layout::{LayoutEngine, LayoutSize};
 use fission_render::{LayoutPoint, LayoutRect};
-#[cfg(feature = "scene3d")]
-use fission_render_vello::gpu::ExternalTextureId;
 use fission_render_vello::gpu::{ExternalTextureBindings, GpuSceneRenderer};
 use fission_render_vello::parley::FontContext;
 use fission_render_vello::VelloTextMeasurer;
@@ -197,6 +195,7 @@ pub mod offscreen;
 mod pipeline;
 mod platform_motion_preference;
 mod platform_text_scale;
+pub mod speech;
 mod window_attributes;
 mod window_controls;
 pub use pipeline::{InvalidationSet, Pipeline};
@@ -212,6 +211,12 @@ mod native_renderer_selection;
 mod renderer_diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 use native_renderer_selection::should_auto_select_native_software;
+#[cfg(feature = "scene3d")]
+mod scene3d_composition;
+#[cfg(feature = "scene3d")]
+use scene3d_composition::{
+    render_scene3d_external_surfaces, scene3d_hardware_adapter_supported, Scene3DExternalSurface,
+};
 #[cfg(feature = "scene3d")]
 mod scene3d_renderer;
 #[cfg(target_arch = "wasm32")]
@@ -692,257 +697,6 @@ struct RenderState<'w> {
     scene3d_hardware_supported: bool,
     main_renderer: MainRenderer,
     renderer_report: RendererReport,
-}
-
-#[cfg(feature = "scene3d")]
-struct Scene3DExternalSurface {
-    texture: wgpu::Texture,
-    width: u32,
-    height: u32,
-    renderable: bool,
-}
-
-#[cfg(feature = "scene3d")]
-impl Scene3DExternalSurface {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("fission scene3d composited surface"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        Self {
-            texture,
-            width,
-            height,
-            renderable: true,
-        }
-    }
-
-    fn compatibility(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("fission scene3d compatibility surface"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &[196, 36, 48, 255],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4),
-                rows_per_image: Some(1),
-            },
-            wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-        );
-        Self {
-            texture,
-            width,
-            height,
-            renderable: false,
-        }
-    }
-}
-
-#[cfg(feature = "scene3d")]
-fn bind_scene3d_compatibility_surface(
-    surfaces: &mut HashMap<u64, Scene3DExternalSurface>,
-    bindings: &mut ExternalTextureBindings,
-    live: &mut HashSet<u64>,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    surface_id: u64,
-    width: u32,
-    height: u32,
-    reason: &str,
-) {
-    live.insert(surface_id);
-    let cached = surfaces.entry(surface_id).or_insert_with(|| {
-        log::warn!("Fission 3D compatibility surface: {reason}");
-        Scene3DExternalSurface::compatibility(device, queue, width, height)
-    });
-    if cached.width != width || cached.height != height || cached.renderable {
-        log::warn!("Fission 3D compatibility surface: {reason}");
-        *cached = Scene3DExternalSurface::compatibility(device, queue, width, height);
-    }
-    bindings.insert(
-        ExternalTextureId(surface_id),
-        cached
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default()),
-    );
-}
-
-#[cfg(feature = "scene3d")]
-fn scene3d_hardware_adapter_supported(device_type: wgpu::DeviceType) -> bool {
-    device_type != wgpu::DeviceType::Cpu
-}
-
-#[cfg(feature = "scene3d")]
-fn render_scene3d_external_surfaces(
-    render_state: &mut RenderState<'_>,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    surfaces: &[fission_shell::NativeSurfaceFrame],
-    scale_factor: f64,
-) -> (ExternalTextureBindings, bool) {
-    let mut bindings = ExternalTextureBindings::new();
-    let mut live = HashSet::new();
-    let mut all_ready = true;
-    let max_dimension = device
-        .limits()
-        .max_texture_dimension_2d
-        .min(u16::MAX as u32);
-
-    for surface in surfaces {
-        let modern = surface
-            .payload
-            .starts_with(fission_scene3d::SCENE3D_EMBED_MAGIC);
-        #[cfg(feature = "three-d")]
-        let legacy = if modern {
-            None
-        } else {
-            fission_3d::decode_legacy_render_packet(
-                &surface.payload,
-                surface.rect.size.width,
-                surface.rect.size.height,
-            )
-            .ok()
-        };
-        #[cfg(not(feature = "three-d"))]
-        let legacy: Option<()> = None;
-        if !modern && legacy.is_none() {
-            continue;
-        }
-        let surface_id = fission_render::embed_surface_id(
-            &fission_ir::EmbedKind::Custom(Vec::new()),
-            surface.widget_id,
-        );
-
-        let width = (f64::from(surface.rect.size.width) * scale_factor)
-            .round()
-            .max(1.0) as u32;
-        let height = (f64::from(surface.rect.size.height) * scale_factor)
-            .round()
-            .max(1.0) as u32;
-        if !render_state.scene3d_hardware_supported {
-            bind_scene3d_compatibility_surface(
-                &mut render_state.scene3d_surfaces,
-                &mut bindings,
-                &mut live,
-                device,
-                queue,
-                surface_id,
-                width,
-                height,
-                "the selected adapter is software; Fission 3D requires a hardware GPU",
-            );
-            continue;
-        }
-        if width > max_dimension || height > max_dimension {
-            bind_scene3d_compatibility_surface(
-                &mut render_state.scene3d_surfaces,
-                &mut bindings,
-                &mut live,
-                device,
-                queue,
-                surface_id,
-                width,
-                height,
-                &format!("surface {width}x{height} exceeds the adapter limit {max_dimension}"),
-            );
-            continue;
-        }
-
-        live.insert(surface_id);
-        let cached = render_state
-            .scene3d_surfaces
-            .entry(surface_id)
-            .or_insert_with(|| Scene3DExternalSurface::new(device, width, height));
-        if cached.width != width || cached.height != height || !cached.renderable {
-            *cached = Scene3DExternalSurface::new(device, width, height);
-        }
-        let view = cached
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        render_state.scene3d_renderer.resize(device, width, height);
-        let viewport = scene3d_renderer::Scene3DViewport {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-        };
-        let report = if modern {
-            render_state.scene3d_renderer.render_packet(
-                surface_id,
-                device,
-                queue,
-                &view,
-                &surface.payload,
-                viewport,
-            )
-        } else {
-            #[cfg(feature = "three-d")]
-            {
-                render_state.scene3d_renderer.render_prepared(
-                    device,
-                    queue,
-                    &view,
-                    &legacy.expect("legacy packet was decoded").prepared,
-                    viewport,
-                )
-            }
-            #[cfg(not(feature = "three-d"))]
-            {
-                unreachable!("legacy surfaces are unavailable without the three-d feature")
-            }
-        };
-        bindings.insert(ExternalTextureId(surface_id), view);
-        all_ready &= report.ready;
-        if report.first_meaningful_content {
-            log::info!(
-                "Fission 3D first meaningful content: draws={}, triangles={}, mesh_uploads={}, texture_uploads={}",
-                report.draw_calls,
-                report.triangles,
-                report.uploaded_meshes,
-                report.uploaded_textures,
-            );
-        }
-        for diagnostic in report.diagnostics {
-            log::warn!("Fission 3D {:?}: {}", diagnostic.kind, diagnostic.message);
-        }
-    }
-    render_state
-        .scene3d_surfaces
-        .retain(|surface_id, _| live.contains(surface_id));
-    render_state.scene3d_renderer.retain_packet_cache(&live);
-    (bindings, all_ready)
 }
 
 enum MainRenderer {
@@ -3915,6 +3669,12 @@ where
     effect_result_rx: mpsc::Receiver<AsyncMessage>,
     async_registry: AsyncRegistry,
     startup_action: Option<ActionEnvelope>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    close_requests_enabled: bool,
     #[cfg(feature = "tray")]
     tray_config: Option<tray::TrayConfig<S>>,
     #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -4008,6 +3768,12 @@ where
             effect_result_rx,
             async_registry,
             startup_action: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            close_requests_enabled: false,
             #[cfg(feature = "tray")]
             tray_config: None,
             #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -4560,6 +4326,33 @@ where
         self
     }
 
+    /// Opts in to cancellable native window-close requests.
+    ///
+    /// When a user closes a window, Fission dispatches
+    /// [`WindowCloseRequested`](fission_core::WindowCloseRequested) to that
+    /// window's runtime. No response means the request is deferred. After any
+    /// prompt or save completes, resolve that exact request with
+    /// [`fission_core::WindowCommand::ResolveCloseRequest`]. Apps without this
+    /// handler keep the existing immediate close and tray behavior.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    pub fn on_window_close_requested<H>(mut self, handler: H) -> Self
+    where
+        H: fission_core::registry::IntoHandler<S, fission_core::WindowCloseRequested>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut registry = ActionRegistry::<S>::new();
+        registry.register(handler);
+        self.runtime.absorb_persistent_registry(registry);
+        self.close_requests_enabled = true;
+        self
+    }
+
     /// Register a reducer for host/shell route changes.
     ///
     /// The host dispatches [`fission_core::ShellRouteChanged`] when navigation
@@ -4917,6 +4710,8 @@ where
             not(target_os = "ios")
         ))]
         let shared_active_window = Arc::new(Mutex::new(None::<WindowId>));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        let close_group = window_controls::CloseGroup::default();
         #[cfg(all(
             not(target_arch = "wasm32"),
             not(target_os = "android"),
@@ -5087,11 +4882,18 @@ where
             let effect_result_tx = app.effect_result_tx;
             let effect_result_rx = app.effect_result_rx;
             let mut async_registry = app.async_registry;
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
+            let close_requests_enabled = app.close_requests_enabled;
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             let window_controls = window_controls::WindowControls::new(
                 &mut async_registry,
                 event_proxy.clone(),
                 create_window_requests.clone(),
+                close_group.register(close_requests_enabled),
             );
             #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
             window_controls::register_unsupported(&mut async_registry);
@@ -6821,34 +6623,39 @@ where
                                     invalidations.mark_build();
                                     window.request_redraw();
                                 }
-                                if outcome.close {
-                                    #[cfg(feature = "tray")]
-                                    let hidden = _is_initial
-                                        && active_tray.lock().ok().is_some_and(|active| {
-                                            window_controls::hide_to_tray(window, active.as_ref())
-                                        });
-                                    #[cfg(not(feature = "tray"))]
-                                    let hidden = window_controls::hide_to_tray(window);
-                                    if !hidden {
-                                        #[cfg(all(
-                                            not(target_arch = "wasm32"),
-                                            not(target_os = "android"),
-                                            not(target_os = "ios")
-                                        ))]
-                                        close_signal
-                                            .store(true, std::sync::atomic::Ordering::Relaxed);
-                                        #[cfg(any(
-                                            target_arch = "wasm32",
-                                            target_os = "android",
-                                            target_os = "ios"
-                                        ))]
+                                use window_controls::CloseEffect;
+                                match outcome.close {
+                                    CloseEffect::ExitApplication => {
                                         elwt.exit();
+                                        return;
                                     }
+                                    CloseEffect::NextWindow => send_wake_event(&event_proxy),
+                                    CloseEffect::Normal | CloseEffect::Confirmed => {
+                                        #[cfg(feature = "tray")]
+                                        let hidden = outcome.close == CloseEffect::Normal
+                                            && _is_initial
+                                            && active_tray.lock().ok().is_some_and(|active| {
+                                                window_controls::hide_to_tray(
+                                                    window,
+                                                    active.as_ref(),
+                                                )
+                                            });
+                                        #[cfg(not(feature = "tray"))]
+                                        let hidden = window_controls::hide_to_tray(window);
+                                        if !hidden {
+                                            close_signal
+                                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                                        }
+                                    }
+                                    CloseEffect::None => {}
                                 }
                                 #[cfg(all(feature = "tray", target_os = "macos"))]
                                 if let Some(pending) = macos_reopen_pending.as_deref() {
-                                    let closing = outcome.close
-                                        || close_signal.load(std::sync::atomic::Ordering::Relaxed);
+                                    let closing = matches!(
+                                        outcome.close,
+                                        CloseEffect::Normal | CloseEffect::Confirmed
+                                    ) || close_signal
+                                        .load(std::sync::atomic::Ordering::Relaxed);
                                     if let Some(policy) = tray::take_main_window_reopen(
                                         pending,
                                         _is_initial,
@@ -7452,21 +7259,38 @@ where
                                 }
                                 #[cfg(feature = "tray")]
                                 tray::NativeMenuEvent::Tray(event) => {
-                                    if let Ok(mut active_tray) = active_tray.lock() {
-                                        if let Some(active) = active_tray.as_mut() {
-                                            match active.handle_event(event, window, &mut runtime) {
-                                                Ok(outcome) => {
-                                                    if outcome.quit {
+                                    let outcome = active_tray.lock().ok().and_then(|mut tray| {
+                                        tray.as_mut().map(|active| {
+                                            active.handle_event(event, window, &mut runtime)
+                                        })
+                                    });
+                                    if let Some(result) = outcome {
+                                        match result {
+                                            Ok(outcome) => {
+                                                if outcome.quit {
+                                                    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+                                                    match window_controls.close_requests.request_quit() {
+                                                        window_controls::CloseEffect::ExitApplication => {
+                                                            elwt.exit();
+                                                            return;
+                                                        }
+                                                        window_controls::CloseEffect::NextWindow => send_wake_event(&event_proxy),
+                                                        _ => {}
+                                                    }
+                                                    #[cfg(any(
+                                                        target_arch = "wasm32",
+                                                        target_os = "android",
+                                                        target_os = "ios"
+                                                    ))]
+                                                    {
                                                         elwt.exit();
                                                         return;
                                                     }
-                                                    redraw = outcome.redraw;
                                                 }
-                                                Err(error) => {
-                                                    eprintln!(
-                                                        "native tray event failed: {error:?}"
-                                                    );
-                                                }
+                                                redraw = outcome.redraw;
+                                            }
+                                            Err(error) => {
+                                                eprintln!("native tray event failed: {error:?}");
                                             }
                                         }
                                     }
@@ -7497,6 +7321,41 @@ where
                                     "application_menu_action",
                                 );
                             }
+                        }
+                        #[cfg(not(any(
+                            target_arch = "wasm32",
+                            target_os = "android",
+                            target_os = "ios"
+                        )))]
+                        if window_controls
+                            .close_requests
+                            .dispatch_pending(&mut runtime, || {
+                                #[cfg(feature = "tray")]
+                                {
+                                    let policy = active_tray.lock().ok().and_then(|tray| {
+                                        tray.as_ref().map(|active| active.app_switcher_policy())
+                                    });
+                                    if let Some(policy) = policy {
+                                        tray::show_window_from_tray(window, policy);
+                                    } else {
+                                        window.set_visible(true);
+                                        window.set_minimized(false);
+                                        window.focus_window();
+                                    }
+                                }
+                            })
+                        {
+                            invalidations.mark_build();
+                            process_pending_effects(
+                                &mut runtime,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                            );
+                            window.request_redraw();
                         }
                         let now = Instant::now();
 
@@ -10445,6 +10304,15 @@ fission_render_vello::cpu::render_to_rgba8(
                                 }
                             }
                             WindowEvent::CloseRequested => {
+                                #[cfg(not(any(
+                                    target_arch = "wasm32",
+                                    target_os = "android",
+                                    target_os = "ios"
+                                )))]
+                                if window_controls.close_requests.request_close() {
+                                    send_wake_event(&event_proxy);
+                                    return;
+                                }
                                 #[cfg(feature = "tray")]
                                 let hidden = _is_initial
                                     && active_tray.lock().ok().is_some_and(|active| {

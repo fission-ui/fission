@@ -89,7 +89,7 @@ manual call to its identity helpers.
 is optional. Effect arguments are owned snapshots; Compose rejects component,
 global-state and reducer-context handles crossing the asynchronous boundary.
 
-Read the [Compose guide](https://fission.rs/compose/) or run the checked-in [`compose` example](https://github.com/fission-ui/fission/tree/main/examples/compose).
+Read the [Compose guide](https://fission.rs/compose/) or run [Counter](https://github.com/fission-ui/fission/tree/main/examples/counter) or [My tasks](https://github.com/fission-ui/fission/tree/main/examples/todo-design-system).
 
 ## Licence
 

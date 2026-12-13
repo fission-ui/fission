@@ -61,8 +61,10 @@ pub struct CanvasInteraction {
     pub modifiers: u8,
     pub screen_point: LayoutPoint,
     pub world_point: LayoutPoint,
+    /// Increment from the previous pointer sample, in screen coordinates.
     pub screen_delta: LayoutPoint,
     pub world_delta: LayoutPoint,
+    /// Bounds at drag start. Apply `bounds_after` directly; do not sum it over frames.
     pub bounds_before: Option<LayoutRect>,
     pub bounds_after: Option<LayoutRect>,
     /// All node bounds affected by this interaction, primary node first.
@@ -92,6 +94,19 @@ pub(crate) fn canvas_interaction(
     let world = transform.screen_to_world(local);
     let world_point = LayoutPoint::new(world[0], world[1]);
     let world_delta = LayoutPoint::new(delta.x / transform.scale, delta.y / transform.scale);
+    // Multiple pointer samples can arrive before a new layout. Anchor geometry
+    // to the original press instead of integrating deltas against stale or
+    // already snapped bounds. Keep the public per-sample deltas unchanged.
+    let moving = matches!(
+        phase,
+        CanvasInteractionPhase::Update | CanvasInteractionPhase::End
+    );
+    let displacement = drag_start.map_or(world_delta, |start| {
+        LayoutPoint::new(
+            (point.x - start.x) / transform.scale,
+            (point.y - start.y) / transform.scale,
+        )
+    });
     let (kind, bounds_before, bounds_after, node_changes, marquee) = match &target.kind {
         CanvasTargetKind::Node {
             node_id,
@@ -100,9 +115,9 @@ pub(crate) fn canvas_interaction(
         } => {
             let before = rect(*bounds);
             let mut after = before;
-            if matches!(phase, CanvasInteractionPhase::Update) {
-                after.origin.x += world_delta.x;
-                after.origin.y += world_delta.y;
+            if moving {
+                after.origin.x += displacement.x;
+                after.origin.y += displacement.y;
                 after.origin.x = snap(after.origin.x, target);
                 after.origin.y = snap(after.origin.y, target);
             }
@@ -163,7 +178,11 @@ pub(crate) fn canvas_interaction(
             bounds,
         } => {
             let before = rect(*bounds);
-            let after = resize(before, *handle, world_delta, target);
+            let after = if moving {
+                resize(before, *handle, displacement, target)
+            } else {
+                before
+            };
             (
                 CanvasInteractionKind::ResizeNode {
                     node_id: *node_id,

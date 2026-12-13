@@ -19,6 +19,7 @@ pub(super) fn build(
     target: &Path,
     preview: PreviewBuild,
     cache_context: &str,
+    parallelism: usize,
 ) -> Result<()> {
     let started = Instant::now();
     let first = preview
@@ -72,12 +73,11 @@ pub(super) fn build(
         fs::write(directory.join("Cargo.toml"), manifest)?;
         fs::copy(workspace.join("Cargo.lock"), directory.join("Cargo.lock"))?;
         eprintln!(
-            "Building actual Static site preview: {} / {}",
+            "Building actual Static site preview: {} / {} (up to {parallelism} Cargo jobs)",
             first.app, first.step
         );
-        let status = preview_command(&directory)
+        let status = preview_command(&directory, parallelism)
             .env("CARGO_TARGET_DIR", target)
-            .env("CARGO_BUILD_JOBS", "2")
             .status()
             .context("failed to run the tutorial's real Static site builder")?;
         if !status.success() {
@@ -113,13 +113,15 @@ pub(super) fn build(
     Ok(())
 }
 
-fn preview_command(directory: &Path) -> Command {
+fn preview_command(directory: &Path, parallelism: usize) -> Command {
     let mut command = Command::new("cargo");
     // A generated tutorial can need dependencies absent from the parent build's
     // cache. Respect Cargo's normal network policy, including CARGO_NET_OFFLINE
     // when explicitly requested, rather than forcing every fresh build offline.
     command
-        .args(["run", "--manifest-path"])
+        .args(["run", "--jobs"])
+        .arg(parallelism.to_string())
+        .arg("--manifest-path")
         .arg(directory.join("Cargo.toml"))
         .args(["--bin", "site-preview", "--", "build", "--project-dir"])
         .arg(directory);
@@ -173,12 +175,14 @@ fn output_is_current(output: &Path, marker: &Path, source: &str) -> Result<bool>
 mod tests {
     use super::*;
     #[test]
-    fn static_preview_inherits_cargos_network_policy() {
+    fn static_preview_obeys_the_job_limit_and_inherits_cargos_network_policy() {
         let directory = Path::new("tutorial-preview");
-        let command = preview_command(directory);
+        let command = preview_command(directory, 5);
         assert_eq!(command.get_program(), "cargo");
         let mut expected = [
             "run",
+            "--jobs",
+            "5",
             "--manifest-path",
             "tutorial-preview/Cargo.toml",
             "--bin",
@@ -189,7 +193,7 @@ mod tests {
             "tutorial-preview",
         ]
         .map(std::ffi::OsString::from);
-        expected[2] = directory.join("Cargo.toml").into_os_string();
+        expected[4] = directory.join("Cargo.toml").into_os_string();
         assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
         assert!(command
             .get_envs()

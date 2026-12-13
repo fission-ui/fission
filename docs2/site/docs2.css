@@ -531,30 +531,159 @@ a:focus-visible, button:focus-visible, iframe:focus-visible {
   padding-top: 24px;
   border-top: 1px solid var(--line);
 }
-/* The showcase is a real application mounted below the shared site header. */
-[data-fission-semantics="site-showcase-page"],
-[data-fission-semantics="site-showcase-page"] > .fission-site-column {
-  width: 100% !important;
-  min-height: 100vh;
-  min-height: 100svh;
+/* Let the selected app own its viewport, its scrolling and its input. */
+[data-fission-semantics="site-showcase-page"] {
+  --catalog-accent: #bb3010;
+  --catalog-line: #e7e1dc;
+  --catalog-paper: #fffcf9;
+  width: 100%; color: #141721; background: var(--catalog-paper);
 }
 [data-fission-semantics="site-showcase-page"] > .fission-site-column {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh; height: 100dvh;
   gap: 0 !important;
 }
+:is([data-fission-semantics="showcase-index"], [data-fission-semantics="showcase-example"]),
+[data-fission-semantics="showcase-stage"] {
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+:is([data-fission-semantics="showcase-index"], [data-fission-semantics="showcase-example"]) > .fission-site-row {
+  display: grid !important;
+  grid-template-columns: clamp(216px, 22vw, 292px) minmax(0, 1fr);
+  gap: 0 !important;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch !important;
+  width: 100%;
+  height: 100%;
+}
+/* The component boundary isn't a third region. Give its labelled navigation
+   the grid cell so hiding the list on a phone also frees the cell. */
+:is([data-fission-semantics="showcase-index"], [data-fission-semantics="showcase-example"])
+  > .fission-site-row > .fission-site-node:not([data-fission-semantics]) {
+  display: contents;
+}
+[data-fission-semantics="showcase-list"] {
+  overflow: auto;
+  padding: 28px 12px;
+  min-width: 0;
+  border-right: 1px solid var(--catalog-line);
+}
+[data-fission-semantics="showcase-list"] > * { gap: 6px !important; }
+[data-fission-semantics="showcase-list"] > * > :first-child { padding: 0 16px 18px; }
+[data-fission-semantics="showcase-list"] a,
+[data-fission-semantics="showcase-back"] a {
+  display: block; color: inherit; text-decoration: none; border-radius: 12px;
+}
+[data-fission-semantics="showcase-list"] a { padding: 14px 16px; }
+[data-fission-semantics="showcase-list"] a:hover { background: #f5efea; }
+[data-fission-semantics="showcase-list"] [data-fission-semantics="showcase-selected"] a {
+  background: #ffe4dc; color: var(--catalog-accent);
+}
+[data-fission-semantics="site-showcase-page"] :is(a, summary) .fission-site-text-run {
+  color: inherit !important; font-size: 16px !important;
+}
+[data-fission-semantics="showcase-list"] a > .fission-site-row { gap: 14px !important; }
+[data-fission-semantics="showcase-stage"] > .fission-site-column {
+  display: grid !important; grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%; min-width: 0; gap: 0 !important;
+  padding: 0 clamp(16px,2.4vw,36px) 20px;
+}
+[data-fission-semantics="showcase-toolbar"] { position: relative; z-index: 1; }
+[data-fission-semantics="showcase-toolbar"] > .fission-site-row {
+  display: grid !important; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; padding: 20px 0; gap: 8px !important;
+}
+[data-fission-semantics="showcase-toolbar"] h1 {
+  margin: 0; line-height: 1.15; letter-spacing: -.025em;
+  font-family: var(--fs-font-sans, sans-serif);
+}
+[data-fission-semantics="showcase-toolbar"] h1 .fission-site-text-run {
+  font-family: inherit !important;
+}
+[data-fission-semantics="showcase-back"] { display: none; }
+[data-fission-semantics="site-disclosure-summary:example-details"] {
+  list-style: none; cursor: pointer; color: var(--catalog-accent);
+  padding: 12px 4px; min-height: 44px;
+}
+[data-fission-semantics="site-disclosure-summary:example-details"]::-webkit-details-marker { display:none; }
+[data-fission-semantics="showcase-toolbar"] summary::before,
+[data-fission-semantics="showcase-toolbar"] details[open] > summary::before {
+  content: ""; width: .56em; height: .56em; border: solid currentColor; border-width: 2px 2px 0 0;
+  transform: rotate(45deg); margin-right: 12px;
+}
+[data-fission-semantics="showcase-toolbar"] details[open] > summary::before {
+  transform: translateY(-2px) rotate(135deg);
+}
+[data-fission-semantics="showcase-toolbar"] summary > :first-child { display: none; }
+[data-fission-semantics="showcase-toolbar"] summary .fission-site-text-run { font-weight: 600; }
+[data-fission-semantics="showcase-notes"] {
+  position: absolute; right: 0; top: calc(100% - 6px);
+  width: min(100%, 30rem); max-height: 60dvh; overflow-y: auto;
+  background: #fff; padding: 18px; border: 1px solid var(--catalog-line);
+  border-radius: 12px; box-shadow: 0 12px 25px #22140414; overflow-wrap: anywhere;
+}
+[data-fission-semantics="showcase-notes"] > * > :nth-child(3) .fission-site-text-run {
+  font: 14px/1.5 ui-monospace, monospace !important;
+}
+[data-fission-semantics="showcase-notes"] a { color: var(--catalog-accent); text-decoration: underline; }
 [data-fission-semantics="site-showcase-frame"],
 [data-fission-semantics="site-showcase-frame"] .fission-site-node {
   width: 100% !important;
   height: 100% !important;
   min-height: 0;
+  min-width: 0;
+}
+[data-fission-semantics="site-showcase-frame"] {
+  border-radius: 14px; border: 1px solid var(--catalog-line); overflow: hidden;
 }
 [data-fission-semantics="site-showcase-frame"] .fission-site-embed {
-  display: block;
-  border: 0;
-  border-radius: 0;
-  background: #f4f1e8;
+  display: block; border: 0; background: var(--catalog-paper);
+}
+@media (max-width: 760px) {
+  :is([data-fission-semantics="showcase-index"], [data-fission-semantics="showcase-example"]) > .fission-site-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-fission-semantics="showcase-index"] [data-fission-semantics="showcase-stage"],
+  [data-fission-semantics="showcase-example"] [data-fission-semantics="showcase-list"] { display: none !important; }
+  [data-fission-semantics="showcase-index"] [data-fission-semantics="showcase-selected"] a {
+    color: inherit; background: transparent;
+  }
+  [data-fission-semantics="showcase-list"] { border: 0; padding: 20px 10px; }
+  [data-fission-semantics="showcase-list"] a {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 48px; gap: 12px;
+  }
+  [data-fission-semantics="showcase-list"] a::after {
+    content: ""; flex: 0 0 8px; height: 8px; margin-inline-end: 4px;
+    border-block-start: 2px solid; border-inline-end: 2px solid;
+    transform: rotate(45deg); opacity: .6;
+  }
+  [data-fission-semantics="showcase-back"] { display: block; color: var(--catalog-accent); }
+  [data-fission-semantics="showcase-back"] a { padding-block: 12px; }
+  [data-fission-semantics="showcase-back"] a > .fission-site-row { gap: 5px !important; }
+  [data-fission-semantics="showcase-toolbar"] > .fission-site-row {
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(44px, 1fr);
+    padding: 6px 2px 8px;
+  }
+  [data-fission-semantics="showcase-toolbar"] h1,
+  [data-fission-semantics="showcase-toolbar"] h1 .fission-site-text-run {
+    font-size: clamp(16px, 4.7vw, 21px) !important;
+    line-height: 1.15 !important;
+    text-align: center;
+  }
+  [data-fission-semantics="site-disclosure:example-details"] { justify-self: end; }
+  [data-fission-semantics="site-disclosure-summary:example-details"] { width: 44px; padding: 11px; justify-content: center; }
+  [data-fission-semantics="showcase-toolbar"] summary::before { display: none; }
+  [data-fission-semantics="showcase-toolbar"] summary > :first-child { display: block; }
+  [data-fission-semantics="site-disclosure-summary:example-details"] .fission-site-text-run {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  [data-fission-semantics="showcase-stage"] > .fission-site-column { padding: 0 10px 10px; }
 }
 [data-fission-semantics="goal-version-card"],
 [data-fission-semantics="goal-target-card"],

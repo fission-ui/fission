@@ -53,7 +53,7 @@ pub(crate) use hub_path_step::HubPathStep;
 pub(crate) use hub_starter_code::HubStarterCode;
 pub(crate) use hub_task_card::HubTaskCard;
 pub(crate) use platform_item::PlatformItem;
-pub(crate) use tutorial_card::{tutorial_image, TutorialCard};
+pub(crate) use tutorial_card::TutorialCard;
 
 use fission::prelude::{Text, TextContent};
 

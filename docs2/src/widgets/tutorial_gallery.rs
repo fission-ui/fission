@@ -1,7 +1,7 @@
 use crate::content::GoalMeta;
 use crate::navigation;
 use crate::state::DocsState;
-use crate::widgets::{copy, tutorial_image, TutorialCard};
+use crate::widgets::{copy, TutorialCard};
 use fission::prelude::*;
 
 fission_component! {
@@ -10,22 +10,17 @@ fission_component! {
     }
     view(gallery, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let featured_orders = [10, 13, 9];
-        let featured_tutorials = featured_orders.iter()
-            .filter_map(|order| gallery.tutorials.iter().find(|tutorial| tutorial.order == *order))
-            .map(|tutorial| {
-            let description_key = match tutorial.order {
-                10 => "home.learn.admin_body",
-                13 => "home.learn.mobile_body",
-                9 => "home.learn.site_body",
-                _ => "home.learn.summary",
-            };
-            (
-                tutorial,
-                tutorial_image(tutorial.order),
-                cx.view.env().tr(description_key),
-            )
-        }).collect::<Vec<_>>();
+        let featured_tutorials = [
+            ("rust-admin-panel", "/img/tutorials/rust-admin-panel.png", "home.learn.admin_body"),
+            ("rust-android-ios-app", "/img/tutorials/rust-android-ios-app.png", "home.learn.mobile_body"),
+            ("rust-product-inventory", "/img/tutorials/rust-product-inventory.png", "home.learn.site_body"),
+        ]
+        .into_iter()
+        .filter_map(|(app, image, description)| {
+            let tutorial = gallery.tutorials.iter().find(|tutorial| tutorial.app == app)?;
+            Some((tutorial, image, cx.view.env().tr(description)))
+        })
+        .collect::<Vec<_>>();
     } =>
     SemanticsRegion(
         identifier: Some("home-tutorials".to_string()),

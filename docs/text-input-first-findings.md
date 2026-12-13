@@ -95,7 +95,7 @@ Risk remaining:
 
 ## Immediate next checkpoints
 
-- Run `examples/text-lab` with instrumentation enabled and collect latency traces.
+- Run `tests/apps/text-lab` with instrumentation enabled and collect latency traces.
 - Validate Unicode and IME scenarios against the contract matrix.
 - Audit all overlay wrappers for hit-region and focus-routing consistency.
 - Establish a repeatable perf gate for keydown/ime-commit to present timing.

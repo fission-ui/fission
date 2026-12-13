@@ -1,27 +1,17 @@
-use fission::i18n::{Locale, TranslationBundle};
+use custom_title_bar::{environment, App, AppState};
 use fission::prelude::*;
 
-mod app;
-mod state;
-mod title_bar;
-mod window_button;
-mod window_buttons;
-
 fn main() -> anyhow::Result<()> {
-    let mut env = Env::default();
-    for (locale, json) in [
-        ("en-US", include_str!("../i18n/en-US.json")),
-        ("es-ES", include_str!("../i18n/es-ES.json")),
-    ] {
-        env.i18n.add_bundle(TranslationBundle {
-            locale: Locale::from(locale),
-            messages: serde_json::from_str(json)?,
-        });
-    }
-    DesktopApp::<state::AppState, _>::new(app::App)
+    let env = environment();
+    let note = custom_title_bar::initial_note(&env);
+    let title = env.tr("window.title");
+    let app = DesktopApp::<AppState, _>::new(App)
+        .with_fonts(custom_title_bar::FONTS)
         .with_env(env)
-        .with_design_system::<FissionFluent2DesignSystem>(DesignMode::Light)
-        .with_title("Custom title bar")
-        .with_decorations(false)
-        .run()
+        .with_state_init(move |state| *state = note)
+        .with_title(title)
+        .with_decorations(false);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    let app = app.on_window_close_requested(reduce_with!(custom_title_bar::on_close_requested));
+    app.run()
 }

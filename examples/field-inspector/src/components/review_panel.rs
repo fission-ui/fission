@@ -1,39 +1,46 @@
-use crate::components::activity_log::ActivityLog;
-use crate::components::section_header::SectionHeader;
-use crate::components::ui::{ActionButton, BodyText, PanelCard, SmallButton, SoftPanel};
+use super::activity_log::ActivityLog;
+use super::ui::{ActionButton, BodyText, SoftPanel};
 use crate::model::{
-    on_adjust_alert_volume, on_copy_report_summary, on_deep_link_received, on_schedule_reminder,
-    on_submit_report, AdjustAlertVolume, CopyReportSummary, FieldInspectorState, ScheduleReminder,
-    SubmitReport,
+    on_copy_report_summary, on_finish_report, on_schedule_reminder, CopyReportSummary,
+    FieldInspectorState, FinishReport, ScheduleReminder,
 };
 use fission::prelude::*;
+
 fission_component! {
     pub ReviewPanel<FieldInspectorState> {}
     view(_panel, state, cx) {
         let copy = with_reducer!(cx.build, CopyReportSummary, on_copy_report_summary);
         let reminder = with_reducer!(cx.build, ScheduleReminder, on_schedule_reminder);
-        let volume_down = with_reducer!(cx.build, AdjustAlertVolume(VolumeAdjustDirection::Down), on_adjust_alert_volume);
-        let volume_up = with_reducer!(cx.build, AdjustAlertVolume(VolumeAdjustDirection::Up), on_adjust_alert_volume);
-        let submit = with_reducer!(cx.build, SubmitReport, on_submit_report);
-        let deep_link = cx.bind(DeepLinkReceived {
-            link: DeepLink::new(format!("field-inspector://work-orders/{}", state.selected_order().id)).source(DeepLinkSource::CustomScheme),
-        }, reduce_with!(on_deep_link_received));
-        let spacing = &cx.view.env().theme.tokens.spacing;
-    } =>
-        PanelCard(Column(
-            gap: spacing.m,
-            children: [
-                SectionHeader("Review and submit", "The report gathers host-provided context into a plain summary that can be copied, linked from notifications, or submitted."),
-                SoftPanel(BodyText(state.report_summary())),
-                Row(gap: spacing.s, wrap: ir_op::FlexWrap::Wrap, children: [
-                    ActionButton("field-inspector.review.copy".to_string(), "Copy summary".to_string(), copy, ButtonVariant::SecondaryGray),
-                    ActionButton("field-inspector.review.reminder".to_string(), "Schedule reminder".to_string(), reminder, ButtonVariant::SecondaryColor),
-                    ActionButton("field-inspector.review.deep-link".to_string(), "Open deep link".to_string(), deep_link, ButtonVariant::Ghost),
-                    SmallButton("field-inspector.review.volume-down".to_string(), "Volume -".to_string(), volume_down, ButtonVariant::Ghost),
-                    SmallButton("field-inspector.review.volume-up".to_string(), "Volume +".to_string(), volume_up, ButtonVariant::Ghost),
-                    ActionButton("field-inspector.review.submit".to_string(), if state.report_submitted { "Submitted" } else { "Submit report" }.to_string(), submit, ButtonVariant::Primary),
-                ]),
-                ActivityLog(),
-            ],
-        ))
+        let finish = with_reducer!(cx.build, FinishReport, on_finish_report);
+        let tokens = &cx.view.env().theme.tokens;
+        let done = state.completed_checklist.contains("report");
+        let summary = state.report_summary();
+        let copied = state.copied_summary.as_ref() == Some(&summary);
+    } => Container(Column(
+        gap: tokens.spacing.m,
+        children: [
+            Text(cx.view.tr("inspection.local")).color(tokens.colors.text_secondary),
+            SoftPanel(BodyText(summary)),
+            Row(gap: tokens.spacing.s, wrap: ir_op::FlexWrap::Wrap, children: [
+                if state.copying {
+                    Spinner(id: WidgetId::explicit("report.copy.pending"), label: None, color: None, motion: SpinnerMotion::Default)
+                } else {
+                    ActionButton("field-inspector.review.copy".to_string(),
+                        cx.view.tr(if copied { "inspection.copied" } else { "inspection.copy" }),
+                        copy, ButtonVariant::SecondaryGray)
+                }
+                if !done {
+                    ActionButton("field-inspector.review.reminder".to_string(), cx.view.tr("inspection.reminder"), reminder, ButtonVariant::SecondaryColor)
+                }
+            ]),
+            if done {
+                Text(cx.view.tr("inspection.finished")).color(tokens.colors.primary)
+            } else if state.can_finish() {
+                ActionButton("field-inspector.review.finish".to_string(), cx.view.tr("inspection.finish"), finish, ButtonVariant::Primary)
+            } else {
+                Text(cx.view.tr("inspection.remaining")).color(tokens.colors.text_secondary)
+            }
+            ActivityLog(),
+        ],
+    )).padding_all(tokens.spacing.m)
 }

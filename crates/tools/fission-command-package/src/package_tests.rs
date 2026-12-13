@@ -98,20 +98,20 @@ fn server_dockerfile_builds_workspace_package_and_artifacts() {
     let dockerfile = render_server_dockerfile(
         "debian:bookworm-slim",
         8080,
-        "examples/pokemon-card-store",
+        "tests/apps/pokemon-card-store",
         "pokemon-card-store",
         "pokemon-card-store",
         " --release --package-no-default-features --package-feature browser",
     );
 
     assert!(dockerfile.contains("COPY workspace/ ."));
-    assert!(dockerfile.contains("WORKDIR /workspace/examples/pokemon-card-store"));
+    assert!(dockerfile.contains("WORKDIR /workspace/tests/apps/pokemon-card-store"));
     assert!(dockerfile.contains("rustup target add wasm32-unknown-unknown"));
     assert!(dockerfile
         .contains("cargo build --release --package pokemon-card-store --bin pokemon-card-store"));
     assert!(dockerfile.contains("artifacts --package-name pokemon-card-store --release --package-no-default-features --package-feature browser"));
     assert!(dockerfile.contains(
-        "COPY --from=builder /workspace/examples/pokemon-card-store/fission.toml /app/fission.toml"
+        "COPY --from=builder /workspace/tests/apps/pokemon-card-store/fission.toml /app/fission.toml"
     ));
     assert!(dockerfile.contains("ENV FISSION_SERVER_ARTIFACTS=/app/server-artifacts"));
     assert!(

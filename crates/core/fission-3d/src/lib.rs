@@ -74,24 +74,18 @@ impl Scene3D {
 
 impl From<Scene3D> for Widget {
     fn from(component: Scene3D) -> Self {
-        let this = &component;
+        let (width, height) = (component.width, component.height);
         let mut container = Container::new(fission_core::authoring::custom_widget(
             "fission_3d::Scene3D",
-            Scene3DInternalLowerer {
-                scene: this.clone(),
-            },
+            Scene3DInternalLowerer { scene: component },
         ));
-        if let Some(w) = this.width {
+        if let Some(w) = width {
             container = container.width(w);
         } else {
             container = container.flex_grow(1.0);
         }
-        if let Some(h) = this.height {
+        if let Some(h) = height {
             container = container.height(h);
-        } else {
-            if this.width.is_none() {
-                container = container.flex_grow(1.0);
-            }
         }
         container.into()
     }
@@ -106,25 +100,14 @@ impl LowerWidget for Scene3DInternalLowerer {
     fn lower_dyn(&self, cx: &mut LoweringContext) -> fission_ir::WidgetId {
         let node_id = cx.next_node_id();
 
-        let w = self
-            .scene
-            .width
-            .unwrap_or_else(|| (cx.env().viewport_size.width - 264.0).max(400.0));
-        let h = self
-            .scene
-            .height
-            .unwrap_or_else(|| (cx.env().viewport_size.height - 200.0).max(300.0));
-
-        // In a real implementation, this would emit an EmbedKind::Surface3D
-        // and fission-shell-desktop would intercept it to render a wgpu scene
-        // For this milestone, we emit a 3D placeholder layout op.
-
+        // The layout engine sizes each unspecified axis from this embed's
+        // parent constraints. A full-window fallback overflows split panes.
         let payload = bincode::serialize(&self.scene.primitives).unwrap_or_default();
         let op = fission_ir::Op::Layout(LayoutOp::Embed {
             kind: EmbedKind::Custom(payload),
-            widget_id: fission_ir::WidgetId::explicit("fission_3d_scene"),
-            width: Some(w),
-            height: Some(h),
+            widget_id: node_id,
+            width: self.scene.width,
+            height: self.scene.height,
         });
 
         IrBuilder::new(node_id, op).build(cx)

@@ -1192,6 +1192,20 @@ fn browser_is_ready(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn is_transient_execution_context_error(error: &anyhow::Error) -> bool {
+    // Chromium can interrupt Runtime.evaluate while replacing the main frame.
+    // Read the CDP error object, ignoring any appended LiveTest trace. A JS
+    // exception or a lost transport is not evidence of a navigation.
+    if error.chain().any(|cause| {
+        let diagnostic = cause.to_string();
+        let Some(details) = diagnostic.strip_prefix("Runtime.evaluate: ") else {
+            return false;
+        };
+        let mut responses = serde_json::Deserializer::from_str(details).into_iter::<Value>();
+        matches!(responses.next(), Some(Ok(error))
+            if error["code"] == -32000 && error["message"] == "Inspected target navigated or closed")
+    }) {
+        return true;
+    }
     let message = format!("{error:#}").to_ascii_lowercase();
     [
         "cannot find default execution context",
@@ -1459,6 +1473,19 @@ impl Drop for ChromeSession {
     }
 }
 
+/// Chromium reports a worker's in-memory bootstrap script on the page
+/// session, but its completion belongs to the worker. Waiting for that ID on
+/// the page can never settle. Real script downloads and page fetches count.
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_blob_script(event: &Value) -> bool {
+    let params = &event["params"];
+    params["type"] == "Script"
+        && params["initiator"]["type"] == "other"
+        && params["request"]["url"]
+            .as_str()
+            .is_some_and(|url| url.starts_with("blob:"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct CdpClient {
     socket: tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
@@ -1665,7 +1692,9 @@ impl CdpClient {
         }
         match (method, request_id) {
             (Some("Network.requestWillBeSent"), Some(request_id)) => {
-                self.network_requests.insert(request_id.to_owned());
+                if !worker_blob_script(message) {
+                    self.network_requests.insert(request_id.to_owned());
+                }
                 self.network_last_activity = Instant::now();
             }
             (Some("Network.loadingFinished" | "Network.loadingFailed"), Some(request_id)) => {

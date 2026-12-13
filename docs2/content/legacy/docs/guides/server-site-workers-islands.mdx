@@ -168,7 +168,7 @@ explicit server-backed flow if it needs to survive navigation.
 ## 3. Generate artifacts
 
 ```sh
-fission server artifacts --project-dir examples/pokemon-card-store
+fission server artifacts --project-dir tests/apps/pokemon-card-store
 ```
 
 The command creates shim crates and compiles one WASM output per worker or island. In development, files are served from `target/fission/server/assets/...`; packaging copies them into the server Docker image.

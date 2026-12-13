@@ -50,7 +50,10 @@ members = [
     "crates/tools/fission-test",
     "crates/tools/fission-test-driver",
     "docs2",
-    "examples/*"
+    "docs2/showcase",
+    "examples/*",
+    "tests/regressions",
+    "tests/apps/*",
 ]
 exclude = ["third_party/vello"]
 resolver = "2"

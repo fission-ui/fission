@@ -121,41 +121,10 @@ pub fn on_capability_succeeded(
             .on_ok(preview_ok)
             .on_err(preview_err);
     }
-    if let Some(results) = ctx.input.capability_ok(SCAN_BARCODE) {
-        let detail = results
-            .items
-            .first()
-            .map(|item| format!("{:?} {}", item.format, item.value))
-            .unwrap_or_else(|| "No barcode found in captured image".into());
-        state.scanned_barcode = Some(results);
-        if state.asset_barcode_matches() {
-            state.complete_check("identity");
-            state.log("Barcode", detail, CapabilityState::Complete);
-        } else {
-            state.log("Barcode", detail, CapabilityState::Warning);
-        }
-    }
     if let Some(availability) = ctx.input.capability_ok(GET_NFC_AVAILABILITY) {
         let status = nfc_availability_state(&availability);
         state.nfc_availability = Some(availability);
         state.log("NFC", "Availability loaded", status);
-    }
-    if let Some(tag) = ctx.input.capability_ok(SCAN_NFC_TAG) {
-        state.scanned_nfc = Some(tag);
-        if state.asset_nfc_matches() {
-            state.complete_check("identity");
-            state.log(
-                "NFC",
-                "Asset service tag matched",
-                CapabilityState::Complete,
-            );
-        } else {
-            state.log(
-                "NFC",
-                "Tag did not match selected asset",
-                CapabilityState::Warning,
-            );
-        }
     }
     if let Some(availability) = ctx.input.capability_ok(GET_MICROPHONE_AVAILABILITY) {
         let status = microphone_availability_state(&availability);
@@ -191,59 +160,10 @@ pub fn on_capability_succeeded(
         state.bluetooth_availability = Some(availability);
         state.log("Bluetooth", "Availability loaded", status);
     }
-    if let Some(permission) = ctx.input.capability_ok(REQUEST_BLUETOOTH_PERMISSION) {
-        state.log(
-            "Bluetooth permission",
-            format!("{:?}", permission),
-            CapabilityState::Ready,
-        );
-    }
-    if let Some(scan) = ctx.input.capability_ok(SCAN_BLUETOOTH_DEVICES) {
-        state.bluetooth_devices = scan.devices;
-        state.log(
-            "Bluetooth",
-            format!("{} device(s) discovered", state.bluetooth_devices.len()),
-            CapabilityState::Ready,
-        );
-    }
-    if let Some(connection) = ctx.input.capability_ok(CONNECT_BLUETOOTH_DEVICE) {
-        state.bluetooth_connection = Some(connection);
-        state.log(
-            "Bluetooth",
-            "Sensor bridge connected",
-            CapabilityState::Complete,
-        );
-    }
-    if let Some(read) = ctx.input.capability_ok(READ_BLUETOOTH_CHARACTERISTIC) {
-        let reading =
-            String::from_utf8(read.value).unwrap_or_else(|_| "binary sensor payload".into());
-        state.sensor_reading = Some(format!("{} telemetry", reading));
-        state.complete_check("sensors");
-        state.log(
-            "Sensor",
-            "Bluetooth characteristic read",
-            CapabilityState::Complete,
-        );
-    }
     if let Some(availability) = ctx.input.capability_ok(GET_WIFI_AVAILABILITY) {
         let status = wifi_availability_state(&availability);
         state.wifi_availability = Some(availability);
         state.log("Wi-Fi", "Availability loaded", status);
-    }
-    if let Some(permission) = ctx.input.capability_ok(REQUEST_WIFI_PERMISSION) {
-        state.log(
-            "Wi-Fi permission",
-            format!("{:?}", permission),
-            CapabilityState::Ready,
-        );
-    }
-    if let Some(scan) = ctx.input.capability_ok(SCAN_WIFI_NETWORKS) {
-        state.wifi_networks = scan.networks;
-        state.log(
-            "Wi-Fi",
-            format!("{} network(s) visible", state.wifi_networks.len()),
-            CapabilityState::Ready,
-        );
     }
     if let Some(availability) = ctx.input.capability_ok(GET_BIOMETRIC_AVAILABILITY) {
         let status =
@@ -282,13 +202,6 @@ pub fn on_capability_succeeded(
         state.log(
             "Passkey",
             format!("assertion {} bytes", result.signature.len()),
-            CapabilityState::Complete,
-        );
-    }
-    if ctx.input.capability_ok(WRITE_CLIPBOARD_TEXT).is_some() {
-        state.log(
-            "Clipboard",
-            "Report summary copied",
             CapabilityState::Complete,
         );
     }

@@ -2,47 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCREENSHOT_DIR="${FISSION_SCREENSHOT_DIR:-$ROOT_DIR/.artifacts/screenshots/scripts/editor_e2e}"
-CONTROL_PORT="${FISSION_TEST_CONTROL_PORT:-9878}"
-
-mkdir -p "$SCREENSHOT_DIR"
-find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' -delete 2>/dev/null || true
-
-cleanup() {
-  echo "Cleaning up..."
-  pkill -f "target/debug/fission-editor" >/dev/null 2>&1 || true
-  lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-}
-trap cleanup EXIT
-
-# Kill stale processes
-pkill -f "target/debug/fission-editor" >/dev/null 2>&1 || true
-lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-sleep 1
-
-# Build editor
-echo "Building fission-editor..."
-cargo build -p fission-editor 2>&1 | tail -2
-
-# Start editor
-echo "Starting fission-editor on control port $CONTROL_PORT"
-FISSION_TEST_CONTROL_PORT="$CONTROL_PORT" "$ROOT_DIR/target/debug/fission-editor" "$ROOT_DIR" &
-editor_pid=$!
-
-# Wait for editor
-for i in $(seq 1 20); do
-  if curl -fs "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-echo "Editor ready"
-
-cmd() { curl -s -X POST "http://127.0.0.1:$CONTROL_PORT/cmd" -H "Content-Type: application/json" -d "$1"; }
-shot() {
-  local name="$1"
-  local path="$SCREENSHOT_DIR/${name}.png"
-  cmd "{\"cmd\":\"Screenshot\",\"path\":\"$path\"}"
-  echo "  Screenshot: $name.png"
-}
+source "$ROOT_DIR/scripts/lib/live_fixture.sh"
+fixture_prepare fission-editor
+fixture_launch "$TEST_DIR"
 
 # --- E2E Test Flow ---
 echo ""
@@ -54,10 +16,9 @@ sleep 2
 echo "1. Initial state"
 shot "01_initial"
 
-echo "2. Expand crates"
-cmd '{"cmd":"TapText","text":"crates"}'
+echo "2. Show project files"
 cmd '{"cmd":"Pump"}'
-shot "02_crates_expanded"
+shot "02_project_files"
 
 echo "3. Open Cargo.toml"
 cmd '{"cmd":"TapText","text":"Cargo.toml"}'
@@ -114,14 +75,7 @@ sleep 0.3
 cmd '{"cmd":"TapText","text":"Show Explorer"}'
 cmd '{"cmd":"Pump"}'
 sleep 0.5
-# Expand examples > editor > src
-cmd '{"cmd":"TapText","text":"examples"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.3
-# Look for "editor" directory (might need to scroll)
-cmd '{"cmd":"TapText","text":"editor"}'
-cmd '{"cmd":"Pump"}'
-sleep 0.3
+# Open the fixture source, not a file from the checkout.
 cmd '{"cmd":"TapText","text":"src"}'
 cmd '{"cmd":"Pump"}'
 sleep 0.3
@@ -145,7 +99,8 @@ for b in broken:
 
 # Quit
 cmd '{"cmd":"Quit"}'
-wait "$editor_pid" 2>/dev/null || true
+wait "$fixture_pid"
+fixture_pid=
 
 echo ""
 echo "=== Captured screenshots ==="

@@ -849,15 +849,6 @@ pub(super) fn draw_arrow_head(
     add_path(cx, root, &path, Some(Fill::Solid(fill)), None);
 }
 
-pub(super) fn treemap_weight(node: &crate::series::treemap::TreemapNode) -> f32 {
-    let child_total: f32 = node.children.iter().map(treemap_weight).sum();
-    if child_total > 0.0 {
-        child_total
-    } else {
-        node.value.max(0.0)
-    }
-}
-
 pub(super) fn treemap_depth(node: &crate::series::treemap::TreemapNode) -> usize {
     1 + node.children.iter().map(treemap_depth).max().unwrap_or(0)
 }

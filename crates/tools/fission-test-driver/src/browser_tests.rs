@@ -3,6 +3,26 @@ use crate::{Bounds, SemanticNode};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn only_worker_blob_bootstraps_are_exempt_from_page_network_idle() {
+    let request = |kind: &str, initiator: &str, url: &str| {
+        serde_json::json!({
+            "method": "Network.requestWillBeSent",
+            "params": {"type": kind, "initiator": {"type": initiator}, "request": {"url": url}}
+        })
+    };
+    let blob = "blob:http://localhost/9c52a876";
+    assert!(worker_blob_script(&request("Script", "other", blob)));
+    assert!(!worker_blob_script(&request("Script", "parser", blob)));
+    assert!(!worker_blob_script(&request("Fetch", "other", blob)));
+    assert!(!worker_blob_script(&request(
+        "Script",
+        "other",
+        "https://example.test/worker.js"
+    )));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn live_test_client_remains_send_and_sync_with_scoped_browser_deadlines() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<crate::LiveTestClient>();
@@ -328,6 +348,38 @@ fn browser_status_requires_explicit_live_bridge_signal() {
 
     assert!(status.test_bridge_ready);
     assert_eq!(status.renderer.as_deref(), Some("webgpu-vello"));
+}
+
+#[test]
+fn chromium_reload_invalidates_queries_but_does_not_make_mutations_replayable() {
+    // Chrome can discard the execution context between a successful readiness
+    // probe and submit(). CDP includes this message even for a normal reload.
+    let raw = CdpClient::command_result(
+        "Runtime.evaluate",
+        json!({"error":{"code":-32000,"message":"Inspected target navigated or closed"}}),
+    )
+    .unwrap_err();
+    let error = anyhow!("{raw}; recent Fission Web LiveTest stages: 364 1 -> 366 2")
+        .context("submitting a Fission browser test command over CDP");
+    assert!(is_transient_bridge_context_error(&error));
+    assert!(is_transient_bridge_readiness_error(&error));
+    assert!(bridge_command_is_safe_to_retry(&TestCommand::GetText {}));
+    assert!(!bridge_command_is_safe_to_retry(&TestCommand::Pump {}));
+    assert!(!bridge_command_is_safe_to_retry(
+        &TestCommand::TapSelector {
+            query: SelectorQuery::label("Increment"),
+        }
+    ));
+    for failure in [
+        "Runtime.evaluate: target closed",
+        r#"Runtime.evaluate: {"code":-32001,"message":"Inspected target navigated or closed"}"#,
+        r#"Runtime.evaluate: {"code":-32000,"message":"Target crashed"}"#,
+        r#"Page.navigate: {"code":-32000,"message":"Inspected target navigated or closed"}"#,
+        "CDP websocket closed",
+        "browser runtime evaluation failed: Error: Inspected target navigated or closed",
+    ] {
+        assert!(!is_transient_bridge_context_error(&anyhow!(failure)));
+    }
 }
 
 #[test]

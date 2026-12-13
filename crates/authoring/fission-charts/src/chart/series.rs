@@ -101,7 +101,7 @@ pub(super) fn render_series(
                 series_index,
             ),
             ResolvedSeries::Pie(pie) => {
-                render_pie(cx, root, pie, area, theme, animation, series_index)
+                render_pie(cx, root, pie, model, area, theme, animation, series_index)
             }
             ResolvedSeries::Boxplot(boxplot) => render_boxplot(
                 cx,

@@ -476,6 +476,28 @@ where
         self
     }
 
+    /// Opts in to cancellable native window-close requests.
+    ///
+    /// The handler runs in the requesting window's reducer. Leave the request
+    /// unanswered while presenting a prompt or saving, then resolve its exact
+    /// `request_id` through `WindowCommand::ResolveCloseRequest`. Without this
+    /// handler, native close behavior is unchanged.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    pub fn on_window_close_requested<H>(mut self, handler: H) -> Self
+    where
+        H: fission_core::registry::IntoHandler<S, fission_core::WindowCloseRequested>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.inner = self.inner.on_window_close_requested(handler);
+        self
+    }
+
     /// Registers the persistent reducer that mirrors host route changes into
     /// application state.
     pub fn with_route_handler(

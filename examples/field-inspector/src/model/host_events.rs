@@ -5,18 +5,19 @@ use super::*;
 pub fn on_deep_link_received(
     state: &mut FieldInspectorState,
     action: DeepLinkReceived,
-    _ctx: &mut ReducerContext<FieldInspectorState>,
+    ctx: &mut ReducerContext<FieldInspectorState>,
 ) {
-    apply_deep_link(state, action.link);
+    apply_deep_link(state, action.link, ctx);
 }
 
-fn apply_deep_link(state: &mut FieldInspectorState, link: DeepLink) {
+fn apply_deep_link(
+    state: &mut FieldInspectorState,
+    link: DeepLink,
+    ctx: &mut ReducerContext<FieldInspectorState>,
+) {
     state.last_deep_link = Some(link.clone());
     if let Some(order_id) = link.url.rsplit('/').next() {
-        if state.orders.iter().any(|order| order.id == order_id) {
-            state.selected_order_id = order_id.to_string();
-            state.panel = InspectorPanel::Overview;
-        }
+        inspection::change_order(state, order_id.to_string(), ctx);
     }
     state.log("Deep link", link.url, CapabilityState::Complete);
 }
@@ -24,12 +25,13 @@ fn apply_deep_link(state: &mut FieldInspectorState, link: DeepLink) {
 pub fn on_notification_response_received(
     state: &mut FieldInspectorState,
     action: NotificationResponseReceived,
-    _ctx: &mut ReducerContext<FieldInspectorState>,
+    ctx: &mut ReducerContext<FieldInspectorState>,
 ) {
     if let Some(link) = action.response.deep_link {
         apply_deep_link(
             state,
             DeepLink::new(link).source(DeepLinkSource::Notification),
+            ctx,
         );
     } else {
         state.log(

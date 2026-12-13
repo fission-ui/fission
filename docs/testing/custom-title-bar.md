@@ -4,6 +4,8 @@ The example is `examples/custom-title-bar`. Build it with:
 
 ```sh
 cargo build -p custom-title-bar --locked
+cargo test -p custom-title-bar --locked
+xvfb-run -a cargo test --locked -p custom-title-bar --test live_e2e -- --ignored --test-threads=1
 cargo test -p fission-core --lib --test window_drag_region --test button_focus_click --locked
 cargo test -p fission-shell-winit --lib --locked
 cargo check -p fission-shell-winit --features tray --locked
@@ -40,7 +42,7 @@ replace the compositor or infer native success from a reducer/UI label.
 ```sh
 python3 crates/shell/fission-shell-winit/tests/custom_title_bar_wayland.py \
   --binary "$PWD/target/debug/custom-title-bar" \
-  --output /tmp/fission-custom-title-bar-results
+  --output target/custom-title-bar-results
 ```
 
 Headless sessions can pass `--session-bus-address-file PATH` containing the
@@ -62,8 +64,8 @@ screenshot evidence, terminate the app, and stop the owned input session.
 Assertions:
 
 1. Native decorations are hidden.
-2. Native typing updates the embedded note without moving the window.
-3. The ordinary Increment button updates app state.
+2. Native Ctrl+A and typing replace the starter note without moving the window.
+3. The footer counts two words, excluding the note heading.
 4. Shift+Tab reaches Maximize; Enter maximizes. The compositor state and app's
    observed state/Restore label agree; a native click on Restore button padding leaves maximization.
 5. Native Space toggles Maximize/Restore and a literal space appears in the note.
@@ -77,7 +79,8 @@ Assertions:
    and pumps a completed native frame before the screenshot.
 10. Minimize sets the compositor's minimized state; compositor restoration makes
    the window usable again.
-11. Close exits successfully within ten seconds.
+11. Close offers a choice. Keep editing restores the same note. Close again,
+    choose Discard changes and verify a successful exit within ten seconds.
 
 ## Coverage boundary
 
@@ -89,7 +92,9 @@ does not supply a macOS resize fallback. Window managers may apply their own
 maximize/minimize policies. Physical GPU/CPU measurements for #256 are separate
 from this feature's compositor-state assertions.
 
-## Verified VM run
+## Historical VM run (before Scratchpad)
+
+These results apply to the previous title-bar fixture, not the current editor.
 
 Ubuntu 25.10, GNOME/Mutter 49, native Wayland, an ARM64 Linux VM and
 Mesa/llvmpipe. All eleven assertions passed with real OS input. The initial native

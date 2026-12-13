@@ -13,7 +13,7 @@ fission_component! {
         let height = if photo.compact { width * COMPACT_IMAGE_ASPECT_RATIO } else { EXPANDED_IMAGE_HEIGHT };
     } => Container(
         if let Some(bytes) = &state.photo_preview {
-            Image::memory(bytes.clone()).size(width, height).fit(ir_op::ImageFit::Cover).semantic_label("Captured evidence photo")
+            Image::memory(bytes.clone()).size(width, height).fit(ir_op::ImageFit::Cover).semantic_label(cx.view.tr("inspection.photo.alt"))
         } else {
             Image::network(order.asset.photo_url).size(width, height).fit(ir_op::ImageFit::Cover).semantic_label(order.asset.name)
         }

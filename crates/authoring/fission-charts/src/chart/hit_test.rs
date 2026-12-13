@@ -171,7 +171,9 @@ pub(super) fn hit_test_chart(
                 }
             }
             ResolvedSeries::Pie(pie) => {
-                if let Some(hit) = hit_test_pie(series_index, pie, area, point) {
+                if let Some(hit) =
+                    hit_test_pie(series_index, pie, PieRing::new(model, pie, area), point)
+                {
                     direct_hit = Some(hit);
                 }
             }
@@ -304,7 +306,7 @@ pub(super) fn nearest_cartesian_hit(
 pub(super) fn hit_test_pie(
     series_index: usize,
     pie: &crate::series::pie::PieSeries,
-    area: &ChartArea,
+    ring: PieRing,
     point: LayoutPoint,
 ) -> Option<ChartHit> {
     let total: f32 = pie.data.iter().map(|(_, value)| *value).sum();
@@ -312,22 +314,17 @@ pub(super) fn hit_test_pie(
         return None;
     }
 
-    let center = (
-        area.plot.x() + area.plot.width() * 0.45,
-        area.plot.y() + area.plot.height() * 0.52,
-    );
-    let max_r = area.plot.width().min(area.plot.height()) * 0.38;
-    let dx = point.x - center.0;
-    let dy = point.y - center.1;
-    let radius = (dx * dx + dy * dy).sqrt();
-    if radius > max_r {
+    let dx = point.x - ring.center.0;
+    let dy = point.y - ring.center.1;
+    let radius = dx.hypot(dy);
+    if radius < ring.inner {
         return None;
     }
-    let inner = pie.inner_radius.max(0.0).min(max_r * 0.85);
-    if radius < inner {
-        return None;
-    }
-
+    let max_value = pie
+        .data
+        .iter()
+        .map(|(_, value)| *value)
+        .fold(1.0_f32, f32::max);
     let mut angle = dy.atan2(dx);
     if angle < -std::f32::consts::PI / 2.0 {
         angle += std::f32::consts::TAU;
@@ -336,7 +333,10 @@ pub(super) fn hit_test_pie(
     for (idx, (label, value)) in pie.data.iter().enumerate() {
         let sweep = (*value / total) * std::f32::consts::TAU;
         let end = start + sweep;
-        if angle >= start && angle <= end {
+        if angle >= start
+            && angle <= end
+            && radius <= ring.radius(pie.rose_type.as_deref(), *value / max_value)
+        {
             let _ = label;
             return Some(ChartHit::series_item(
                 series_index,

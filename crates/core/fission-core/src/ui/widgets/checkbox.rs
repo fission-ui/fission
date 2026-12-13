@@ -254,7 +254,7 @@ impl Lower for Checkbox {
                         color: text_color,
                         underline: false,
                         locale: None,
-                        wrap: false,
+                        wrap: true,
                         caret_index: None,
                         caret_color: None,
                         caret_width: None,
@@ -275,7 +275,9 @@ impl Lower for Checkbox {
                         max_height: None,
                         padding: [tokens.spacing.s, 0.0, 0.0, 0.0],
                         flex_grow: 0.0,
-                        flex_shrink: 0.0,
+                        // Keep the indicator fixed. The label takes the
+                        // remaining width and can occupy multiple lines.
+                        flex_shrink: 1.0,
                         aspect_ratio: None,
                     }),
                 );

@@ -1,39 +1,32 @@
-use crate::api::WEATHER_JOB;
-use crate::components::app_compact::FieldInspectorCompact;
-use crate::components::app_expanded::FieldInspectorExpanded;
-use crate::model::{
-    on_weather_failed, on_weather_loaded, FieldInspectorState, WeatherFailed, WeatherLoaded,
-};
-use fission::core::{JobResource, ResourceKey};
+use super::hero::AppBar;
+use super::main_column::Inspection;
+use super::work_orders::WorkOrders;
+use crate::model::FieldInspectorState;
 use fission::prelude::*;
 
-const EXPANDED_BREAKPOINT: f32 = 1_100.0;
+const WIDE: f32 = 860.0;
+const RAIL: f32 = 328.0;
 
 fission_component! {
     pub FieldInspectorApp<FieldInspectorState>
     view(_app, state, cx) {
-        let request = state.weather_request();
-        let weather_ok = with_reducer!(cx.build, WeatherLoaded, on_weather_loaded);
-        let weather_err = with_reducer!(cx.build, WeatherFailed, on_weather_failed);
-
-        cx.build.with_resources(|resources| {
-            resources.job(
-                JobResource::new(
-                    ResourceKey::new("field-inspector.weather"),
-                    WEATHER_JOB,
-                    request.clone(),
-                )
-                .deps(request)
-                .on_ok(weather_ok)
-                .on_err(weather_err),
-            );
-        });
-
-        let expanded = cx.view.viewport_size().width >= EXPANDED_BREAKPOINT;
-    } =>
-    if expanded {
-        FieldInspectorExpanded
-    } else {
-        FieldInspectorCompact
-    }
+        let tokens = &cx.view.env().theme.tokens;
+        let compact = cx.view.viewport_size().width < WIDE;
+    } => Container(SafeArea(
+        id: WidgetId::explicit("field-inspector.safe-area"),
+        child: Column(children: [
+            AppBar(compact && !state.orders_visible),
+            if !compact {
+                Row(align_items: ir_op::AlignItems::Stretch, flex_grow: 1.0, children: [
+                    Container(Container(WorkOrders()).bg(tokens.colors.surface)).width(RAIL)
+                        .padding([0.0,1.0,0.0,0.0]).bg(tokens.colors.border),
+                    Container(Inspection(false)).flex_grow(1.0).flex_shrink(1.0),
+                ])
+            } else if state.orders_visible {
+                WorkOrders()
+            } else {
+                Inspection(true)
+            }
+        ]),
+    )).height_length(Length::percent(100.0)).width_length(Length::percent(100.0)).bg(tokens.colors.background)
 }

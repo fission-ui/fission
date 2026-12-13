@@ -1,26 +1,8 @@
-use fission_test_driver::{LiveTestClient, SelectorQuery};
-use std::net::TcpListener;
-use std::process::{Child, Command};
-
-fn reserve_control_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("bind ephemeral test port")
-        .local_addr()
-        .expect("read ephemeral test port")
-        .port()
-}
-
-fn launch_field_inspector(control_port: u16) -> Child {
-    let bin = std::env::var("CARGO_BIN_EXE_field-inspector")
-        .or_else(|_| std::env::var("CARGO_BIN_EXE_field_inspector"))
-        .unwrap_or_else(|_| "target/debug/field-inspector".to_string());
-    Command::new(bin)
-        .env("FISSION_TEST_CONTROL_PORT", control_port.to_string())
-        .env("FISSION_BACKGROUND_TEST", "1")
-        .env("FISSION_FIELD_INSPECTOR_DEMO_HOSTS", "1")
-        .spawn()
-        .expect("failed to launch field-inspector")
-}
+#![cfg(feature = "demo-hosts")]
+#[path = "../../../tests/support/desktop.rs"]
+mod desktop;
+use fission_test_driver::SelectorQuery;
+use std::process::Command;
 
 fn screenshot_dir() -> String {
     let dir = std::env::var("FISSION_SCREENSHOT_DIR").unwrap_or_else(|_| {
@@ -36,18 +18,51 @@ fn screenshot_dir() -> String {
 #[test]
 #[ignore]
 fn field_inspector_runs_capability_workflow_smoke() {
-    let control_port = reserve_control_port();
-    let mut child = launch_field_inspector(control_port);
-    let client = LiveTestClient::connect(control_port);
-    client
-        .wait_for_ready(15_000)
-        .expect("field-inspector did not start");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_field-inspector"));
+    command.env("FISSION_FIELD_INSPECTOR_DEMO_HOSTS", "1");
+    let fixture = desktop::DesktopFixture::launch(&mut command).unwrap();
+    let client = &fixture.client;
     client
         .simulate_resize(1360, 900)
         .expect("resize field-inspector");
     client
-        .assert_text_visible("Capability-driven field service")
-        .expect("hero should be visible");
+        .wait_for_text("Scan barcode", 5_000)
+        .expect("verification is the first task");
+    client
+        .tap_semantic_identifier("field-inspector.verify.barcode")
+        .expect("scan equipment");
+    client
+        .wait_for_text("1 of 5 complete", 5_000)
+        .expect("matched identity");
+    let tap = |id: &str| {
+        let query = SelectorQuery::semantic_identifier(id);
+        client.wait_for_selector(query.clone(), 5_000).unwrap();
+        client.scroll_into_view(query).unwrap();
+        client.tap_semantic_identifier(id).unwrap();
+    };
+    tap("field-inspector.panel.sensors");
+    tap("field-inspector.sensors.scan");
+    tap("field-inspector.sensors.connect.cold-room-7a");
+    tap("field-inspector.sensors.read");
+    client
+        .wait_for_text("3.8 °C", 5_000)
+        .expect("a temperature from the selected bridge");
+    client
+        .wait_for_text("2 of 5 complete", 5_000)
+        .expect("identity and sensor confirmed");
+    client
+        .scroll_into_view(SelectorQuery::semantic_identifier(
+            "field-inspector.panel.overview",
+        ))
+        .unwrap();
+    client
+        .tap_semantic_identifier("field-inspector.panel.overview")
+        .unwrap();
+    client
+        .scroll_into_view(SelectorQuery::semantic_identifier(
+            "field-inspector.action.start",
+        ))
+        .unwrap();
     client
         .tap_text("Start inspection")
         .expect("start inspection");
@@ -75,7 +90,7 @@ fn field_inspector_runs_capability_workflow_smoke() {
         ))
         .expect("scroll bluetooth result into view");
     client
-        .wait_for_text("1 nearby device(s)", 5_000)
+        .wait_for_text("connected to CMP-7A-2219", 5_000)
         .expect("bluetooth capability result should be rendered");
 
     let path = format!("{}/field_inspector_overview.png", screenshot_dir());
@@ -96,6 +111,5 @@ fn field_inspector_runs_capability_workflow_smoke() {
         .screenshot(&path)
         .expect("capture compact field inspector screenshot");
 
-    client.quit().expect("quit");
-    let _ = child.wait();
+    fixture.finish().expect("exit");
 }

@@ -593,6 +593,24 @@ mod tests {
     }
 
     #[test]
+    fn authored_web_entry_points_have_visible_previews() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("content/goals");
+        for goal in load_goals(root).unwrap() {
+            for step in &goal.steps {
+                // A prose-only conclusion can legitimately leave the previous
+                // preview in place. A new Web entry point should be playable.
+                if step.files.contains_key("preview/lib.rs") {
+                    assert!(
+                        step.preview,
+                        "{} / {} defines preview/lib.rs without a fission:preview marker",
+                        goal.meta.app, step.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn loads_all_goal_documents_in_stable_order() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("content/goals");
         let goals = load_goals(root).unwrap();

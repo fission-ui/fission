@@ -1,139 +1,50 @@
 use crate::api::Product;
-use crate::components::layout::{
-    PRODUCT_CARD_BORDER_WIDTH, PRODUCT_CARD_HOVER_OPACITY, PRODUCT_CARD_PRESSED_SCALE,
-    PRODUCT_CARD_SELECTED_BORDER_WIDTH, PRODUCT_CARD_TRANSITION_MS, PRODUCT_IMAGE_COMFORTABLE,
-    PRODUCT_IMAGE_COMPACT,
-};
 use crate::model::{on_product_selected, ProductBrowserState, ProductSelected};
-use fission::motion::MotionTransition;
 use fission::prelude::*;
 
-#[derive(Clone, Copy, Debug)]
-pub enum ProductCardDensity {
-    Compact,
-    Comfortable,
-}
-
 fission_component! {
-    pub ProductCard<ProductBrowserState> {
-        product: Product,
-        selected: bool,
-        density: ProductCardDensity,
-        instance: String,
-    } |component, _state, cx| {
+    pub(super) ProductCard<ProductBrowserState> { product: Product, width: f32 }
+    view(tile, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let compact = matches!(component.density, ProductCardDensity::Compact);
-        let image_size = if compact {
-            PRODUCT_IMAGE_COMPACT
-        } else {
-            PRODUCT_IMAGE_COMFORTABLE
-        };
-        let identifier = format!(
-            "product-browser.product.{}.{}",
-            component.instance,
-            component.product.id,
-        );
-    } =>
-        Pressable(
-            Container(
-                if compact {
-                    Row(
-                        gap: tokens.spacing.m,
-                        children: [
-                            ProductImage(component.product.thumbnail.clone(), image_size),
-                            ProductCardDetails(component.product.clone(), true),
-                        ],
-                    )
-                } else {
-                    Column(
-                        gap: tokens.spacing.m,
-                        children: [
-                            ProductImage(component.product.thumbnail.clone(), image_size),
-                            ProductCardDetails(component.product.clone(), false),
-                        ],
-                    )
-                },
-            )
-            .bg(tokens.colors.surface)
-            .border(
-                if component.selected {
-                    tokens.colors.primary
-                } else {
-                    tokens.colors.border
-                },
-                if component.selected {
-                    PRODUCT_CARD_SELECTED_BORDER_WIDTH
-                } else {
-                    PRODUCT_CARD_BORDER_WIDTH
-                },
-            )
-            .border_radius(tokens.radii.large)
-            .padding_all(tokens.spacing.m),
-        )
-        .id(WidgetId::explicit(&identifier))
-        .semantics_identifier(identifier)
-        .label(format!("Select {}", component.product.title))
+        let ty = &tokens.typography;
+        let product = &tile.product;
+        let identifier = format!("product-browser.product.{}", product.id);
+        let category = state.categories.data().and_then(|categories| {
+            categories.iter().find(|cat| cat.slug == product.category)
+        }).map_or_else(|| product.category.clone(), |cat| cat.name.clone());
+        let compact = tile.width < 310.0;
+        let height = tile.width.min(260.0);
+    } => Pressable(
+        Column(gap: tokens.spacing.xs, children: [
+            Container(Center(Image::network(product.thumbnail.clone())
+                .size(height,height).fit(ir_op::ImageFit::Contain)))
+                .width(tile.width).height(height).bg(tokens.colors.surface),
+            Row(gap: tokens.spacing.s, align_items: ir_op::AlignItems::Start, children: [
+                Container(Text(product.title.clone()).family(ty.font_family_serif.clone())
+                    .size(if compact {ty.body_large_size} else {ty.heading_size})
+                    .weight(ty.font_weight_bold).max_lines(2)).flex_grow(1.0).flex_shrink(1.0),
+                if !compact {
+                    Price(product.price)
+                }
+            ]),
+            Text(category).size(ty.body_medium_size).color(tokens.colors.text_secondary).max_lines(1),
+            if compact {
+                Price(product.price)
+            }
+        ]),
+    ).id(WidgetId::explicit(&identifier)).semantics_identifier(identifier)
+        .label(format!("{}, ${:.2}",product.title,product.price))
         .role(PressableRole::Button)
-        .on_press(with_reducer!(
-            cx.build,
-            ProductSelected(component.product.id),
-            on_product_selected,
-        ))
-        .hover(PressableStyle {
-            opacity: Some(PRODUCT_CARD_HOVER_OPACITY),
-            ..Default::default()
-        })
-        .pressed(PressableStyle {
-            scale: Some(PRODUCT_CARD_PRESSED_SCALE),
-            ..Default::default()
-        })
-        .transition(MotionTransition::ease_out(PRODUCT_CARD_TRANSITION_MS))
+        .on_press(with_reducer!(cx.build, ProductSelected(product.id), on_product_selected))
+        .hover(PressableStyle { opacity: Some(0.9), ..Default::default() })
+        .pressed(PressableStyle { scale: Some(0.99), ..Default::default() })
 }
 
 fission_component! {
-    ProductImage<ProductBrowserState> { source: String, size: f32 }
-    view(image, _state, _cx) {} =>
-        Image::network(image.source.clone())
-            .size(image.size, image.size)
-            .fit(ir_op::ImageFit::Contain)
-}
-
-fission_component! {
-    ProductCardDetails<ProductBrowserState> { product: Product, compact: bool }
-    view(details, _state, cx) {
+    pub(super) Price<ProductBrowserState> { amount: f64 }
+    view(price, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Column(
-            gap: if details.compact {
-                tokens.spacing.xs
-            } else {
-                tokens.spacing.s
-            },
-            children: [
-                Text(details.product.title.clone())
-                    .size(if details.compact {
-                        tokens.typography.label_large_size
-                    } else {
-                        tokens.typography.body_large_size
-                    })
-                    .weight(tokens.typography.font_weight_bold)
-                    .color(tokens.colors.text_primary)
-                    .max_lines(2),
-                Text(format!(
-                    "{} · {:.1} stars",
-                    details.product.category,
-                    details.product.rating,
-                ))
-                .size(tokens.typography.body_medium_size)
-                .color(tokens.colors.text_secondary)
-                .max_lines(1),
-                Text(format!("${:.2}", details.product.price))
-                    .size(tokens.typography.body_large_size)
-                    .weight(tokens.typography.font_weight_bold)
-                    .color(tokens.colors.primary),
-                Text(format!("{} in stock", details.product.stock))
-                    .size(tokens.typography.font_size_base)
-                    .color(tokens.colors.text_secondary),
-            ],
-        )
+    } => Text(format!("${:.2}", price.amount)).family(tokens.typography.font_family_serif.clone())
+        .size(tokens.typography.body_large_size)
+        .weight(tokens.typography.font_weight_bold).color(tokens.colors.primary)
 }

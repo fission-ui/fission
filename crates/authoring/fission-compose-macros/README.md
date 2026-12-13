@@ -15,7 +15,7 @@ The macro deliberately leaves Rust responsible for names and types:
 
 The crate does not inspect types in another crate, generate widget builders or maintain a component registry. That boundary is intentional: built-in, application and third-party widgets all follow one authoring contract, and compiler errors remain the authority when a symbol or field does not exist.
 
-See the [Compose guide](https://fission.rs/compose/) for the public syntax and the [`compose` example](https://github.com/fission-ui/fission/tree/main/examples/compose) for routes, bindings, state scopes, internationalisation and tests.
+See the [Compose guide](https://fission.rs/compose/) for the public syntax and [My tasks](https://github.com/fission-ui/fission/tree/main/examples/todo-design-system) for bindings, keyed lists, translations and tests.
 
 ## Development
 

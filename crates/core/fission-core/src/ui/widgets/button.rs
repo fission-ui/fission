@@ -1668,6 +1668,16 @@ impl Lower for Button {
                             .map(Length::points),
                         min_height: resolved_min_height.map(Length::points),
                         padding: Some(layout_padding.map(Length::points)),
+                        // A StyledBox defaults to Start and lays its child
+                        // out at its natural size. Position the whole label
+                        // group in the resolved button, not just within that
+                        // group. Edge alignment is handled by the inner row.
+                        alignment: match self.content_align {
+                            ButtonContentAlign::Center => fission_ir::op::BoxAlignment::Center,
+                            ButtonContentAlign::Start | ButtonContentAlign::End => {
+                                fission_ir::op::BoxAlignment::Stretch
+                            }
+                        },
                         ..BoxStyle::default()
                     },
                     flex_grow: self.flex_grow,

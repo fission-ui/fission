@@ -19,7 +19,7 @@ Run these commands from the Fission workspace root. Use the project's configured
 shared Cargo target; do not create another target directory to work around a
 build lock. Install the `wasm32-unknown-unknown` Rust target and the
 `wasm-bindgen-cli` version matching `wasm-bindgen` in the workspace `Cargo.lock`.
-The showcase script still requires `wasm-pack`; tutorial packaging does not.
+The showcase and the tutorial previews share this CLI. Neither needs `wasm-pack`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -30,8 +30,10 @@ fission site build --project-dir docs2
 fission site serve --project-dir docs2 --port 6467 --startup-timeout-seconds 3600
 ```
 
-The showcase script stages the real `examples/showcase` Web app under
-`generated-assets/showcase-app`. The site build then extracts cumulative tutorial
+The showcase script stages the real `docs2/showcase` Web app under
+`docs2/generated-assets/showcase-app`. If it finds output from the old
+`wasm-pack` build it moves that package into the Cargo target first, so unused
+gallery code isn't served alongside the seven apps. The site build then extracts cumulative tutorial
 sources, compiles and packages their Web previews, renders the routes and checks
 internal links. Its output is `docs2/dist/site`, as configured in `fission.toml`.
 
@@ -50,6 +52,14 @@ separate generated workspaces. Cargo compiles uncached previews in release mode 
 `wasm-bindgen` packages those exact artifacts for the browser. Packaging does not
 invoke Cargo again.
 
+Two steps can have different explanations and exactly the same code. Each gets
+its own page and bootstrap under `generated-assets/tutorials/<app>/<step>/`,
+but both load the same JavaScript and Wasm from
+`generated-assets/tutorial-packages/<version>/`. Serve both directories from
+the site root. Sharing a package doesn't share the running app or its SQLite
+database across tutorials. A full build retires unused published versions;
+building just one app leaves the others alone.
+
 The normal tutorial build does not run Binaryen's additional `wasm-opt` pass.
 Rust release optimisation remains enabled. To request the additional pass,
 install `wasm-opt` and opt in explicitly:
@@ -66,7 +76,8 @@ build; it does not silently become a normal package.
 
 Compilation and packaging have separate limits:
 
-- `FISSION_TUTORIAL_BUILD_PARALLELISM` controls Cargo compilation jobs (default `2`).
+- `FISSION_TUTORIAL_BUILD_PARALLELISM` controls Cargo compilation jobs for both
+  Static site and Web checkpoints (default `2`). The two builds run in sequence.
 - `FISSION_TUTORIAL_PACKAGE_PARALLELISM` controls concurrent packaging workers
   (default `2`).
 

@@ -1,0 +1,17 @@
+{
+  "flow.title": "Flujo",
+  "flow.edit": "Editar",
+  "flow.preview": "Vista previa",
+  "flow.reset": "Restablecer",
+  "flow.source": "Origen",
+  "flow.transform": "Transformar",
+  "flow.output": "Salida",
+  "flow.source.detail": "Captar eventos",
+  "flow.transform.detail": "Normalizar datos",
+  "flow.output.detail": "Publicar resultados",
+  "flow.selected": "Selección: {name}",
+  "flow.several": "Selección: {n}",
+  "flow.navigate": "Desplaza o amplía",
+  "flow.none": "Elige un paso",
+  "flow.connection": "Conexión seleccionada"
+}

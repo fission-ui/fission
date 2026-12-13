@@ -3,13 +3,13 @@ use crate::model::FieldInspectorState;
 use fission::prelude::*;
 
 fission_component! {
-    pub SectionHeader<FieldInspectorState> { title: &'static str, body: &'static str }
+    pub SectionHeader<FieldInspectorState> { title: String, body: String }
     view(header, _state, cx) {} =>
         Column(
             gap: cx.view.env().theme.tokens.spacing.xs,
             children: [
-                TitleText(header.title.to_string(), TitleScale::Section),
-                MutedText(header.body.to_string()),
+                TitleText(header.title.clone(), TitleScale::Section),
+                MutedText(header.body.clone()),
             ],
         )
 }

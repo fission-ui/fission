@@ -14,6 +14,10 @@ permissions:
 jobs:
   cli:
     name: CLI platform script tests
+    env:
+      # Link all native regression fixtures once, without bulky debug objects.
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     if: >-
       github.event_name != 'pull_request' ||
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.pull_request.author_association)
@@ -31,7 +35,23 @@ jobs:
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/*.yml
 
       - name: Install Linux native build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config mesa-vulkan-drivers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev pkg-config mesa-vulkan-drivers xvfb xauth \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+
+      - name: Check desktop test runtime libraries
+        run: |
+          # Winit opens X11 and XKB at runtime. A successful link does not test them.
+          python3 - <<'PY'
+          import ctypes
+          for library in (
+              "libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6",
+              "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libvulkan.so.1",
+          ):
+              ctypes.CDLL(library)
+          PY
 
       - name: Check CLI dependency boundaries
         run: ./scripts/check_command_dependency_boundaries.sh
@@ -73,8 +93,38 @@ jobs:
             --test window_drag_region --test button_focus_click \
             --test button_recipe_motion --test button_loading \
             --test control_recipe_fidelity --test focus_visible
-          cargo test --locked -p fission-shell-winit --lib window_controls::desktop::tests
-          cargo check --locked -p custom-title-bar
+          cargo test --locked -p fission-shell-winit --lib window_controls::desktop
+
+      - name: Test the examples, surface contracts and gallery regressions
+        run: |
+          export FISSION_CHART_PACKETS
+          FISSION_CHART_PACKETS=$(mktemp -d "$RUNNER_TEMP/chart-packets.XXXXXXXX")
+          fixtures=(
+            -p fission-regressions -p fission-charts
+            -p chart-gallery -p animation-gallery -p icons_gallery -p widget-gallery
+            -p text-lab -p inbox -p terminal -p fission-editor -p motion-memory-repro
+            -p mobile-smoke -p web-smoke -p pokemon-card-store
+            -p scene2d-qualification -p scene3d-qualification
+            -p counter -p todo-design-system -p custom-title-bar -p field-inspector
+            -p interactive-canvas-example -p product-browser -p store-sqlite -p example-showcase
+          )
+          cargo test --locked "${fixtures[@]}"
+          # Same packages and features, so the eight display checks reuse the
+          # compiled binaries. No hardware-only, capture-writing or online tests.
+          xvfb-run -a -s '-screen 0 1600x1080x24 -nolisten tcp' \
+            cargo test --locked "${fixtures[@]}" --test live_e2e -- \
+              --ignored --test-threads=1 --exact \
+              sidebar_scroll_reaches_lower_entries \
+              reselecting_after_a_resize_replaces_the_plot \
+              large_scroll_changes_the_first_visible_icon_label \
+              animation_gallery_initial_cards_are_painted \
+              slider_track_click_uses_the_full_visible_width \
+              dirty_note_survives_native_and_custom_close_until_discarded \
+              resizing_a_pending_prompt_keeps_the_cancel_target_and_note \
+              unedited_note_accepts_the_native_close_without_a_prompt
+          # Read back the exact scenes from the gallery on Mesa at two sizes.
+          cargo test --locked -p fission-shell-winit --features three-d --lib \
+            surface_blitter::tests -- --include-ignored --test-threads=1
 
       - name: Test layout and display-only text breaks
         run: |
@@ -90,7 +140,6 @@ jobs:
 
       - name: Test presenter pixels and asynchronous job cancellation
         run: |
-          cargo test --locked -p fission-shell-winit --lib surface_blitter::tests
           cargo test --locked -p fission-shell-winit --lib offscreen::tests
           cargo test --locked -p fission-core --test effect_cancellation
           cargo test --locked -p fission-shell --test async_host --test service_serialization
@@ -104,9 +153,6 @@ jobs:
 
       - name: Test generated platform scripts and the default Terminal shell
         run: cargo test --locked -p cargo-fission -p fission-shell-terminal
-
-      - name: Test release tutorial examples and API parity
-        run: cargo test --locked -p compose-example --test release_post
 
   serving-windows:
     name: Windows owned serving paths
@@ -160,16 +206,16 @@ jobs:
         run: cargo install wasm-pack --version 0.13.1 --locked
 
       - name: Diagnose web toolchain
-        run: cargo run -p cargo-fission --bin fission -- doctor web --project-dir examples/web-smoke
+        run: cargo run -p cargo-fission --bin fission -- doctor web --project-dir tests/apps/web-smoke
 
       - name: Build web-smoke wasm package
         env:
           FISSION_WEB_TEST_CONTROL: '1'
-        run: ./examples/web-smoke/platforms/web/build-wasm.sh
+        run: ./tests/apps/web-smoke/platforms/web/build-wasm.sh
 
       - name: Qualify browser text, test bridge and WebGPU captures
         run: |
-          python3 -m http.server 8126 --bind 127.0.0.1 --directory examples/web-smoke/platforms/web &
+          python3 -m http.server 8126 --bind 127.0.0.1 --directory tests/apps/web-smoke/platforms/web &
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           FISSION_WEB_SMOKE_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
@@ -241,14 +287,13 @@ jobs:
       - name: Build widget quality gallery Web package
         env:
           FISSION_WEB_TEST_CONTROL: '1'
-        run: ./examples/widget-gallery/platforms/web/build-wasm.sh
+        run: ./tests/apps/widget-gallery/platforms/web/build-wasm.sh
 
       # Browser page capture cannot currently read the headless WebGPU swap
       # chain reliably. Keep the renderer baseline suite available as a manual
       # diagnostic until #227 supplies renderer-owned Web readback; do not turn
       # uniformly black captures into approved goldens.
-      - name: Run widget quality structural audit
-        run: cargo test --locked -p widget-gallery --test visual_audit
+      # The structural audit now runs once in the native regression suite.
 
   android:
     name: Android package smoke
@@ -300,10 +345,10 @@ jobs:
             "ndk;${ANDROID_NDK_VERSION}"
 
       - name: Diagnose Android toolchain
-        run: cargo run -p cargo-fission --bin fission -- doctor android --project-dir examples/mobile-smoke --strict
+        run: cargo run -p cargo-fission --bin fission -- doctor android --project-dir tests/apps/mobile-smoke --strict
 
       - name: Enable Android filesystem capability smoke coverage
-        run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir examples/mobile-smoke
+        run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir tests/apps/mobile-smoke
 
       - name: Check mobile-smoke for Android
         run: |
@@ -321,7 +366,7 @@ jobs:
         run: |
           export ANDROID_NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
           ./platforms/android/package-apk.sh
-        working-directory: examples/mobile-smoke
+        working-directory: tests/apps/mobile-smoke
 
   ios:
     name: iOS simulator and device compile
@@ -341,7 +386,7 @@ jobs:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
 
       - name: Diagnose iOS toolchain
-        run: cargo run -p cargo-fission --bin fission -- doctor ios --project-dir examples/mobile-smoke --strict
+        run: cargo run -p cargo-fission --bin fission -- doctor ios --project-dir tests/apps/mobile-smoke --strict
 
       - name: Test macOS file access, shortcuts, and native window routing
         run: |
@@ -351,7 +396,7 @@ jobs:
             --test macos_reopen_native -- --run-native-reopen
 
       - name: Enable iOS filesystem capability smoke coverage
-        run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir examples/mobile-smoke
+        run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir tests/apps/mobile-smoke
 
       - name: Check mobile-smoke for iOS simulator
         run: cargo check -p mobile-smoke --target aarch64-apple-ios-sim
@@ -365,5 +410,7 @@ jobs:
           cargo check -p fission --target aarch64-apple-ios --no-default-features --features ios,game,scene2d,scene3d
 
       - name: Package mobile-smoke simulator app
-        run: ./platforms/ios/package-sim.sh
-        working-directory: examples/mobile-smoke
+        run: |
+          bundle=$(./platforms/ios/package-sim.sh)
+          cmp assets/app-icon.png "$bundle/AppIcon.png"
+        working-directory: tests/apps/mobile-smoke

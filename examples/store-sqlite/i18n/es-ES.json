@@ -1,0 +1,12 @@
+{
+  "projects.title": "Proyectos",
+  "projects.name": "Nombre del proyecto",
+  "projects.create": "Crear",
+  "projects.recent": "RECIENTES",
+  "projects.empty": "Dale un nombre a tu primer proyecto.",
+  "projects.failed": "No se pudieron cargar tus proyectos.",
+  "projects.retry": "Reintentar",
+  "projects.ready": "Guardado localmente",
+  "projects.loading": "Cargando proyectos…",
+  "projects.saving": "Guardando…"
+}

@@ -151,6 +151,9 @@ impl InfiniteCanvas {
             .normalized();
         let viewport = cx
             .layout()
+            // This snapshot precedes the current layout. A larger viewport
+            // would cull the newly visible grid and edges for an entire frame.
+            .filter(|layout| layout.viewport_size == cx.env().viewport_size)
             .and_then(|layout| layout.get_node_rect(canvas_id))
             .map(|rect| rect.size)
             .unwrap_or(cx.env().viewport_size);

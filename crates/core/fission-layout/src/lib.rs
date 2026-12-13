@@ -3535,7 +3535,6 @@ impl LayoutEngine {
                     let mut measured: Vec<FlexChildEntry> = Vec::new();
                     let mut growth = Vec::new();
                     let mut nonflex_main = 0.0f32;
-                    let mut max_child_cross = 0.0f32;
                     let treat_flex_as_nonflex = !main_bounded;
 
                     for child_id in &flow_children {
@@ -3656,13 +3655,7 @@ impl LayoutEngine {
                         } else {
                             child_size.height
                         };
-                        let child_cross = if is_row {
-                            child_size.height
-                        } else {
-                            child_size.width
-                        };
                         nonflex_main += child_main;
-                        max_child_cross = max_child_cross.max(child_cross);
                         measured.push(FlexChildEntry {
                             id: *child_id,
                             size: child_size,
@@ -3721,12 +3714,6 @@ impl LayoutEngine {
                             false,
                             depth + 1,
                         )?;
-                        let child_cross = if is_row {
-                            child_size.height
-                        } else {
-                            child_size.width
-                        };
-                        max_child_cross = max_child_cross.max(child_cross);
                         entry.size = child_size;
                         entry.constraints = child_constraints;
                     }
@@ -3878,7 +3865,16 @@ impl LayoutEngine {
                         }
                     }
 
-                    let container_cross = max_child_cross.max(min_cross);
+                    // A narrower final allocation can wrap a label onto more lines.
+                    // Use the remeasured children, not their intrinsic cross sizes,
+                    // so paint, hit testing and the next row agree on the bounds.
+                    let container_cross = measured.iter().fold(min_cross, |extent, entry| {
+                        extent.max(if is_row {
+                            entry.size.height
+                        } else {
+                            entry.size.width
+                        })
+                    });
                     let size = if is_row {
                         local.constrain(LayoutSize::new(
                             container_main + padding[0] + padding[1],

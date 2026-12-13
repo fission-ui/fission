@@ -5,14 +5,14 @@ use crate::api::{
 use fission::prelude::*;
 
 const PRODUCT_LIMIT: u32 = 30;
-const REFRESH_TRIGGER: f32 = 80.0;
+pub(crate) const REFRESH_TRIGGER: f32 = 80.0;
 
 #[derive(Debug, Clone)]
 pub struct ProductBrowserState {
     pub query: String,
     pub selected_category: Option<String>,
     pub selected_product_id: Option<u64>,
-    pub compact_detail_open: bool,
+    pub categories_open: bool,
     pub products: AsyncSnapshot<ProductPage, ApiError>,
     pub categories: AsyncSnapshot<Vec<ProductCategory>, ApiError>,
     pub product_generation: u64,
@@ -30,7 +30,7 @@ impl Default for ProductBrowserState {
             query: String::new(),
             selected_category: None,
             selected_product_id: None,
-            compact_detail_open: false,
+            categories_open: false,
             products: AsyncSnapshot::waiting(),
             categories: AsyncSnapshot::waiting(),
             product_generation: 0,
@@ -86,7 +86,7 @@ pub fn on_search_changed(
     state.query = change.new_text.clone();
     state.selected_category = None;
     state.selected_product_id = None;
-    state.compact_detail_open = false;
+    state.categories_open = false;
     state.refresh_status = RefreshIndicatorStatus::Inactive;
     state.pulled_extent = 0.0;
     state.restart_products();
@@ -94,9 +94,11 @@ pub fn on_search_changed(
 
 #[fission_reducer(CategorySelected)]
 pub fn on_category_selected(state: &mut ProductBrowserState, category: Option<String>) {
+    // The API has separate search and category endpoints, not a combined filter.
+    state.query.clear();
     state.selected_category = category;
     state.selected_product_id = None;
-    state.compact_detail_open = false;
+    state.categories_open = false;
     state.refresh_status = RefreshIndicatorStatus::Inactive;
     state.pulled_extent = 0.0;
     state.restart_products();
@@ -105,12 +107,17 @@ pub fn on_category_selected(state: &mut ProductBrowserState, category: Option<St
 #[fission_reducer(ProductSelected)]
 pub fn on_product_selected(state: &mut ProductBrowserState, product_id: u64) {
     state.selected_product_id = Some(product_id);
-    state.compact_detail_open = true;
+    state.categories_open = false;
 }
 
 #[fission_reducer(CloseProductDetail)]
 pub fn on_close_product_detail(state: &mut ProductBrowserState) {
-    state.compact_detail_open = false;
+    state.selected_product_id = None;
+}
+
+#[fission_reducer(ToggleCategories)]
+pub fn toggle_categories(state: &mut ProductBrowserState) {
+    state.categories_open = !state.categories_open;
 }
 
 #[fission_reducer(ProductsLoaded)]
@@ -119,9 +126,6 @@ pub fn on_products_loaded(
     ctx: &mut ReducerContext<ProductBrowserState>,
 ) {
     if let Some(page) = ctx.input.job_ok(PRODUCTS_JOB) {
-        if state.selected_product_id.is_none() {
-            state.selected_product_id = page.products.first().map(|product| product.id);
-        }
         state.products = AsyncSnapshot::with_data(AsyncConnectionState::Done, page);
         state.refresh_status = RefreshIndicatorStatus::Inactive;
         state.pulled_extent = 0.0;
@@ -214,6 +218,10 @@ pub fn on_pull_canceled(state: &mut ProductBrowserState) {
 
 #[fission_reducer(RefreshProducts)]
 pub fn on_refresh_products(state: &mut ProductBrowserState) {
+    state.categories_open = false;
+    state.selected_product_id = None;
+    state.category_generation = state.category_generation.saturating_add(1);
+    state.categories = AsyncSnapshot::waiting();
     state.refresh_status = RefreshIndicatorStatus::Refreshing;
     state.pulled_extent = REFRESH_TRIGGER;
     state.restart_products();
