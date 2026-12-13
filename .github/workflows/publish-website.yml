@@ -103,9 +103,6 @@ jobs:
       - name: Install Linux native build dependencies
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
 
-      - name: Install wasm-pack
-        run: cargo install wasm-pack --version 0.13.1 --locked
-
       - name: Configure GitHub Pages
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
@@ -173,28 +170,18 @@ jobs:
 
       - name: Verify showcase static deployment boundary
         run: |
-          tree=$(cargo tree -p example-showcase --target wasm32-unknown-unknown --locked)
-          for package in fission-shell-server pokemon-card-store product-browser field-inspector fission-editor embed-video embed-webview terminal; do
-            if grep -Eq "[[:space:]]${package} v" <<<"$tree"; then
-              echo "The GitHub Pages showcase must not depend on ${package}." >&2
-              exit 1
-            fi
-          done
+          tree=$(cargo tree -p example-showcase --target wasm32-unknown-unknown --locked --edges normal,build)
+          if grep -E '/tests/(apps/|regressions[)/])|[[:space:]]fission-shell-server v' <<<"$tree"; then
+            echo "The public showcase must not depend on regression fixtures or the SSR shell." >&2
+            exit 1
+          fi
 
       - name: Build interactive Fission showcase
         env:
           FISSION_WEB_PROFILE: release
           # Share Web dependency output with the tutorial apps, not host tools.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/tutorial-wasm
-        run: ./examples/showcase/platforms/web/build-wasm.sh
-
-      - name: Stage interactive showcase with website assets
-        run: |
-          mkdir -p docs2/generated-assets/showcase-app/pkg
-          cp examples/showcase/platforms/web/index.html docs2/generated-assets/showcase-app/index.html
-          cp examples/showcase/platforms/web/bootstrap.mjs docs2/generated-assets/showcase-app/bootstrap.mjs
-          cp examples/showcase/platforms/web/app-icon.png docs2/generated-assets/showcase-app/app-icon.png
-          cp -R examples/showcase/platforms/web/pkg/. docs2/generated-assets/showcase-app/pkg/
+        run: ./scripts/build_docs2_showcase_app.sh
 
       - name: Build and verify docs2 showcase route
         id: docs2-build

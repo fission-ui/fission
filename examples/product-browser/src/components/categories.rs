@@ -1,164 +1,56 @@
-use crate::api::{ApiError, ProductCategory};
-use crate::components::category_entry::CategoryEntry;
-use crate::components::layout::{
-    CATEGORY_RAIL_MAX_WIDTH, CATEGORY_RAIL_MIN_WIDTH, CATEGORY_RAIL_PERCENT,
-};
-use crate::model::{on_category_selected, CategorySelected, ProductBrowserState};
+use crate::model::*;
 use fission::prelude::*;
+use fission::theme::ComponentSize;
+
+const QUICK_PICKS: usize = 3;
 
 fission_component! {
-    pub CategoryRail<ProductBrowserState> {
-        snapshot: AsyncSnapshot<Vec<ProductCategory>, ApiError>,
-        instance: &'static str,
-    } |component, _state, cx| {
+    pub(super) Categories<ProductBrowserState> { compact: bool, width: f32 }
+    view(bar, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let compact = component.instance == "compact";
-    } =>
-        Container(
-            if compact {
-                CategoryRailContent(
-                    component.snapshot.clone(),
-                    component.instance,
-                    true,
-                )
-            } else {
-                Scroll(
-                    id: WidgetId::explicit("product-browser.categories.expanded.scroll"),
-                    flex_grow: 1.0,
-                    child: CategoryRailContent(
-                        component.snapshot.clone(),
-                        component.instance,
-                        false,
-                    ),
-                )
-            },
-        )
-        .padding_lengths(Length::all(Length::points(tokens.spacing.m)))
-        .bg(tokens.colors.surface)
-        .border(tokens.colors.border, 1.0)
-        .border_radius(tokens.radii.large)
-        .flex_shrink(0.0)
-        .width_length(if compact {
-            Length::percent(100.0)
-        } else {
-            Length::clamp(
-                Length::points(CATEGORY_RAIL_MIN_WIDTH),
-                Length::percent(CATEGORY_RAIL_PERCENT),
-                Length::points(CATEGORY_RAIL_MAX_WIDTH),
-            )
-        })
-}
-
-fission_component! {
-    CategoryRailContent<ProductBrowserState> {
-        snapshot: AsyncSnapshot<Vec<ProductCategory>, ApiError>,
-        instance: &'static str,
-        compact: bool,
-    } |component, state, cx| {
-        let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Column(
-            gap: tokens.spacing.s,
-            children: [
-                Text(cx.view.tr("product_browser.categories.title"))
-                    .size(tokens.typography.body_medium_size)
-                    .weight(tokens.typography.font_weight_bold)
-                    .color(tokens.colors.text_primary),
-                if component.compact {
-                    Row(
-                        id: WidgetId::explicit("product-browser.categories.compact.list"),
-                        gap: tokens.spacing.s,
-                        wrap: ir_op::FlexWrap::Wrap,
-                        children: [
-                            CategoryEntry(
-                                cx.view.tr("product_browser.categories.all"),
-                                with_reducer!(
-                                    cx.build,
-                                    CategorySelected(None),
-                                    on_category_selected,
-                                ),
-                                state.selected_category.is_none(),
-                                format!(
-                                    "product-browser.category.{}.all",
-                                    component.instance,
-                                ),
-                            ),
-                            if component.snapshot.connection_state == AsyncConnectionState::Waiting {
-                                Text(cx.view.tr("product_browser.categories.loading"))
-                                    .size(tokens.typography.body_medium_size)
-                                    .color(tokens.colors.text_secondary)
-                            } else if component.snapshot.has_error() {
-                                Text(cx.view.tr("product_browser.categories.unavailable"))
-                                    .size(tokens.typography.body_medium_size)
-                                    .color(tokens.colors.text_secondary)
-                            } else if let Some(categories) = component.snapshot.data() {
-                                for category in categories.iter().cloned() {
-                                    CategoryEntry(
-                                        category.name.clone(),
-                                        with_reducer!(
-                                            cx.build,
-                                            CategorySelected(Some(category.slug.clone())),
-                                            on_category_selected,
-                                        ),
-                                        state.selected_category == Some(category.slug.clone()),
-                                        format!(
-                                            "product-browser.category.{}.{}",
-                                            component.instance,
-                                            category.slug,
-                                        ),
-                                        key: category.slug.clone(),
-                                    )
-                                },
-                            },
-                        ],
+        let mut choices = vec![(None, cx.view.tr("product_browser.categories.all"))];
+        if let Some(items) = state.categories.data() {
+            choices.extend(items.iter().map(|cat| (Some(cat.slug.clone()), cat.name.clone())));
+        }
+        let split = if bar.compact { 0 } else { choices.len().min(1 + QUICK_PICKS) };
+        let (picks, other) = choices.split_at(split);
+        let selected = other.iter().find(|(slug, _)| *slug == state.selected_category);
+        let trigger = match selected {
+            Some((_, name)) => SelectTrigger::new(name.clone()),
+            None => SelectTrigger::placeholder(cx.view.tr("product_browser.categories.more")),
+        }.size(if bar.compact { ComponentSize::Xl } else { ComponentSize::Md })
+            .semantics_identifier("product-browser.category.open");
+        let options = other.iter().map(|(slug, label)| {
+            SelectOption::option(label.clone(), state.selected_category == *slug)
+                .semantics_identifier(format!("product-browser.category.{}", slug.as_deref().unwrap_or("all")))
+                .on_select(cx.build.bind(CategorySelected(slug.clone()), reduce!(on_category_selected)))
+                .into()
+        }).collect();
+    } => if state.categories.has_error() {
+        Text(cx.view.tr("product_browser.categories.unavailable")).color(tokens.colors.error)
+    } else if state.categories.data().is_none() {
+        Text(cx.view.tr("product_browser.categories.loading")).color(tokens.colors.text_secondary)
+    } else {
+        Row(gap: tokens.spacing.s, wrap: ir_op::FlexWrap::Wrap,
+            align_items: ir_op::AlignItems::Center, children: [
+                for (slug, label) in picks {
+                    Button(
+                        size: ComponentSize::Lg,
+                        key: slug.as_deref().unwrap_or("all").to_string(),
+                        variant: if *slug == state.selected_category { ButtonVariant::Filled } else { ButtonVariant::SecondaryGray },
+                        on_press: with_reducer!(cx.build, CategorySelected(slug.clone()), on_category_selected),
+                        child: Text(label.clone()).max_lines(1),
+                    ).semantics_identifier(format!("product-browser.category.{}",slug.as_deref().unwrap_or("all")))
+                }
+                if !other.is_empty() {
+                    SelectLayout::new(
+                        WidgetId::explicit("product-browser.categories"),
+                        trigger, SelectContent::new(options),
                     )
-                } else {
-                    Column(
-                        gap: tokens.spacing.s,
-                        children: [
-                            CategoryEntry(
-                                cx.view.tr("product_browser.categories.all"),
-                                with_reducer!(
-                                    cx.build,
-                                    CategorySelected(None),
-                                    on_category_selected,
-                                ),
-                                state.selected_category.is_none(),
-                                format!(
-                                    "product-browser.category.{}.all",
-                                    component.instance,
-                                ),
-                            ),
-                            if component.snapshot.connection_state == AsyncConnectionState::Waiting {
-                                Text(cx.view.tr("product_browser.categories.loading"))
-                                    .size(tokens.typography.body_medium_size)
-                                    .color(tokens.colors.text_secondary)
-                            } else if component.snapshot.has_error() {
-                                Text(cx.view.tr("product_browser.categories.unavailable"))
-                                    .size(tokens.typography.body_medium_size)
-                                    .color(tokens.colors.text_secondary)
-                            } else if let Some(categories) = component.snapshot.data() {
-                                for category in categories.iter().cloned() {
-                                    CategoryEntry(
-                                        category.name.clone(),
-                                        with_reducer!(
-                                            cx.build,
-                                            CategorySelected(Some(category.slug.clone())),
-                                            on_category_selected,
-                                        ),
-                                        state.selected_category == Some(category.slug.clone()),
-                                        format!(
-                                            "product-browser.category.{}.{}",
-                                            component.instance,
-                                            category.slug,
-                                        ),
-                                        key: category.slug.clone(),
-                                    )
-                                },
-                            },
-                        ],
-                    )
-                },
-            ],
-        )
+                    .open(state.categories_open)
+                    .on_toggle(with_reducer!(cx.build, ToggleCategories, toggle_categories))
+                    .width(if bar.compact { bar.width } else { 200.0 })
+                }
+            ])
+    }
 }

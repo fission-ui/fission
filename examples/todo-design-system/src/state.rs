@@ -2,12 +2,16 @@
 
 use fission::prelude::*;
 
-type Cx<'a, 'b, 'c> = ReducerContext<'a, 'b, 'c, TodoState>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TaskTitle {
+    Suggested(&'static str),
+    Written(String),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TodoItem {
     pub(crate) id: usize,
-    pub(crate) title: String,
+    pub(crate) title: TaskTitle,
     pub(crate) done: bool,
 }
 
@@ -17,23 +21,21 @@ pub struct TodoState {
     pub(crate) draft: String,
     pub(crate) items: Vec<TodoItem>,
     pub(crate) theme_mode: DesignMode,
-    /// Set when another app, such as the example showcase, mounts the todo list.
-    /// The host then picks light or dark, so the app hides its own switch.
-    pub(crate) embedded: bool,
 }
 
 impl Default for TodoState {
     fn default() -> Self {
         let items = [
-            ("Connect the DSP package", true),
-            ("Use generated component styles", false),
-            ("Ship the themed app", false),
+            ("todo.task.coffee", false),
+            ("todo.task.ticket", false),
+            ("todo.task.sketches", false),
+            ("todo.task.basil", true),
         ]
         .into_iter()
         .enumerate()
         .map(|(index, (title, done))| TodoItem {
             id: index + 1,
-            title: title.into(),
+            title: TaskTitle::Suggested(title),
             done,
         })
         .collect::<Vec<_>>();
@@ -42,7 +44,6 @@ impl Default for TodoState {
             draft: String::new(),
             items,
             theme_mode: DesignMode::Light,
-            embedded: false,
         }
     }
 }
@@ -63,7 +64,7 @@ impl TodoState {
         }
         self.items.push(TodoItem {
             id: self.next_id,
-            title: title.to_string(),
+            title: TaskTitle::Written(title.to_string()),
             done: false,
         });
         self.next_id += 1;
@@ -81,13 +82,6 @@ impl TodoState {
     }
 }
 
-#[fission_action]
-pub struct SetThemeMode(pub DesignMode);
-
-pub(crate) fn set_theme_mode(state: &mut TodoState, action: SetThemeMode, _: &mut Cx<'_, '_, '_>) {
-    state.theme_mode = action.0;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,8 +94,8 @@ mod tests {
         state.add_draft();
         assert_eq!(state.items.len(), before + 1);
         assert_eq!(
-            state.items.last().map(|item| item.title.as_str()),
-            Some("Write docs")
+            state.items.last().map(|item| &item.title),
+            Some(&TaskTitle::Written("Write docs".into()))
         );
         assert!(state.draft.is_empty());
     }
@@ -134,6 +128,7 @@ mod tests {
         state.toggle(second);
         state.clear_completed();
         assert_eq!(state.completed_count(), 0);
-        assert_eq!(state.items.len(), 1);
+        assert_eq!(state.items.len(), 2);
+        assert_eq!(state.items[1].id, 3);
     }
 }

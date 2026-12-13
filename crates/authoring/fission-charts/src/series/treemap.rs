@@ -7,6 +7,21 @@ pub struct TreemapNode {
     pub children: Vec<TreemapNode>,
 }
 
+impl TreemapNode {
+    /// A branch represents its children, not its own value plus the children.
+    /// Both sunbursts and treemaps accept parents with an omitted (zero) total.
+    pub(crate) fn weight(&self) -> f32 {
+        let children: f32 = self.children.iter().map(Self::weight).sum();
+        if children > 0.0 {
+            children.min(f32::MAX)
+        } else if self.value.is_finite() {
+            self.value.max(0.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TreemapSeries {
     pub name: String,

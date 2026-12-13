@@ -1,13 +1,15 @@
 {
-  "window.title": "Barra de título personalizada",
-  "window.note": "Nota",
+  "window.title": "Bloc de notas",
+  "window.heading": "Ideas para la mañana",
+  "window.body": "Dibuja la ventana de la biblioteca antes de que cambie la luz.",
+  "window.new_heading": "Título",
+  "window.new_note": "Escribe una nota…",
   "window.minimize": "Minimizar",
   "window.maximize": "Maximizar",
   "window.restore": "Restaurar",
   "window.close": "Cerrar",
-  "window.instructions": "Arrastra el área del título para mover la ventana. Haz doble clic para maximizarla o restaurarla.",
-  "window.maximized": "Ventana maximizada",
-  "window.restored": "Ventana restaurada",
-  "window.increment": "Incrementar",
-  "window.error": "No se pudo completar la operación de la ventana."
+  "window.error": "No se pudo completar la operación de ventana.",
+  "window.word": "palabra",
+  "window.words": "palabras",
+  "window.scope": "Solo esta ventana"
 }

@@ -12,11 +12,13 @@ fn report_summary_reflects_selected_order() {
 fn selecting_order_resets_inspection_state() {
     let mut state = FieldInspectorState::default();
     state.complete_check("identity");
-    state.report_submitted = true;
+    state.complete_check("report");
+    state.copying = true;
     state.reset_for_order("WO-1052".to_string());
     assert_eq!(state.selected_order().id, "WO-1052");
     assert!(state.completed_checklist.is_empty());
-    assert!(!state.report_submitted);
+    assert!(!state.copying);
+    assert!(!state.can_finish());
 }
 
 #[test]
@@ -286,11 +288,18 @@ fn start_inspection_emits_all_readiness_capabilities() {
         GET_BIOMETRIC_AVAILABILITY.name,
         GET_PASSKEY_AVAILABILITY.name,
         GET_BLUETOOTH_AVAILABILITY.name,
-        SCAN_BLUETOOTH_DEVICES.name,
         GET_WIFI_AVAILABILITY.name,
-        SCAN_WIFI_NETWORKS.name,
         GET_VOLUME_LEVEL.name,
     ] {
         assert!(names.contains(expected), "missing {expected}");
+    }
+    // Readiness must not start scanning a site before the user asks.
+    for deferred in [
+        SCAN_BLUETOOTH_DEVICES.name,
+        SCAN_WIFI_NETWORKS.name,
+        REQUEST_WIFI_PERMISSION.name,
+        REQUEST_BLUETOOTH_PERMISSION.name,
+    ] {
+        assert!(!names.contains(deferred), "premature {deferred}");
     }
 }

@@ -20,9 +20,9 @@ parser.add_argument('--output', required=True)
 parser.add_argument('--locale', choices=['en-US', 'es-ES'], default='en-US')
 parser.add_argument('--session-bus-address-file')
 args = parser.parse_args()
-maximized_text, restored_text, restore_label = (
-    ('Window maximized', 'Window restored', 'Restore') if args.locale == 'en-US'
-    else ('Ventana maximizada', 'Ventana restaurada', 'Restaurar'))
+maximize_label, restore_label, word_count = (
+    ('Maximize', 'Restore', '2 words') if args.locale == 'en-US'
+    else ('Maximizar', 'Restaurar', '2 palabras'))
 if args.session_bus_address_file:
     os.environ['DBUS_SESSION_BUS_ADDRESS'] = Path(args.session_bus_address_file).read_text()
 out = Path(args.output)
@@ -111,6 +111,16 @@ def node(identifier):
     assert len(matches) == 1, (identifier, matches)
     return matches[0]
 
+def wait_maximize_action(expected):
+    deadline = time.monotonic() + 5
+    while True:
+        command('Pump')
+        control = node('window.maximize')
+        if control['label'] == expected:
+            return
+        assert time.monotonic() < deadline, (expected, control)
+        time.sleep(.05)
+
 def click_control(identifier, padding=False):
     # Force a native enter/motion after a compositor move/resize as well as a
     # capability change; a stationary newly created virtual seat has no motion.
@@ -123,7 +133,7 @@ def click_control(identifier, padding=False):
 def title_point():
     region = node('window.drag')
     frame = window_state()
-    # The left title text is a noninteractive descendant of the drag region.
+    # The pencil icon is a noninteractive descendant of the drag region.
     return frame['x']+region['x']+24, frame['y']+region['y']+region['height']/2
 
 report = {'binary_sha256': hashlib.sha256(Path(args.binary).read_bytes()).hexdigest(),
@@ -157,38 +167,41 @@ with (out/'app.log').open('wb') as log:
         command('Screenshot', path=str(out/'initial.png'))
         report['checks'].append('native decorations hidden')
 
+        wait_maximize_action(maximize_label)
         click_control('window.note')
+        # Replace the starter text using physical Ctrl+A before typing.
+        key(0xffe3, True)
+        tap_key(ord('a'))
+        key(0xffe3, False)
         for character in 'hello world':
             tap_key(ord(character))
         command('Screenshot', path=str(out/'after-typing.png'))
         command('WaitForText', text='hello world', timeout_ms=5000)
         assert node('window.note')['value'] == 'hello world'
-        assert window_state() == initial, 'typing in the title bar moved the window'
-        report['checks'].append('native title-bar typing without window dragging')
-        click_control('window.increment')
-        command('WaitForText', text='1', timeout_ms=5000)
-        report['checks'].append('ordinary app button')
+        command('WaitForText', text=word_count, timeout_ms=5000)
+        assert window_state() == initial, 'editing moved the window'
+        report['checks'].append('native note replacement and word count')
 
-        # Increment is last in tab order: two backward steps reach Maximize.
+        # The heading follows Close and Maximize in the focus order.
+        click_control('window.heading')
         key(0xffe1, True)
         tap_key(0xff09)
         tap_key(0xff09)
         key(0xffe1, False)
         tap_key(0xff0d)
         report['states']['maximized'] = wait_state(lambda s: s['maximized'])
-        command('WaitForText', text=maximized_text, timeout_ms=5000)
-        assert node('window.maximize')['label'] == restore_label
+        wait_maximize_action(restore_label)
         command('Screenshot', path=str(out/'maximized.png'))
         click_control('window.maximize', padding=True)
         restored = wait_state(lambda s: not s['maximized'])
-        command('WaitForText', text=restored_text, timeout_ms=5000)
+        wait_maximize_action(maximize_label)
         report['checks'].append('keyboard maximize, observed state, and native restore button')
         tap_key(0x20)
         wait_state(lambda s: s['maximized'])
-        command('WaitForText', text=maximized_text, timeout_ms=5000)
+        wait_maximize_action(restore_label)
         tap_key(0x20)
         restored = wait_state(lambda s: not s['maximized'])
-        command('WaitForText', text=restored_text, timeout_ms=5000)
+        wait_maximize_action(maximize_label)
         report['checks'].append('native Space activation and literal Space in text input')
 
         x, y = title_point()
@@ -230,7 +243,7 @@ with (out/'app.log').open('wb') as log:
         command('Pump')
         command('Screenshot', path=str(out/'narrow.png'))
         report['narrow_controls'] = []
-        for identifier in ['window.note', 'window.minimize', 'window.maximize', 'window.close']:
+        for identifier in ['window.heading', 'window.note', 'window.minimize', 'window.maximize', 'window.close']:
             control = node(identifier)
             report['narrow_controls'].append(control)
             assert control['visibility'] == 'FullyVisible', (identifier, control)

@@ -1,32 +1,26 @@
-# SQLite store
+# Projects
 
-This example explicitly enables Fission's desktop SQLite provider. CLI-managed
-applications use `fission add-capability storage` instead. It applies an
-ordered migration, performs a project write and an audit write in one
-`SqlTransaction`, extends that transaction from a separate module, and queries
-the resulting rows through reducer effects.
+Create a project called *Station library*. Close the window and run the same
+command again. The row is still there, with the same project number.
 
-Run it from the repository root:
-
-```bash
+```sh
 cargo run -p store-sqlite
+cargo test -p store-sqlite
 ```
 
-The interface uses Compose while storage remains an asynchronous Fission effect:
-the component renders current state and dispatches actions, synchronous reducers
-request SQL work, and completion reducers apply typed results. No database work
-runs during component conversion and the UI thread is never blocked waiting for
-SQLite.
+[The view](src/app.rs) shows the recent projects. It doesn't open the
+database. [The reducers](src/state.rs) ask the host to run a migration, read
+the rows and write each project. A successful write and a successful refresh
+are two different things: retrying a failed read shouldn't create a second
+project.
 
-Projects are assigned durable database identifiers and the repeated result rows
-use those identifiers as widget keys. This preserves retained identity if query
-order changes and models the pattern production applications should follow.
+Look at [the transaction](src/transaction.rs). Both the project and its
+audit entry must be written, or neither should exist. The tests reopen a
+database and exercise a failed audit insert to check both cases.
 
-For a CLI-created application, run `fission add-capability storage --project-dir
-.` so the required native and Web assets are installed together. See the
-[Storage and SQLite guide](https://fission.rs/docs/guides/storage-and-sqlite/) for
-scopes, migrations, transactions and Web deployment requirements.
+On the website, Projects uses SQLite in the browser, not the database on
+your desktop. You'll need a secure, cross-origin isolated page with the
+SQLite assets. See the [storage guide](https://fission.rs/docs/guides/storage-and-sqlite/).
 
-## Licence
-
-Apache-2.0
+If you copy this app out of the workspace, take [the fonts and their licence](../../assets/fonts/DejaVuSerif/)
+with it. [The typeface module](../../assets/fonts/DejaVuSerif/mod.rs) uses `include_bytes!` to embed the typefaces.

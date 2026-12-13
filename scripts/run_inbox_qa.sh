@@ -2,43 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCREENSHOT_DIR="${FISSION_SCREENSHOT_DIR:-$ROOT_DIR/test_screenshots/inbox_qa}"
-CONTROL_PORT="${FISSION_TEST_CONTROL_PORT:-9879}"
-
-mkdir -p "$SCREENSHOT_DIR"
-find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' -delete 2>/dev/null || true
-
-cleanup() {
-  echo "Cleaning up..."
-  pkill -f "target/debug/inbox" >/dev/null 2>&1 || true
-  lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-}
-trap cleanup EXIT
-
-pkill -f "target/debug/inbox" >/dev/null 2>&1 || true
-lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-sleep 1
-
-echo "Building inbox..."
-cargo build -p inbox 2>&1 | tail -2
-
-echo "Starting inbox on port $CONTROL_PORT"
-FISSION_TEST_CONTROL_PORT="$CONTROL_PORT" "$ROOT_DIR/target/debug/inbox" &
-inbox_pid=$!
-
-for i in $(seq 1 20); do
-  if curl -fs "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-echo "Inbox ready"
-
-cmd() { curl -s -X POST "http://127.0.0.1:$CONTROL_PORT/cmd" -H "Content-Type: application/json" -d "$1"; }
-shot() {
-  local name="$1"
-  local path="$SCREENSHOT_DIR/${name}.png"
-  cmd "{\"cmd\":\"Screenshot\",\"path\":\"$path\"}"
-  echo "  Screenshot: $name.png"
-}
+source "$ROOT_DIR/scripts/lib/live_fixture.sh"
+fixture_prepare inbox
+fixture_launch
 
 echo ""
 echo "=== Inbox QA: Click Everything ==="
@@ -244,7 +210,8 @@ for b in broken:
 "
 
 cmd '{"cmd":"Quit"}'
-wait "$inbox_pid" 2>/dev/null || true
+wait "$fixture_pid"
+fixture_pid=
 
 echo ""
 echo "=== Captured screenshots ==="

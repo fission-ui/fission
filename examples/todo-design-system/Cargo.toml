@@ -12,3 +12,6 @@ serde_yaml = "0.9"
 
 [build-dependencies]
 fission-design-system-codegen = { path = "../../crates/tools/fission-design-system-codegen" }
+
+[dev-dependencies]
+fission-test = { path = "../../crates/tools/fission-test" }

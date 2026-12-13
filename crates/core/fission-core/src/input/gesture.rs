@@ -46,6 +46,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
     if !pointer_sequence_active {
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
+        interaction.canvas_drag_origin = None;
     }
     let mut drag_owner_unavailable = interaction
         .gesture_drag_owner
@@ -92,6 +93,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         gesture.target_node = None;
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
+        interaction.canvas_drag_origin = None;
         gesture.dragging_payload = None;
         gesture.pressed_button = None;
         gesture.scrollbar_drag = None;
@@ -254,6 +256,7 @@ impl InputController for GestureController {
                         ctx.gesture.scrollbar_drag = None;
                         ctx.interaction.gesture_drag_owner = None;
                         ctx.interaction.gesture_pan_anchor = None;
+                        ctx.interaction.canvas_drag_origin = None;
 
                         if matches!(button, crate::event::PointerButton::Primary) {
                             if let Some(hit) =
@@ -818,6 +821,7 @@ impl GestureController {
         ctx.gesture.is_panning = false;
         ctx.interaction.gesture_drag_owner = None;
         ctx.interaction.gesture_pan_anchor = None;
+        ctx.interaction.canvas_drag_origin = None;
         ctx.gesture.dragging_payload = None;
         self.clear_drag_target(ctx, point);
         ctx.gesture.drag_session = None;
@@ -1187,6 +1191,29 @@ impl GestureController {
                             let input = if let Some(target) = &sem.canvas_target {
                                 let hovered_connection_target =
                                     self.hovered_canvas_port(ctx, target, point);
+                                if trigger == ActionTrigger::DragStart
+                                    && matches!(
+                                        target.kind,
+                                        fission_ir::CanvasTargetKind::Node { .. }
+                                            | fission_ir::CanvasTargetKind::ResizeHandle { .. }
+                                    )
+                                {
+                                    ctx.interaction.canvas_drag_origin =
+                                        Some(Box::new((node_id, target.clone())));
+                                }
+                                let origin = ctx.interaction.canvas_drag_origin.as_deref().filter(
+                                    |(id, origin)| {
+                                        *id == node_id && origin.canvas_id == target.canvas_id
+                                    },
+                                );
+                                let drag_start = ctx.gesture.start_point.filter(|_| {
+                                    origin.is_some()
+                                        || matches!(
+                                            target.kind,
+                                            fission_ir::CanvasTargetKind::Marquee
+                                        )
+                                });
+                                let target = origin.map_or(target, |(_, origin)| origin);
                                 ActionInput::CanvasInteraction(
                                     crate::input::canvas::canvas_interaction(
                                         node_id,
@@ -1195,7 +1222,7 @@ impl GestureController {
                                         phase.unwrap_or_else(|| canvas_phase(trigger)),
                                         point,
                                         delta,
-                                        ctx.gesture.start_point,
+                                        drag_start,
                                         ctx.layout,
                                         ctx.viewport,
                                         ctx.gesture.pointer_kind,

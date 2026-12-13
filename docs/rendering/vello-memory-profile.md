@@ -11,10 +11,10 @@ These measurements used the crates.io Vello 0.6.0 dependency and the current Fis
 
 | Case | Renderer / mode | Physical footprint | Notes |
 | --- | --- | ---: | --- |
-| `examples/inbox` | default Metal/Vello | 214.4 MiB | Simple inbox screen, 800x600 default window. |
-| `examples/inbox` | `FISSION_RENDERER=software` | 57.5 MiB | Same app without Vello GPU path. |
+| `tests/apps/inbox` | default Metal/Vello | 214.4 MiB | Simple inbox screen, 800x600 default window. |
+| `tests/apps/inbox` | `FISSION_RENDERER=software` | 57.5 MiB | Same app without Vello GPU path. |
 | `examples/counter` | default Metal/Vello | 247.3 MiB | Minimal app still paid the Vello fixed dynamic-buffer cost. |
-| `examples/motion-memory-repro` | default Metal/Vello | 262.9 MiB | Plain/default repro path. |
+| `tests/apps/motion-memory-repro` | default Metal/Vello | 262.9 MiB | Plain/default repro path. |
 | Minimal Vello two-rect probe | after renderer creation | ~17 MiB | Vello initialized, no render submitted. |
 | Minimal Vello two-rect probe | after first `render_to_texture` | ~192 MiB | Proves the large allocation comes from Vello render-time buffers, not Fission display-list complexity. |
 
@@ -41,10 +41,10 @@ Change: replaced fixed dynamic-buffer constants with initial scene/viewport-deri
 
 | Case | Physical footprint | Peak | Notes |
 | --- | ---: | ---: | --- |
-| `examples/inbox` | 65.2 MiB | 79.0 MiB | One-shot 800x600 launch. |
-| `examples/inbox` | 67-68 MiB | n/a | Stable across 60s at 800x600. |
+| `tests/apps/inbox` | 65.2 MiB | 79.0 MiB | One-shot 800x600 launch. |
+| `tests/apps/inbox` | 67-68 MiB | n/a | Stable across 60s at 800x600. |
 | `examples/counter` | 52.5 MiB | 66.1 MiB | One-shot 800x600 launch. |
-| `examples/motion-memory-repro` | 88.3 MiB | 106.5 MiB | One-shot 800x600 launch. |
+| `tests/apps/motion-memory-repro` | 88.3 MiB | 106.5 MiB | One-shot 800x600 launch. |
 
 Resize test using Fission test-control screenshots on the same process:
 
@@ -82,11 +82,11 @@ Validated release-build measurements after the profiled dynamic-buffer integrati
 
 | Case | Physical footprint | Peak | Notes |
 | --- | ---: | ---: | --- |
-| `examples/inbox` | 50.0 MiB | 64.6 MiB | 800x600 one-shot launch. |
+| `tests/apps/inbox` | 50.0 MiB | 64.6 MiB | 800x600 one-shot launch. |
 | `examples/counter` | 42.4 MiB | 56.5 MiB | 800x600 one-shot launch. |
-| `examples/motion-memory-repro` | 74.1 MiB | 88.7 MiB | 800x600 one-shot launch. |
+| `tests/apps/motion-memory-repro` | 74.1 MiB | 88.7 MiB | 800x600 one-shot launch. |
 
-`examples/inbox` stability over a single 800x600 run:
+`tests/apps/inbox` stability over a single 800x600 run:
 
 | Elapsed | Physical footprint | Peak |
 | --- | ---: | ---: |
@@ -118,9 +118,9 @@ Release-build measurements on the same host using `FISSION_RENDERER=native-vello
 
 | Case | Physical footprint | Peak | Notes |
 | --- | ---: | ---: | --- |
-| `examples/inbox` | 62.5 MiB | 88.6 MiB | 800x600 one-shot launch. |
+| `tests/apps/inbox` | 62.5 MiB | 88.6 MiB | 800x600 one-shot launch. |
 | `examples/counter` | 52.5 MiB | 81.2 MiB | 800x600 one-shot launch. |
-| `examples/motion-memory-repro` | 78.9 MiB | 90.6 MiB | `FISSION_REPRO_SCENARIO=motion`. |
+| `tests/apps/motion-memory-repro` | 78.9 MiB | 90.6 MiB | `FISSION_REPRO_SCENARIO=motion`. |
 
 On this macOS/Metal host, `MemoryHints::MemoryUsage` did not reduce the previously measured footprint. It may still matter on Vulkan/DX12 backends where WGPU's allocator chunk sizing is the larger contributor.
 
@@ -132,8 +132,8 @@ Release-build measurements on the same host, taken while the prototype was selec
 
 | Case | Physical footprint | Peak | Notes |
 | --- | ---: | ---: | --- |
-| `examples/inbox` | 84.8 MiB | 98.1 MiB | Placeholder-heavy renderer, 800x600 one-shot launch. |
+| `tests/apps/inbox` | 84.8 MiB | 98.1 MiB | Placeholder-heavy renderer, 800x600 one-shot launch. |
 | `examples/counter` | 57.0 MiB | 86.7 MiB | Placeholder-heavy renderer, 800x600 one-shot launch. |
-| `examples/motion-memory-repro` | 111.0 MiB | 163.3 MiB | `FISSION_REPRO_SCENARIO=motion`; placeholder-heavy renderer. |
+| `tests/apps/motion-memory-repro` | 111.0 MiB | 163.3 MiB | `FISSION_REPRO_SCENARIO=motion`; placeholder-heavy renderer. |
 
 This prototype is useful to prove shell selectability and isolate the direct-WGPU path, but it is not yet a fair final memory comparison. The retained Winit/WGPU surface setup remains the same, while text/images/path rendering are placeholders and the prototype uploads a fresh vertex buffer each frame without atlases, retained batches, or clipping. A meaningful renderer comparison requires implementing real text glyph atlases, image atlases, CPU tessellated paths/rounded rects, retained buffers, and bounded clip/opacity handling.

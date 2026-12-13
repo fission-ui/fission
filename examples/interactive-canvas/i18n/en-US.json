@@ -1,0 +1,17 @@
+{
+  "flow.title": "Pipeline",
+  "flow.edit": "Edit",
+  "flow.preview": "Preview",
+  "flow.reset": "Reset",
+  "flow.source": "Source",
+  "flow.transform": "Transform",
+  "flow.output": "Output",
+  "flow.source.detail": "Capture events",
+  "flow.transform.detail": "Normalize data",
+  "flow.output.detail": "Publish results",
+  "flow.selected": "{name} selected",
+  "flow.several": "{n} selected",
+  "flow.navigate": "Pan or zoom",
+  "flow.none": "Select a step",
+  "flow.connection": "Connection selected"
+}

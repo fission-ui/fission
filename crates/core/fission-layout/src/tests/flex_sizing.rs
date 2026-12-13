@@ -213,3 +213,57 @@ fn oversized_wrapped_items_respect_their_shrink_factor_and_floor() {
         );
     }
 }
+
+#[test]
+fn a_row_must_include_the_extra_lines_created_by_flex_shrink() {
+    // At its natural width the text is one line, too wide for the row.
+    // The row holding the label beside a fixed icon must keep all three lines.
+    let row_id = WidgetId::from_u128(10_004);
+    let icon = node(
+        FIRST,
+        Some(row_id),
+        vec![],
+        LayoutOp::StyledBox {
+            style: dimensions(20.0, 20.0),
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+        },
+    );
+    let mut label = item(SECOND, BoxStyle::default(), 0.0);
+    label.parent_id = Some(row_id);
+    label.rich_text = Some(vec![super::text_run("a very long task label")]);
+    let mut row = flex(
+        FlexDirection::Row,
+        FlexWrap::NoWrap,
+        vec![FIRST, SECOND],
+        [0.0; 4],
+        10.0,
+    );
+    row.id = row_id;
+    row.parent_id = Some(ROOT);
+    let column = flex(
+        FlexDirection::Column,
+        FlexWrap::NoWrap,
+        vec![row_id, THIRD],
+        [0.0; 4],
+        0.0,
+    );
+    let nodes = [
+        column,
+        row,
+        icon,
+        label,
+        item(THIRD, dimensions(100.0, 1.0), 0.0),
+    ];
+    let mut engine =
+        LayoutEngine::new().with_measurer(std::sync::Arc::new(super::WrappingMeasurer));
+    for (width, height) in [(300.0, 20.0), (130.0, 60.0), (300.0, 20.0)] {
+        let snapshot = engine
+            .compute_layout(&nodes, ROOT, LayoutSize::new(width, 200.0), &|_| 0.0)
+            .unwrap();
+        assert_eq!(snapshot.nodes[&FIRST].rect.width(), 20.0);
+        assert_eq!(snapshot.nodes[&SECOND].rect.height(), height);
+        assert_eq!(snapshot.nodes[&row_id].rect.height(), height);
+        assert_eq!(snapshot.nodes[&THIRD].rect.y(), height);
+    }
+}

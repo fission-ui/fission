@@ -2,10 +2,107 @@
 
 use super::*;
 
+/// Use the same concentric geometry for paint and pointer hit testing.
+/// A larger hole starts the next ring, irrespective of series order.
+pub(super) struct PieRing {
+    pub center: (f32, f32),
+    pub inner: f32,
+    outer: f32,
+    inside: bool,
+}
+
+impl PieRing {
+    pub fn new(model: &ChartModel, pie: &crate::series::pie::PieSeries, area: &ChartArea) -> Self {
+        let extent = area.plot.width().min(area.plot.height()) * 0.38;
+        let mut largest = 0.0_f32;
+        let mut next = f32::INFINITY;
+        let inner = pie.inner_radius.max(0.0);
+        for (index, series) in model.series.iter().enumerate() {
+            let ResolvedSeries::Pie(other) = series else {
+                continue;
+            };
+            if model.is_hidden(index) || other.data.is_empty() {
+                continue;
+            }
+            largest = largest.max(other.inner_radius);
+            if other.inner_radius > inner {
+                next = next.min(other.inner_radius);
+            }
+        }
+        // Shrink the holes together on narrow plots rather than allowing
+        // multiple inner radii to collapse to the same clamped value.
+        let scale = if largest > extent * 0.85 {
+            extent * 0.85 / largest
+        } else {
+            1.0
+        };
+        Self {
+            center: (
+                area.plot.x() + area.plot.width() * 0.45,
+                area.plot.y() + area.plot.height() * 0.52,
+            ),
+            inner: inner * scale,
+            outer: if next.is_finite() {
+                next * scale
+            } else {
+                extent
+            },
+            inside: next.is_finite(),
+        }
+    }
+
+    pub fn radius(&self, rose: Option<&str>, ratio: f32) -> f32 {
+        let ratio = ratio.clamp(0.0, 1.0);
+        let fraction = match rose {
+            Some("area") => 0.42 + 0.58 * ratio.sqrt(),
+            Some("radius") => 0.42 + 0.58 * ratio,
+            _ => 1.0,
+        };
+        self.inner + (self.outer - self.inner) * fraction
+    }
+}
+
+// Keep the nearest edge of a label clear of the slice, not just its centre.
+// If the viewport stops a horizontal adjustment, use the remaining vertical
+// space on the same side of the pie. The radius and hit area stay unchanged.
+fn outside_pie_label(
+    area: &ChartArea,
+    (cx, cy): (f32, f32),
+    radius: f32,
+    angle: f32,
+    width: f32,
+) -> (f32, f32) {
+    let (sin, cos) = angle.sin_cos();
+    let max_x = (area.outer_w - width).max(0.0);
+    let max_y = (area.outer_h - 14.0).max(0.0);
+    let mut x = (cx + (radius + 20.0) * cos - width * 0.5).clamp(0.0, max_x);
+    let mut y = (cy + (radius + 20.0) * sin - 7.0).clamp(0.0, max_y);
+    let clearance = |d: f32| ((radius + 5.0).powi(2) - d * d).max(0.0).sqrt();
+    let dy = cy.clamp(y, y + 14.0) - cy;
+    let dx = clearance(dy);
+    if dx > 0.0 {
+        x = if cos >= 0.0 {
+            x.max(cx + dx).min(max_x)
+        } else {
+            x.min(cx - dx - width).max(0.0)
+        };
+        let required = clearance(cx.clamp(x, x + width) - cx);
+        if required > dy.abs() {
+            y = if sin >= 0.0 {
+                (cy + required).min(max_y)
+            } else {
+                (cy - required - 14.0).max(0.0)
+            };
+        }
+    }
+    (x, y)
+}
+
 pub(super) fn render_pie(
     cx: &mut fission_core::internal::LoweringContext,
     root: &mut fission_core::internal::IrBuilder,
     pie: &crate::series::pie::PieSeries,
+    model: &ChartModel,
     area: &ChartArea,
     theme: &ChartTheme,
     animation: ChartAnimationFrame,
@@ -19,10 +116,9 @@ pub(super) fn render_pie(
     if series_progress <= f32::EPSILON {
         return;
     }
-    let cx_pie = area.plot.x() + area.plot.width() * 0.45;
-    let cy_pie = area.plot.y() + area.plot.height() * 0.52;
-    let max_r = area.plot.width().min(area.plot.height()) * 0.38;
-    let inner = pie.inner_radius.max(0.0).min(max_r * 0.85);
+    let ring = PieRing::new(model, pie, area);
+    let (cx_pie, cy_pie) = ring.center;
+    let inner = ring.inner;
     let max_value = pie
         .data
         .iter()
@@ -37,15 +133,7 @@ pub(super) fn render_pie(
             break;
         }
         let end = angle + revealed_sweep;
-        let mut outer = max_r;
-        if let Some(rose_type) = pie.rose_type.as_deref() {
-            let normalized = (*value / max_value).clamp(0.0, 1.0);
-            outer = match rose_type {
-                "area" => max_r * (0.42 + 0.58 * normalized.sqrt()),
-                "radius" => max_r * (0.42 + 0.58 * normalized),
-                _ => max_r,
-            };
-        }
+        let outer = ring.radius(pie.rose_type.as_deref(), *value / max_value);
         add_path(
             cx,
             root,
@@ -54,18 +142,27 @@ pub(super) fn render_pie(
             Some(stroke(Color::WHITE, 1.2)),
         );
         let mid = angle + revealed_sweep / 2.0;
-        let lx = cx_pie + (outer + 20.0) * mid.cos();
-        let ly = cy_pie + (outer + 20.0) * mid.sin();
-        if series_progress > 0.92 || revealed_sweep >= sweep * 0.92 {
+        let label_r = (inner + outer) / 2.0;
+        let label_width = label.chars().count() as f32 * 6.0;
+        let fits = !ring.inside || (outer - inner >= 14.0 && label_r * sweep > label_width + 6.0);
+        if fits && (series_progress > 0.92 || revealed_sweep >= sweep * 0.92) {
+            let (left, top) = if ring.inside {
+                (
+                    cx_pie + label_r * mid.cos() - label_width / 2.0,
+                    cy_pie + label_r * mid.sin() - 7.0,
+                )
+            } else {
+                outside_pie_label(area, ring.center, outer, mid, label_width + 8.0)
+            };
             add_text(
                 cx,
                 root,
                 label,
                 11.0,
                 theme.label,
-                lx - 36.0,
-                ly - 7.0,
-                72.0,
+                left,
+                top,
+                label_width + 8.0,
                 14.0,
             );
         }
@@ -431,14 +528,18 @@ pub(super) fn render_sunburst(
         .max(1);
     let radius = area.plot.width().min(area.plot.height()) * 0.44;
     let ring = radius / depth as f32;
-    let total: f32 = sunburst.data.iter().map(treemap_weight).sum();
+    let total: f32 = sunburst
+        .data
+        .iter()
+        .map(crate::series::treemap::TreemapNode::weight)
+        .sum();
     if total <= 0.0 {
         return;
     }
     let mut angle = -std::f32::consts::PI / 2.0;
     let mut index = 0usize;
     for node in &sunburst.data {
-        let sweep = treemap_weight(node) / total * std::f32::consts::TAU * series_progress;
+        let sweep = node.weight() / total * std::f32::consts::TAU * series_progress;
         render_sunburst_node(
             cx,
             root,
@@ -510,13 +611,17 @@ pub(super) fn render_sunburst_node(
             14.0,
         );
     }
-    let child_total: f32 = node.children.iter().map(treemap_weight).sum();
+    let child_total: f32 = node
+        .children
+        .iter()
+        .map(crate::series::treemap::TreemapNode::weight)
+        .sum();
     if child_total <= 0.0 {
         return;
     }
     let mut child_start = start;
     for child in &node.children {
-        let child_sweep = treemap_weight(child) / child_total * (end - start);
+        let child_sweep = child.weight() / child_total * (end - start);
         render_sunburst_node(
             cx,
             root,
@@ -537,4 +642,52 @@ pub(super) fn render_sunburst_node(
 
 pub(super) fn radar_angle(axis: usize, axes: usize) -> f32 {
     axis as f32 / axes as f32 * std::f32::consts::TAU - std::f32::consts::PI / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::series::pie::PieSeries;
+
+    #[test]
+    fn concentric_holes_size_and_hit_edges_independently_of_order() {
+        for (width, height) in [(820.0, 620.0), (240.0, 228.0)] {
+            let outer = PieSeries::new("Channels")
+                .inner_radius(68.0)
+                .data(vec![("Search", 8.0), ("Ads", 2.0)]);
+            let inner = PieSeries::new("Sources")
+                .inner_radius(24.0)
+                .data(vec![("Owned", 8.0), ("Paid", 2.0)]);
+            for swapped in [false, true] {
+                let mut series = vec![inner.clone().into(), outer.clone().into()];
+                if swapped {
+                    series.reverse();
+                }
+                let chart = Chart::new().series(series);
+                let model = ChartModel::from_chart(&chart);
+                let area = chart_area_for_size(&chart, width, height);
+                let source = PieRing::new(&model, &inner, &area);
+                let channel = PieRing::new(&model, &outer, &area);
+                assert!(source.inner > 0.0 && source.inner < source.outer);
+                assert_eq!(source.outer, channel.inner);
+                assert!(channel.inner < channel.outer);
+                let hit = |radius: f32| {
+                    chart
+                        .hit_test(
+                            width,
+                            height,
+                            LayoutPoint::new(source.center.0 + radius, source.center.1),
+                        )
+                        .and_then(|hit| hit.series_name)
+                };
+                assert_eq!(hit(source.inner / 2.0), None);
+                assert_eq!(hit(source.outer - 1.0).as_deref(), Some("Sources"));
+                assert_eq!(hit(channel.inner + 1.0).as_deref(), Some("Channels"));
+                assert_eq!(hit(channel.outer + 1.0), None);
+                let hidden =
+                    ChartModel::from_chart(&chart.hidden_series(vec!["Channels".to_string()]));
+                assert_eq!(PieRing::new(&hidden, &inner, &area).outer, channel.outer);
+            }
+        }
+    }
 }

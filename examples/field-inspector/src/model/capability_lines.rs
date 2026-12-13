@@ -22,7 +22,7 @@ impl FieldInspectorState {
                             .as_ref()
                             .map(|r| format!("receipt {}", r.id.0))
                     })
-                    .unwrap_or_else(|| "Reminder and submit alerts".into()),
+                    .unwrap_or_else(|| "Reminder and review alerts".into()),
                 state: if self.notification_receipt.is_some() {
                     CapabilityState::Complete
                 } else if let Some(settings) = &self.notification_settings {

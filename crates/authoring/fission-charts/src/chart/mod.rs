@@ -997,22 +997,26 @@ impl fission_core::internal::LowerWidget for ChartInternalLowerer {
 }
 
 /// The chart's outer size: its explicit width and height, otherwise the size
-/// layout gave it on the last frame, otherwise a guess from the viewport for the
-/// very first frame.
+/// layout gave it at this viewport, otherwise the available viewport. A chart
+/// cannot assume the host reserves a sidebar or any particular header height.
 fn chart_area(chart: &Chart, cx: &fission_core::internal::LoweringContext) -> ChartArea {
+    let viewport = cx.env().viewport_size;
     let laid_out = chart
         .id
-        .and_then(|id| cx.layout()?.get_node_rect(id))
+        .and_then(|id| {
+            cx.layout()
+                .filter(|layout| layout.viewport_size == viewport)?
+                .get_node_rect(id)
+        })
         .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0);
-    let viewport = cx.env().viewport_size;
     let outer_w = chart
         .width
         .or(laid_out.map(|rect| rect.width()))
-        .unwrap_or_else(|| (viewport.width - 380.0).max(260.0));
+        .unwrap_or(viewport.width);
     let outer_h = chart
         .height
         .or(laid_out.map(|rect| rect.height()))
-        .unwrap_or_else(|| (viewport.height - 200.0).max(320.0));
+        .unwrap_or(viewport.height);
     chart_area_for_size(chart, outer_w, outer_h)
 }
 

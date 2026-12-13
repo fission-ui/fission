@@ -23,6 +23,7 @@ const ORDERS: [(&str, &str); 3] = [
 fn pump() -> TestHarness<FieldInspectorState> {
     let mut harness =
         TestHarness::new(FieldInspectorState::default()).with_root_widget(FieldInspectorApp);
+    harness.env = field_inspector::environment();
     harness.env.viewport_size = fission::layout::LayoutSize::new(WIDTH, HEIGHT);
     harness.pump().expect("pump field inspector");
     harness

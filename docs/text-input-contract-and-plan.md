@@ -131,7 +131,7 @@ Desktop targets for text input path:
 
 ## Investigation workflow
 
-1. Reproduce in `examples/text-lab` only.
+1. Reproduce in `tests/apps/text-lab` only.
 2. Enable text trace instrumentation (`FISSION_TEXT_TRACE=1`).
 3. Capture a run with:
    - focus acquisition,

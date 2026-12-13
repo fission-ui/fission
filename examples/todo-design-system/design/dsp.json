@@ -1,0 +1,390 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "$package": {
+    "name": "Today",
+    "version": "1.0.0",
+    "description": "Ink on warm paper. A task list for today."
+  },
+  "tokens": {
+    "$ref": "tokens.json"
+  },
+  "assets": {
+    "fonts": [
+      { "family": "DejaVu Serif", "weight": 400, "path": "../../../assets/fonts/DejaVuSerif/DejaVuSerif.ttf" },
+      { "family": "DejaVu Serif", "weight": 700, "path": "../../../assets/fonts/DejaVuSerif/DejaVuSerif-Bold.ttf" }
+    ]
+  },
+  "components": {
+    "button": {
+      "$source": "Figma /Buttons/Buttons-Button (node 3287:427074)",
+      "$description": "Compact primary action element with a 10px control radius.",
+      "anatomy": [
+        "leading_icon?",
+        "label",
+        "trailing_icon?"
+      ],
+      "radius": "{radius.medium}",
+      "font_family": "{typography.font_family.sans}",
+      "font_weight": "{typography.font_weight.medium}",
+      "transition": "background {motion.duration.fast} {motion.easing.standard}, box-shadow {motion.duration.fast} {motion.easing.standard}, border-color {motion.duration.fast} {motion.easing.standard}, color {motion.duration.fast} {motion.easing.standard}",
+      "icon_size": "16px",
+      "padding_y": "0px",
+      "sizes": {
+        "sm": {
+          "height": "32px",
+          "padding_x": "12px",
+          "padding_y": "0px",
+          "gap": "4px",
+          "radius": "{radius.small}",
+          "font_size": "13px",
+          "line_height": "18px",
+          "icon_size": "14px"
+        },
+        "md": {
+          "height": "36px",
+          "padding_x": "14px",
+          "padding_y": "0px",
+          "gap": "6px",
+          "font_size": "14px",
+          "line_height": "20px",
+          "icon_size": "16px"
+        },
+        "lg": {
+          "height": "40px",
+          "padding_x": "16px",
+          "padding_y": "0px",
+          "gap": "6px",
+          "font_size": "14px",
+          "line_height": "20px",
+          "icon_size": "16px"
+        },
+        "xl": {
+          "height": "48px",
+          "padding_x": "20px",
+          "padding_y": "0px",
+          "gap": "6px",
+          "font_size": "16px",
+          "line_height": "24px",
+          "icon_size": "16px"
+        }
+      },
+      "hierarchies": {
+        "primary": {
+          "default": {
+            "background": "{color.light.primary}",
+            "color": "{color.light.on_primary}",
+            "border": "1px solid transparent",
+            "box_shadow": "none"
+          },
+          "hover": {
+            "background": "{color.light.primary_hover_surface}",
+            "box_shadow": "none"
+          },
+          "active": {
+            "background": "{color.light.primary_hover_surface}",
+            "box_shadow": "none"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5,
+            "cursor": "not-allowed"
+          }
+        },
+        "secondary_color": {
+          "default": {
+            "background": "{color.light.surface}",
+            "color": "{color.light.primary}",
+            "border": "1px solid {color.light.primary_subtle}",
+            "box_shadow": "none"
+          },
+          "hover": {
+            "background": "{color.light.primary_subtle}",
+            "color": "{color.light.primary_hover}"
+          },
+          "active": {
+            "background": "{color.light.primary_subtle}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "secondary_gray": {
+          "default": {
+            "background": "{color.light.neutral_subtle}",
+            "color": "{color.light.text_primary}",
+            "border": "1px solid transparent",
+            "box_shadow": "none"
+          },
+          "hover": {
+            "background": "{color.light.neutral_border}",
+            "color": "{color.light.text_primary}"
+          },
+          "active": {
+            "background": "{color.light.neutral_border}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "outline": {
+          "default": {
+            "background": "{color.light.control_surface}",
+            "color": "{color.light.text_primary}",
+            "border": "1px solid {color.light.border}",
+            "box_shadow": "none"
+          },
+          "hover": {
+            "background": "{color.light.control_hover}",
+            "color": "{color.light.text_primary}"
+          },
+          "active": {
+            "background": "{color.light.control_hover}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "tertiary_color": {
+          "default": {
+            "background": "transparent",
+            "color": "{color.light.primary}",
+            "border": "1px solid transparent"
+          },
+          "hover": {
+            "background": "{color.light.primary_subtle}",
+            "color": "{color.light.primary_hover}"
+          },
+          "active": {
+            "background": "{color.light.primary_subtle}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "tertiary_gray": {
+          "default": {
+            "background": "transparent",
+            "color": "{color.light.text_primary}",
+            "border": "1px solid transparent"
+          },
+          "hover": {
+            "background": "{color.light.surface_sunken}",
+            "color": "{color.light.text_primary}"
+          },
+          "active": {
+            "background": "{color.light.surface_sunken}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "link_color": {
+          "default": {
+            "background": "transparent",
+            "color": "{color.light.primary}",
+            "border": "1px solid transparent",
+            "padding_x": "0",
+            "height": "auto"
+          },
+          "hover": {
+            "color": "{color.light.primary_hover}",
+            "text_decoration": "underline"
+          },
+          "active": {
+            "text_decoration": "underline"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "link_gray": {
+          "default": {
+            "background": "transparent",
+            "color": "{color.light.text_secondary}",
+            "border": "1px solid transparent",
+            "padding_x": "0",
+            "height": "auto"
+          },
+          "hover": {
+            "color": "{color.light.text_primary}",
+            "text_decoration": "underline"
+          },
+          "active": {
+            "text_decoration": "underline"
+          },
+          "focus": {
+            "border": "1px solid {color.light.focus_ring}",
+            "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        },
+        "destructive": {
+          "$source": "Figma /Buttons/Buttons-Button-destructive",
+          "default": {
+            "background": "{color.light.error_surface}",
+            "color": "{color.light.error}",
+            "border": "1px solid transparent",
+            "box_shadow": "none"
+          },
+          "hover": {
+            "background": "{color.light.error_hover}"
+          },
+          "active": {
+            "background": "{color.light.error_hover}"
+          },
+          "focus": {
+            "border": "1px solid {color.light.destructive_focus_border}",
+            "box_shadow": "0 0 0 3px {color.light.error_focus_ring}"
+          },
+          "disabled": {
+            "opacity": 0.5
+          }
+        }
+      },
+      "css_classes": [
+        "fs-btn",
+        "fs-btn--{size}",
+        "fs-btn--{hierarchy}"
+      ]
+    },
+    "input": {
+      "$source": "Figma /Inputs/Input + /Inputs/Input-field",
+      "$description": "Single-line text input with optional leading icon, label above, and helper text below.",
+      "anatomy": [
+        "label?",
+        "leading_icon?",
+        "input",
+        "trailing_icon?",
+        "helper_text?",
+        "error_text?"
+      ],
+      "radius": "{radius.medium}",
+      "font_family": "{typography.font_family.sans}",
+      "font_size": "{typography.font_size.base}",
+      "font_weight": "{typography.font_weight.regular}",
+      "line_height": "20px",
+      "sizes": {
+        "sm": {
+          "height": "32px",
+          "padding_x": "10px",
+          "padding_y": "3px"
+        },
+        "md": {
+          "height": "36px",
+          "padding_x": "10px",
+          "padding_y": "4px"
+        },
+        "lg": {
+          "height": "40px",
+          "padding_x": "12px",
+          "padding_y": "6px"
+        },
+        "xl": {
+          "height": "48px",
+          "padding_x": "14px",
+          "padding_y": "10px"
+        }
+      },
+      "states": {
+        "default": {
+          "background": "{color.light.control_surface}",
+          "border": "1px solid {color.light.border}",
+          "color": "{color.light.text_primary}",
+          "box_shadow": "none"
+        },
+        "hover": {
+          "border": "1px solid {color.light.border_strong}"
+        },
+        "placeholder": {
+          "color": "{color.light.text_secondary}"
+        },
+        "focus": {
+          "border": "1px solid {color.light.focus_ring}",
+          "box_shadow": "0 0 0 3px {color.light.focus_soft}"
+        },
+        "error": {
+          "border": "1px solid {color.light.error_control_border}",
+          "box_shadow": "0 0 0 3px {color.light.error_focus_ring}",
+          "$helper_color": "{color.light.error}"
+        },
+        "disabled": {
+          "background": "{color.light.disabled_control_surface}",
+          "opacity": 0.5,
+          "cursor": "not-allowed"
+        }
+      },
+      "label": {
+        "font_size": "14px",
+        "font_weight": 500,
+        "line_height": "19.25px",
+        "color": "{color.light.text_primary}",
+        "margin_bottom": "6px"
+      },
+      "helper_text": {
+        "font_size": "14px",
+        "color": "{color.light.text_secondary}",
+        "margin_top": "6px"
+      },
+      "css_classes": [
+        "fs-input"
+      ]
+    },
+    "progress_bar": {
+      "$source": "Figma /Progress-indicators/Progress-bar (1085:57382)",
+      "$description": "Horizontal progress indicator. Track + fill, both rounded-full.",
+      "anatomy": [
+        "track",
+        "fill",
+        "label?"
+      ],
+      "height": "12px",
+      "radius": "{radius.full}",
+      "track": {
+        "background": "{color.light.border}"
+      },
+      "fill": {
+        "background": "{color.light.accent}"
+      },
+      "label_patterns": {
+        "right": {
+          "layout": "row",
+          "label_position": "right",
+          "label_min_width": "32px"
+        },
+        "bottom": {
+          "layout": "column",
+          "label_position": "bottom_end"
+        }
+      }
+    }
+  }
+}

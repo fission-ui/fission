@@ -1,99 +1,70 @@
 # Field Inspector
 
-Field Inspector is a realistic cross-platform Fission example for exercising built-in host capabilities inside a normal product workflow. A technician selects a work order, verifies the physical asset, captures evidence, reads nearby device context, unlocks protected notes, and submits a report.
+Start with WO-1048. A technician is looking at a compressor and needs to
+answer one question first: is this the right equipment? Scan the label or
+read an NFC tag. The check passes only if the result matches the work order.
 
-By default the example runs in native host mode. Capability calls go to the active shell, and unsupported host APIs are shown as unavailable instead of being silently faked. Set `FISSION_FIELD_INSPECTOR_DEMO_HOSTS=1` when you want deterministic in-memory providers for screenshots, tests, or workflow demos on machines without the relevant hardware.
-
-## Supported targets
-
-The project is configured with `fission.toml` for:
-
-- Android
-- iOS
-- Linux
-- macOS
-- Web
-- Windows
-
-Run `fission devices --project-dir examples/field-inspector` to see the devices available on your machine.
-
-## Run it
-
-Desktop preview:
-
-```bash
+```sh
 cargo run -p field-inspector
 ```
 
-Through the Fission CLI:
+Open **Evidence** to add a photo and a voice note, then **Sensors** to take
+a reading. You can copy a draft from **Report** at any point. Marking it ready
+requires all four checks. The report stays in memory; no server receives it.
+Switching orders clears the previous inspection.
 
-```bash
-fission run --project-dir examples/field-inspector
-fission run --target web --project-dir examples/field-inspector
-fission run --target ios --project-dir examples/field-inspector
+On a wide display the order list stays beside the inspection. At phone width
+use **Work orders** to get back to it. **Site & device checks** is optional.
+It explains the permissions before you start. Device support varies; a browser
+or desktop without a scanner won't produce a made-up scan.
+
+## Run on a device
+
+Run from the repository root. See the [Android](platforms/android/README.md)
+and [iOS](platforms/ios/README.md) setup notes first.
+
+```sh
+fission devices --project-dir examples/field-inspector
 fission run --target android --project-dir examples/field-inspector
+fission run --target ios --project-dir examples/field-inspector
+fission run --target web --project-dir examples/field-inspector
 ```
 
-Deterministic demo mode:
+## Follow one scan
 
-```bash
-FISSION_FIELD_INSPECTOR_DEMO_HOSTS=1 fission run --project-dir examples/field-inspector
-FISSION_FIELD_INSPECTOR_DEMO_HOSTS=1 fission run --target web --project-dir examples/field-inspector
-```
+[The verification panel](src/components/verify_panel.rs) binds a button to
+a reducer. [The reducer](src/model/verification.rs) asks for camera access
+before it starts a barcode scan. It also checks the request ID before it
+applies a result. What happens if you move on to the next order while a scan
+is in flight? The result belongs to the old order and is ignored.
 
-For platform prerequisites and environment variables, read the generated target notes:
+[The entry point](src/lib.rs) wires those requests to host providers.
+[The report actions](src/model/inspection.rs) use the same pattern for
+the clipboard. The [responsive tests](tests/work_orders.rs) drive the app
+through the work order list and the inspection.
 
-- [`platforms/web/README.md`](platforms/web/README.md)
-- [`platforms/ios/README.md`](platforms/ios/README.md)
-- [`platforms/android/README.md`](platforms/android/README.md)
-- [`platforms/macos/README.md`](platforms/macos/README.md)
-- [`platforms/linux/README.md`](platforms/linux/README.md)
-- [`platforms/windows/README.md`](platforms/windows/README.md)
+## Test without field equipment
 
-## What to look at
-
-- [`fission.toml`](fission.toml) declares the enabled targets and the host capabilities the app needs.
-- [`src/lib.rs`](src/lib.rs) contains the shared desktop, mobile, Android, iOS, and web entrypoint wiring. It also chooses between native shell providers and deterministic demo providers.
-- [`src/main.rs`](src/main.rs) is intentionally small and delegates to the platform-specific library entrypoints.
-- [`src/model.rs`](src/model.rs) defines the app state, reducers, capability requests, success/error handling, deep-link handling, and notification-response handling.
-- [`src/api.rs`](src/api.rs) defines the weather job and Open-Meteo request/response types used by `FutureBuilder`.
-- [`src/data.rs`](src/data.rs) contains the seeded work orders and expected asset identifiers.
-- [`src/components/app.rs`](src/components/app.rs) builds the shell layout, work-order rail, hero, and panel navigation.
-- [`src/components/overview.rs`](src/components/overview.rs) shows the weather `FutureBuilder`, asset summary, metrics, and capability overview.
-- [`src/components/panels.rs`](src/components/panels.rs) contains the Verify, Evidence, Sensors, Security, and Review panels.
-- [`src/components/status.rs`](src/components/status.rs) renders capability readiness and the activity log.
-- [`tests/live_e2e.rs`](tests/live_e2e.rs) launches the app with the live test driver and captures a screenshot.
-
-## Features exercised
-
-- Notifications, scheduled reminders, app badge updates, and notification responses.
-- Deep links through the `field-inspector` scheme.
-- Barcode and NFC asset verification.
-- Camera photo capture and flashlight control.
-- Microphone capture for voice evidence.
-- Geolocation plus live weather enrichment.
-- Bluetooth scans, connection, and characteristic reads.
-- Wi-Fi availability and scans.
-- Biometric unlock and passkey registration/authentication.
-- Clipboard export, haptic feedback, and host volume adjustment.
-- `FutureBuilder` for async data and normal reducers for local workflow state.
-
-## Tests
-
-Normal unit tests:
-
-```bash
+```sh
 cargo test -p field-inspector
+FISSION_FIELD_INSPECTOR_DEMO_HOSTS=1 cargo run -p field-inspector --features demo-hosts
+cargo test -p field-inspector --features demo-hosts --test live_e2e -- --ignored --nocapture
 ```
 
-Live smoke test with screenshot capture:
+The last two commands opt into in-memory device providers on a desktop.
+The LiveTest needs a display and sets the environment flag itself. Neither
+command verifies a physical camera, NFC reader or the permissions on a phone.
 
-```bash
-cargo test -p field-inspector --test live_e2e field_inspector_runs_capability_workflow_smoke -- --ignored --nocapture
-```
+## Take a temperature reading
 
-The live screenshot is written under `.artifacts/screenshots/examples/field-inspector/live_e2e/`.
+Select **WO-1048**, then **Sensors → Scan nearby devices**. Connect to
+**CMP-7A-2219** and choose **Read telemetry**. With the demo hosts enabled
+you'll get **3.8 °C**. Checking the site Wi-Fi is optional. It doesn't give
+the app permission to scan for Bluetooth devices, or vice versa.
 
-## Learning path
-
-Start in [`src/model.rs`](src/model.rs) with `StartInspection`. That reducer emits the initial capability checks and records activity-log rows. Then open [`src/components/panels.rs`](src/components/panels.rs) and follow each button to the reducer it triggers. Finally, inspect [`src/lib.rs`](src/lib.rs) to see how those abstract capability requests are connected to concrete shell hosts for every platform target.
+The example uses a private bridge protocol, not a standard thermometer profile.
+The service UUID comes from the work order in [data.rs](src/data.rs). The
+[temperature characteristic](src/model/sensors.rs) carries UTF-8 bytes such as
+`CMP-7A-2219,3.8`. A malformed number or another unit's identifier can't
+complete this task. Change orders while connecting and the inspector releases
+the old connection instead of attaching it to the new order.

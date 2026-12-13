@@ -16,18 +16,9 @@ pub use state::TodoState;
 pub use translations::translation_bundles;
 pub use widgets::TodoApp;
 
-/// When embedded, the todo app keeps its own design system, which is the point of
-/// the example, but follows the host's light or dark mode.
-pub fn configure_embedded_env(_state: &TodoState, env: &mut Env) {
-    env.theme = TodoDesignSystem::theme(env.theme.design_system.mode);
-}
-
-/// The todo list as another app mounts it. The host picks light or dark, so the
-/// app hides its own theme switch.
-pub fn embedded_state() -> TodoState {
-    let mut state = TodoState::default();
-    state.embedded = true;
-    state
+pub fn configure_env(state: &TodoState, env: &mut Env) {
+    env.theme = TodoDesignSystem::theme(state.theme_mode);
+    env.window.title = WindowTitle::plain(env.tr("todo.window_title"));
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
@@ -39,10 +30,47 @@ pub fn run_desktop() -> anyhow::Result<()> {
     DesktopApp::<TodoState, _>::new(TodoApp)
         .with_env(env)
         .with_design_system::<TodoDesignSystem>(DesignMode::Light)
-        .with_sync_env(|state: &TodoState, env: &mut Env| {
-            env.theme = TodoDesignSystem::theme(state.theme_mode);
-            let title = env.tr("todo.window_title");
-            env.window.title = WindowTitle::plain(title);
-        })
+        .with_sync_env(configure_env)
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fission_test::{TestDriver, TestHarness};
+
+    #[test]
+    fn completion_and_clear_follow_the_same_task_in_both_languages() -> anyhow::Result<()> {
+        for (locale, title, first, after) in [
+            ("en-US", "My tasks", "Pick up coffee", "2 of 4 complete"),
+            ("es-ES", "Mis tareas", "Comprar café", "2 de 4 completadas"),
+        ] {
+            let mut harness = TestHarness::new(TodoState::default()).with_root_widget(TodoApp);
+            harness.env.theme = TodoDesignSystem::theme(DesignMode::Light);
+            harness.env.locale = fission::i18n::Locale::from(locale);
+            for bundle in translation_bundles() {
+                harness.env.i18n.add_bundle(bundle);
+            }
+            let mut app = TestDriver::new(harness);
+            app.set_viewport(390.0, 800.0);
+            app.pump()?;
+            assert!(app.find_text(title).is_some());
+            app.tap_text(first)?;
+            assert!(app.find_text(after).is_some());
+            let clear = app
+                .find_semantics_identifier("todo.clear_completed")
+                .unwrap()
+                .bounds;
+            app.tap_point(
+                clear.x() + clear.width() / 2.0,
+                clear.y() + clear.height() / 2.0,
+            )?;
+            assert!(app.find_text(first).is_none());
+            assert!(app
+                .find_semantics_identifier("todo.clear_completed")
+                .is_none());
+            assert!(app.find_semantics_identifier("todo.item.3").is_some());
+        }
+        Ok(())
+    }
 }

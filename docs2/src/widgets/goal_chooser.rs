@@ -28,9 +28,9 @@ fission_component! {
                     identifier: Some("site-heading-2:choose-a-project".to_string()),
                 ),
                 Row(gap: tokens.spacing.m, align_items: ir_op::AlignItems::Stretch, children: [
-                    GoalCard(material::hardware::desktop_windows::regular(), "home.goal.desktop", "home.goal.desktop_body", "home.goal.desktop_action", "/img/examples/widget-gallery.png", desktop.path.clone()),
-                    GoalCard(material::hardware::smartphone::regular(), "home.goal.mobile", "home.goal.mobile_body", "home.goal.mobile_action", "/img/examples/inbox-compact.png", mobile.path.clone()),
-                    GoalCard(material::action::language::regular(), "home.goal.web", "home.goal.web_body", "home.goal.web_action", "/img/examples/inbox.png", web.path.clone()),
+                    GoalCard(material::hardware::desktop_windows::regular(), "home.goal.desktop", "home.goal.desktop_body", "home.goal.desktop_action", "/img/examples/interactive-canvas.png", desktop.path.clone()),
+                    GoalCard(material::hardware::smartphone::regular(), "home.goal.mobile", "home.goal.mobile_body", "home.goal.mobile_action", "/img/examples/field-inspector-compact.png", mobile.path.clone()),
+                    GoalCard(material::action::language::regular(), "home.goal.web", "home.goal.web_body", "home.goal.web_action", "/img/examples/product-browser.png", web.path.clone()),
                 ]),
             ],
         ),

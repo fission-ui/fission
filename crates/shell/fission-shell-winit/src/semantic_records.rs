@@ -1,6 +1,7 @@
 //! Semantic node records and selector resolution for the live test control commands.
 
 use super::*;
+use std::collections::HashSet;
 use std::ops::Range;
 
 pub(crate) fn bounds_from_rect(rect: LayoutRect) -> fission_test_driver::Bounds {

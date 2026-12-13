@@ -11,9 +11,9 @@ Look at an example to understand reducers, widgets, selectors, or layout. Look a
 
 ## What examples are for
 
-Examples are runnable references, not replacement documentation. Each has a narrow focus so you can find the relevant code without working through a whole product. Start with `counter` for the app loop, `widget-gallery` for built-in widgets, or `text-lab` for text entry, focus, menus, and input methods. For more product-shaped examples, look at `inbox`, `terminal`, or `fission-editor`.
+[Open the showcase](/showcase/) and choose an app. Increment the counter and resize the window. Why does the number stay the same when the view is built again? The count belongs to that instance of the component. Now try the same thing with an unfinished task in My tasks. Which data belongs to the task and which belongs to the list?
 
-They all use the same app model you use in your own project.
+All seven apps use Compose. Pick Market to follow an HTTP request, Projects to persist data with SQLite, Pipeline for canvas input, Scratchpad for window controls or Field Inspector to see how an app responds when a device capability isn't available. Choose Details to see the source and the command to run the app.
 
 ## What a target is
 
@@ -35,17 +35,17 @@ Start with the host that makes the next question easiest to answer. That may be 
 
 ## The checked-in target proofs in this repo
 
-The repository includes runnable examples for the target paths:
+The host tests live under `tests/apps`. Run these if you're checking a particular host rather than looking for an app to start from:
 
-`web-smoke` covers the browser path, including a generated-host-style launcher at `examples/web-smoke/platforms/web/run-browser.sh`.
+`web-smoke` covers the browser path, including a generated-host-style launcher at `tests/apps/web-smoke/platforms/web/run-browser.sh`.
 
-`mobile-smoke` includes Android emulator and iOS simulator launchers under `examples/mobile-smoke/platforms/`.
+`mobile-smoke` includes Android emulator and iOS simulator launchers under `tests/apps/mobile-smoke/platforms/`.
 
-`examples/terminal` and `fission ui` cover Terminal.
+`tests/apps/terminal` and `fission ui` cover Terminal.
 
 The documentation site is the Static site example, with Fission widgets, Markdown routes, search, metadata, and assets.
 
-`examples/pokemon-card-store` covers SSR routes, sessions, signed actions, cache policy, server jobs, workers, and islands.
+`tests/apps/pokemon-card-store` covers SSR routes, sessions, signed actions, cache policy, server jobs, workers, and islands.
 
 Use `fission add-target ...` to generate host folders for your own project.
 

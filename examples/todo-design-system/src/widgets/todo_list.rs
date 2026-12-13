@@ -1,10 +1,16 @@
 use super::{EmptyState, TodoRow};
-use crate::state::TodoState;
+use crate::state::{TaskTitle, TodoState};
 use fission::prelude::*;
 
 fission_component! {
     pub(super) TodoList<TodoState> |_list, state, cx| {
-        let tokens = &cx.view.env().theme.tokens;
+        let rows = state.items.iter().map(|item| {
+            let title = match &item.title {
+                TaskTitle::Suggested(key) => cx.view.tr(key),
+                TaskTitle::Written(text) => text.clone(),
+            };
+            (item.id, title, item.done)
+        }).collect::<Vec<_>>();
     } =>
         if state.items.is_empty() {
             EmptyState()
@@ -14,10 +20,9 @@ fission_component! {
                 label: cx.view.tr("todo.list.label"),
                 identifier: "todo.list".to_string(),
                 child: Column(
-                    gap: tokens.spacing.s,
                     children: [
-                        for item in state.items.iter().cloned() {
-                            TodoRow(item.id, item.title.clone(), item.done, key: item.id)
+                        for row in &rows {
+                            TodoRow(row.0, row.1.clone(), row.2, key: row.0)
                         },
                     ],
                 ),

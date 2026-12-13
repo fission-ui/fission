@@ -19,7 +19,7 @@ Run these commands from the Fission workspace root. Use the project's configured
 shared Cargo target; do not create another target directory to work around a
 build lock. Install the `wasm32-unknown-unknown` Rust target and the
 `wasm-bindgen-cli` version matching `wasm-bindgen` in the workspace `Cargo.lock`.
-The showcase script still requires `wasm-pack`; tutorial packaging does not.
+The showcase and the tutorial previews share this CLI. Neither needs `wasm-pack`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -30,8 +30,10 @@ fission site build --project-dir docs2
 fission site serve --project-dir docs2 --port 6467 --startup-timeout-seconds 3600
 ```
 
-The showcase script stages the real `examples/showcase` Web app under
-`generated-assets/showcase-app`. The site build then extracts cumulative tutorial
+The showcase script stages the real `docs2/showcase` Web app under
+`docs2/generated-assets/showcase-app`. If it finds output from the old
+`wasm-pack` build it moves that package into the Cargo target first, so unused
+gallery code isn't served alongside the seven apps. The site build then extracts cumulative tutorial
 sources, compiles and packages their Web previews, renders the routes and checks
 internal links. Its output is `docs2/dist/site`, as configured in `fission.toml`.
 

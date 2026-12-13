@@ -2,76 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCREENSHOT_DIR="${FISSION_SCREENSHOT_DIR:-$ROOT_DIR/.artifacts/screenshots/scripts/editor_qa}"
-CONTROL_PORT="${FISSION_TEST_CONTROL_PORT:-9878}"
-
-mkdir -p "$SCREENSHOT_DIR"
-find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' -delete 2>/dev/null || true
-
-cleanup() {
-  echo "Cleaning up..."
-  pkill -f "target/debug/fission-editor" >/dev/null 2>&1 || true
-  lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-}
-trap cleanup EXIT
-
-pkill -f "target/debug/fission-editor" >/dev/null 2>&1 || true
-lsof -ti tcp:"$CONTROL_PORT" 2>/dev/null | xargs kill 2>/dev/null || true
-sleep 1
-
-echo "Building fission-editor..."
-cargo build -p fission-editor 2>&1 | tail -2
-
-# Create test workspace with files
-TEST_DIR="$ROOT_DIR/.artifacts/qa_workspace"
-rm -rf "$TEST_DIR"
-mkdir -p "$TEST_DIR/src"
-cat > "$TEST_DIR/src/main.rs" << 'RUST'
-fn main() {
-    let name = "Fission";
-    println!("Hello, {}!", name);
-
-    for i in 0..10 {
-        if i % 2 == 0 {
-            println!("{} is even", i);
-        }
-    }
-}
-RUST
-
-cat > "$TEST_DIR/Cargo.toml" << 'TOML'
-[package]
-name = "test-project"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-serde = "1.0"
-TOML
-
-# Create a 100-line file for scroll testing
-python3 -c "
-for i in range(100):
-    print(f'// Line {i+1}: This is a test line with some content to verify scrolling behavior')
-" > "$TEST_DIR/src/scroll_test.rs"
-
-echo "Starting fission-editor on control port $CONTROL_PORT"
-FISSION_TEST_CONTROL_PORT="$CONTROL_PORT" "$ROOT_DIR/target/debug/fission-editor" "$TEST_DIR" &
-editor_pid=$!
-
-for i in $(seq 1 20); do
-  if curl -fs "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-echo "Editor ready"
-
-cmd() { curl -s -X POST "http://127.0.0.1:$CONTROL_PORT/cmd" -H "Content-Type: application/json" -d "$1"; echo ""; }
-shot() {
-  local name="$1"
-  local path="$SCREENSHOT_DIR/${name}.png"
-  cmd "{\"cmd\":\"Screenshot\",\"path\":\"$path\"}"
-  echo "  Screenshot: $name.png"
-}
+source "$ROOT_DIR/scripts/lib/live_fixture.sh"
+fixture_prepare fission-editor
+fixture_launch "$TEST_DIR"
 
 # Initialize: press Escape to trigger initial state setup
 cmd '{"cmd":"PressKey","key":"Escape","modifiers":0}'
@@ -431,7 +364,8 @@ for b in broken[:10]:
 # CLEANUP
 # ==========================================================================
 cmd '{"cmd":"Quit"}'
-wait "$editor_pid" 2>/dev/null || true
+wait "$fixture_pid"
+fixture_pid=
 
 echo ""
 echo "============================================"
@@ -442,6 +376,3 @@ find "$SCREENSHOT_DIR" -maxdepth 1 -type f -name '*.png' | sort | while read -r 
 done
 echo ""
 echo "Review ALL screenshots in $SCREENSHOT_DIR/"
-
-# Cleanup test workspace
-rm -rf "$TEST_DIR"

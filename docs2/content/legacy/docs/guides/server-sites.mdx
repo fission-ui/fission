@@ -7,7 +7,7 @@ description: Build dynamic, cacheable, server-rendered web experiences with Fiss
 
 Use the server shell when a page needs request-time data or server-side actions but should still use Fission’s widget model. That includes stores, dashboards, catalogs, account pages, portals, and documentation with dynamic sections. Static HTML is enough for some routes; others need session state, revalidation, or a server action.
 
-The reference project is `examples/pokemon-card-store`. It builds the storefront from Fission widgets, keeps the cart in a session-private route, runs a server job before responding, and uses a worker and a focused WASM island for browser-side enhancements. You can also package it as a Docker image. Revalidated routes use the same shell, but a page that emits signed action forms must be private or request-rendered unless that interaction lives in an island.
+The reference project is `tests/apps/pokemon-card-store`. It builds the storefront from Fission widgets, keeps the cart in a session-private route, runs a server job before responding, and uses a worker and a focused WASM island for browser-side enhancements. You can also package it as a Docker image. Revalidated routes use the same shell, but a page that emits signed action forms must be private or request-rendered unless that interaction lives in an island.
 
 ## 1. Enable the SSR target
 
@@ -34,7 +34,7 @@ Fission uses this entry function for `fission server check`, `fission server ser
 
 Build the server app in ordinary Rust. The following registration excerpt
 uses the app-owned page, job, and browser entrypoints from
-`examples/pokemon-card-store/src/server.rs`; it is not a second complete store
+`tests/apps/pokemon-card-store/src/server.rs`; it is not a second complete store
 implementation. The route's page tree itself should use Compose.
 
 ```rust
@@ -112,19 +112,19 @@ That entrypoint supports `check`, `routes`, `serve`, `build`, and `artifacts`. F
 Render all declared routes:
 
 ```sh
-fission server check --project-dir examples/pokemon-card-store
+fission server check --project-dir tests/apps/pokemon-card-store
 ```
 
 Serve locally:
 
 ```sh
-fission server serve --project-dir examples/pokemon-card-store --host 127.0.0.1 --port 8124
+fission server serve --project-dir tests/apps/pokemon-card-store --host 127.0.0.1 --port 8124
 ```
 
 Generate and compile worker and island browser artifacts:
 
 ```sh
-fission server artifacts --project-dir examples/pokemon-card-store
+fission server artifacts --project-dir tests/apps/pokemon-card-store
 ```
 
 Run these checks before packaging. A route can fail because a widget cannot render on the server, a job is missing, a worker entry is invalid, or an island cannot produce a browser artifact. `check` renders routes and builds browser artifacts. Use `artifacts` when you only need to regenerate worker or island WASM output.
@@ -141,7 +141,7 @@ tags = ["ghcr.io/example/pokemon-card-store:0.1.0"]
 
 ```sh
 fission package \
-  --project-dir examples/pokemon-card-store \
+  --project-dir tests/apps/pokemon-card-store \
   --target ssr \
   --format docker-image \
   --release

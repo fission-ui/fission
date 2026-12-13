@@ -5,10 +5,84 @@ pub mod model;
 
 pub use api::{collect_stream_bytes, fetch_weather, STREAM_BYTES_JOB, WEATHER_JOB};
 pub use components::app::FieldInspectorApp;
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
+use fission::i18n::{Locale, TranslationBundle};
 use fission::prelude::*;
+
+pub fn translation_bundles() -> Vec<TranslationBundle> {
+    [
+        ("en-US", include_str!("../i18n/en-US.json")),
+        ("es-ES", include_str!("../i18n/es-ES.json")),
+    ]
+    .into_iter()
+    .map(|(locale, json)| TranslationBundle {
+        locale: Locale::from(locale),
+        messages: serde_json::from_str(json).expect("checked-in translations"),
+    })
+    .collect()
+}
+
+pub fn environment() -> Env {
+    let mut env = Env::default();
+    for bundle in translation_bundles() {
+        env.i18n.add_bundle(bundle);
+    }
+    let mut tokens = env.theme.tokens.clone();
+    let colors = &mut tokens.colors;
+    colors.primary = Color {
+        r: 0,
+        g: 100,
+        b: 93,
+        a: 255,
+    };
+    colors.primary_hover = Color {
+        r: 0,
+        g: 74,
+        b: 69,
+        a: 255,
+    };
+    colors.primary_subtle = Color {
+        r: 231,
+        g: 245,
+        b: 242,
+        a: 255,
+    };
+    // The small priority badges share these foregrounds with their tinted backgrounds.
+    colors.warning = Color {
+        r: 139,
+        g: 73,
+        b: 0,
+        a: 255,
+    };
+    colors.error = Color {
+        r: 163,
+        g: 26,
+        b: 49,
+        a: 255,
+    };
+    colors.background = Color::WHITE;
+    colors.surface = Color::WHITE;
+    colors.border = Color {
+        r: 211,
+        g: 221,
+        b: 222,
+        a: 255,
+    };
+    colors.text_primary = Color {
+        r: 12,
+        g: 22,
+        b: 28,
+        a: 255,
+    };
+    colors.text_secondary = Color {
+        r: 63,
+        g: 78,
+        b: 85,
+        a: 255,
+    };
+    env.theme = Theme::from_tokens(tokens, DesignMode::Light);
+    env
+}
 pub use model::FieldInspectorState;
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
 use model::{
     on_capability_failed, on_capability_succeeded, on_deep_link_received,
     on_notification_response_received, CapabilityProviderMode,
@@ -17,17 +91,18 @@ use model::{
 #[cfg(target_os = "android")]
 const ANDROID_TEST_CONTROL_PORT: u16 = 48761;
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
 macro_rules! configure_field_inspector_app {
     ($app:expr) => {{
-        let demo_hosts = field_inspector_demo_hosts();
+        let demo_hosts = cfg!(feature = "demo-hosts") && field_inspector_demo_hosts();
         let provider_mode = if demo_hosts {
             CapabilityProviderMode::DemoMemory
         } else {
             CapabilityProviderMode::Native
         };
-        let mut app = $app
-            .with_title("Fission Field Inspector")
+        let env = environment();
+        let app = $app
+            .with_title(env.tr("inspection.title"))
+            .with_env(env)
             .with_deep_link_scheme("field-inspector")
             .on_deep_link(reduce_with!(on_deep_link_received))
             .on_notification_response(reduce_with!(on_notification_response_received))
@@ -41,17 +116,14 @@ macro_rules! configure_field_inspector_app {
             })
             .with_state_init(move |state: &mut FieldInspectorState| {
                 state.provider_mode = provider_mode;
-            })
-            .with_sync_env(|_state: &FieldInspectorState, env: &mut Env| {
-                env.theme = Theme::default();
             });
-        if demo_hosts {
-            app = app
-                .with_notification_host(MemoryNotificationHost)
+        #[cfg(feature = "demo-hosts")]
+        let app = if demo_hosts {
+            app.with_notification_host(MemoryNotificationHost)
                 .with_nfc_host(MemoryNfcHost::new(demo_nfc_tag()))
                 .with_biometric_host(MemoryBiometricHost::default())
                 .with_passkey_host(MemoryPasskeyHost::default())
-                .with_bluetooth_host(MemoryBluetoothHost::default())
+                .with_bluetooth_host(demo_sensor_bridge())
                 .with_barcode_scanner_host(MemoryBarcodeScannerHost::new(demo_barcode_results()))
                 .with_camera_host(MemoryCameraHost::default())
                 .with_clipboard_host(MemoryClipboardHost::default())
@@ -59,13 +131,14 @@ macro_rules! configure_field_inspector_app {
                 .with_haptic_host(MemoryHapticHost::default())
                 .with_microphone_host(MemoryMicrophoneHost::default())
                 .with_wifi_host(MemoryWifiHost::default())
-                .with_volume_host(MemoryVolumeHost::default());
-        }
+                .with_volume_host(MemoryVolumeHost::default())
+        } else {
+            app
+        };
         app
     }};
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
 fn field_inspector_demo_hosts() -> bool {
     std::env::var("FISSION_FIELD_INSPECTOR_DEMO_HOSTS")
         .map(|value| {
@@ -77,7 +150,7 @@ fn field_inspector_demo_hosts() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
+#[cfg(feature = "demo-hosts")]
 fn demo_nfc_tag() -> NfcTag {
     NfcTag {
         id: Some(vec![0xF1, 0x04, 0x8A]),
@@ -87,7 +160,30 @@ fn demo_nfc_tag() -> NfcTag {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
+#[cfg(feature = "demo-hosts")]
+fn demo_sensor_bridge() -> MemoryBluetoothHost {
+    MemoryBluetoothHost::new(
+        BluetoothAvailability {
+            permission: BluetoothPermission::Granted,
+            enabled: true,
+            supports_low_energy: true,
+            ..Default::default()
+        },
+        vec![BluetoothDevice {
+            id: "cold-room-7a".into(),
+            name: Some("CMP-7A-2219".into()),
+            rssi: Some(-52),
+            paired: true,
+            modes: vec![BluetoothMode::LowEnergy],
+            ..Default::default()
+        }],
+        BluetoothReadResult {
+            value: b"CMP-7A-2219,3.8".to_vec(),
+        },
+    )
+}
+
+#[cfg(feature = "demo-hosts")]
 fn demo_barcode_results() -> BarcodeScanResults {
     BarcodeScanResults {
         items: vec![BarcodeScanResult {
@@ -100,7 +196,7 @@ fn demo_barcode_results() -> BarcodeScanResults {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
+#[cfg(feature = "demo-hosts")]
 fn demo_position() -> GeolocationPosition {
     GeolocationPosition {
         latitude: 51.5074,
@@ -114,7 +210,6 @@ fn demo_position() -> GeolocationPosition {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "standalone-entry"))]
 fn callback_reducers() -> fission::core::ActionRegistry<FieldInspectorState> {
     let mut registry = fission::core::ActionRegistry::new();
     registry.register(reduce_with!(on_capability_succeeded));
@@ -152,8 +247,8 @@ fn android_main(app_handle: AndroidApp) {
     let _ = mobile_app().run_with_android_app(app_handle);
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "standalone-entry"))]
-fn web_app() -> WebApp<FieldInspectorState, FieldInspectorApp> {
+#[cfg(target_arch = "wasm32")]
+pub fn web_app() -> WebApp<FieldInspectorState, FieldInspectorApp> {
     let mut app =
         configure_field_inspector_app!(WebApp::<FieldInspectorState, _>::new(FieldInspectorApp))
             .mount("#fission-web-mount");

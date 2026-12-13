@@ -1,31 +1,16 @@
 # Counter
 
-Counter is the smallest useful Fission application in the repository. It demonstrates the recommended Compose authoring model: define a component, keep small retained UI state in its `state` section, and place small state transitions beside the buttons that own them.
+Run `cargo run -p counter` and press **Increment** a few times. Resize the window.
+The number stays put. Where does Fission keep it if each call to the view creates
+a new `Text`?
 
-Use this example first if you are new to Fission. It intentionally avoids extra styling and platform configuration so the state/action/widget flow is easy to see.
+Look at [the component](src/lib.rs). The `state` block gives this instance of
+`CounterApp` its own count. The button's inline reducer changes that count and
+Fission builds the next view from it. That's all the state this app needs.
 
-## Run it
+[The desktop entry point](src/main.rs) starts the app. The website mounts the
+same component. [The test](tests/counter.rs) clicks the button before and after
+resizing. Run it with `cargo test -p counter`.
 
-```bash
-cargo run -p counter
-```
-
-## What to look at
-
-- [`src/lib.rs`](src/lib.rs) contains the complete shared component so the core pattern is visible without jumping between modules.
-- `CounterApp` uses `fission_component!` and a `state` section for retained widget-local state.
-- The two inline `reduce` handlers show where one-component state transitions belong.
-- Literal reducer keys and semantic identifiers give actions stable identity and make the controls accessible to live tests.
-- The tree uses imported `Text`, `Button`, `Row`, `Column`, and `Container` types directly; Compose has no separate widget catalogue.
-
-## Features exercised
-
-- Desktop app startup through `DesktopApp::new(...).run()`.
-- Compose components, retained local state, and inline reducers.
-- Button press handling through the same typed action envelopes used by reusable reducers.
-- Rebuilding UI from retained local widget state after actions run.
-- Active design-system tokens for spacing, colour, and typography.
-
-## Learning path
-
-Read the component from top to bottom, then look at the thin shell entrypoints. When you build larger examples, app-wide domain data moves into `GlobalState`, reusable domain transitions become named reducers, and temporary UI memory stays local to the component that owns it. Continue with the [`compose` example](../compose/) to see that structure across multiple routes and components.
+Next, try [My tasks](../todo-design-system/). Each task has its own identity,
+and more than one component needs to know which tasks you've finished.

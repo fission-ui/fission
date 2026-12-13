@@ -2,26 +2,20 @@ use crate::state::TodoState;
 use fission::op::AlignItems;
 use fission::prelude::*;
 
-/// Below this width the add button moves under the input and spans the card.
-const STACKED_MAX_WIDTH: f32 = 480.0;
+/// Below this width the add button moves under the input and spans the column.
+const STACKED_MAX_WIDTH: f32 = 340.0;
 
 fission_component! {
-/// The input and button that add a task. Pressing Enter adds it too.
-    pub(super) TodoComposer<TodoState> |_composer, _state, _cx| {} =>
-        Responsive::new(ComposerLayout::new(false)).case(ResponsiveCase::max_width(
-            STACKED_MAX_WIDTH,
-            ComposerLayout::new(true),
-        ))
-}
-
-fission_component! {
-    ComposerLayout<TodoState> { stacked: bool } |layout, state, cx| {
+    /// The input and button that add a task. Pressing Enter adds it too.
+    pub(super) TodoComposer<TodoState>
+    view(_composer, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
+        let stacked = cx.view.viewport_size().width < STACKED_MAX_WIDTH;
     } =>
-        if layout.stacked {
+        if stacked {
             Column(
                 gap: tokens.spacing.s,
-                children: [ComposerInput(), ComposerAddButton()],
+                children: [ComposerInput(), ComposerAddButton(stacked)],
             )
         } else {
             Row(
@@ -29,7 +23,7 @@ fission_component! {
                 align_items: AlignItems::End,
                 children: [
                     Container(ComposerInput()).flex_grow(1.0),
-                    ComposerAddButton(),
+                    ComposerAddButton(stacked),
                 ],
             )
         }
@@ -38,22 +32,25 @@ fission_component! {
 fission_component! {
     ComposerInput<TodoState> |_input, state, cx| {} =>
         TextInput(
+            size: fission::theme::ComponentSize::Xl,
             key: "draft",
             semantics_identifier: "todo.composer.input".to_string(),
-            label: Some(cx.view.tr("todo.composer.label").into()),
             placeholder: Some(cx.view.tr("todo.composer.placeholder").into()),
             bind: state.draft,
-            on_submit: |_input, state, _cx| state.add_draft(),
+            on_submit: reduce { state.add_draft(); },
         )
 }
 
 fission_component! {
-    ComposerAddButton<TodoState> |_button, state, cx| {} =>
+    ComposerAddButton<TodoState> { stacked: bool } |button, state, cx| {} =>
         Button(
+            size: fission::theme::ComponentSize::Xl,
+            height: 48.0,
+            width_length: button.stacked.then_some(Length::percent(100.0)),
             key: "add",
             variant: ButtonVariant::Primary,
             child: Text(cx.view.tr("todo.composer.add")),
-            on_press: |_button, state, _cx| state.add_draft(),
+            on_press: reduce { state.add_draft(); },
             disabled: state.draft.trim().is_empty(),
         ).semantics_identifier("todo.composer.add")
 }

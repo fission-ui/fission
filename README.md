@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs2/site/assets/img/examples/inbox.png" alt="The Fission inbox example: folders, a filtered message list and a quick-actions rail" width="100%" />
+  <a href="https://fission.rs/showcase/interactive-canvas/"><img src="docs2/site/assets/img/examples/interactive-canvas.png" alt="Pipeline: edit and preview a connected flow in Fission" width="100%" /></a>
 </p>
 
 ---
@@ -63,39 +63,38 @@ cd my-app
 fission run
 ```
 
-A window opens with a working counter. Here is the complete application:
+A window opens with a working counter. Here’s the complete [Counter example](examples/counter/):
 
 ```rust
 use fission::prelude::*;
 
 fission_component! {
     pub CounterApp<()> {
-        state { count: i32 = 0 }
+        state { count: u64 = 0 }
     }
     view(counter, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Container(
-        Column(
-            gap: tokens.spacing.l,
-            children: [
-                Text("Counter").size(tokens.typography.heading1_size),
-                Text(counter.count.to_string())
-                    .size(tokens.typography.display_md_size),
-                Button(
-                    child: Text("Increment"),
-                    key: "increment",
-                    on_press: reduce { counter.count += 1; },
-                ),
-            ],
-        ),
-    )
-    .padding_all(tokens.spacing.xl)
-    .bg(tokens.colors.background)
+        let typeface = &tokens.typography;
+    } => Center(Column(
+        align_items: ir_op::AlignItems::Center,
+        gap: tokens.spacing.l,
+        children: [
+            Text("Counter").size(typeface.display_sm_size).weight(typeface.font_weight_bold),
+            Text(counter.count.to_string()).size(typeface.display_md_size * 2.0).weight(typeface.font_weight_bold),
+            Button(
+                child: Text("Increment"),
+                width: 194.0, height: 56.0,
+                background_fill: Fill::Solid(Color { r: 39, g: 89, b: 230, a: 255 }),
+                size: ComponentSize::Xl,
+                key: "increment",
+                on_press: reduce { counter.count += 1; },
+            ).semantics_identifier("counter.increment"),
+        ],
+    ))
 }
 
 fn main() -> anyhow::Result<()> {
-    DesktopApp::<(), _>::new(CounterApp).run()
+    DesktopApp::<(), _>::new(CounterApp::new()).run()
 }
 ```
 
@@ -118,25 +117,6 @@ fission run --target android --device <device-id>
 New to Rust? The [Quickstart](https://fission.rs/docs/learn/quickstart/) walks through installing
 the toolchain, the project layout and your first changes step by step.
 
-## See what it builds
-
-Every image below is a checked-in example you can run with `cargo run -p <name>`.
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs2/site/assets/img/examples/editor.png" alt="Code editor example with a file tree, tabs and an integrated terminal" /><br /><strong>fission-editor</strong>: a code editor with a file tree, tabs and a terminal</td>
-    <td width="50%"><img src="docs2/site/assets/img/examples/widget-gallery.png" alt="Widget gallery example" /><br /><strong>widget-gallery</strong>: every built-in widget, live</td>
-  </tr>
-  <tr>
-    <td><img src="docs2/site/assets/img/examples/chart-gallery.png" alt="Chart gallery example" /><br /><strong>chart-gallery</strong>: line, bar, map, hierarchy and 3D charts</td>
-    <td><img src="docs2/site/assets/img/examples/terminal.png" alt="Terminal example" /><br /><strong>terminal</strong>: a terminal emulator widget</td>
-  </tr>
-  <tr>
-    <td><img src="docs2/site/assets/img/examples/inbox-compose.png" alt="Inbox compose dialog" /><br /><strong>inbox</strong>: forms, validation, dialogs and filters</td>
-    <td><img src="docs2/site/assets/img/examples/text-lab.png" alt="Text lab example" /><br /><strong>text-lab</strong>: rich text, selection and editing</td>
-  </tr>
-</table>
-
 ## Targets
 
 | Target | Run it with |
@@ -154,15 +134,29 @@ Some platform capabilities depend on what the host supports; the
 
 ## Examples
 
+[Open the showcase](https://fission.rs/showcase/), choose an app and try it. Open **Details**
+when you want the source or the command to run it locally.
+
+| Source | What to try | Browser |
+| --- | --- | --- |
+| [Counter](examples/counter/) | Press Increment. Resize the window and see where a component keeps its count. | [Try it](https://fission.rs/showcase/counter/) |
+| [My tasks](examples/todo-design-system/) | Add, complete and clear tasks. Change the theme without losing an edit. | [Try it](https://fission.rs/showcase/todo-design-system/) |
+| [Market](examples/product-browser/) | Search a live catalogue, filter by category and open a product. Needs internet access. | [Try it](https://fission.rs/showcase/product-browser/) |
+| [Pipeline](examples/interactive-canvas/) | Move and resize connected nodes, then pan and zoom the result. | [Try it](https://fission.rs/showcase/interactive-canvas/) |
+| [Projects](examples/store-sqlite/) | Create a project, close the app and reopen it. The data is in SQLite. | [Try it](https://fission.rs/showcase/store-sqlite/) |
+| [Scratchpad](examples/custom-title-bar/) | Edit a note in a window with its own title bar and native window controls. | [Try it](https://fission.rs/showcase/custom-title-bar/) |
+| [Field Inspector](examples/field-inspector/) | Choose a work order and work through the inspection one step at a time. | [Try it](https://fission.rs/showcase/field-inspector/) |
+
 ```sh
-git clone --recurse-submodules https://github.com/fission-ui/fission
+git clone https://github.com/fission-ui/fission
 cd fission
 cargo run -p counter
-cargo run -p inbox
-cargo run -p widget-gallery
-cargo run -p chart-gallery
-cargo run -p fission-editor
+cargo run -p todo-design-system
+cargo run -p interactive-canvas-example
 ```
+
+All seven use Compose. The [regression fixtures](tests/README.md) exercise the
+framework itself, including galleries, platform hosts and embedded surfaces.
 
 The documentation site at [fission.rs](https://fission.rs) is itself a Fission static site; its
 source is in [`docs2`](docs2).

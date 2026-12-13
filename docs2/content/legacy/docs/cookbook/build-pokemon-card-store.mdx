@@ -178,9 +178,9 @@ to an authorised server flow and revalidate current stock and price there.
 ## 6. Check, run, and package
 
 ```sh
-fission server check --project-dir examples/pokemon-card-store
-fission server artifacts --project-dir examples/pokemon-card-store
-fission server serve --project-dir examples/pokemon-card-store --host 127.0.0.1 --port 8124
+fission server check --project-dir tests/apps/pokemon-card-store
+fission server artifacts --project-dir tests/apps/pokemon-card-store
+fission server serve --project-dir tests/apps/pokemon-card-store --host 127.0.0.1 --port 8124
 ```
 
 Package as a Docker image when you are ready to deploy the server process:
@@ -195,8 +195,8 @@ tags = ["ghcr.io/example/pokemon-card-store:0.1.0"]
 ```
 
 ```sh
-fission package --project-dir examples/pokemon-card-store --target ssr --format docker-image --release
-fission publish --project-dir examples/pokemon-card-store --provider docker-registry --artifact target/fission/release/ssr/docker-image/artifact-manifest.json --site production
+fission package --project-dir tests/apps/pokemon-card-store --target ssr --format docker-image --release
+fission publish --project-dir tests/apps/pokemon-card-store --provider docker-registry --artifact target/fission/release/ssr/docker-image/artifact-manifest.json --site production
 ```
 
 The resulting package manifest is the release record for the server image context and tags.

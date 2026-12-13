@@ -2,6 +2,7 @@ use fission::core::{JobRef, JobSpec};
 use serde::{Deserialize, Serialize};
 
 const API_BASE: &str = "https://dummyjson.com";
+#[cfg(not(target_arch = "wasm32"))]
 const USER_AGENT: &str = "FissionProductBrowser/0.1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,11 +94,17 @@ impl JobSpec for CategoriesJob {
 
 pub const CATEGORIES_JOB: JobRef<CategoriesJob> = JobRef::new(CategoriesJob::NAME);
 
-pub async fn fetch_products(request: ProductRequest) -> Result<ProductPage, ApiError> {
-    let client = reqwest::Client::builder()
+fn client() -> Result<reqwest::Client, ApiError> {
+    let builder = reqwest::Client::builder();
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = builder
         .user_agent(USER_AGENT)
-        .build()
-        .map_err(ApiError::from)?;
+        .timeout(std::time::Duration::from_secs(12));
+    Ok(builder.build()?)
+}
+
+pub async fn fetch_products(request: ProductRequest) -> Result<ProductPage, ApiError> {
+    let client = client()?;
 
     let trimmed_query = request.query.trim();
     let limit = request.limit.clamp(1, 100).to_string();
@@ -138,10 +145,7 @@ pub async fn fetch_products(request: ProductRequest) -> Result<ProductPage, ApiE
 pub async fn fetch_categories(
     _request: CategoriesRequest,
 ) -> Result<Vec<ProductCategory>, ApiError> {
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(ApiError::from)?;
+    let client = client()?;
     let response = client
         .get(format!("{API_BASE}/products/categories"))
         .send()
