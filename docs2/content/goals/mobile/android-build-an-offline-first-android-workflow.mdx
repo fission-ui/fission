@@ -558,11 +558,6 @@ fission_component! {
         } else {
             tokens.colors.border
         };
-        let status_color = if row.note.sync_status == NoteSyncStatus::WaitingToSync {
-            tokens.colors.warning
-        } else {
-            tokens.colors.success
-        };
         let status = cx.tr(row.note.sync_status.translation_key());
         let selected_label = if row.selected {
             cx.tr("notes.row.selected")
@@ -583,7 +578,7 @@ fission_component! {
                             .color(tokens.colors.text_secondary),
                     ]),
                     Spacer(flex_grow: 1.0),
-                    Text(status).color(status_color),
+                    Text(status).color(tokens.colors.text_primary),
                 ]),
                 Text(row.note.updated_at.clone())
                     .color(tokens.colors.text_secondary),
@@ -716,10 +711,10 @@ notes.app.title: "Harbour Field Notes"
 notes.app.subtitle: "Maintenance rounds · North and East sites"
 notes.workspace.a11y: "Field notes workspace"
 notes.device.available: "Available on this device"
-notes.summary.notes: "{count} field notes"
+notes.summary.notes: "Field notes: {count}"
 notes.summary.device: "Current notebook records"
 notes.summary.waiting: "{count} waiting to sync"
-notes.summary.sync: "When a connection is available"
+notes.summary.sync: "No server connected"
 notes.list.title: "Recent field notes"
 notes.list.hint: "Open a note to review the finding and its next action."
 notes.row.selected: "Viewing"
@@ -743,7 +738,7 @@ notes.updated_revision: "Updated {time} · revision {revision}"
 notes.action.open: "Open note"
 notes.detail.title: "Field note: {title}"
 notes.detail.none: "Select a note to see its finding and next action."
-notes.detail.saved_waiting: "This note is saved here and will sync when a connection is available."
+notes.detail.saved_waiting: "This example keeps changes here. It doesn’t send them to a server."
 notes.detail.synced: "This note has synced."
 notes.action.edit: "Edit note"
 notes.editor.new: "New field note"
@@ -785,8 +780,8 @@ notes.status.storage_unavailable: "Storage unavailable"
 notes.status.notes_unavailable: "Notes unavailable"
 notes.status.on_device: "On this device"
 notes.status.reading_records: "Reading saved records"
-notes.status.waiting_count: "{count} waiting"
-notes.status.waiting_detail: "To sync when connected"
+notes.status.waiting_count: "Waiting to sync: {count}"
+notes.status.waiting_detail: "No server connected"
 notes.status.finish_draft: "Finish or cancel this draft before searching or switching notes."
 notes.field.search: "Search field notes"
 notes.field.search.placeholder: "Search sites, titles, or observations"
@@ -818,10 +813,10 @@ notes.app.title: "Notas de campo Harbour"
 notes.app.subtitle: "Rondas de mantenimiento · centros norte y este"
 notes.workspace.a11y: "Espacio de notas de campo"
 notes.device.available: "Disponible en este dispositivo"
-notes.summary.notes: "{count} notas de campo"
+notes.summary.notes: "Notas de campo: {count}"
 notes.summary.device: "Registros del cuaderno actual"
-notes.summary.waiting: "{count} pendientes de sincronizar"
-notes.summary.sync: "Cuando haya conexión"
+notes.summary.waiting: "Por sincronizar: {count}"
+notes.summary.sync: "Sin conexión a un servidor"
 notes.list.title: "Notas de campo recientes"
 notes.list.hint: "Abre una nota para revisar el hallazgo y la siguiente acción."
 notes.row.selected: "En pantalla"
@@ -845,7 +840,7 @@ notes.updated_revision: "Actualizada {time} · revisión {revision}"
 notes.action.open: "Abrir nota"
 notes.detail.title: "Nota de campo: {title}"
 notes.detail.none: "Selecciona una nota para ver el hallazgo y la siguiente acción."
-notes.detail.saved_waiting: "La nota está guardada aquí y se sincronizará cuando haya conexión."
+notes.detail.saved_waiting: "Este ejemplo conserva los cambios aquí. No los envía a ningún servidor."
 notes.detail.synced: "La nota está sincronizada."
 notes.action.edit: "Editar nota"
 notes.editor.new: "Nueva nota de campo"
@@ -887,13 +882,13 @@ notes.status.storage_unavailable: "Almacenamiento no disponible"
 notes.status.notes_unavailable: "Notas no disponibles"
 notes.status.on_device: "En este dispositivo"
 notes.status.reading_records: "Leyendo registros guardados"
-notes.status.waiting_count: "{count} pendientes"
-notes.status.waiting_detail: "Para sincronizar cuando haya conexión"
+notes.status.waiting_count: "Por sincronizar: {count}"
+notes.status.waiting_detail: "Sin conexión a un servidor"
 notes.status.finish_draft: "Termina o cancela este borrador antes de buscar o cambiar de nota."
 notes.field.search: "Buscar notas de campo"
 notes.field.search.placeholder: "Buscar centros, títulos u observaciones"
 notes.status.recent: "Notas de campo recientes"
-notes.status.shown_waiting: "{shown} visibles · {waiting} pendientes de sincronizar"
+notes.status.shown_waiting: "En pantalla: {shown} · Por sincronizar: {waiting}"
 notes.status.loading_open: "Abriendo las notas guardadas en este dispositivo."
 notes.error.open: "No se pudieron abrir las notas guardadas."
 notes.error.restore_access: "Recupera el acceso al almacenamiento antes de crear una nota."
