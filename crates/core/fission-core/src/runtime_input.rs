@@ -317,7 +317,19 @@ impl Runtime {
                 _ => false,
             };
 
-        if !pointer_targets_scrollbar {
+        // Hover still follows the cursor, but a custom surface entered after
+        // a press must not steal a detector's very first move (before pan
+        // slop), or swallow the release and leave the next press blocked.
+        let gesture_pointer = self.runtime_state.interaction.gesture_pointer;
+        let continuing_gesture = !pointer_has_custom_capture
+            && event_capture.is_some()
+            && event_capture == gesture_pointer
+            && (self.runtime_state.interaction.gesture_drag_owner.is_some()
+                || matches!(
+                    &event,
+                    InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
+                ));
+        if !pointer_targets_scrollbar && !continuing_gesture {
             if let (Some(point), InputEvent::Pointer(pointer_event)) =
                 (Self::event_point(&event), &event)
             {
@@ -790,6 +802,15 @@ impl Runtime {
                 requires_build: true,
                 ..InputOutcome::default()
             });
+        }
+
+        // Custom surfaces, range sliders and multi-contact viewports have had
+        // their turn. Only the original contact can advance or end the
+        // single-pointer press shared by selection and gesture controllers.
+        if let (Some(active), Some(incoming)) = (gesture_pointer, event_capture) {
+            if active != incoming {
+                return Ok(InputOutcome::default());
+            }
         }
 
         let mut pointer_select_all_target = None;

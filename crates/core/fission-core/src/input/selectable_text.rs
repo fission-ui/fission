@@ -10,7 +10,7 @@ use crate::ui::widgets::selection_region::{
     region_runtime_config, selection_region_handle_id, SelectionRegionControls,
 };
 use crate::{TextAffinity, TextPosition};
-use fission_ir::{op::LayoutOp, CoreIR, Op, Semantics, WidgetId};
+use fission_ir::{op::LayoutOp, ActionTrigger, CoreIR, Op, Semantics, WidgetId};
 use fission_layout::{LayoutNodeGeometry, LayoutPoint};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -972,6 +972,24 @@ impl SelectableTextController {
                 if selectable.is_none() && semantics.selectable_text && !semantics.disabled {
                     selectable = Some((node_id, semantics.clone()));
                 }
+                // The region can extend a selection through empty space, but
+                // a press on a nested control isn't a press on nearby text.
+                // A directly hit selectable label still shares its button's
+                // press so a click activates and a drag selects.
+                if selectable.is_none()
+                    && (semantics.draggable
+                        || super::gesture::has_drag_handler(semantics)
+                        || semantics.actions.entries.iter().any(|entry| {
+                            matches!(
+                                entry.trigger,
+                                ActionTrigger::Default
+                                    | ActionTrigger::SecondaryClick
+                                    | ActionTrigger::LongPress
+                            )
+                        }))
+                {
+                    return None;
+                }
             }
             current = node.parent;
         }
@@ -1287,7 +1305,7 @@ impl SelectableTextController {
                         .actions
                         .entries
                         .iter()
-                        .any(|entry| entry.trigger == fission_ir::ActionTrigger::Default)
+                        .any(|entry| entry.trigger == ActionTrigger::Default)
                 {
                     return true;
                 }

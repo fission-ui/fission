@@ -238,7 +238,10 @@ mod selection_controls {
     use crate::authoring::Lower;
     use crate::env::Env;
     use crate::lowering::{LoweringContext, build_layout_tree};
-    use crate::ui::widgets::{Button, Column, Scroll, SelectionRegion, Text};
+    use crate::ui::{
+        Button, Column, Container, GestureDetector, Scroll, SelectionRegion, SemanticsRegion,
+        Spacer, Text,
+    };
 
     #[derive(Debug, Default)]
     struct Activations(Vec<ActionId>);
@@ -248,6 +251,26 @@ mod selection_controls {
     const PASSED: ActionId = ActionId::from_u128(2);
     const FIRST: ActionId = ActionId::from_u128(3);
     const SECOND: ActionId = ActionId::from_u128(4);
+    const MOVE: ActionId = ActionId::from_u128(5);
+    const END: ActionId = ActionId::from_u128(6);
+    const CANCEL: ActionId = ActionId::from_u128(7);
+
+    fn divider(id: WidgetId) -> SemanticsRegion {
+        let action = |id| {
+            Some(ActionEnvelope {
+                id,
+                payload: vec![],
+            })
+        };
+        SemanticsRegion::new(GestureDetector {
+            id: Some(id),
+            on_drag_update: action(MOVE),
+            on_drag_end: action(END),
+            on_drag_cancel: action(CANCEL),
+            ..GestureDetector::new(Container::new(Spacer::default()).width(180.0).height(8.0))
+        })
+        .role(Role::Separator)
+    }
 
     struct Panel {
         runtime: Runtime,
@@ -307,7 +330,7 @@ mod selection_controls {
             let mut runtime = Runtime::default()
                 .with_global_state(Activations::default())
                 .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
-            for action in [FAILED, PASSED, FIRST, SECOND] {
+            for action in [FAILED, PASSED, FIRST, SECOND, MOVE, END, CANCEL] {
                 runtime
                     .register_reducer::<Activations>(action, |log, action, _| {
                         log.0.push(action.id);
@@ -403,6 +426,120 @@ mod selection_controls {
         panel.click("First row");
         panel.click("Passed");
         assert_eq!(panel.activations(), [FAILED, PASSED, FAILED, FIRST, PASSED]);
+    }
+
+    #[test]
+    fn a_region_does_not_redirect_control_presses_to_nearby_text() {
+        let mut panel = Panel::new();
+        let handle = WidgetId::explicit("separator.gesture");
+        let text = Text {
+            selectable: true,
+            id: Some(WidgetId::explicit("details.label")),
+            ..Text::new("Details")
+        };
+        let mut children = panel.widget.children.drain(..2).collect::<Vec<_>>();
+        children.push(divider(handle).into());
+        children.push(text.into());
+        panel.widget.children = vec![
+            SelectionRegion::new(Column {
+                children,
+                ..Default::default()
+            })
+            .into(),
+        ];
+
+        panel.click("Failed");
+        panel.click("Passed");
+        assert_eq!(panel.activations(), [FAILED, PASSED]);
+        let from = panel.center(handle);
+        let to = LayoutPoint::new(from.x, from.y + 12.0);
+        panel.send(down(from));
+        panel.send(pointer_move(to));
+        panel.send(up(to));
+        assert_eq!(panel.activations(), [FAILED, PASSED, MOVE, END]);
+        assert!(
+            panel
+                .runtime
+                .runtime_state
+                .selectable_text
+                .regions
+                .values()
+                .all(|s| s.selection.is_none())
+        );
+    }
+
+    #[test]
+    fn separator_keeps_its_drag_when_the_first_move_lands_on_a_custom_pane() {
+        let mut panel = Panel::new();
+        let handle = WidgetId::explicit("separator.gesture");
+        let area = WidgetId::explicit("custom.pane");
+        let pane = Container {
+            id: Some(area),
+            ..Container::new(Spacer::default()).width(180.0).height(160.0)
+        };
+        panel.widget.children = vec![
+            divider(handle).into(),
+            pane.into(),
+            panel.widget.children.remove(1),
+        ];
+        let from = panel.center(handle);
+        let to = LayoutPoint::new(from.x, from.y + 80.0);
+        let button = panel.center(WidgetId::explicit("Passed.text"));
+        let recorder = Arc::new(PointerRecorder::default());
+        let mut send = |event| {
+            let (mut ir, layout) = panel.frame();
+            ir.custom_render_objects
+                .insert(area, Arc::new(RenderObjectHolder(recorder.clone())));
+            panel.runtime.handle_input(event, &ir, &layout).unwrap();
+        };
+        send(down(from));
+        send(pointer_move(LayoutPoint::new(from.x, from.y + 7.0)));
+        send(pointer_move(to));
+        send(up(to));
+        assert!(recorder.0.lock().unwrap().is_empty());
+        send(pointer_move(to));
+        assert_eq!(recorder.0.lock().unwrap().as_slice(), ["move"]);
+        // A release off the button without an intervening move must also
+        // clear the press. The next click must not finish the old sequence.
+        send(down(button));
+        send(up(to));
+        assert_eq!(recorder.0.lock().unwrap().as_slice(), ["move"]);
+        assert!(panel.runtime.runtime_state.gesture.pressed_button.is_none());
+        assert_eq!(panel.activations(), [MOVE, MOVE, END]);
+        panel.click("Passed");
+        assert_eq!(panel.activations(), [MOVE, MOVE, END, PASSED]);
+    }
+
+    #[test]
+    fn only_the_pressing_pointer_can_move_or_cancel_a_divider() {
+        let mut panel = Panel::new();
+        let id = WidgetId::explicit("divider");
+        panel.widget.children.insert(0, divider(id).into());
+        let from = panel.center(id);
+        let to = LayoutPoint::new(from.x, from.y + 35.0);
+        let other = PointerId::contact(1);
+        panel.send(down(from));
+        panel.send(InputEvent::Pointer(PointerEvent::Move {
+            pointer_id: other,
+            kind: PointerKind::Touch,
+            point: to,
+            modifiers: 0,
+        }));
+        assert!(panel.activations().is_empty());
+        panel.send(pointer_move(to));
+        let cancel = |pointer_id, kind| {
+            InputEvent::Pointer(PointerEvent::Cancel {
+                pointer_id,
+                kind,
+                point: to,
+                modifiers: 0,
+            })
+        };
+        panel.send(cancel(other, PointerKind::Touch));
+        assert_eq!(panel.activations(), [MOVE]);
+        panel.send(cancel(PointerId::MOUSE, PointerKind::Mouse));
+        panel.click("Failed");
+        assert_eq!(panel.activations(), [MOVE, CANCEL, FAILED]);
     }
 
     #[test]

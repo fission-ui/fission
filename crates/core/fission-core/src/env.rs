@@ -1099,6 +1099,8 @@ pub struct InteractionStateMap {
     active_descendants: HashMap<WidgetId, WidgetId>,
     pub cursor: MouseCursor,
     pub last_down_point: Option<LayoutPoint>,
+    /// Pointer that started the active gesture, even if its painted hit is replaced.
+    pub(crate) gesture_pointer: Option<crate::event::PointerId>,
     /// Stable semantic drag owner and original pan route, independent of tap capture.
     pub(crate) gesture_drag_owner: Option<WidgetId>,
     pub(crate) gesture_pan_anchor: Option<WidgetId>,

@@ -1,4 +1,4 @@
-//! Render an Editr-style divider to exercise scoped Compose drag registration.
+//! Exercise scoped Compose drag registration with two independent dividers.
 
 use fission::prelude::*;
 use fission_core::authoring::{BuildCtx, LoweringContext};
@@ -37,10 +37,11 @@ fission_component! {
         let width = if horizontal { HANDLE_WIDTH } else { VIEW_WIDTH };
         let height = if horizontal { PANE_HEIGHT } else { HANDLE_WIDTH };
     } =>
-        Container(
-            SemanticsRegion(
-                child: Some(
+        SemanticsRegion(
+            child: Some(
+                Container(
                     GestureDetector(
+                        id: Some(WidgetId::explicit(&format!("{}.gesture", divider.identifier))),
                         on_drag_update: |handle, state, cx| {
                             if let Some((_, _, dx, dy)) = cx.input.as_pointer() {
                                 let delta = if handle.split == Split::Panes { dx } else { dy };
@@ -61,14 +62,20 @@ fission_component! {
                             .bg(Color::TRANSPARENT),
                     )
                     .semantics_identifier(format!("{}.drag", divider.identifier)),
-                ),
-            )
-            .identifier(divider.identifier.clone())
-            .role(Role::Separator),
+                )
+                .width(width)
+                .height(height)
+                .flex_shrink(0.0),
+            ),
         )
-        .width(width)
-        .height(height)
-        .flex_shrink(0.0)
+        .identifier(divider.identifier.clone())
+        .role(Role::Separator)
+        .orientation(if horizontal {
+            SemanticOrientation::Vertical
+        } else {
+            SemanticOrientation::Horizontal
+        })
+        .range(0.2, 0.8, 0.5)
 }
 
 fission_component! {
@@ -94,7 +101,7 @@ fission_component! {
 }
 
 fn first_pane() -> WidgetId {
-    WidgetId::explicit("editr.regression.first-pane")
+    WidgetId::explicit("split.first-pane")
 }
 
 fn rebuild(

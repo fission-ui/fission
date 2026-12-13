@@ -14,6 +14,18 @@ fn interaction_target_is_unavailable(ir: &fission_ir::CoreIR, node_id: WidgetId)
     !ir.nodes.contains_key(&node_id) || crate::hit_test::is_interaction_inert(ir, node_id)
 }
 
+pub(super) fn has_drag_handler(semantics: &fission_ir::Semantics) -> bool {
+    semantics.actions.entries.iter().any(|entry| {
+        matches!(
+            entry.trigger,
+            ActionTrigger::DragStart
+                | ActionTrigger::DragUpdate
+                | ActionTrigger::DragEnd
+                | ActionTrigger::DragCancel
+        )
+    })
+}
+
 fn owns_custom_context_menu(semantics: &fission_ir::Semantics) -> bool {
     // Editable controls expose the availability of their editing menu through
     // semantics, but the text controller owns that menu's selection-aware
@@ -45,6 +57,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         .target_node
         .is_some_and(|target| interaction_target_is_unavailable(ir, target));
     if !pointer_sequence_active {
+        interaction.gesture_pointer = None;
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
         interaction.canvas_drag_origin = None;
@@ -92,6 +105,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         gesture.long_press_dispatched = false;
         gesture.is_panning = false;
         gesture.target_node = None;
+        interaction.gesture_pointer = None;
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
         interaction.canvas_drag_origin = None;
@@ -255,6 +269,7 @@ impl InputController for GestureController {
                         ctx.gesture.pointer_kind = *kind;
                         ctx.gesture.modifiers = *modifiers;
                         ctx.gesture.scrollbar_drag = None;
+                        ctx.interaction.gesture_pointer = Some(*pointer_id);
                         ctx.interaction.gesture_drag_owner = None;
                         ctx.interaction.gesture_pan_anchor = None;
                         ctx.interaction.canvas_drag_origin = None;
@@ -834,6 +849,7 @@ impl GestureController {
         ctx.gesture.press_started_at = None;
         ctx.gesture.long_press_dispatched = false;
         ctx.gesture.is_panning = false;
+        ctx.interaction.gesture_pointer = None;
         ctx.interaction.gesture_drag_owner = None;
         ctx.interaction.gesture_pan_anchor = None;
         ctx.interaction.canvas_drag_origin = None;
@@ -872,18 +888,8 @@ impl GestureController {
         let mut current_id = Some(start_node);
         while let Some(node_id) = current_id {
             let node = ctx.ir.nodes.get(&node_id)?;
-            if let Op::Semantics(semantics) = &node.op {
-                if semantics.actions.entries.iter().any(|entry| {
-                    matches!(
-                        entry.trigger,
-                        ActionTrigger::DragStart
-                            | ActionTrigger::DragUpdate
-                            | ActionTrigger::DragEnd
-                            | ActionTrigger::DragCancel
-                    )
-                }) {
-                    return Some(node_id);
-                }
+            if matches!(&node.op, Op::Semantics(semantics) if has_drag_handler(semantics)) {
+                return Some(node_id);
             }
             current_id = node.parent;
         }
