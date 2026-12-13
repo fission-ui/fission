@@ -8,6 +8,9 @@ On Debian or Ubuntu, install `libgstreamer1.0-dev` and
 `libgstreamer-plugins-base1.0-dev` for the Inbox video fixture in addition to
 the usual desktop dependencies. The chart readback tests use a Vulkan adapter
 (`mesa-vulkan-drivers` works on a headless Linux machine).
+For desktop tests on a headless Debian or Ubuntu host, install `xvfb`, `xauth`,
+`libx11-xcb1`, `libxcursor1`, `libxi6` and `libxkbcommon-x11-0`. Xvfb provides
+the display, but Winit also loads the X11 keyboard library when it opens a window.
 
 From the repository root, `cargo test --workspace --locked` discovers ordinary
 tests, including the ones below. For quicker feedback:

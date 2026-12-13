@@ -38,7 +38,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev pkg-config mesa-vulkan-drivers xvfb xauth \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+
+      - name: Check desktop test runtime libraries
+        run: |
+          # Winit opens X11 and XKB at runtime. A successful link does not test them.
+          python3 - <<'PY'
+          import ctypes
+          for library in (
+              "libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6",
+              "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libvulkan.so.1",
+          ):
+              ctypes.CDLL(library)
+          PY
 
       - name: Check CLI dependency boundaries
         run: ./scripts/check_command_dependency_boundaries.sh
