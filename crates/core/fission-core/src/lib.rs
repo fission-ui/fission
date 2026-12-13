@@ -74,6 +74,7 @@ pub mod platform_microphone;
 pub mod platform_nfc;
 pub mod platform_passkey;
 pub mod platform_print;
+pub mod platform_speech;
 pub mod platform_volume;
 pub mod platform_wifi;
 pub mod registry;
@@ -603,6 +604,7 @@ pub mod public {
         PrintError, PrintOutcome, PrintPageRange, PrintPdfCapability, PrintPdfRequest,
         PrintPdfResult, PRINT_PDF,
     };
+    pub use crate::platform_speech::{SpeechError, SpeechEvent, SpeechRequest, SpeechUtteranceId};
     pub use crate::platform_volume::{
         AdjustVolumeLevelCapability, GetVolumeLevelCapability, SetVolumeLevelCapability,
         VolumeAdjustDirection, VolumeAdjustRequest, VolumeError, VolumeLevel, VolumeSetRequest,
@@ -851,6 +853,7 @@ pub use platform_print::{
     PrintError, PrintOutcome, PrintPageRange, PrintPdfCapability, PrintPdfRequest, PrintPdfResult,
     PRINT_PDF,
 };
+pub use platform_speech::{SpeechError, SpeechEvent, SpeechRequest, SpeechUtteranceId};
 pub use platform_volume::{
     AdjustVolumeLevelCapability, GetVolumeLevelCapability, SetVolumeLevelCapability,
     VolumeAdjustDirection, VolumeAdjustRequest, VolumeError, VolumeLevel, VolumeSetRequest,

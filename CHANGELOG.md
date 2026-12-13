@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Text to speech** - `fission_shell_winit::speech` speaks text with the
-  device's own voices and reports each word as it is spoken
-  (`SpeechEvent::Word`, UTF-16 ranges), for read-aloud with a word
-  highlight. Android uses `TextToSpeech` through the new generated
-  `FissionSpeech.java` helper (word events on Android 8 and later), from the
+  configured platform voice and reports word timing where supported
+  (`SpeechEvent::Word`, UTF-16 ranges). Portable messages live in
+  `fission_core::platform_speech`. Android uses `TextToSpeech` through the
+  generated `FissionSpeech.java` helper (word events require Android 8 or
+  later and engine support). It can run from the
   app (`AndroidSpeechHost::new`) or from another component such as an
   accessibility service (`AndroidSpeechHost::from_context`). iOS uses
   `AVSpeechSynthesizer` (`AppleSpeechHost`), on the main thread and through

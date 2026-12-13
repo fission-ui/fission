@@ -272,10 +272,8 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(capabilities.contains("Intent.ACTION_OPEN_DOCUMENT"));
     assert!(capabilities.contains("Intent.ACTION_CREATE_DOCUMENT"));
     assert!(capabilities.contains("nativeFilePickerResult"));
-    let speech = fs::read_to_string(
-        dir.join("platforms/android/java/rs/fission/runtime/FissionSpeech.java"),
-    )
-    .unwrap();
+    let speech_path = dir.join("platforms/android/java/rs/fission/runtime/FissionSpeech.java");
+    let speech = fs::read_to_string(&speech_path).unwrap();
     assert!(speech.contains("onRangeStart"));
     assert!(speech.contains("nativeSpeechEvent"));
     assert!(!dir
@@ -301,6 +299,17 @@ fn android_scaffold_uses_game_activity_text_host() {
     let manifest = fs::read_to_string(dir.join("platforms/android/AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("rs.fission.runtime.FissionActivity"));
     assert!(manifest.contains("android:hasCode=\"true\""));
+    assert!(manifest.contains(android_bridge::SPEECH_INTENT));
+
+    // Platform sync also runs on existing projects with no optional capabilities.
+    let custom = format!("{speech}\n// Project-specific speech settings\n");
+    fs::write(&speech_path, &custom).unwrap();
+    apply_platform_capability_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&speech_path).unwrap(), custom);
+    assert_eq!(
+        fs::read_to_string(dir.join("platforms/android/AndroidManifest.xml")).unwrap(),
+        manifest
+    );
 
     let entry_manifest =
         fs::read_to_string(dir.join("platforms/android/native-entry/Cargo.toml")).unwrap();

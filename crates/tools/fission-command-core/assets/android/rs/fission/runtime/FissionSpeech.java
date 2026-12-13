@@ -1,7 +1,6 @@
 package rs.fission.runtime;
 
 import android.content.Context;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,17 +9,20 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Text to speech for Fission's speech host (fission-shell-winit
- * src/speech.rs): speaks with the device's own engine and reports each word
- * as it is spoken. One engine per process, made on the main thread when
- * first needed; a new utterance replaces the one being spoken.
+ * The Android bridge for fission_shell_winit::speech. Both requests and
+ * engine callbacks pass through the main looper; only it touches the shared
+ * engine, the pending request, or the current utterance ID.
  */
 public final class FissionSpeech {
+    public static final int FISSION_SPEECH_API_VERSION = 1;
     private static final int STARTED = 0, WORD = 1, FINISHED = 2, STOPPED = 3, FAILED = 4;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static TextToSpeech engine;
+    private static long generation;
     private static boolean ready;
     private static Runnable waiting;
     private static long current;
@@ -29,105 +31,165 @@ public final class FissionSpeech {
 
     private static native void nativeSpeechEvent(long id, int kind, int start, int end, String message);
 
+    private static void post(Runnable command) {
+        if (!MAIN.post(command)) {
+            // Propagate a rejected command to the initiating JNI call.
+            throw new IllegalStateException("Android main looper is shutting down");
+        }
+    }
+
     /** Speaks text for utterance id; rate 1 is normal; voice and language may be empty. */
-    public static void speak(final Context context, final long id, final String text, final float rate, final String voice, final String language) {
-        final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        new Handler(Looper.getMainLooper()).post(new Runnable() {
-            @Override public void run() {
-                if (current != 0 && current != id) nativeSpeechEvent(current, STOPPED, -1, -1, null);
-                current = id;
-                Runnable say = new Runnable() {
-                    @Override public void run() { say(id, text, rate, voice, language); }
-                };
-                if (engine == null) {
-                    waiting = say;
-                    engine = new TextToSpeech(app, new TextToSpeech.OnInitListener() {
-                        @Override public void onInit(int status) {
-                            if (status != TextToSpeech.SUCCESS) {
-                                engine = null;
-                                if (current != 0) nativeSpeechEvent(current, FAILED, -1, -1, "no text-to-speech engine");
-                                current = 0;
-                                return;
-                            }
-                            ready = true;
-                            engine.setOnUtteranceProgressListener(new Progress());
-                            Runnable r = waiting;
-                            waiting = null;
-                            if (r != null) r.run();
-                        }
-                    });
-                } else if (!ready) {
-                    waiting = say;
-                } else {
-                    say.run();
+    public static void speak(Context app, long id, String text, float rate, String voice, String language) {
+        post(() -> {
+            stopCurrent();
+            current = id;
+            if (ready) {
+                say(id, text, rate, voice, language);
+                return;
+            }
+            waiting = () -> say(id, text, rate, voice, language);
+            if (engine == null) {
+                try {
+                    // Android may report failure from inside the constructor.
+                    // Queue even that callback so the assignment finishes first.
+                    long attempt = ++generation;
+                    engine = new TextToSpeech(app, status -> MAIN.post(() -> {
+                        if (attempt == generation && engine != null && !ready) initialized(status);
+                    }));
+                } catch (RuntimeException error) {
+                    failEngine();
                 }
             }
         });
     }
 
-    /** Stops speaking. */
-    public static void stop() {
-        new Handler(Looper.getMainLooper()).post(new Runnable() {
-            @Override public void run() {
-                waiting = null;
-                if (engine != null && ready) engine.stop();
-                if (current != 0) nativeSpeechEvent(current, STOPPED, -1, -1, null);
-                current = 0;
+    private static void initialized(int status) {
+        try {
+            if (status != TextToSpeech.SUCCESS
+                    || engine.setOnUtteranceProgressListener(new Progress()) != TextToSpeech.SUCCESS) {
+                failEngine();
+                return;
             }
-        });
+            ready = true;
+            Runnable pending = waiting;
+            waiting = null;
+            if (pending != null) pending.run();
+        } catch (RuntimeException error) {
+            failEngine();
+        }
+    }
+
+    /** Stops speaking, including a request still waiting for initialization. */
+    public static void stop() {
+        post(FissionSpeech::stopCurrent);
+    }
+
+    private static void stopCurrent() {
+        waiting = null;
+        if (current == 0) return;
+        try {
+            if (ready && engine.stop() != TextToSpeech.SUCCESS) releaseEngine();
+        } catch (RuntimeException error) {
+            releaseEngine();
+        }
+        finish(STOPPED, null);
+    }
+
+    private static void failEngine() {
+        releaseEngine();
+        finish(FAILED, "text-to-speech engine unavailable");
+    }
+
+    private static void releaseEngine() {
+        TextToSpeech failed = engine;
+        engine = null;
+        ready = false;
+        waiting = null;
+        try {
+            if (failed != null) failed.shutdown();
+        } catch (RuntimeException ignored) {
+            // A broken engine must not prevent a later request from retrying.
+        }
+    }
+
+    private static void finish(int kind, String message) {
+        long id = current;
+        current = 0;
+        if (id != 0) nativeSpeechEvent(id, kind, -1, -1, message);
     }
 
     private static void say(long id, String text, float rate, String voice, String language) {
         if (current != id) return;
-        engine.setSpeechRate(rate > 0 ? rate : 1f);
-        if (language != null && !language.isEmpty()) engine.setLanguage(Locale.forLanguageTag(language));
-        if (voice != null && !voice.isEmpty() && Build.VERSION.SDK_INT >= 21) {
-            for (Voice v : engine.getVoices()) {
-                if (v.getName().equals(voice)) { engine.setVoice(v); break; }
+        try {
+            if (engine.setSpeechRate(rate) != TextToSpeech.SUCCESS || !selectVoice(voice, language)) {
+                finish(FAILED, "could not select speech settings");
+                return;
             }
-        }
-        int result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, new Bundle(), Long.toString(id));
-        if (result != TextToSpeech.SUCCESS) {
-            nativeSpeechEvent(id, FAILED, -1, -1, "the engine refused the text");
-            current = 0;
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, new Bundle(), Long.toString(id))
+                    != TextToSpeech.SUCCESS) {
+                finish(FAILED, "the engine refused the text");
+            }
+        } catch (RuntimeException error) {
+            failEngine();
         }
     }
 
-    private static long idOf(String utterance) {
-        try { return Long.parseLong(utterance); } catch (RuntimeException e) { return 0; }
+    private static boolean selectVoice(String voice, String language) {
+        if (voice != null && !voice.isEmpty()) {
+            Set<Voice> voices = engine.getVoices();
+            if (voices != null) {
+                for (Voice v : voices) {
+                    if (voice.equals(v.getName())) {
+                        return engine.setVoice(v) == TextToSpeech.SUCCESS;
+                    }
+                }
+            }
+        }
+        if (language != null && !language.isEmpty()) {
+            return engine.setLanguage(Locale.forLanguageTag(language)) >= TextToSpeech.LANG_AVAILABLE;
+        }
+        // TextToSpeech retains settings. Never inherit a previous utterance's voice.
+        Voice preferred = engine.getDefaultVoice();
+        return preferred != null ? engine.setVoice(preferred) == TextToSpeech.SUCCESS
+                : engine.setLanguage(Locale.getDefault()) >= TextToSpeech.LANG_AVAILABLE;
     }
 
     private static final class Progress extends UtteranceProgressListener {
+        // These callbacks can run on multiple binder threads. Filter stale IDs
+        // after posting so an old completion cannot clear a replacement.
+        private void event(String utterance, int kind, int start, int end, String message) {
+            MAIN.post(() -> {
+                if (current == 0 || !Long.toString(current).equals(utterance)) return;
+                if (kind == STARTED || kind == WORD) {
+                    nativeSpeechEvent(current, kind, start, end, message);
+                } else {
+                    finish(kind, message);
+                }
+            });
+        }
+
         @Override public void onStart(String utterance) {
-            nativeSpeechEvent(idOf(utterance), STARTED, -1, -1, null);
+            event(utterance, STARTED, -1, -1, null);
         }
 
         @Override public void onRangeStart(String utterance, int start, int end, int frame) {
-            nativeSpeechEvent(idOf(utterance), WORD, start, end, null);
+            event(utterance, WORD, start, end, null);
         }
 
         @Override public void onDone(String utterance) {
-            long id = idOf(utterance);
-            if (current == id) current = 0;
-            nativeSpeechEvent(id, FINISHED, -1, -1, null);
+            event(utterance, FINISHED, -1, -1, null);
         }
 
         @Override public void onStop(String utterance, boolean interrupted) {
-            long id = idOf(utterance);
-            if (current == id) current = 0;
-            nativeSpeechEvent(id, STOPPED, -1, -1, null);
+            event(utterance, STOPPED, -1, -1, null);
         }
 
         @Override @SuppressWarnings("deprecation") public void onError(String utterance) {
-            long id = idOf(utterance);
-            if (current == id) current = 0;
-            nativeSpeechEvent(id, FAILED, -1, -1, "the engine failed");
+            event(utterance, FAILED, -1, -1, "the engine failed");
         }
 
         @Override public void onError(String utterance, int code) {
-            long id = idOf(utterance);
-            if (current == id) current = 0;
-            nativeSpeechEvent(id, FAILED, -1, -1, "the engine failed (" + code + ")");
+            event(utterance, FAILED, -1, -1, "the engine failed (" + code + ")");
         }
     }
 }

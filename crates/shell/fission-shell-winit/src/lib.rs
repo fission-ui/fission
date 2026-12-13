@@ -194,10 +194,10 @@ mod accessibility_adapter;
 use accessibility::AccessibilityBridge;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod offscreen;
-pub mod speech;
 mod pipeline;
 mod platform_motion_preference;
 mod platform_text_scale;
+pub mod speech;
 mod window_attributes;
 mod window_controls;
 pub use pipeline::{InvalidationSet, Pipeline};
