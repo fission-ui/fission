@@ -8,7 +8,7 @@ use fission_core::authoring::LoweringContext;
 use fission_core::env::{Env, RuntimeState};
 use fission_core::ui::{Icon, Image, LazyColumn, Scroll, Text, TextContent, Video};
 use fission_core::Widget;
-use fission_ir::{op::FlexDirection, CoreIR, Op, Role, Semantics, WidgetId};
+use fission_ir::{op::FlexDirection, CoreIR, LayoutOp, Op, Role, Semantics, WidgetId};
 
 fn lower(widget: Widget) -> CoreIR {
     let env = Env::default();
@@ -127,6 +127,48 @@ fn a_scroll_region_can_be_named() {
     .semantic_label("Search results");
     let semantics = find(scroll.into(), Role::Generic).expect("scroll semantics");
     assert_eq!(semantics.label.as_deref(), Some("Search results"));
+}
+
+#[test]
+fn an_unnamed_lazy_builder_exposes_the_same_vertical_axis_as_scroll() {
+    let list = LazyColumn::with_item_builder(0, 20.0, |_| unreachable!());
+    let lazy = find(list.into(), Role::Generic).expect("lazy viewport");
+    let scroll = find(Scroll::default().into(), Role::Generic).expect("scroll viewport");
+    assert_eq!(lazy, scroll);
+}
+
+#[test]
+fn keyed_scroll_semantics_wrap_one_viewport_without_taking_its_identity() {
+    let id = WidgetId::explicit("targets");
+    let list = LazyColumn::with_keyed_item_builder(
+        26_000,
+        20.0,
+        |index| WidgetId::derived(42, &[index as u32]),
+        |index| Text::new(format!("Target {index}")).into(),
+    )
+    .id(id)
+    .semantic_label("Runnable targets")
+    .semantics_identifier("run.targets");
+    let ir = lower(list.into());
+    let region = &ir.nodes[&ir.root.unwrap()];
+    let Op::Semantics(semantics) = &region.op else {
+        panic!("expected scroll region");
+    };
+    assert_eq!(semantics.role, Role::Generic);
+    assert_eq!(semantics.label.as_deref(), Some("Runnable targets"));
+    assert_eq!(semantics.identifier.as_deref(), Some("run.targets"));
+    assert!(semantics.scrollable_y && !semantics.scrollable_x);
+    assert_eq!(region.children, [id]);
+    let viewports: Vec<_> = ir
+        .nodes
+        .values()
+        .filter_map(|node| match node.op {
+            Op::Layout(LayoutOp::Scroll { direction, .. }) => Some((node.id, direction)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(viewports, [(id, FlexDirection::Column)]);
+    assert_eq!(ir.scroll_build_dependencies, [id].into_iter().collect());
 }
 
 #[test]

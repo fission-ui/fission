@@ -145,29 +145,40 @@ impl Lower for Scroll {
         });
 
         let scroll_id = builder.build(cx);
-
-        // A scroll view that does not declare its axis is unreachable by
-        // assistive technology: the shells can already report offsets and
-        // accept scroll actions, but they key that off `scrollable_x` and
-        // `scrollable_y`, which nothing was setting. Without this a screen
-        // reader user cannot move a Fission scroll view at all.
-        let horizontal = self.direction == FlexDirection::Row;
-        let semantics = IrBuilder::new(
+        scroll_semantics(
             cx.next_node_id(),
-            Op::Semantics(Semantics {
-                // Generic, not Group: a scroll viewport is not a group of
-                // related items, and calling it one would put it alongside the
-                // real groups a menu or listbox declares. The shells keep a
-                // generic node precisely when it is scrollable.
-                role: Role::Generic,
-                label: self.semantic_label.clone(),
-                scrollable_x: horizontal,
-                scrollable_y: !horizontal,
-                ..Default::default()
-            }),
-        );
-        let mut semantics = semantics;
-        semantics.add_child(scroll_id);
-        semantics.build(cx)
+            scroll_id,
+            self.direction,
+            self.semantic_label.clone(),
+            None,
+        )
+        .build(cx)
     }
+}
+
+/// Shells expose offsets and scroll actions on the semantic node and resolve
+/// them against the matching layout viewport directly beneath it.
+pub(super) fn scroll_semantics(
+    id: WidgetId,
+    scroll_id: WidgetId,
+    direction: FlexDirection,
+    label: Option<String>,
+    identifier: Option<String>,
+) -> IrBuilder {
+    let horizontal = direction == FlexDirection::Row;
+    let mut semantics = IrBuilder::new(
+        id,
+        Op::Semantics(Semantics {
+            // A scroll viewport is not a logical group of its contents.
+            // Shells retain this generic node because it declares an axis.
+            role: Role::Generic,
+            label,
+            identifier,
+            scrollable_x: horizontal,
+            scrollable_y: !horizontal,
+            ..Default::default()
+        }),
+    );
+    semantics.add_child(scroll_id);
+    semantics
 }
