@@ -3,8 +3,11 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd)
-REPO_ROOT=$(cd -- "$PROJECT_DIR/../.." && pwd)
-ICON_SOURCE="${FISSION_APP_ICON:-$REPO_ROOT/docs/fission_logo.png}"
+ICON_SOURCE="${FISSION_APP_ICON:-$PROJECT_DIR/assets/app-icon.png}"
+if [[ ! -f "$ICON_SOURCE" || ! -r "$ICON_SOURCE" ]]; then
+  printf 'Cannot read iOS app icon: %s\n' "$ICON_SOURCE" >&2
+  exit 1
+fi
 TARGET="${IOS_SIM_TARGET:-aarch64-apple-ios-sim}"
 PROFILE="${IOS_SIM_PROFILE:-debug}"
 PACKAGE_NAME="mobile-smoke"

@@ -3,7 +3,7 @@ use fission::prelude::*;
 mod document_probe;
 use document_probe::DocumentProbe;
 
-const FISSION_LOGO_PNG: &[u8] = include_bytes!("../../../../docs/fission_logo.png");
+const FISSION_LOGO_PNG: &[u8] = include_bytes!("../assets/app-icon.png");
 const CONTENT_MIN_WIDTH: f32 = 240.0;
 const CONTENT_MAX_WIDTH: f32 = 420.0;
 const IMAGE_SIZE: f32 = 144.0;

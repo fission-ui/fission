@@ -397,5 +397,7 @@ jobs:
           cargo check -p fission --target aarch64-apple-ios --no-default-features --features ios,game,scene2d,scene3d
 
       - name: Package mobile-smoke simulator app
-        run: ./platforms/ios/package-sim.sh
+        run: |
+          bundle=$(./platforms/ios/package-sim.sh)
+          cmp assets/app-icon.png "$bundle/AppIcon.png"
         working-directory: tests/apps/mobile-smoke
