@@ -46,6 +46,10 @@ fn count_line(harness: &TestHarness<State>) -> String {
 #[test]
 fn wheel_input_in_the_middle_of_the_list_replaces_the_visible_rows() {
     let id = WidgetId::explicit("icons-gallery.rows");
+    // IR nodes are not in visual order. A row near the bottom can legitimately
+    // be present in both windows after a 720px scroll on a tall screen.
+    let (category, name, variant, _) = filter_icons(&State::default()).visible[0];
+    let top = format!("{category}/{name}/{variant}");
     for (width, height) in [(800.0, 600.0), NARROW, WIDE] {
         let mut driver = TestDriver::new(pump(State::default(), (width, height)));
         let rect = driver
@@ -61,8 +65,8 @@ fn wheel_input_in_the_middle_of_the_list_replaces_the_visible_rows() {
         );
         let first = visible_labels(&driver.harness);
         assert!(
-            !first.is_empty() && first.len() < 64,
-            "only construct nearby rows"
+            first.contains(&top) && first.len() < 64,
+            "expected the first icon and only nearby rows at {width} x {height}: {first:?}"
         );
         driver
             .scroll_down(
@@ -77,8 +81,10 @@ fn wheel_input_in_the_middle_of_the_list_replaces_the_visible_rows() {
         );
         let after = visible_labels(&driver.harness);
         assert!(
-            !after.is_empty() && !after.contains(&first[0]),
-            "{first:?} -> {after:?}"
+            !after.contains(&top)
+                && after.iter().any(|label| !first.contains(label))
+                && after.len() < 64,
+            "expected new icons at {width} x {height}, offset={offset}: {first:?} -> {after:?}"
         );
     }
 }

@@ -71,8 +71,8 @@ fn first_visible_icon_label(client: &LiveTestClient) -> String {
         .expect("get_text")
         .into_iter()
         .filter(|item| item.text.contains('/'))
+        .min_by(|a, b| a.y.total_cmp(&b.y))
         .map(|item| item.text)
-        .next()
         .expect("at least one visible icon label")
 }
 
