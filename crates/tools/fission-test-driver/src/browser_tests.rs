@@ -331,6 +331,38 @@ fn browser_status_requires_explicit_live_bridge_signal() {
 }
 
 #[test]
+fn chromium_reload_invalidates_queries_but_does_not_make_mutations_replayable() {
+    // Chrome can discard the execution context between a successful readiness
+    // probe and submit(). CDP includes this message even for a normal reload.
+    let raw = CdpClient::command_result(
+        "Runtime.evaluate",
+        json!({"error":{"code":-32000,"message":"Inspected target navigated or closed"}}),
+    )
+    .unwrap_err();
+    let error = anyhow!("{raw}; recent Fission Web LiveTest stages: 364 1 -> 366 2")
+        .context("submitting a Fission browser test command over CDP");
+    assert!(is_transient_bridge_context_error(&error));
+    assert!(is_transient_bridge_readiness_error(&error));
+    assert!(bridge_command_is_safe_to_retry(&TestCommand::GetText {}));
+    assert!(!bridge_command_is_safe_to_retry(&TestCommand::Pump {}));
+    assert!(!bridge_command_is_safe_to_retry(
+        &TestCommand::TapSelector {
+            query: SelectorQuery::label("Increment"),
+        }
+    ));
+    for failure in [
+        "Runtime.evaluate: target closed",
+        r#"Runtime.evaluate: {"code":-32001,"message":"Inspected target navigated or closed"}"#,
+        r#"Runtime.evaluate: {"code":-32000,"message":"Target crashed"}"#,
+        r#"Page.navigate: {"code":-32000,"message":"Inspected target navigated or closed"}"#,
+        "CDP websocket closed",
+        "browser runtime evaluation failed: Error: Inspected target navigated or closed",
+    ] {
+        assert!(!is_transient_bridge_context_error(&anyhow!(failure)));
+    }
+}
+
+#[test]
 fn only_transient_missing_execution_context_errors_are_retried() {
     for message in [
         "Runtime.evaluate: {\"code\":-32000,\"message\":\"Cannot find default execution context\"}",

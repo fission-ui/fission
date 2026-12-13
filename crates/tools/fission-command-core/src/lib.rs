@@ -1575,7 +1575,7 @@ fi
 
 fn apply_platform_capability_config(root: &Path, project: &FissionProject) -> Result<()> {
     if project.targets.contains(&Target::Android) {
-        ensure_android_capability_helper(root)?;
+        prepare_android_capability_helper(root)?;
     }
     if project.capabilities.is_empty() {
         return Ok(());
@@ -1593,10 +1593,6 @@ fn apply_platform_capability_config(root: &Path, project: &FissionProject) -> Re
         apply_ios_capability_config(root, project)?;
     }
     Ok(())
-}
-
-fn ensure_android_capability_helper(root: &Path) -> Result<()> {
-    prepare_android_capability_helper(root)
 }
 
 fn ensure_android_file_system_helper(root: &Path) -> Result<()> {
@@ -2795,6 +2791,11 @@ fn scaffold_android_bundle(
             write_policy,
         )?;
     }
+    write_file_with_policy(
+        &root.join(android_bridge::SPEECH_HELPER),
+        android_bridge::SPEECH_SOURCE,
+        write_policy,
+    )?;
     write_file_with_policy(
         &root.join("platforms/android/native-modules/README.md"),
         ANDROID_NATIVE_MODULES_README,
@@ -5106,6 +5107,9 @@ fn render_android_manifest(project: &FissionProject) -> String {
 
     <uses-permission android:name="android.permission.INTERNET" />
 {capability_entries}
+    <queries>
+{speech_intent}
+    </queries>
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -5140,6 +5144,7 @@ fn render_android_manifest(project: &FissionProject) -> String {
         label = ios_bundle_name(project),
         lib_name = android_library_name(project),
         capability_entries = capability_entries,
+        speech_intent = android_bridge::SPEECH_INTENT,
         incoming_file_intent_filters = incoming_file_intent_filters,
         native_application_entries = native_application_entries,
     )

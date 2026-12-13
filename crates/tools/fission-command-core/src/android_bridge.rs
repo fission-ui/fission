@@ -13,30 +13,158 @@ const LEGACY_GENERATED: &[&str] = &[
     "198b2224fe75b1c0d98f80d24a8576d5dc43ebaa", // Initial picker/print template.
 ];
 
-/// Refresh the Android bridge before packaging. Customised obsolete bridges are
+pub(super) const SPEECH_HELPER: &str =
+    "platforms/android/java/rs/fission/runtime/FissionSpeech.java";
+pub(super) const SPEECH_SOURCE: &str =
+    include_str!("../assets/android/rs/fission/runtime/FissionSpeech.java");
+pub(super) const SPEECH_INTENT: &str = r#"        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>"#;
+
+struct Bridge {
+    path: &'static str,
+    marker: &'static str,
+    api: &'static str,
+    required: &'static [&'static str],
+}
+
+const CAPABILITIES: Bridge = Bridge {
+    path: HELPER,
+    marker: MARKER,
+    api: "picker/print",
+    required: &[
+        API_VERSION,
+        "public static void beginPickFile(",
+        "boolean retainReference,",
+        "String[] persistentReferenceErrors,",
+        "public static String[] metadataForUri(",
+        "public static String persistOpenFileReference(",
+        "public static String resolveOpenFileReference(",
+        "public static boolean forgetOpenFileReference(",
+        "public static int openPickedFileRead(",
+        "public static int openPickedFileWrite(",
+        "public static String printPdf(",
+        "String pdfPath",
+    ],
+};
+
+const SPEECH: Bridge = Bridge {
+    path: SPEECH_HELPER,
+    marker: "platforms/android/.fission-speech.sha1",
+    api: "speech",
+    required: &[
+        "public static final int FISSION_SPEECH_API_VERSION = 1;",
+        "public static void speak(Context app, long id, String text, float rate, String voice, String language)",
+        "public static void stop()",
+        "private static native void nativeSpeechEvent(long id, int kind, int start, int end, String message)",
+    ],
+};
+
+/// Refresh the Android bridges before packaging. Customised obsolete bridges are
 /// preserved, with a candidate written next to them for an explicit merge.
 pub fn prepare_android_capability_helper(root: &Path) -> Result<()> {
     prepare(
         root,
+        &CAPABILITIES,
         super::render_android_capabilities_java(),
         LEGACY_GENERATED,
-    )
+    )?;
+    // Unmodified initial speech helper, before the main-looper callback fix.
+    prepare(
+        root,
+        &SPEECH,
+        SPEECH_SOURCE,
+        &["bea11a23b56fbee6f99556bb8b75223f6cbd6d35"],
+    )?;
+    ensure_speech_query(root)
+}
+
+// Android 11+ package visibility is a query, not a permission. Locate real
+// elements rather than matching commented-out XML. Only splice the insertion
+// point: reserialising a user's manifest would change unrelated declarations.
+const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
+const TTS_SERVICE: &str = "android.intent.action.TTS_SERVICE";
+
+fn ensure_speech_query(root: &Path) -> Result<()> {
+    let path = root.join("platforms/android/AndroidManifest.xml");
+    let Some(manifest) = super::read_optional_string(&path)? else {
+        return Ok(());
+    };
+    let document = roxmltree::Document::parse(&manifest)
+        .with_context(|| format!("parse Android manifest {}", path.display()))?;
+    let root = document.root_element();
+    anyhow::ensure!(
+        root.has_tag_name("manifest"),
+        "expected <manifest> in {}",
+        path.display()
+    );
+    let mut groups = root.children().filter(|n| n.has_tag_name("queries"));
+    if groups.clone().any(|queries| {
+        queries
+            .children()
+            .filter(|n| n.has_tag_name("intent"))
+            .any(|intent| {
+                intent.children().any(|action| {
+                    action.has_tag_name("action")
+                        && action.attribute((ANDROID_NS, "name")) == Some(TTS_SERVICE)
+                })
+            })
+    }) {
+        return Ok(());
+    }
+
+    let group = groups.next();
+    let parent = group.unwrap_or(root);
+    let intent = match parent.lookup_prefix(ANDROID_NS) {
+        Some(prefix) => SPEECH_INTENT.replace("android:name", &format!("{prefix}:name")),
+        None => SPEECH_INTENT.replace(
+            "<intent>",
+            &format!(r#"<intent xmlns:android="{ANDROID_NS}">"#),
+        ),
+    };
+    let (body, indent) = if group.is_some() {
+        (intent, "    ")
+    } else {
+        (format!("    <queries>\n{intent}\n    </queries>"), "")
+    };
+    let range = parent.range();
+    let source = &manifest[range.clone()];
+    let mut updated = manifest.clone();
+    if source.ends_with("/>") {
+        updated.replace_range(
+            range.end - 2..range.end,
+            &format!(">\n{body}\n{indent}</{}>", parent.tag_name().name()),
+        );
+    } else {
+        let closing = source.rfind("</").context("missing manifest closing tag")?;
+        let before = source[..closing].trim_end().len();
+        updated.replace_range(
+            range.start + before..range.start + closing,
+            &format!("\n{body}\n{indent}"),
+        );
+    }
+    fs::write(&path, updated).with_context(|| format!("update speech query in {}", path.display()))
 }
 
 fn fingerprint(source: &str) -> String {
     format!("{:x}", Sha1::digest(source.as_bytes()))
 }
 
-fn prepare(root: &Path, generated: &str, legacy: &[&str]) -> Result<()> {
-    let path = root.join(HELPER);
+fn prepare(root: &Path, bridge: &Bridge, generated: &str, legacy: &[&str]) -> Result<()> {
+    let path = root.join(bridge.path);
     let previous = super::read_optional_string(&path)?;
-    let marker = root.join(MARKER);
+    let marker = root.join(bridge.marker);
     let recorded = super::read_optional_string(&marker)?;
     let managed = previous.as_ref().is_none_or(|source| {
-        let hash = fingerprint(source);
-        source == generated
-            || legacy.contains(&hash.as_str())
-            || recorded.as_ref().is_some_and(|saved| saved.trim() == hash)
+        // A checkout with core.autocrlf may have converted an otherwise
+        // unmodified generated bridge. Never normalise edits other than CRLF.
+        let matches = |content: &str| {
+            let hash = fingerprint(content);
+            content == generated
+                || legacy.contains(&hash.as_str())
+                || recorded.as_ref().is_some_and(|saved| saved.trim() == hash)
+        };
+        matches(source) || (source.contains("\r\n") && matches(&source.replace("\r\n", "\n")))
     });
     if managed {
         if let Some(parent) = path.parent() {
@@ -50,21 +178,11 @@ fn prepare(root: &Path, generated: &str, legacy: &[&str]) -> Result<()> {
         return Ok(());
     }
     let previous = previous.unwrap();
-    let required = [
-        API_VERSION,
-        "public static void beginPickFile(",
-        "boolean retainReference,",
-        "String[] persistentReferenceErrors,",
-        "public static String[] metadataForUri(",
-        "public static String persistOpenFileReference(",
-        "public static String resolveOpenFileReference(",
-        "public static boolean forgetOpenFileReference(",
-        "public static int openPickedFileRead(",
-        "public static int openPickedFileWrite(",
-        "public static String printPdf(",
-        "String pdfPath",
-    ];
-    if required.iter().all(|required| previous.contains(required)) {
+    if bridge
+        .required
+        .iter()
+        .all(|required| previous.contains(required))
+    {
         // Do not record a custom file as generated: future upgrades must never
         // silently replace these user changes.
         return Ok(());
@@ -72,10 +190,10 @@ fn prepare(root: &Path, generated: &str, legacy: &[&str]) -> Result<()> {
     let candidate = path.with_extension("java.fission-new");
     fs::write(&candidate, generated)?;
     bail!(
-        "Android's customised capability bridge is incompatible with the current Fission picker/print API. \
+        "Android's customised capability bridge is incompatible with the current Fission {} API. \
          The original {} was preserved. Merge the updated implementation from {} into it, then rebuild; \
          do not merely change its version marker. Standard unmodified bridges upgrade automatically.",
-        path.display(), candidate.display()
+        bridge.api, path.display(), candidate.display()
     )
 }
 
@@ -99,18 +217,125 @@ mod tests {
     }
 
     #[test]
+    fn speech_bridge_install_is_idempotent_and_preserves_custom_queries_and_code() {
+        let root = root();
+        let manifest = root.join("platforms/android/AndroidManifest.xml");
+        fs::write(&manifest, r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><queries><package android:name="app.other"/></queries><application/></manifest>"#).unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        let path = root.join(SPEECH_HELPER);
+        assert_eq!(fs::read_to_string(&path).unwrap(), SPEECH_SOURCE);
+        let updated = fs::read_to_string(&manifest).unwrap();
+        assert_eq!(updated.matches("<queries>").count(), 1);
+        let queries = updated
+            .split_once("<queries>")
+            .unwrap()
+            .1
+            .split_once("</queries>")
+            .unwrap()
+            .0;
+        assert!(queries.contains("app.other"));
+        assert!(queries.contains(SPEECH_INTENT));
+        let custom = format!("{SPEECH_SOURCE}\n// App-specific change\n");
+        fs::write(&path, &custom).unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), updated);
+        let old = custom.replace(
+            "public static final int FISSION_SPEECH_API_VERSION = 1;",
+            "",
+        );
+        fs::write(&path, &old).unwrap();
+        let error = prepare_android_capability_helper(&root).unwrap_err();
+        assert!(error.to_string().contains("speech API"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert_eq!(
+            fs::read_to_string(path.with_extension("java.fission-new")).unwrap(),
+            SPEECH_SOURCE
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_real_tts_query_counts_and_an_empty_group_is_reused() {
+        let root = root();
+        let path = root.join("platforms/android/AndroidManifest.xml");
+        for queries in [
+            r#"<queries />"#,
+            r#"<queries><!-- android.intent.action.TTS_SERVICE --></queries>"#,
+        ] {
+            let input = format!(
+                r#"<manifest xmlns:a="{ANDROID_NS}"><!-- <queries></queries> -->{queries}<application/></manifest>"#
+            );
+            fs::write(&path, input).unwrap();
+            ensure_speech_query(&root).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            let doc = roxmltree::Document::parse(&text).unwrap();
+            assert!(text.contains("<!-- <queries></queries> -->"));
+            assert_eq!(
+                doc.descendants()
+                    .filter(|n| n.has_tag_name("queries"))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                doc.descendants()
+                    .filter(|action| action.has_tag_name("action")
+                        && action.attribute((ANDROID_NS, "name")) == Some(TTS_SERVICE))
+                    .count(),
+                1
+            );
+            ensure_speech_query(&root).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        let malformed = "<manifest><queries></manifest>";
+        fs::write(&path, malformed).unwrap();
+        assert!(ensure_speech_query(&root).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), malformed);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn adding_speech_to_an_older_manifest_does_not_duplicate_a_query() {
+        let root = root();
+        let manifest = root.join("platforms/android/AndroidManifest.xml");
+        fs::write(
+            &manifest,
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application/>
+</manifest>"#,
+        )
+        .unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        let updated = fs::read_to_string(&manifest).unwrap();
+        assert_eq!(
+            updated.matches("android.intent.action.TTS_SERVICE").count(),
+            1
+        );
+        assert!(updated.contains(&format!("<queries>\n{SPEECH_INTENT}\n    </queries>")));
+        assert!(updated.contains("<application/>"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn generated_legacy_and_recorded_bridges_upgrade_but_custom_changes_do_not() {
         let root = root();
-        let old = "old generated Java";
-        fs::write(root.join(HELPER), old).unwrap();
-        prepare(&root, "new generated Java", &[&fingerprint(old)]).unwrap();
+        let old = "old generated Java\n";
+        fs::write(root.join(HELPER), old.replace('\n', "\r\n")).unwrap();
+        prepare(
+            &root,
+            &CAPABILITIES,
+            "new generated Java",
+            &[&fingerprint(old)],
+        )
+        .unwrap();
         assert_eq!(
             fs::read_to_string(root.join(HELPER)).unwrap(),
             "new generated Java"
         );
-        prepare(&root, "next generated Java", &[]).unwrap();
+        prepare(&root, &CAPABILITIES, "next generated Java", &[]).unwrap();
         fs::write(root.join(HELPER), "customised Java").unwrap();
-        assert!(prepare(&root, "latest generated Java", &[]).is_err());
+        assert!(prepare(&root, &CAPABILITIES, "latest generated Java", &[]).is_err());
         assert_eq!(
             fs::read_to_string(root.join(HELPER)).unwrap(),
             "customised Java"
@@ -128,7 +353,7 @@ mod tests {
         let generated = super::super::render_android_capabilities_java();
         let custom = format!("{generated}\n// App-specific change\n");
         fs::write(root.join(HELPER), &custom).unwrap();
-        prepare(&root, generated, &[]).unwrap();
+        prepare(&root, &CAPABILITIES, generated, &[]).unwrap();
         assert_eq!(fs::read_to_string(root.join(HELPER)).unwrap(), custom);
         assert!(!root.join(MARKER).exists());
         fs::write(
@@ -139,7 +364,7 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(prepare(&root, generated, &[]).is_err());
+        assert!(prepare(&root, &CAPABILITIES, generated, &[]).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

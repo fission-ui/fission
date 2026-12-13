@@ -393,17 +393,17 @@ mod tests {
     #[ignore = "requires FISSION_RESIZE_DOM_URL, installed Chromium, and loopback sockets"]
     fn closed_chromium_target_returns_host_failure() -> Result<()> {
         let url = std::env::var("FISSION_RESIZE_DOM_URL")?;
-        let mut options = BrowserTestOptions::new(url);
-        options.timeout_ms = 1_000;
-        let c = crate::LiveTestClient::launch_browser(options)?;
+        // A cold browser can still be on about:blank after one second. This
+        // test bounds resize on a lost target, not process startup or loading.
+        let c = crate::LiveTestClient::launch_browser(BrowserTestOptions::new(url))?;
         let crate::LiveTestTransport::Browser(controller) = &c.transport else {
             panic!("browser");
         };
-        let _ = controller
-            .lock()
-            .unwrap()
-            .client
-            .send("Page.close", json!({}));
+        {
+            let mut controller = controller.lock().unwrap();
+            controller.options.timeout_ms = 1_000;
+            let _ = controller.client.send("Page.close", json!({}));
+        }
         let start = Instant::now();
         let error = c.simulate_resize(390, 900).unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(2));

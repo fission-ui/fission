@@ -197,6 +197,7 @@ pub mod offscreen;
 mod pipeline;
 mod platform_motion_preference;
 mod platform_text_scale;
+pub mod speech;
 mod window_attributes;
 mod window_controls;
 pub use pipeline::{InvalidationSet, Pipeline};
