@@ -1192,6 +1192,20 @@ fn browser_is_ready(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn is_transient_execution_context_error(error: &anyhow::Error) -> bool {
+    // Chromium can interrupt Runtime.evaluate while replacing the main frame.
+    // Read the CDP error object, ignoring any appended LiveTest trace. A JS
+    // exception or a lost transport is not evidence of a navigation.
+    if error.chain().any(|cause| {
+        let diagnostic = cause.to_string();
+        let Some(details) = diagnostic.strip_prefix("Runtime.evaluate: ") else {
+            return false;
+        };
+        let mut responses = serde_json::Deserializer::from_str(details).into_iter::<Value>();
+        matches!(responses.next(), Some(Ok(error))
+            if error["code"] == -32000 && error["message"] == "Inspected target navigated or closed")
+    }) {
+        return true;
+    }
     let message = format!("{error:#}").to_ascii_lowercase();
     [
         "cannot find default execution context",
