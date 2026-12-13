@@ -75,3 +75,35 @@ fn embedded_gallery_drops_its_app_title() {
         );
     }
 }
+
+/// Keep the expanded navigation useful as the catalog grows: category names
+/// stay available, but inactive categories do not eagerly build every chart
+/// button into the retained tree.
+#[test]
+fn expanded_sidebar_builds_chart_entries_only_for_the_selected_category() {
+    let mut harness = TestHarness::new(GalleryState {
+        selected_category: 0,
+        selected_chart: 0,
+        ..GalleryState::default()
+    })
+    .with_root_widget(GalleryApp);
+    harness.env.viewport_size = fission::layout::LayoutSize::new(1_280.0, 800.0);
+    harness.pump().expect("pump chart gallery");
+
+    assert!(!text_rects(&harness, "Foundational").is_empty());
+    assert!(!text_rects(&harness, "Cartesian Variants").is_empty());
+    assert!(!text_rects(&harness, "Line & Bar").is_empty());
+    assert!(text_rects(&harness, "Horizontal Bar").is_empty());
+
+    let mut dynamic = TestHarness::new(GalleryState {
+        selected_category: 4,
+        selected_chart: 3,
+        ..GalleryState::default()
+    })
+    .with_root_widget(GalleryApp);
+    dynamic.env.viewport_size = fission::layout::LayoutSize::new(1_280.0, 800.0);
+    dynamic.pump().expect("pump dynamic charts");
+    assert!(!text_rects(&dynamic, "Gauge").is_empty());
+    assert!(!text_rects(&dynamic, "Liquidfill").is_empty());
+    assert!(text_rects(&dynamic, "Horizontal Bar").is_empty());
+}

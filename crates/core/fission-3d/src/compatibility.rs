@@ -1,7 +1,8 @@
 use fission_scene::{Bounds3, NodeId, Rgba, SceneId, Vec2, Vec3};
 use fission_scene3d::{
-    Material3D, Mesh3D, MeshId, MeshVertex3D, Node3D, NodeContent3D, Primitive3D as ScenePrimitive,
-    ResourceId, Scene3DIR, Scene3DRenderPacket, Viewport3D,
+    AmbientLight3D, Clear3D, DirectionalLight3D, Light3D, Material3D, Mesh3D, MeshId, MeshVertex3D,
+    Node3D, NodeContent3D, Primitive3D as ScenePrimitive, ResourceId, Scene3DIR,
+    Scene3DRenderPacket, Viewport3D,
 };
 
 use crate::Primitive3D;
@@ -19,6 +20,25 @@ pub fn decode_legacy_render_packet(
         SceneId(stable_payload_id(payload)),
         Viewport3D::new(width, height),
     );
+    // The legacy primitive API carries per-primitive colors but no lighting or
+    // clear-color settings. Its old renderer treated those colors as visible
+    // directly; give the compatibility scene enough neutral light and
+    // background contrast to preserve that expectation in the lit renderer.
+    scene.clear = Clear3D {
+        color: Rgba::new(0.055, 0.078, 0.12, 1.0),
+        depth: Some(1.0),
+    };
+    scene.lights = vec![
+        Light3D::Ambient(AmbientLight3D {
+            color: Rgba::new(1.0, 1.0, 1.0, 1.0),
+            intensity: 0.62,
+        }),
+        Light3D::Directional(DirectionalLight3D {
+            direction: Vec3::new(-0.6, -1.0, -0.4),
+            color: Rgba::new(1.0, 1.0, 1.0, 1.0),
+            intensity: 0.72,
+        }),
+    ];
     for (index, primitive) in primitives.into_iter().enumerate() {
         let node_id = NodeId(index as u64 + 1);
         let material_id = ResourceId(index as u64 + 1);
@@ -200,5 +220,8 @@ mod tests {
         let packet = decode_legacy_render_packet(&payload, 320.0, 180.0).unwrap();
         assert_eq!(packet.prepared.draws.len(), 1);
         assert_eq!(packet.prepared.source.resources.materials.len(), 1);
+        assert_eq!(packet.prepared.source.lights.len(), 2);
+        assert_ne!(packet.prepared.source.clear.color, Rgba::BLACK);
+        assert!(packet.prepared.is_renderable());
     }
 }

@@ -14,7 +14,6 @@ const SHOWCASE_LABEL: &str = "Showcase overview";
 struct SidebarCategory {
     index: usize,
     name: &'static str,
-    charts: Vec<&'static str>,
 }
 
 fn sidebar_categories() -> Vec<SidebarCategory> {
@@ -24,7 +23,6 @@ fn sidebar_categories() -> Vec<SidebarCategory> {
         .map(|(index, category)| SidebarCategory {
             index,
             name: category.name,
-            charts: category.charts.to_vec(),
         })
         .chain(
             DEEP_CATEGORIES
@@ -33,10 +31,24 @@ fn sidebar_categories() -> Vec<SidebarCategory> {
                 .map(|(index, category)| SidebarCategory {
                     index: DEEP_CATEGORY_OFFSET + index,
                     name: category.name,
-                    charts: category.charts.iter().map(|chart| chart.title).collect(),
                 }),
         )
         .collect()
+}
+
+/// Chart names are materialized only for the open category. The catalog has
+/// grown to hundreds of entries; building every navigation button on every
+/// state update made ordinary sidebar scrolling rebuild hundreds of
+/// unnecessary widgets.
+fn category_charts(index: usize) -> Vec<&'static str> {
+    if let Some(category) = CATEGORIES.get(index) {
+        return category.charts.to_vec();
+    }
+
+    DEEP_CATEGORIES
+        .get(index.saturating_sub(DEEP_CATEGORY_OFFSET))
+        .map(|category| category.charts.iter().map(|chart| chart.title).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy)]
@@ -95,21 +107,49 @@ fission_component! {
 
 fission_component! {
     ExpandedCategory<GalleryState> { select_chart_id: ActionId, instance: &'static str, category: SidebarCategory }
-    view(category, state, cx) { let tokens = &cx.view.env().theme.tokens; } =>
+    view(category, state, cx) {
+        let tokens = &cx.view.env().theme.tokens;
+        let charts = if state.selected_category == category.category.index {
+            category_charts(category.category.index)
+        } else {
+            Vec::new()
+        };
+    } =>
     Column(gap: tokens.spacing.xs, children: [
-        Text(category.category.name).size(tokens.typography.label_large_size).color(tokens.colors.text_secondary),
-        for (chart_index, chart_name) in category.category.charts.iter().enumerate() {
+        GalleryCategoryButton(
+            category.select_chart_id,
+            category.category.index,
+            category.category.name,
+        ),
+        for (chart_index, chart_name) in charts.iter().enumerate() {
             GallerySidebarButton(
                 category.select_chart_id,
                 crate::state::SelectChart(category.category.index, chart_index),
                 *chart_name,
-                state.selected_category == category.category.index && state.selected_chart == chart_index,
+                state.selected_chart == chart_index,
                 category.instance,
                 key: chart_index,
             )
         }
         Spacer(height: tokens.spacing.s),
     ])
+}
+
+fission_component! {
+    GalleryCategoryButton<GalleryState> { action_id: ActionId, category: usize, label: &'static str }
+    view(button, _state, cx) { let tokens = &cx.view.env().theme.tokens; } =>
+        Button(
+            variant: ButtonVariant::Ghost,
+            on_press: ActionEnvelope {
+                id: button.action_id,
+                payload: serde_json::to_vec(&SelectChart(button.category, 0))
+                    .expect("serialize category selection"),
+            },
+            child: Text(button.label)
+                .size(tokens.typography.label_large_size)
+                .color(tokens.colors.text_secondary),
+        )
+        .semantics_identifier(format!("chart-gallery.category.{}", button.category))
 }
 
 fission_component! {
@@ -125,7 +165,7 @@ fission_component! {
             semantics_identifier: Some(if *index == SHOWCASE_CATEGORY { "chart-gallery.category.overview".to_string() } else { format!("chart-gallery.category.{index}") }),
             form_value: None,
         }).collect();
-        let charts = sidebar.categories.iter().find(|category| category.index == state.selected_category).map(|category| category.charts.clone()).unwrap_or_default();
+        let charts = category_charts(state.selected_category);
     } => Container(Column(gap: tokens.spacing.s, children: [
         if !state.embedded {
             Text("Chart Gallery").size(tokens.typography.heading_size).color(tokens.colors.heading)

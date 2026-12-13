@@ -109,13 +109,13 @@ pub(crate) fn dataset_demo(view: ViewHandle<GalleryState>, s: f32) -> Chart {
 pub(crate) fn scene3d_demo() -> Scene3D {
     Scene3D::new()
         .add_primitive(Primitive3D::Cube {
-            center: Point3D::new(0.0, 0.0, 0.0),
-            size: 2.0,
+            center: Point3D::new(-1.0, 0.0, 0.0),
+            size: 1.8,
             color: Color::RED,
         })
         .add_primitive(Primitive3D::Sphere {
-            center: Point3D::new(3.0, 3.0, 3.0),
-            radius: 1.5,
+            center: Point3D::new(1.2, 0.15, 0.0),
+            radius: 0.9,
             color: Color::BLUE,
         })
 }
