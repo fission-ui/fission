@@ -485,7 +485,8 @@ pub mod public {
         TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection, TextValuePhase,
     };
     pub use crate::window_control::{
-        WindowCommand, WindowControlCapability, WindowControlError, WINDOW_CONTROL,
+        WindowCloseRequestDecision, WindowCloseRequestSource, WindowCloseRequested, WindowCommand,
+        WindowControlCapability, WindowControlError, WINDOW_CONTROL,
     };
     pub use bytes::Bytes;
     #[cfg(feature = "store")]
@@ -728,7 +729,8 @@ pub use text_editing::{
     TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection, TextValuePhase,
 };
 pub use window_control::{
-    WindowCommand, WindowControlCapability, WindowControlError, WINDOW_CONTROL,
+    WindowCloseRequestDecision, WindowCloseRequestSource, WindowCloseRequested, WindowCommand,
+    WindowControlCapability, WindowControlError, WINDOW_CONTROL,
 };
 
 pub use build::{BuildCtxHandle, ViewHandle};

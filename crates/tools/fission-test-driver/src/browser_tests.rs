@@ -3,6 +3,26 @@ use crate::{Bounds, SemanticNode};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn only_worker_blob_bootstraps_are_exempt_from_page_network_idle() {
+    let request = |kind: &str, initiator: &str, url: &str| {
+        serde_json::json!({
+            "method": "Network.requestWillBeSent",
+            "params": {"type": kind, "initiator": {"type": initiator}, "request": {"url": url}}
+        })
+    };
+    let blob = "blob:http://localhost/9c52a876";
+    assert!(worker_blob_script(&request("Script", "other", blob)));
+    assert!(!worker_blob_script(&request("Script", "parser", blob)));
+    assert!(!worker_blob_script(&request("Fetch", "other", blob)));
+    assert!(!worker_blob_script(&request(
+        "Script",
+        "other",
+        "https://example.test/worker.js"
+    )));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn live_test_client_remains_send_and_sync_with_scoped_browser_deadlines() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<crate::LiveTestClient>();

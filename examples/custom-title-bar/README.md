@@ -1,36 +1,43 @@
-# Custom desktop title bar
-
-Run from the repository root:
+# Scratchpad
 
 ```sh
 cargo run -p custom-title-bar
+cargo test -p custom-title-bar
 ```
 
-The example opts out of native decorations with
-`DesktopApp::with_decorations(false)`. `TitleBar` composes ordinary Fission
-widgets inside `WindowDragRegion`. Its noninteractive content starts the OS
-window move on the primary-button press; double-click toggles maximization.
-The note field and window buttons keep their ordinary input behavior.
+Edit the title and write a few lines. The word count follows the text.
+Drag the dark strip to move the window, then try the same gesture over
+the note. One moves the window; the other selects text.
 
-`WindowButton` binds an app action. Its reducer dispatches the built-in
-`WINDOW_CONTROL` capability with `WindowCommand::{Minimize, Maximize, Restore,
-Close}`. Commands run on the owned window event loop. Close respects the normal
-tray close policy. `Restore` leaves maximization; the compositor/task switcher
-restores minimized Wayland windows. Capability completion means the request was
-submitted; the window manager can apply its own policy.
+Now close the window. If you haven't changed anything it closes straight
+away. If you have, choose **Keep editing**. Your note is still there.
+Close it again and choose **Discard changes**. The note lives in this
+window only, so once you discard it there's nothing to reopen.
 
-The Maximize/Restore label reads `view.env().window.maximized`, the state observed
-from the native window. Tab and Shift+Tab navigate controls; Enter or Space
-activates the focused button. The example uses built-in Fluent tokens and
-English/Spanish translation bundles. Set `env.locale = Locale::from("es-ES")`
-before `.with_env(env)` to select Spanish. The title bar wraps its button group
-at narrow window widths while retaining the note field and its value.
+[The desktop entry point](src/main.rs) turns off native decorations.
+[The app](src/app.rs) gives the title bar a `WindowDragRegion`.
+[The three controls](src/window_buttons.rs) request changes through
+`WINDOW_CONTROL`; they don't pretend the window was maximised if the host
+rejected the request. The [website preview](../../docs2/showcase/) reuses the
+note editor and leaves out controls that can't move or close a browser tab.
 
-Undecorated, resizable Linux and Windows windows request native edge/corner
-resize within a five-logical-pixel border. Keep controls padded inside that
-border. The bundled winit backend does not support `drag_resize_window` on
-macOS; this example does not add a macOS resize fallback.
+There's a difference between the Close button we drew and a close request
+from the operating system. The former calls our reducer directly. The latter
+arrives via `on_window_close_requested`. [The reducer](src/state.rs) keeps
+the request ID while you're deciding and answers that same request. In a
+document editor you'd wait for a successful save before accepting. A failed
+save should leave the document open.
 
-Native GNOME/Wayland qualification is described in
-[the testing guide](../../docs/testing/custom-title-bar.md). Windows and macOS
-window-manager interaction still needs separate runtime qualification.
+The automated tests cover editing, word count, embedded layout and both
+close paths. On Linux, run the two native close checks in their own display:
+
+```sh
+xvfb-run -a cargo test --locked -p custom-title-bar --test live_e2e -- --ignored --test-threads=1
+```
+
+Drag, minimise, maximise and restore still need a native window manager.
+See [the desktop test procedure](../../docs/testing/custom-title-bar.md).
+
+The heading and the note use [DejaVu Serif](../../assets/fonts/DejaVuSerif/).
+Both hosts register those files, so the editable text doesn't depend on a
+system font. Keep the licence with the files if you copy this example.

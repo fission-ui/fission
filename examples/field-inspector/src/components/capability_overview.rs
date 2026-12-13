@@ -14,11 +14,11 @@ fission_component! {
             children: [
                 Row(gap: gap, children: [
                     Column(gap: cx.view.env().theme.tokens.spacing.xs, flex_grow: 1.0, children: [
-                        TitleText("Capability readiness".to_string(), TitleScale::Section),
-                        MutedText(format!("{} of {} host surfaces have responded", complete, lines.len())),
+                        TitleText(cx.view.tr("inspection.ready"), TitleScale::Section),
+                        MutedText(cx.view.tr("inspection.status.count").replace("{done}", &complete.to_string()).replace("{total}", &lines.len().to_string())),
                     ]),
                     StatusPill(
-                        if state.started { "Live" } else { "Not started" }.to_string(),
+                        if state.started { cx.view.tr("inspection.status.live") } else { cx.view.tr("inspection.status.idle") },
                         if state.started { CapabilityState::Ready } else { CapabilityState::Idle },
                     ),
                 ]),

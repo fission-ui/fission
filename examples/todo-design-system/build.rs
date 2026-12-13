@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let dsp_path = manifest_dir.join("../../crates/core/fission-theme/design/default/dsp.json");
+    let dsp_path = manifest_dir.join("design/dsp.json");
     // An application design system customizes the components it cares about
     // and inherits the rest from Fission's default design system.
     fission_design_system_codegen::generate(

@@ -35,7 +35,7 @@ Map, sunburst, theme-river, and string-callback custom series remain intentional
 
 ## 4. Gallery And Tests
 
-The existing `examples/chart-gallery` is the canonical showcase. Every gallery item should be backed by real rendering, tests, and clear app-facing code. Unsupported or experimental chart types should not appear in the gallery as if they are production-ready.
+`tests/apps/chart-gallery` is the chart regression fixture. Each entry must exercise the feature it names. Use `scripts/run_gallery_qa.sh` for rendered and interaction checks. This fixture is not part of the public app showcase.
 
 Required verification for each supported feature:
 

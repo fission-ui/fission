@@ -31,7 +31,7 @@ This has produced concrete regressions in Fission itself:
 We already have the beginnings of the right building blocks:
 
 - `crates/core/fission-text-engine` provides a dedicated text buffer and edit model,
-- `examples/text-lab` gives us an isolated harness for text and wrapper interactions,
+- `tests/apps/text-lab` gives us an isolated harness for text and wrapper interactions,
 - the desktop shell already emits input-to-present timing traces,
 - and `LazyColumn` proves that targeted virtualization is already a valid framework pattern.
 
@@ -45,7 +45,7 @@ The current repository structure already shows both the right primitives and the
 - `crates/core/fission-core/src/env.rs` still carries text edit state and history separately from the engine.
 - `crates/core/fission-core/src/input/text.rs` owns IME commit and preedit handling in the controller path.
 - `crates/core/fission-core/src/ui/widgets/text_input.rs` still has widget-level text-input behavior that must align with controller and renderer behavior.
-- `examples/editor/src/editor_render_node.rs` and `examples/editor/src/editor_surface.rs` still route local edits through full-content editor updates.
+- `tests/apps/editor/src/editor_render_node.rs` and `tests/apps/editor/src/editor_surface.rs` still route local edits through full-content editor updates.
 - `crates/rendering/fission-render-vello/src/text.rs` already contains text layout caching, which shows that renderer-side optimization alone is not enough.
 - `crates/shell/fission-shell-desktop/src/lib.rs` currently owns frame scheduling, caret blink timing, and input-to-present tracing.
 - `crates/shell/fission-shell-desktop/src/pipeline.rs` still rebuilds layout input and clears caches aggressively on redraw.
@@ -276,7 +276,7 @@ Rejected because it makes redraw cost harder to bound and obscures the differenc
 ### Phase 7: Debug overlay and performance gates
 
 - Add a debug overlay for timing and invalidation stats.
-- Establish repeatable performance checks using `examples/text-lab`.
+- Establish repeatable performance checks using `tests/apps/text-lab`.
 - Promote performance regressions to first-class CI failures where practical.
 
 ## Acceptance criteria
@@ -289,7 +289,7 @@ This ADR is considered successfully implemented when the following are true:
 - caret, selection, hit testing, and IME anchor geometry come from one measured text object,
 - popup and overlay hit regions match visible bounds under text-input wrappers,
 - no visual timer causes continuous redraw when inactive,
-- and `examples/text-lab` can demonstrate stable input latency against the current text-input targets.
+- and `tests/apps/text-lab` can demonstrate stable input latency against the current text-input targets.
 
 ## Notes
 

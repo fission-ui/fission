@@ -61,7 +61,7 @@ They are usually the lightest local loop because `cargo run` can launch them dir
 
 The Web target generates a browser host around the shared runtime. In practice, that means a WebAssembly build plus a local browser-serving path.
 
-The checked-in proof path is `examples/web-smoke/`, and generated apps use the same style of launcher through `./platforms/web/run-browser.sh`.
+The checked-in proof path is `tests/apps/web-smoke/`, and generated apps use the same style of launcher through `./platforms/web/run-browser.sh`.
 
 Treat the Web target as a real browser host with its own validation needs, not as a cosmetic variation of desktop.
 
@@ -71,7 +71,7 @@ The Android target generates an emulator-oriented mobile host path around the sh
 
 In practice, that means Android software development kit (SDK) setup, Android native development kit (NDK) setup, generated packaging files, and the launcher script `./platforms/android/run-emulator.sh`.
 
-The checked-in repo-backed proof path is `examples/mobile-smoke/`, which documents the current emulator flow and environment details.
+The checked-in repo-backed proof path is `tests/apps/mobile-smoke/`, which documents the current emulator flow and environment details.
 
 ## iOS expectations
 

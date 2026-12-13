@@ -10,7 +10,7 @@ Docker registry publishing is for Fission SSR and Static site targets packaged a
 ## 1. Package the image
 
 ```bash
-fission package --project-dir examples/pokemon-card-store --target ssr --format docker-image --release
+fission package --project-dir tests/apps/pokemon-card-store --target ssr --format docker-image --release
 ```
 
 The package step should build or prepare the image with the tags configured in [`fission.toml`](/reference/config/fission-toml/).
@@ -23,7 +23,7 @@ Use the Docker-compatible registry authentication flow for the target registry. 
 
 ```bash
 fission publish \
-  --project-dir examples/pokemon-card-store \
+  --project-dir tests/apps/pokemon-card-store \
   --provider docker-registry \
   --artifact target/fission/release/ssr/docker-image/artifact-manifest.json \
   --site production
@@ -35,7 +35,7 @@ After publishing, check the remote registry state with:
 
 ```bash
 fission distribute status \
-  --project-dir examples/pokemon-card-store \
+  --project-dir tests/apps/pokemon-card-store \
   --provider docker-registry \
   --site production
 ```

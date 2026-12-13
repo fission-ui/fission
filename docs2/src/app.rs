@@ -12,6 +12,7 @@ use crate::screens::{
 };
 use crate::state::DocsState;
 use anyhow::{Context, Result};
+use example_showcase::catalog::Example;
 use fission::prelude::{DesignMode, DesignSystem};
 use fission::site::FissionSite;
 use std::collections::BTreeSet;
@@ -49,10 +50,11 @@ pub fn site_app() -> Result<FissionSite> {
     let packages =
         crate::registry::load_registry(&project_dir.join("data/fission-crates.sqlite3"))?;
     let products = product_routes();
+    let env = i18n::environment();
     let mut site = FissionSite::new()
         .content_transform(crate::charts::expand_documentation_mdx)
         .user_css(crate::design::heading_css())
-        .with_env(i18n::environment())
+        .with_env(env.clone())
         .with_design_system::<DocsDesignSystem>(DesignMode::Light)
         .light_dark_themes(
             DocsDesignSystem::theme(DesignMode::Light),
@@ -98,13 +100,24 @@ pub fn site_app() -> Result<FissionSite> {
         .route_widget::<DocsState, _>(
             navigation::TRY_IN_BROWSER,
             "Try Fission in your browser — Rust app showcase",
-            Some("Explore complete Rust applications and reusable widgets in Fission’s interactive WebAssembly showcase. Try the real example app in your browser without installing anything.".to_string()),
-            ShowcasePage,
+            Some("Run seven Fission examples in your browser. Try state, asynchronous data, canvas editing, SQLite and device capabilities.".to_string()),
+            ShowcasePage::new(None),
         )
         .with_route_structured_data(
             navigation::TRY_IN_BROWSER,
             showcase_structured_data(),
         );
+
+    for example in Example::ALL {
+        let key = format!("showcase.{}", example.slug());
+        let title = format!("{} — {}", env.tr(&key), env.tr("showcase.page_title"));
+        site = site.route_widget::<DocsState, _>(
+            example.path(),
+            title,
+            Some(env.tr(&format!("{key}.about"))),
+            ShowcasePage::new(Some(example)),
+        );
+    }
 
     for (prefix, title) in [
         ("", "Fission crates — Rust UI framework packages"),

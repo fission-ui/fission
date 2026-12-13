@@ -1,0 +1,29 @@
+[package]
+name = "example-showcase"
+version = "0.16.0"
+edition = "2021"
+license = "Apache-2.0"
+
+publish = false
+
+[lib]
+name = "example_showcase"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anyhow = "1.0"
+console_error_panic_hook = "0.1"
+fission = { path = "../../crates/authoring/fission", default-features = false, features = ["web"] }
+counter = { path = "../../examples/counter" }
+todo-design-system-example = { package = "todo-design-system", path = "../../examples/todo-design-system" }
+interactive-canvas-example = { path = "../../examples/interactive-canvas", default-features = false }
+product-browser = { path = "../../examples/product-browser" }
+field-inspector = { path = "../../examples/field-inspector", default-features = false }
+store-sqlite = { path = "../../examples/store-sqlite" }
+custom-title-bar = { path = "../../examples/custom-title-bar" }
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+fission-test-driver = { path = "../../crates/tools/fission-test-driver" }
+anyhow = "1.0"
+image = { version = "0.25", default-features = false, features = ["png"] }

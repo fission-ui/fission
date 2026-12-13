@@ -1112,7 +1112,10 @@ fn resolve_composite_scalar(
     Some(
         scalar
             .motion_target
-            .map(|target| animation_map.scalar_value(target, property))
+            // Until the first motion sample (or with motion disabled), the
+            // widget's declared opacity/transform is authoritative.
+            .and_then(|target| animation_map.values.get(&(target, property)))
+            .and_then(|value| value.as_scalar_like())
             .unwrap_or(scalar.base),
     )
 }

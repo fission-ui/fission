@@ -14,15 +14,15 @@ fission_component! {
         Column(
             gap: cx.view.env().theme.tokens.spacing.s,
             children: [
-                ActionButton("field-inspector.evidence.capture".to_string(), "Capture photo".to_string(), capture, ButtonVariant::Primary),
+                ActionButton("field-inspector.evidence.capture".to_string(), cx.view.tr("inspection.evidence.capture"), capture, ButtonVariant::Primary),
                 ActionButton(
                     "field-inspector.evidence.torch".to_string(),
-                    if state.torch_on { "Turn torch off" } else { "Turn torch on" }.to_string(),
+                    if state.torch_on { cx.view.tr("inspection.evidence.torch_off") } else { cx.view.tr("inspection.evidence.torch_on") },
                     torch, ButtonVariant::SecondaryGray,
                 ),
-                ActionButton("field-inspector.evidence.voice-note".to_string(), "Record voice note".to_string(), record, ButtonVariant::SecondaryColor),
-                Metric("Camera".to_string(), state.camera_availability.as_ref().map(|value| format!("{} device(s)", value.devices.len())).unwrap_or_else(|| "Not checked".to_string()), key: "evidence_controls.camera"),
-                Metric("Microphone".to_string(), state.microphone_availability.as_ref().map(|value| format!("{} input(s)", value.devices.len())).unwrap_or_else(|| "Not checked".to_string()), key: "evidence_controls.microphone"),
+                ActionButton("field-inspector.evidence.voice-note".to_string(), cx.view.tr("inspection.evidence.record"), record, ButtonVariant::SecondaryColor),
+                Metric(cx.view.tr("inspection.evidence.cameras"), state.camera_availability.as_ref().map(|value| value.devices.len().to_string()).unwrap_or_else(|| cx.view.tr("inspection.status.unchecked")), key: "evidence_controls.camera"),
+                Metric(cx.view.tr("inspection.evidence.microphones"), state.microphone_availability.as_ref().map(|value| value.devices.len().to_string()).unwrap_or_else(|| cx.view.tr("inspection.status.unchecked")), key: "evidence_controls.microphone"),
             ],
         )
 }

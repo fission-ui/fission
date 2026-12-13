@@ -14,6 +14,7 @@ mod inspection;
 mod security;
 mod sensors;
 mod status;
+mod verification;
 
 pub use capability_results::*;
 pub use evidence::*;
@@ -23,12 +24,11 @@ pub use security::*;
 pub use sensors::*;
 pub use status::nfc_uri_for_display;
 use status::*;
+pub use verification::*;
 
 const DEFAULT_LATITUDE: f64 = 51.5074;
 const DEFAULT_LONGITUDE: f64 = -0.1278;
 const PASSKEY_RELYING_PARTY_ID: &str = "";
-const READ_SERVICE_UUID: &str = "0000181a-0000-1000-8000-00805f9b34fb";
-const READ_CHARACTERISTIC_UUID: &str = "00002a6e-0000-1000-8000-00805f9b34fb";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InspectorPanel {
@@ -132,6 +132,8 @@ pub struct FieldInspectorState {
     pub orders: Vec<WorkOrder>,
     pub selected_order_id: String,
     pub panel: InspectorPanel,
+    pub panel_open: bool,
+    pub orders_visible: bool,
     pub started: bool,
     pub provider_mode: CapabilityProviderMode,
     pub completed_checklist: BTreeSet<String>,
@@ -148,6 +150,8 @@ pub struct FieldInspectorState {
     pub passkey_availability: Option<PasskeyAvailability>,
     pub bluetooth_availability: Option<BluetoothAvailability>,
     pub wifi_availability: Option<WifiAvailability>,
+    pub scan: ScanStatus,
+    scan_generation: u64,
     pub scanned_barcode: Option<BarcodeScanResults>,
     pub scanned_nfc: Option<NfcTag>,
     pub photo_capture: Option<CameraCapture>,
@@ -155,6 +159,8 @@ pub struct FieldInspectorState {
     pub voice_note: Option<MicrophoneCapture>,
     pub bluetooth_devices: Vec<BluetoothDevice>,
     pub bluetooth_connection: Option<BluetoothConnection>,
+    sensor_generation: u64,
+    pub sensor_status: SensorStatus,
     pub sensor_reading: Option<String>,
     pub wifi_networks: Vec<WifiNetwork>,
     pub volume_level: Option<VolumeLevel>,
@@ -164,7 +170,8 @@ pub struct FieldInspectorState {
     pub registered_passkey: Option<PasskeyCredentialDescriptor>,
     pub copied_summary: Option<String>,
     pub last_deep_link: Option<DeepLink>,
-    pub report_submitted: bool,
+    pub copying: bool,
+    copy_generation: u64,
     pub logs: Vec<CapabilityLog>,
 }
 
@@ -178,7 +185,9 @@ impl Default for FieldInspectorState {
         Self {
             orders,
             selected_order_id,
-            panel: InspectorPanel::Overview,
+            panel: InspectorPanel::Verify,
+            panel_open: true,
+            orders_visible: false,
             started: false,
             provider_mode: CapabilityProviderMode::Native,
             completed_checklist: BTreeSet::new(),
@@ -195,6 +204,8 @@ impl Default for FieldInspectorState {
             passkey_availability: None,
             bluetooth_availability: None,
             wifi_availability: None,
+            scan: ScanStatus::Idle,
+            scan_generation: 0,
             scanned_barcode: None,
             scanned_nfc: None,
             photo_capture: None,
@@ -202,6 +213,8 @@ impl Default for FieldInspectorState {
             voice_note: None,
             bluetooth_devices: Vec::new(),
             bluetooth_connection: None,
+            sensor_generation: 0,
+            sensor_status: SensorStatus::Idle,
             sensor_reading: None,
             wifi_networks: Vec::new(),
             volume_level: None,
@@ -211,7 +224,8 @@ impl Default for FieldInspectorState {
             registered_passkey: None,
             copied_summary: None,
             last_deep_link: None,
-            report_submitted: false,
+            copying: false,
+            copy_generation: 0,
             logs: Vec::new(),
         }
     }
@@ -246,6 +260,13 @@ impl FieldInspectorState {
             .filter(|item| self.completed_checklist.contains(item.id))
             .count();
         (complete, total)
+    }
+
+    pub fn can_finish(&self) -> bool {
+        self.selected_order()
+            .checklist
+            .iter()
+            .all(|item| item.id == "report" || self.completed_checklist.contains(item.id))
     }
 
     pub fn report_summary(&self) -> String {
@@ -290,8 +311,13 @@ impl FieldInspectorState {
     }
 
     fn reset_for_order(&mut self, order_id: String) {
+        self.orders_visible = false;
+        if self.selected_order_id == order_id {
+            return;
+        }
         self.selected_order_id = order_id;
-        self.panel = InspectorPanel::Overview;
+        self.panel = InspectorPanel::Verify;
+        self.panel_open = true;
         self.started = false;
         self.completed_checklist.clear();
         self.weather = AsyncSnapshot::waiting();
@@ -307,6 +333,8 @@ impl FieldInspectorState {
         self.passkey_availability = None;
         self.bluetooth_availability = None;
         self.wifi_availability = None;
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        self.scan = ScanStatus::Idle;
         self.scanned_barcode = None;
         self.scanned_nfc = None;
         self.photo_capture = None;
@@ -314,6 +342,8 @@ impl FieldInspectorState {
         self.voice_note = None;
         self.bluetooth_devices.clear();
         self.bluetooth_connection = None;
+        self.sensor_generation = self.sensor_generation.wrapping_add(1);
+        self.sensor_status = SensorStatus::Idle;
         self.sensor_reading = None;
         self.wifi_networks.clear();
         self.volume_level = None;
@@ -322,7 +352,8 @@ impl FieldInspectorState {
         self.passkey_verified = false;
         self.registered_passkey = None;
         self.copied_summary = None;
-        self.report_submitted = false;
+        self.copying = false;
+        self.copy_generation = self.copy_generation.wrapping_add(1);
         self.logs.clear();
     }
 

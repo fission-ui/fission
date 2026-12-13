@@ -11,7 +11,7 @@ fission init my-app
 Register an existing app or example without replacing its files:
 
 ```sh
-fission init examples/web-smoke
+fission init tests/apps/web-smoke
 ```
 
 `fission init` is non-destructive for non-empty directories. It preserves existing source, README, asset, and platform files; derives the package name from `Cargo.toml` when possible; detects existing `platforms/<target>/` folders; writes `fission.toml`; and creates only missing generated support files.
@@ -176,12 +176,12 @@ fission test --target android --project-dir .
 The repository also keeps checked-in smoke examples:
 
 ```sh
-./examples/mobile-smoke/platforms/ios/run-sim.sh
-./examples/mobile-smoke/platforms/ios/test-sim.sh
-./examples/mobile-smoke/platforms/android/run-emulator.sh
-./examples/mobile-smoke/platforms/android/test-emulator.sh
-./examples/web-smoke/platforms/web/run-browser.sh
-./examples/web-smoke/platforms/web/test-browser.sh
+./tests/apps/mobile-smoke/platforms/ios/run-sim.sh
+./tests/apps/mobile-smoke/platforms/ios/test-sim.sh
+./tests/apps/mobile-smoke/platforms/android/run-emulator.sh
+./tests/apps/mobile-smoke/platforms/android/test-emulator.sh
+./tests/apps/web-smoke/platforms/web/run-browser.sh
+./tests/apps/web-smoke/platforms/web/test-browser.sh
 ```
 
 ## Current target status
@@ -261,8 +261,8 @@ Required tools:
 Commands:
 
 ```sh
-./examples/mobile-smoke/platforms/ios/run-sim.sh
-./examples/mobile-smoke/platforms/ios/test-sim.sh
+./tests/apps/mobile-smoke/platforms/ios/run-sim.sh
+./tests/apps/mobile-smoke/platforms/ios/test-sim.sh
 ```
 
 Generated app command after `fission add-target ios`:
@@ -300,8 +300,8 @@ Android emulator controls:
 Commands:
 
 ```sh
-./examples/mobile-smoke/platforms/android/run-emulator.sh
-./examples/mobile-smoke/platforms/android/test-emulator.sh
+./tests/apps/mobile-smoke/platforms/android/run-emulator.sh
+./tests/apps/mobile-smoke/platforms/android/test-emulator.sh
 ```
 
 Generated app command after `fission add-target android`:
@@ -327,8 +327,8 @@ The browser test script uses Node.js plus Chrome/Chromium's DevTools Protocol en
 Commands:
 
 ```sh
-./examples/web-smoke/platforms/web/run-browser.sh
-./examples/web-smoke/platforms/web/test-browser.sh
+./tests/apps/web-smoke/platforms/web/run-browser.sh
+./tests/apps/web-smoke/platforms/web/test-browser.sh
 ```
 
 Generated app command after `fission add-target web`:
@@ -344,8 +344,8 @@ Relevant paths:
 - command implementation crates: `crates/tools/fission-command-*`
 - mobile shell: `crates/shell/fission-shell-mobile/`
 - web shell: `crates/shell/fission-shell-web/`
-- mobile smoke example: `examples/mobile-smoke/`
-- web smoke example: `examples/web-smoke/`
+- mobile smoke example: `tests/apps/mobile-smoke/`
+- web smoke example: `tests/apps/web-smoke/`
 - target scaffolding docs in generated apps: `platforms/<target>/README.md`
 
 ## Immediate next work

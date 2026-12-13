@@ -1,21 +1,19 @@
 use crate::state::{control_window, AppState, ControlWindow};
 use fission::prelude::*;
 
-pub struct WindowButton {
-    pub command: WindowCommand,
-    pub label_key: &'static str,
-    pub identifier: &'static str,
-}
-
-impl From<WindowButton> for Widget {
-    fn from(button: WindowButton) -> Self {
-        let (ctx, view) = fission::build::current::<AppState>();
-        Button {
-            child: Some(Text::new(view.tr(button.label_key)).into()),
-            on_press: Some(ctx.bind(ControlWindow(button.command), reduce_with!(control_window))),
-            ..Default::default()
-        }
-        .semantics_identifier(button.identifier)
-        .into()
+fission_component! {
+    pub(crate) WindowButton<AppState> {
+        command: WindowCommand,
+        label_key: &'static str,
+        identifier: &'static str,
+        glyph: &'static str,
     }
+    view(button, _state, cx) {
+        let icon = Icon::svg(button.glyph).color(cx.view.env().theme.tokens.colors.on_primary);
+        let action = cx.build.bind(ControlWindow(button.command.clone()), reduce_with!(control_window));
+    } => Button(
+        icon_content: ButtonIconContent::new(icon, cx.view.tr(button.label_key)),
+        variant: ButtonVariant::Ghost,
+        on_press: action,
+    ).semantics_identifier(button.identifier)
 }

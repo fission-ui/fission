@@ -13,8 +13,8 @@ fission_component! {
                 gap: cx.view.env().theme.tokens.spacing.m,
                 children: [
                     SectionHeader(
-                        "Collect evidence",
-                        "Capture a still image, use the flashlight when the host supports it, and attach a short voice note without blocking the UI.",
+                        cx.view.tr("inspection.evidence.title"),
+                        cx.view.tr("inspection.evidence.help"),
                     ),
                     Responsive::new(EvidenceExpanded::new())
                         .id(WidgetId::explicit("field-inspector.evidence.layout"))

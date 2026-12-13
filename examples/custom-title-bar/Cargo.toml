@@ -9,3 +9,10 @@ publish = false
 fission = { path = "../../crates/authoring/fission", default-features = false, features = ["desktop"] }
 anyhow = "1"
 serde_json = "1"
+
+[dev-dependencies]
+fission-test = { path = "../../crates/tools/fission-test" }
+fission-test-driver = { path = "../../crates/tools/fission-test-driver" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "0.13"

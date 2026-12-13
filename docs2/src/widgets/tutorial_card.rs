@@ -1,17 +1,6 @@
 use crate::state::DocsState;
 use fission::prelude::*;
 
-pub(crate) fn tutorial_image(order: u32) -> &'static str {
-    match order {
-        10 => "/img/examples/chart-gallery.png",
-        13 => "/img/examples/inbox-compact.png",
-        9 => "/img/examples/inbox.png",
-        6 => "/img/examples/inbox-compose.png",
-        12 => "/img/examples/editor.png",
-        _ => "/img/examples/widget-gallery.png",
-    }
-}
-
 fission_component! {
     pub TutorialCard<DocsState> {
         props {

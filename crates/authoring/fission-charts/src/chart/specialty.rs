@@ -44,28 +44,53 @@ pub(super) fn render_funnel(
             cx_mid - bot_w / 2.0,
             y + step_h
         );
+        let stage = palette_color(theme, idx);
         add_path(
             cx,
             root,
             &path,
-            Some(Fill::Solid(fade_color(
-                theme.palette[idx % theme.palette.len()],
-                item_progress,
-            ))),
+            Some(Fill::Solid(fade_color(stage, item_progress))),
             Some(fade_stroke(stroke(Color::WHITE, 1.5), item_progress)),
         );
-        if item_progress > 0.82 {
-            add_text(
-                cx,
-                root,
-                label,
-                12.0,
-                Color::WHITE,
-                cx_mid - 50.0,
-                y + step_h / 2.0 - 8.0,
-                100.0,
-                16.0,
-            );
+        if item_progress > 0.82 && step_h >= 16.0 {
+            let size = 12.;
+            let width = cx
+                .measurer()
+                .map(|m| m.measure(label, size, None).0.ceil())
+                .unwrap_or_else(|| label.chars().count() as f32 * size * 0.6);
+            let top = y + step_h / 2.0 - 8.0;
+            // The sloping edges must clear the full height of the text.
+            let mid = (top_w + bot_w) * 0.5;
+            let taper = (top_w - bot_w).abs() * 8.0 / step_h;
+            let (left, ink) = if width + 10.0 <= mid - taper {
+                let ink = if color_luma(stage) > 125.0 {
+                    Color::BLACK
+                } else {
+                    Color::WHITE
+                };
+                (cx_mid - width * 0.5, ink)
+            } else {
+                let outside = cx_mid + (mid + taper) * 0.5 + 6.0;
+                if outside + width <= area.outer_w - 4.0 {
+                    (outside, theme.label)
+                } else if width + 12.0 <= area.outer_w {
+                    // There is no gutter on a narrow phone. Give the text
+                    // one background instead of straddling a stage border.
+                    let left = (cx_mid - width * 0.5).clamp(6.0, area.outer_w - width - 6.0);
+                    add_rect(
+                        cx,
+                        root,
+                        LayoutRect::new(left - 5., top, width + 10., 16.),
+                        theme.plot_background,
+                        None,
+                        3.,
+                    );
+                    (left, theme.label)
+                } else {
+                    continue;
+                }
+            };
+            add_text(cx, root, label, size, ink, left, top, width, 16.);
         }
     }
 }

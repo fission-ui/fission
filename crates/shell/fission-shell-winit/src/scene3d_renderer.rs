@@ -1525,7 +1525,15 @@ fn sphere_geometry(segments: u32, rings: u32) -> (Vec<Vertex>, Vec<u32>) {
         for segment in 0..segments {
             let first = ring * (segments + 1) + segment;
             let second = first + segments + 1;
-            indices.extend_from_slice(&[first, second, first + 1, second, second + 1, first + 1]);
+            // Increasing phi runs south. Step along the latitude first so
+            // the front face points outwards, matching the vertex normals.
+            // A pole contributes a single triangle per segment.
+            if ring != 0 {
+                indices.extend_from_slice(&[first, first + 1, second]);
+            }
+            if ring + 1 < rings {
+                indices.extend_from_slice(&[second, first + 1, second + 1]);
+            }
         }
     }
     (vertices, indices)
@@ -1706,6 +1714,24 @@ mod tests {
         assert_eq!(cube_indices.len(), 36);
         assert!(!sphere_vertices.is_empty());
         assert_eq!(sphere_indices.len() % 3, 0);
+    }
+
+    #[test]
+    fn closed_primitives_face_outwards_with_back_face_culling() {
+        for (shape, (vertices, indices)) in [
+            ("cube", cube_geometry()),
+            ("sphere", sphere_geometry(24, 16)),
+        ] {
+            for triangle in indices.chunks_exact(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| Vec3::from_array(vertices[triangle[i] as usize].position));
+                let normal = (b - a).cross(c - a);
+                assert!(
+                    normal.dot(a + b + c) > 0.,
+                    "{shape}: degenerate or inward face {triangle:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -9,10 +9,10 @@ fission_component! {
             Column(
                 gap: cx.view.env().theme.tokens.spacing.s,
                 children: [
-                    TitleText("Capability activity".to_string(), TitleScale::Section),
+                    TitleText(cx.view.tr("inspection.log.title"), TitleScale::Section),
                     Column(gap: cx.view.env().theme.tokens.spacing.s, children: [
                         if state.logs.is_empty() {
-                            BodyText("Run the inspection to see capability requests and host results here.".to_string())
+                            BodyText(cx.view.tr("inspection.log.empty"))
                         }
                         for (index, log) in state.logs.iter().cloned().enumerate() {
                             ActivityLogRow(log, key: index)

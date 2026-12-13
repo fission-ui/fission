@@ -171,6 +171,28 @@ fn normalized_gradient_geometry_maps_to_painted_bounds() {
 }
 
 #[test]
+fn transparent_icon_paths_never_cover_the_visible_chevron() {
+    let svg = r#"<svg viewBox="0 0 24 24">
+        <path d="M24 24H0V0h24v24z" fill="none" opacity=".87"/>
+        <path id="arrow" d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/>
+        <polygon points="0,0 24,0 24,24" fill = 'none'/>
+    </svg>"#;
+    let entry = parse_svg_entry(svg);
+    assert_eq!(entry.shapes.len(), 1);
+    let SvgShape::Path(path) = &entry.shapes[0] else {
+        panic!("expected chevron")
+    };
+    assert_eq!(path.elements().len(), 7);
+    // A filled rectangle is legitimate artwork, not a string to strip.
+    assert_eq!(
+        parse_svg_entry(r#"<svg><path d="M0 0h24v24H0z"/></svg>"#)
+            .shapes
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn svg_parser_skips_fill_none_rect_placeholders() {
     let svg = r#"<svg viewBox="0 0 24 24">
         <rect fill="none" width="24" height="24"/>

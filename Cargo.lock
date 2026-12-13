@@ -1903,18 +1903,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "compose-example"
-version = "0.16.0"
-dependencies = [
- "anyhow",
- "fission",
- "fission-core",
- "fission-test",
- "fission-test-driver",
- "serde_json",
-]
-
-[[package]]
 name = "comrak"
 version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2035,7 +2023,6 @@ dependencies = [
  "fission",
  "fission-test",
  "fission-test-driver",
- "image 0.25.8",
 ]
 
 [[package]]
@@ -2245,7 +2232,10 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "fission",
+ "fission-test",
+ "fission-test-driver",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]
@@ -2489,36 +2479,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "embed-3d"
-version = "0.16.0"
-dependencies = [
- "anyhow",
- "fission",
- "fission-test",
- "serde",
-]
-
-[[package]]
-name = "embed-video"
-version = "0.16.0"
-dependencies = [
- "anyhow",
- "fission",
- "fission-test",
- "serde",
-]
-
-[[package]]
-name = "embed-webview"
-version = "0.16.0"
-dependencies = [
- "anyhow",
- "fission",
- "fission-test",
- "serde",
-]
-
-[[package]]
 name = "ena"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2645,24 +2605,19 @@ dependencies = [
 name = "example-showcase"
 version = "0.16.0"
 dependencies = [
- "animation-gallery",
  "anyhow",
- "chart-gallery",
  "console_error_panic_hook",
+ "counter",
+ "custom-title-bar",
+ "field-inspector",
  "fission",
- "fission-core",
- "fission-design-system-codegen",
- "fission-test",
  "fission-test-driver",
- "icons_gallery",
  "image 0.25.8",
- "inbox",
- "serde",
- "serde_yaml",
- "text-lab",
+ "interactive-canvas-example",
+ "product-browser",
+ "store-sqlite",
  "todo-design-system",
  "wasm-bindgen",
- "widget-gallery",
 ]
 
 [[package]]
@@ -3086,6 +3041,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "comrak",
+ "example-showcase",
  "fission",
  "fission-design-system-codegen",
  "fission-test-driver",
@@ -3112,6 +3068,7 @@ dependencies = [
  "lazy_static",
  "serde",
  "serde_json",
+ "tempfile",
  "tree-sitter",
  "tree-sitter-language",
  "tree-sitter-rust",
@@ -3216,6 +3173,18 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "fission-physics",
  "rapier3d",
+]
+
+[[package]]
+name = "fission-regressions"
+version = "0.16.0"
+dependencies = [
+ "anyhow",
+ "fission",
+ "fission-core",
+ "fission-test",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5234,7 +5203,9 @@ dependencies = [
  "anyhow",
  "console_error_panic_hook",
  "fission",
+ "fission-test",
  "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 
@@ -9005,6 +8976,10 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "fission",
+ "fission-test",
+ "pollster",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9637,6 +9612,7 @@ dependencies = [
  "anyhow",
  "fission",
  "fission-design-system-codegen",
+ "fission-test",
  "serde",
  "serde_yaml",
 ]

@@ -1,33 +1,57 @@
-use crate::components::result_line::ResultLine;
-use crate::components::section_header::SectionHeader;
-use crate::components::ui::{ActionButton, Metric, PanelCard, ResponsiveGrid};
 use crate::model::{
     nfc_uri_for_display, on_verify_with_barcode, on_verify_with_nfc, FieldInspectorState,
-    VerifyWithBarcode, VerifyWithNfc,
+    ScanStatus, VerifyWithBarcode, VerifyWithNfc,
 };
 use fission::prelude::*;
+
 fission_component! {
-    pub VerifyPanel<FieldInspectorState> {}
+    pub VerifyPanel<FieldInspectorState>
     view(_panel, state, cx) {
-        let order = state.selected_order();
-        let scan_barcode = with_reducer!(cx.build, VerifyWithBarcode, on_verify_with_barcode);
-        let scan_nfc = with_reducer!(cx.build, VerifyWithNfc, on_verify_with_nfc);
-        let spacing = &cx.view.env().theme.tokens.spacing;
-    } =>
-        PanelCard(Column(
-            gap: spacing.m,
-            children: [
-                SectionHeader("Verify the asset", "Use the field label and the embedded service tag to prove the technician is inspecting the right physical unit."),
-                ResponsiveGrid([
-                    Metric("Expected barcode".to_string(), order.asset.expected_barcode.to_string(), key: "verify.barcode"),
-                    Metric("Expected NFC".to_string(), order.asset.expected_nfc_uri.to_string(), key: "verify.nfc"),
-                ], crate::components::ui::DEFAULT_ITEM_MIN_WIDTH),
-                Row(gap: spacing.s, wrap: ir_op::FlexWrap::Wrap, children: [
-                    ActionButton("field-inspector.verify.barcode".to_string(), "Scan barcode".to_string(), scan_barcode, ButtonVariant::Primary),
-                    ActionButton("field-inspector.verify.nfc".to_string(), "Tap NFC tag".to_string(), scan_nfc, ButtonVariant::SecondaryColor),
-                ]),
-                ResultLine("Barcode result", state.scanned_barcode.as_ref().and_then(|result| result.items.first()).map(|item| item.value.clone()), state.asset_barcode_matches()),
-                ResultLine("NFC result", state.scanned_nfc.as_ref().and_then(nfc_uri_for_display), state.asset_nfc_matches()),
-            ],
-        ))
+        let tokens = &cx.view.env().theme.tokens;
+        let ty = &tokens.typography;
+        let waiting = state.scan == ScanStatus::Waiting;
+        let feedback = match state.scan {
+            ScanStatus::Idle | ScanStatus::Waiting => None,
+            ScanStatus::Verified => Some("inspection.match"),
+            ScanStatus::Mismatch => Some("inspection.mismatch"),
+            ScanStatus::CameraUnavailable => Some("inspection.camera_unavailable"),
+            ScanStatus::NfcUnavailable => Some("inspection.nfc_unavailable"),
+            ScanStatus::Unreadable => Some("inspection.empty_scan"),
+        };
+    } => Container(Column(gap: tokens.spacing.m, children: [
+        Column(gap: tokens.spacing.xs, children: [
+            Text(cx.view.tr("inspection.equipment")).color(tokens.colors.text_secondary),
+            Text(state.selected_order().asset.id).size(ty.heading_size).weight(ty.font_weight_bold),
+        ]),
+        Button(
+            size: ComponentSize::Xl, height: 48.0, disabled: waiting,
+            variant: ButtonVariant::Filled,
+            on_press: with_reducer!(cx.build, VerifyWithBarcode, on_verify_with_barcode),
+            content: ButtonContent::new(cx.view.tr("inspection.barcode"))
+                .leading_icon(Icon::svg(material::communication::qr_code_scanner::outlined())),
+        ).width_length(Length::percent(100.0)).semantics_identifier("field-inspector.verify.barcode"),
+        Button(
+            size: ComponentSize::Xl, height: 48.0, disabled: waiting,
+            variant: ButtonVariant::Outline,
+            on_press: with_reducer!(cx.build, VerifyWithNfc, on_verify_with_nfc),
+            content: ButtonContent::new(cx.view.tr("inspection.nfc"))
+                .leading_icon(Icon::svg(material::device::nfc::outlined())),
+        ).width_length(Length::percent(100.0)).semantics_identifier("field-inspector.verify.nfc"),
+        if waiting {
+            Row(gap: tokens.spacing.s, align_items: ir_op::AlignItems::Center, children: [
+                Spinner(id: WidgetId::explicit("asset.scan.pending"), label: None, color: None, motion: SpinnerMotion::Default),
+                Text(cx.view.tr("inspection.waiting")),
+            ])
+        }
+        if let Some(message) = feedback {
+            Text(cx.view.tr(message))
+                .color(if state.scan == ScanStatus::Verified { tokens.colors.primary } else { tokens.colors.error }),
+        }
+        if let Some(code) = state.scanned_barcode.as_ref().and_then(|result| result.items.first()) {
+            Text(code.value.clone()).color(tokens.colors.text_secondary)
+        }
+        if let Some(uri) = state.scanned_nfc.as_ref().and_then(nfc_uri_for_display) {
+            Text(uri).color(tokens.colors.text_secondary)
+        }
+    ])).padding_all(tokens.spacing.m)
 }

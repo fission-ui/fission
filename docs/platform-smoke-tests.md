@@ -12,17 +12,17 @@ git submodule update --init --recursive
 
 | Target | Example / shell | Status | Notes |
 |---|---|---|---|
-| Desktop | `examples/mobile-smoke` + `fission-shell-mobile` | runnable | `cargo run -p mobile-smoke` uses the shared winit + Vello path on the host |
-| iOS | `examples/mobile-smoke` + `fission-shell-mobile` | runnable on simulator | package, launch, and health-check scripts run through `simctl` and the test-control port |
-| Android | `examples/mobile-smoke` + `fission-shell-mobile` | runnable on emulator | package scripts auto-detect SDK, NDK, toolchain, platform, and build-tools where possible |
-| Web/WASM | `examples/web-smoke` + `fission-shell-web` | runnable in browser | `wasm-pack` builds a real browser target and the CDP smoke script launches Chrome/Chromium headlessly, fails on browser runtime errors, and waits for a rendered canvas |
+| Desktop | `tests/apps/mobile-smoke` + `fission-shell-mobile` | runnable | `cargo run -p mobile-smoke` uses the shared winit + Vello path on the host |
+| iOS | `tests/apps/mobile-smoke` + `fission-shell-mobile` | runnable on simulator | package, launch, and health-check scripts run through `simctl` and the test-control port |
+| Android | `tests/apps/mobile-smoke` + `fission-shell-mobile` | runnable on emulator | package scripts auto-detect SDK, NDK, toolchain, platform, and build-tools where possible |
+| Web/WASM | `tests/apps/web-smoke` + `fission-shell-web` | runnable in browser | `wasm-pack` builds a real browser target and the CDP smoke script launches Chrome/Chromium headlessly, fails on browser runtime errors, and waits for a rendered canvas |
 
 ## Doctor
 
 Use the CLI doctor before platform work:
 
 ```sh
-fission doctor web ios android --project-dir examples/mobile-smoke
+fission doctor web ios android --project-dir tests/apps/mobile-smoke
 ```
 
 For a generated app, run:
@@ -57,8 +57,8 @@ xcrun --sdk iphonesimulator --show-sdk-path
 Launch and smoke-test commands:
 
 ```sh
-./examples/mobile-smoke/platforms/ios/run-sim.sh
-./examples/mobile-smoke/platforms/ios/test-sim.sh
+./tests/apps/mobile-smoke/platforms/ios/run-sim.sh
+./tests/apps/mobile-smoke/platforms/ios/test-sim.sh
 ```
 
 The script opens the Simulator app by default so you can see the app launch. Set `IOS_SIM_HEADLESS=1` for CI or background-only runs.
@@ -66,19 +66,19 @@ The script opens the Simulator app by default so you can see the app launch. Set
 Optional manual test-control check:
 
 ```sh
-FISSION_TEST_CONTROL_PORT=48711 ./examples/mobile-smoke/platforms/ios/run-sim.sh
+FISSION_TEST_CONTROL_PORT=48711 ./tests/apps/mobile-smoke/platforms/ios/run-sim.sh
 curl http://127.0.0.1:48711/health
 ```
 
 Relevant paths:
 
 - shell: `crates/shell/fission-shell-mobile/`
-- example: `examples/mobile-smoke/`
+- example: `tests/apps/mobile-smoke/`
 - example iOS host files:
-  - `examples/mobile-smoke/platforms/ios/Info.plist`
-  - `examples/mobile-smoke/platforms/ios/package-sim.sh`
-  - `examples/mobile-smoke/platforms/ios/run-sim.sh`
-  - `examples/mobile-smoke/platforms/ios/test-sim.sh`
+  - `tests/apps/mobile-smoke/platforms/ios/Info.plist`
+  - `tests/apps/mobile-smoke/platforms/ios/package-sim.sh`
+  - `tests/apps/mobile-smoke/platforms/ios/run-sim.sh`
+  - `tests/apps/mobile-smoke/platforms/ios/test-sim.sh`
 
 ## Android
 
@@ -103,14 +103,14 @@ export ANDROID_BUILD_TOOLS=35.0.0                       # optional version or pa
 Smoke commands:
 
 ```sh
-./examples/mobile-smoke/platforms/android/run-emulator.sh
-./examples/mobile-smoke/platforms/android/test-emulator.sh
+./tests/apps/mobile-smoke/platforms/android/run-emulator.sh
+./tests/apps/mobile-smoke/platforms/android/test-emulator.sh
 ```
 
 Optional manual test-control check:
 
 ```sh
-FISSION_TEST_CONTROL_PORT=48761 ./examples/mobile-smoke/platforms/android/run-emulator.sh
+FISSION_TEST_CONTROL_PORT=48761 ./tests/apps/mobile-smoke/platforms/android/run-emulator.sh
 curl http://127.0.0.1:48761/health
 ```
 
@@ -128,7 +128,7 @@ Notes:
 Relevant paths:
 
 - shell: `crates/shell/fission-shell-mobile/`
-- example: `examples/mobile-smoke/`
+- example: `tests/apps/mobile-smoke/`
 
 ## Web / WASM
 
@@ -143,20 +143,20 @@ node --version # Node 22+ is required by the CDP smoke test
 Smoke commands:
 
 ```sh
-./examples/web-smoke/platforms/web/run-browser.sh
-./examples/web-smoke/platforms/web/test-browser.sh
+./tests/apps/web-smoke/platforms/web/run-browser.sh
+./tests/apps/web-smoke/platforms/web/test-browser.sh
 ```
 
 The run script builds the wasm package and keeps serving the repository root at:
 
-- `http://127.0.0.1:8123/examples/web-smoke/platforms/web/`
+- `http://127.0.0.1:8123/tests/apps/web-smoke/platforms/web/`
 
 The test script starts a transient local server, launches Chrome/Chromium headlessly with a DevTools Protocol port, fails on browser runtime or console errors, and waits for a non-empty canvas. It stops the server when the test exits. Set `FISSION_CHROME=/path/to/chrome` if Chrome cannot be auto-detected.
 
 Relevant paths:
 
 - shell: `crates/shell/fission-shell-web/`
-- example: `examples/web-smoke/`
+- example: `tests/apps/web-smoke/`
 
 ## Generated app smoke
 

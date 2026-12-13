@@ -19,15 +19,15 @@ fission_component! {
         PanelCard(Column(
             gap: spacing.m,
             children: [
-                SectionHeader("Unlock protected site data", "Biometrics verify the local user. Passkeys produce credential data that a backend would verify before granting account access."),
+                SectionHeader(cx.view.tr("inspection.security.title"), cx.view.tr("inspection.security.help")),
                 Row(gap: spacing.s, wrap: ir_op::FlexWrap::Wrap, children: [
-                    ActionButton("field-inspector.security.biometric".to_string(), "Biometric unlock".to_string(), unlock, ButtonVariant::Primary),
-                    ActionButton("field-inspector.security.passkey-register".to_string(), "Register passkey".to_string(), register, ButtonVariant::SecondaryColor),
-                    ActionButton("field-inspector.security.passkey-authenticate".to_string(), "Authenticate passkey".to_string(), authenticate, ButtonVariant::SecondaryGray),
+                    ActionButton("field-inspector.security.biometric".to_string(), cx.view.tr("inspection.security.unlock"), unlock, ButtonVariant::Primary),
+                    ActionButton("field-inspector.security.passkey-register".to_string(), cx.view.tr("inspection.security.register"), register, ButtonVariant::SecondaryColor),
+                    ActionButton("field-inspector.security.passkey-authenticate".to_string(), cx.view.tr("inspection.security.authenticate"), authenticate, ButtonVariant::SecondaryGray),
                 ]),
                 ResponsiveGrid([
-                    Metric("Protected notes".to_string(), if state.sensitive_unlocked { "Unlocked" } else { "Locked" }.to_string(), key: "security.protected-notes"),
-                    Metric("Account proof".to_string(), if state.passkey_verified { "Passkey verified" } else { "Pending" }.to_string(), key: "security.account-proof"),
+                    Metric(cx.view.tr("inspection.security.notes"), if state.sensitive_unlocked { cx.view.tr("inspection.security.unlocked") } else { cx.view.tr("inspection.security.locked") }, key: "security.protected-notes"),
+                    Metric(cx.view.tr("inspection.security.account"), if state.passkey_verified { cx.view.tr("inspection.security.verified") } else { cx.view.tr("inspection.status.pending") }, key: "security.account-proof"),
                 ], DEFAULT_ITEM_MIN_WIDTH),
                 ProtectedNotes(),
             ],

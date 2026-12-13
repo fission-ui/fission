@@ -1,17 +1,38 @@
-//! Reducers for choosing an order, working through its checklist and filing the report.
+//! Reducers for choosing an order, working through its checklist and preparing a local report.
 
 use super::*;
 
 #[fission_reducer(SelectOrder)]
-pub fn on_select_order(state: &mut FieldInspectorState, order_id: String) {
+pub fn on_select_order(
+    state: &mut FieldInspectorState,
+    order_id: String,
+    ctx: &mut ReducerContext<FieldInspectorState>,
+) {
+    change_order(state, order_id, ctx);
+}
+
+pub(super) fn change_order(
+    state: &mut FieldInspectorState,
+    order_id: String,
+    ctx: &mut ReducerContext<FieldInspectorState>,
+) {
     if state.orders.iter().any(|order| order.id == order_id) {
+        if state.selected_order_id != order_id {
+            sensors::disconnect(state, ctx);
+        }
         state.reset_for_order(order_id);
     }
 }
 
 #[fission_reducer(SelectPanel)]
 pub fn on_select_panel(state: &mut FieldInspectorState, panel: InspectorPanel) {
+    state.panel_open = state.panel != panel || !state.panel_open;
     state.panel = panel;
+}
+
+#[fission_reducer(ShowOrders)]
+pub fn show_orders(state: &mut FieldInspectorState) {
+    state.orders_visible = true;
 }
 
 #[fission_reducer(StartInspection)]
@@ -103,27 +124,8 @@ pub fn on_start_inspection(
         .on_ok(ok.clone())
         .on_err(err.clone());
     ctx.effects
-        .bluetooth()
-        .scan_devices(BluetoothScanRequest {
-            service_uuids: vec![state.selected_order().asset.sensor_service_uuid.to_string()],
-            timeout_ms: Some(2_000),
-            include_paired: true,
-            allow_duplicates: false,
-        })
-        .on_ok(ok.clone())
-        .on_err(err.clone());
-    ctx.effects
         .wifi()
         .availability()
-        .on_ok(ok.clone())
-        .on_err(err.clone());
-    ctx.effects
-        .wifi()
-        .scan_networks(WifiScanRequest {
-            ssid_prefix: None,
-            include_hidden: false,
-            timeout_ms: Some(2_000),
-        })
         .on_ok(ok.clone())
         .on_err(err.clone());
     ctx.effects
@@ -139,16 +141,49 @@ pub fn on_copy_report_summary(
     ctx: &mut ReducerContext<FieldInspectorState>,
 ) {
     state.panel = InspectorPanel::Review;
+    if state.copying {
+        return;
+    }
+    state.copying = true;
+    state.copy_generation = state.copy_generation.wrapping_add(1);
+    state.copied_summary = None;
     let summary = state.report_summary();
-    state.copied_summary = Some(summary.clone());
-    state.complete_check("report");
-    let ok: ActionEnvelope = CapabilitySucceeded.into();
-    let err: ActionEnvelope = CapabilityFailed.into();
+    let result = ctx.effects.bind(
+        ReportCopied((state.copy_generation, summary.clone())),
+        reduce_with!(on_report_copied),
+    );
     ctx.effects
         .clipboard()
         .write_text(ClipboardWriteTextRequest { text: summary })
-        .on_ok(ok)
-        .on_err(err);
+        .on_ok(result.clone())
+        .on_err(result);
+}
+
+#[fission_reducer(ReportCopied)]
+fn on_report_copied(
+    state: &mut FieldInspectorState,
+    copy: (u64, String),
+    ctx: &mut ReducerContext<FieldInspectorState>,
+) {
+    let (generation, summary) = copy;
+    if generation != state.copy_generation || !state.copying {
+        return;
+    }
+    state.copying = false;
+    if ctx.input.capability_ok(WRITE_CLIPBOARD_TEXT).is_some() {
+        state.copied_summary = Some(summary);
+        state.log(
+            "Clipboard",
+            "Report summary copied",
+            CapabilityState::Complete,
+        );
+    } else {
+        state.log(
+            "Clipboard",
+            "Could not copy the report",
+            CapabilityState::Error,
+        );
+    }
 }
 
 #[fission_reducer(ScheduleReminder)]
@@ -193,7 +228,7 @@ pub fn on_adjust_alert_volume(
     direction: VolumeAdjustDirection,
     ctx: &mut ReducerContext<FieldInspectorState>,
 ) {
-    state.panel = InspectorPanel::Review;
+    state.panel = InspectorPanel::Overview;
     let ok: ActionEnvelope = CapabilitySucceeded.into();
     let err: ActionEnvelope = CapabilityFailed.into();
     ctx.effects
@@ -207,13 +242,15 @@ pub fn on_adjust_alert_volume(
         .on_err(err);
 }
 
-#[fission_reducer(SubmitReport)]
-pub fn on_submit_report(
+#[fission_reducer(FinishReport)]
+pub fn on_finish_report(
     state: &mut FieldInspectorState,
     ctx: &mut ReducerContext<FieldInspectorState>,
 ) {
     state.panel = InspectorPanel::Review;
-    state.report_submitted = true;
+    if !state.can_finish() || state.completed_checklist.contains("report") {
+        return;
+    }
     state.complete_check("report");
     let order = state.selected_order();
     let ok: ActionEnvelope = CapabilitySucceeded.into();
@@ -221,8 +258,8 @@ pub fn on_submit_report(
     ctx.effects
         .notifications()
         .show(NotificationRequest {
-            id: NotificationId::new(format!("{}-submitted", order.id)),
-            title: "Inspection submitted".into(),
+            id: NotificationId::new(format!("{}-ready", order.id)),
+            title: "Inspection ready for review".into(),
             body: format!("{} is ready for review", order.asset.id),
             subtitle: Some(order.site.into()),
             badge: Some(0),
@@ -242,7 +279,61 @@ pub fn on_submit_report(
         .on_err(err);
 }
 
-#[fission_reducer(CompleteChecklist)]
-pub fn on_complete_checklist(state: &mut FieldInspectorState, id: String) {
-    state.complete_check(&id);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fission::core::{registry::ActionRegistry, Runtime};
+
+    fn report_runtime() -> anyhow::Result<Runtime> {
+        let mut runtime = Runtime::default();
+        runtime.add_app_state(Box::new(FieldInspectorState::default()))?;
+        let mut registry = ActionRegistry::new();
+        registry.register(reduce_with!(on_report_copied));
+        registry.register(reduce_with!(on_finish_report));
+        runtime.absorb_registry(registry);
+        Ok(runtime)
+    }
+
+    #[test]
+    fn copied_draft_is_not_a_completed_inspection_and_late_replies_are_ignored(
+    ) -> anyhow::Result<()> {
+        let mut runtime = report_runtime()?;
+        let widget = WidgetId::explicit("inspection.copy");
+        let ok = ActionInput::CapabilityOk {
+            capability: WRITE_CLIPBOARD_TEXT.name.into(),
+            req_id: 1,
+            payload: serde_json::to_vec(&())?,
+        };
+        let state = runtime.get_app_state_mut::<FieldInspectorState>().unwrap();
+        state.copying = true;
+        let copy = (state.copy_generation, state.report_summary());
+        runtime.dispatch_with_input(ReportCopied(copy.clone()).into(), widget, &ok)?;
+        let state = runtime.get_app_state_mut::<FieldInspectorState>().unwrap();
+        assert_eq!(state.copied_summary, Some(copy.1.clone()));
+        assert!(!state.copying);
+        assert_eq!(state.checklist_progress(), (0, 5));
+        state.reset_for_order("WO-1052".into());
+        state.copying = true;
+        runtime.dispatch_with_input(ReportCopied(copy).into(), widget, &ok)?;
+        let state = runtime.get_app_state::<FieldInspectorState>().unwrap();
+        assert!(state.copying);
+        assert!(state.copied_summary.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_local_report_requires_all_four_site_checks() -> anyhow::Result<()> {
+        let mut runtime = report_runtime()?;
+        let widget = WidgetId::explicit("inspection.finish");
+        runtime.dispatch(FinishReport.into(), widget)?;
+        let state = runtime.get_app_state_mut::<FieldInspectorState>().unwrap();
+        assert_eq!(state.checklist_progress(), (0, 5));
+        for check in ["identity", "evidence", "voice", "sensors"] {
+            state.complete_check(check);
+        }
+        runtime.dispatch(FinishReport.into(), widget)?;
+        let state = runtime.get_app_state::<FieldInspectorState>().unwrap();
+        assert_eq!(state.checklist_progress(), (5, 5));
+        Ok(())
+    }
 }

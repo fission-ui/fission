@@ -1,12 +1,12 @@
-use fission_core::op::Fill;
-use fission_core::ui::{Container, GridItem, SemanticsRegion, Widget};
+use fission_core::op::{BoxAlignment, Fill, Length};
+use fission_core::ui::{Container, SemanticsRegion, Widget};
 use fission_ir::Role;
 use serde::{Deserialize, Serialize};
 
 /// A determinate progress bar showing completion from 0% to 100%.
 ///
-/// Renders a track with a filled bar overlay. The bar width is set via a
-/// CSS Grid percentage column. Colors and height are read from `ProgressTheme`.
+/// The fill takes a percentage of the available track width. Both read
+/// their colours and height from `ProgressTheme`.
 ///
 /// # Fields
 ///
@@ -29,21 +29,9 @@ impl From<ProgressBar> for Widget {
 
         let height = theme.track_style.height.unwrap_or(theme.height);
         let radius = theme.track_style.radius.unwrap_or(theme.radius);
-        let track = Container::new(fission_core::ui::widgets::spacer::Spacer::default())
-            .height(height)
-            .bg_fill(
-                theme
-                    .track_style
-                    .background
-                    .clone()
-                    .unwrap_or(Fill::Solid(theme.track_color)),
-            )
-            .border_radius(radius)
-            .into();
-
         let progress_pct = (this.value * 100.0).clamp(0.0, 100.0);
-
         let bar = Container::new(fission_core::ui::widgets::spacer::Spacer::default())
+            .width_length(Length::percent(progress_pct))
             .height(theme.fill_style.height.unwrap_or(height))
             .bg_fill(
                 theme
@@ -52,39 +40,24 @@ impl From<ProgressBar> for Widget {
                     .clone()
                     .unwrap_or(Fill::Solid(theme.bar_color)),
             )
-            .border_radius(theme.fill_style.radius.unwrap_or(radius))
-            .into();
+            .border_radius(theme.fill_style.radius.unwrap_or(radius));
 
-        let bar_grid = fission_core::ui::Grid {
-            columns: vec![
-                fission_ir::op::GridTrack::Percent(progress_pct),
-                fission_ir::op::GridTrack::Fr(1.0),
-            ],
-            rows: vec![fission_ir::op::GridTrack::Points(height)],
-            children: vec![GridItem {
-                col_start: fission_ir::op::GridPlacement::Line(1),
-                child: bar,
-                ..Default::default()
-            }
-            .into()],
-            ..Default::default()
-        }
-        .into();
-
-        // A bar that only paints a fraction tells a sighted user everything and
-        // a screen-reader user nothing. Report the value, its bounds, and a
-        // readable percentage.
-        let mut semantics = SemanticsRegion::new(
-            Container::new(fission_core::ui::ZStack {
-                children: vec![track, bar_grid],
-                ..Default::default()
-            })
+        let track = Container::new(bar)
+            .align_child(BoxAlignment::Start)
+            .width_length(Length::percent(100.0))
             .height(height)
-            .flex_grow(1.0),
-        )
-        .role(Role::ProgressBar)
-        .value(format!("{}%", progress_pct.round() as i32))
-        .range(0.0, 100.0, progress_pct);
+            .bg_fill(
+                theme
+                    .track_style
+                    .background
+                    .clone()
+                    .unwrap_or(Fill::Solid(theme.track_color)),
+            )
+            .border_radius(radius);
+        let mut semantics = SemanticsRegion::new(track)
+            .role(Role::ProgressBar)
+            .value(format!("{}%", progress_pct.round() as i32))
+            .range(0.0, 100.0, progress_pct);
         if let Some(label) = this.label.clone() {
             semantics = semantics.label(label);
         }

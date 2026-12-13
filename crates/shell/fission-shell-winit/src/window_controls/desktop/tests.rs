@@ -229,6 +229,7 @@ fn shutdown_cancels_queued_operations() {
             completion,
         }])),
         create_requests: Arc::new(Mutex::new(Vec::new())),
+        close_requests: CloseGroup::default().register(false),
     };
     let weak = Arc::downgrade(&controls.pending);
     drop(controls);
@@ -245,10 +246,11 @@ fn create_window_completion_waits_for_the_event_loop() {
             completion,
         }],
         None,
+        &CloseGroup::default().register(false),
     );
 
     assert!(outcome.changed);
-    assert!(!outcome.close);
+    assert_eq!(outcome.close, CloseEffect::None);
     assert_eq!(outcome.create_windows.len(), 1);
     assert_eq!(
         response.try_recv().expect("completion should stay open"),
@@ -283,9 +285,10 @@ fn create_window_after_close_is_rejected() {
             },
         ],
         None,
+        &CloseGroup::default().register(false),
     );
 
-    assert!(outcome.close);
+    assert_eq!(outcome.close, CloseEffect::Normal);
     assert!(outcome.create_windows.is_empty());
     assert_eq!(
         close_response.try_recv().expect("close should complete"),
@@ -297,6 +300,64 @@ fn create_window_after_close_is_rejected() {
             .expect("creation should be rejected"),
         Some(Err(WindowControlError::Unavailable))
     );
+}
+
+#[test]
+fn cancel_does_not_close_the_window_even_if_the_same_batch_also_asks_to_close() {
+    use fission_core::WindowCloseRequestDecision::{Accept, Cancel};
+    let requests = CloseGroup::default().register(true);
+    assert!(requests.request_close());
+    let id = requests.take_request().unwrap().request_id;
+    let respond = |request_id, decision| WindowCommand::ResolveCloseRequest {
+        request_id,
+        decision,
+    };
+    let (a, mut stale) = oneshot::channel();
+    let (b, mut veto) = oneshot::channel();
+    let (c, mut late) = oneshot::channel();
+
+    assert_eq!(
+        apply_pending_commands(vec![], None, &requests).close,
+        CloseEffect::None
+    );
+    let result = apply_pending_commands(
+        vec![
+            PendingCommand {
+                command: respond(id + 1, Accept),
+                completion: a,
+            },
+            PendingCommand {
+                command: respond(id, Cancel),
+                completion: b,
+            },
+            PendingCommand {
+                command: WindowCommand::Close,
+                completion: c,
+            },
+        ],
+        None,
+        &requests,
+    );
+    assert_eq!(result.close, CloseEffect::None);
+    let unknown = Some(Err(WindowControlError::UnknownCloseRequest));
+    assert_eq!(stale.try_recv().unwrap(), unknown);
+    assert_eq!(veto.try_recv().unwrap(), Some(Ok(())));
+    assert_eq!(late.try_recv().unwrap(), unknown);
+
+    assert!(requests.request_close());
+    let retry = requests.take_request().unwrap().request_id;
+    assert_ne!(id, retry);
+    let (completion, mut approved) = oneshot::channel();
+    let result = apply_pending_commands(
+        vec![PendingCommand {
+            command: respond(retry, Accept),
+            completion,
+        }],
+        None,
+        &requests,
+    );
+    assert_eq!(approved.try_recv().unwrap(), Some(Ok(())));
+    assert_eq!(result.close, CloseEffect::Confirmed);
 }
 
 #[test]

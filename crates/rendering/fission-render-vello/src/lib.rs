@@ -791,36 +791,36 @@ fn parse_svg_entry(content: &str) -> SvgCacheEntry {
 
     let mut shapes = Vec::new();
 
-    // Use regex-like manual parsing for robustness
-    let path_regex = "d=\"";
-    let _rect_regex = "<rect";
-    let _poly_regex = "<polygon";
+    // Match whole attributes. In particular, "id" and "d" can occur on
+    // the same path and a view-box placeholder is not always a rectangle.
+    fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        let (_, mut rest) = tag.split_once(char::is_whitespace)?;
+        while let Some((key, value)) = rest.split_once('=') {
+            let value = value.trim_start();
+            let quote = value.chars().next().filter(|ch| matches!(ch, '\'' | '"'))?;
+            let (value, tail) = value[1..].split_once(quote)?;
+            if key.trim() == name {
+                return Some(value);
+            }
+            rest = tail;
+        }
+        None
+    }
 
-    // Re-implemented parsing using tag-based split for more reliability
     for tag in content.split('<').skip(1) {
         let tag = tag.split('>').next().unwrap_or("");
         let tag_name = tag.split_whitespace().next().unwrap_or("");
 
+        if attribute(tag, "fill") == Some("none")
+            && matches!(attribute(tag, "stroke"), None | Some("none"))
+        {
+            continue;
+        }
         if tag_name == "path" {
-            if let Some(d_start) = tag.find(path_regex) {
-                let after_d = &tag[d_start + 3..];
-                if let Some(d_end) = after_d.find('\"') {
-                    let mut d = after_d[..d_end].to_string();
-                    // Clean known bounding boxes
-                    d = d.replace("M0 0h24v24H0z", "");
-                    d = d.replace("M0 0h24v24H0V0z", "");
-                    d = d.replace("M0,0h24v24H0V0z", "");
-                    if !d.trim().is_empty() {
-                        if let Ok(bez_path) = BezPath::from_svg(&d) {
-                            shapes.push(SvgShape::Path(bez_path));
-                        }
-                    }
-                }
+            if let Some(path) = attribute(tag, "d").and_then(|d| BezPath::from_svg(d).ok()) {
+                shapes.push(SvgShape::Path(path));
             }
         } else if tag_name == "rect" {
-            if tag.contains("fill=\"none\"") || tag.contains("fill='none'") {
-                continue;
-            }
             let parse_attr = |name: &str| -> f64 {
                 if let Some(pos) = tag.find(&format!("{}=\"", name)) {
                     let after = &tag[pos + name.len() + 2..];

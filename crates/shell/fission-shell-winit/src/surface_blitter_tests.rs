@@ -1,3 +1,7 @@
+#[cfg(feature = "three-d")]
+#[path = "scene3d_composition_tests.rs"]
+mod scene3d;
+
 use super::SurfaceBlitter;
 use wgpu::{Device, Extent3d, Queue, Texture, TextureFormat};
 

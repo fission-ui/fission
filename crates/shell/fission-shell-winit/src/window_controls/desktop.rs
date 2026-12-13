@@ -20,6 +20,10 @@ use winit::{
     window::{ResizeDirection, Window, WindowId},
 };
 
+mod close;
+use close::CloseRequests;
+pub(crate) use close::{CloseEffect, CloseGroup};
+
 struct PendingCommand {
     command: WindowCommand,
     completion: oneshot::Sender<Result<(), WindowControlError>>,
@@ -28,12 +32,13 @@ struct PendingCommand {
 pub(crate) struct WindowControls {
     pending: Arc<Mutex<Vec<PendingCommand>>>,
     create_requests: Arc<Mutex<Vec<CreateWindowRequest>>>,
+    pub(crate) close_requests: CloseRequests,
 }
 
 #[derive(Default)]
 pub(crate) struct CommandOutcome {
     pub changed: bool,
-    pub close: bool,
+    pub close: CloseEffect,
     pub create_windows: Vec<CreateWindowRequest>,
 }
 
@@ -55,6 +60,7 @@ impl WindowControls {
         registry: &mut AsyncRegistry,
         proxy: EventLoopProxy<TestEvent>,
         create_requests: Arc<Mutex<Vec<CreateWindowRequest>>>,
+        close_requests: CloseRequests,
     ) -> Self {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let weak = Arc::downgrade(&pending);
@@ -84,6 +90,7 @@ impl WindowControls {
         Self {
             pending,
             create_requests,
+            close_requests,
         }
     }
 
@@ -94,7 +101,7 @@ impl WindowControls {
             .lock()
             .map(|mut queue| std::mem::take(&mut *queue))
             .unwrap_or_default();
-        let mut outcome = apply_pending_commands(commands, Some(window));
+        let mut outcome = apply_pending_commands(commands, Some(window), &self.close_requests);
         if !outcome.create_windows.is_empty() {
             if let Ok(mut requests) = self.create_requests.lock() {
                 requests.append(&mut outcome.create_windows);
@@ -107,10 +114,15 @@ impl WindowControls {
 fn apply_pending_commands(
     commands: Vec<PendingCommand>,
     window: Option<&Window>,
+    requests: &CloseRequests,
 ) -> CommandOutcome {
+    let mut resolved = false;
     let mut outcome = CommandOutcome::default();
     for pending in commands {
-        if outcome.close {
+        if matches!(
+            outcome.close,
+            CloseEffect::Normal | CloseEffect::Confirmed | CloseEffect::ExitApplication
+        ) {
             let _ = pending
                 .completion
                 .send(Err(WindowControlError::Unavailable));
@@ -134,15 +146,29 @@ fn apply_pending_commands(
                     WindowCommand::Minimize => window.set_minimized(true),
                     WindowCommand::Maximize => window.set_maximized(true),
                     WindowCommand::Restore => window.set_maximized(false),
-                    WindowCommand::Create | WindowCommand::Close => {}
+                    WindowCommand::Create
+                    | WindowCommand::Close
+                    | WindowCommand::ResolveCloseRequest { .. } => {}
                 }
                 outcome.changed = true;
                 let _ = pending.completion.send(Ok(()));
             }
-            WindowCommand::Close => {
-                outcome.close = true;
-                outcome.changed = true;
-                let _ = pending.completion.send(Ok(()));
+            WindowCommand::Close | WindowCommand::ResolveCloseRequest { .. } => {
+                let decision = match pending.command {
+                    _ if resolved => Err(WindowControlError::UnknownCloseRequest),
+                    WindowCommand::ResolveCloseRequest {
+                        request_id,
+                        decision,
+                    } => requests.resolve(request_id, decision),
+                    WindowCommand::Close => requests.explicit_close(),
+                    _ => unreachable!(),
+                };
+                let result = decision.map(|effect| {
+                    outcome.close = effect;
+                    outcome.changed = true;
+                    resolved = true;
+                });
+                let _ = pending.completion.send(result);
             }
         }
     }

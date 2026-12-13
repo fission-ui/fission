@@ -1,57 +1,52 @@
+use crate::canvas_panel::CanvasPanel;
 use crate::example_header::ExampleHeader;
-use crate::example_layout::{CompactExampleLayout, WideExampleLayout};
-use crate::state::{edit_canvas, track_viewport, CanvasExampleState, EditCanvas, TrackViewport};
+use crate::state::{reset_graph, CanvasExampleState, ResetGraph};
+use crate::viewer_panel::ViewerPanel;
+use fission::op::AlignItems;
 use fission::prelude::*;
 
 fission_component! {
     pub InteractiveCanvasExample<CanvasExampleState>
     view(_app, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let edit_canvas = with_reducer!(cx.build, EditCanvas("workflow".into()), edit_canvas);
-        let viewer_camera =
-            with_reducer!(cx.build, TrackViewport("viewer".into()), track_viewport);
-        let canvas_camera =
-            with_reducer!(cx.build, TrackViewport("canvas".into()), track_viewport);
-
-    } =>
-    Container(
-        Scroll(
-            id: Some(WidgetId::explicit("interactive-canvas.page-scroll")),
-            child: Container(
-                Column(
-                    gap: tokens.spacing.l,
-                    children: [
-                        ExampleHeader(),
-                        Responsive::new(WideExampleLayout::new(
-                            edit_canvas.clone(),
-                            viewer_camera.clone(),
-                            canvas_camera.clone(),
-                        ))
-                        .id(WidgetId::explicit("interactive-canvas.layout"))
-                        .case(ResponsiveCase::max_width(
-                            860.0,
-                            CompactExampleLayout::new(
-                                edit_canvas,
-                                viewer_camera,
-                                canvas_camera,
-                            ),
-                        )),
-                        Text(state.status.clone())
-                            .size(tokens.typography.font_size_sm)
-                            .color(tokens.colors.text_secondary),
-                    ],
-                ),
-            )
-            .width_length(Length::percent(100.0))
-            .padding([0.0, tokens.spacing.s, 0.0, 0.0]),
-            direction: FlexDirection::Column,
-            show_scrollbar: true,
-            flex_grow: 1.0_f32,
-            flex_shrink: 1.0_f32,
-        ),
-    )
-    .width_length(Length::vw(100.0))
-    .height_length(Length::vh(100.0))
-    .padding_all(tokens.spacing.l)
-    .bg(tokens.colors.background)
+        let size = cx.view.viewport_size();
+        let compact = size.width < 740.0;
+        let height = (size.height - 144.0).max(160.0);
+        let width = if compact { 350.0 } else { 880.0 };
+        let scale = (size.width / width).min(height / 520.0).clamp(0.35, 1.15);
+        let camera = ViewportTransform::new(size.width * 0.5, height * 0.5, scale);
+        let reset = cx.build.bind(ResetGraph, reduce!(reset_graph));
+        let status = if state.preview {
+            cx.view.tr("flow.navigate")
+        } else if !state.selected_edges.is_empty() {
+            cx.view.tr("flow.connection")
+        } else if state.selected_nodes.len() > 1 {
+            cx.view.tr("flow.several").replace("{n}", &state.selected_nodes.len().to_string())
+        } else if let Some(node) = state.nodes.iter().find(|node| state.selected_nodes.contains(&node.id)) {
+            cx.view.tr("flow.selected").replace("{name}", &cx.view.tr(node.stage.key()))
+        } else {
+            cx.view.tr("flow.none")
+        };
+    } => Container(Column(
+        children: [
+            ExampleHeader(),
+            Container(
+                if state.preview {
+                    ViewerPanel(compact, camera)
+                } else {
+                    CanvasPanel(compact, camera)
+                }
+            ).flex_grow(1.0).min_height(0.0).bg(tokens.colors.background),
+            Container(Row(align_items: AlignItems::Center, children: [
+                Text(status).color(tokens.colors.text_secondary),
+                Spacer(flex_grow: 1.0),
+                Button(variant: ButtonVariant::Ghost, child: Text(cx.view.tr("flow.reset"))
+                    .color(tokens.colors.primary), on_press: reset)
+                    .semantics_identifier("flow.reset"),
+            ])).padding([tokens.spacing.s, tokens.spacing.m, tokens.spacing.s, tokens.spacing.m]),
+        ],
+    ))
+    .width_length(Length::percent(100.0))
+    .height_length(Length::percent(100.0))
+    .bg(tokens.colors.surface)
 }

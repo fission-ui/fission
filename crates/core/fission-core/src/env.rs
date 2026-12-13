@@ -1102,6 +1102,8 @@ pub struct InteractionStateMap {
     /// Stable semantic drag owner and original pan route, independent of tap capture.
     pub(crate) gesture_drag_owner: Option<WidgetId>,
     pub(crate) gesture_pan_anchor: Option<WidgetId>,
+    /// Original node and group geometry for a canvas drag, independent of repaint frequency.
+    pub(crate) canvas_drag_origin: Option<Box<(WidgetId, fission_ir::CanvasTarget)>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

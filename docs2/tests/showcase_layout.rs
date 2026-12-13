@@ -10,9 +10,15 @@ const OBSERVE_LAYOUT: &str = r#"(() => {
     const page = document.querySelector('[data-fission-semantics="site-showcase-page"]');
     const iframe = page?.querySelector('[data-fission-semantics="site-showcase-frame"] iframe');
     const header = page?.querySelector('[data-fission-semantics="site-header"]');
-    if (!iframe || !header) return null;
+    const toolbar = page?.querySelector('[data-fission-semantics="showcase-toolbar"]');
+    const list = page?.querySelector('[data-fission-semantics="showcase-list"]');
+    const back = page?.querySelector('[data-fission-semantics="showcase-back"]');
+    if (!iframe || !header || !toolbar || !list || !back) return null;
     const frame = iframe.getBoundingClientRect();
     const navigation = header.getBoundingClientRect();
+    const title = toolbar.querySelector('h1').getBoundingClientRect();
+    const backLabel = back.querySelector('.fission-site-text-run').getBoundingClientRect();
+    const details = toolbar.querySelector('summary').getBoundingClientRect();
     const child = iframe.contentWindow;
     const canvas = child?.document.querySelector('canvas');
     const canvasBounds = canvas?.getBoundingClientRect();
@@ -22,6 +28,13 @@ const OBSERVE_LAYOUT: &str = r#"(() => {
         scrollWidth: document.documentElement.scrollWidth,
         headerTop: navigation.top,
         headerBottom: navigation.bottom,
+        toolbarTop: toolbar.getBoundingClientRect().top,
+        toolbarBottom: toolbar.getBoundingClientRect().bottom,
+        listWidth: list.getBoundingClientRect().width,
+        backWidth: back.getBoundingClientRect().width,
+        titleGap: Math.min(title.left - backLabel.right, details.left - title.right),
+        count: list.querySelectorAll('a').length,
+        open: !!toolbar.querySelector('details[open]'),
         frameTop: frame.top,
         frameBottom: frame.bottom,
         frameLeft: frame.left,
@@ -29,6 +42,7 @@ const OBSERVE_LAYOUT: &str = r#"(() => {
         frameWidth: frame.width,
         frameHeight: frame.height,
         frameTitle: iframe.title,
+        loading: !!child?.document.querySelector('.showcase-loader'),
         pageTimeOrigin: performance.timeOrigin,
         appTimeOrigin: child?.performance.timeOrigin,
         appLocation: child?.location.href,
@@ -71,28 +85,52 @@ fn verify_layout(layout: &Value, width: u32, height: u32) {
     let header_bottom = number(layout, "headerBottom");
     assert_eq!(viewport_width, f64::from(width), "{layout}");
     assert_eq!(viewport_height, f64::from(height), "{layout}");
+    assert_eq!(
+        layout["loading"], false,
+        "loading status must clear after mount: {layout}"
+    );
     assert!(number(layout, "headerTop").abs() <= 1.0, "{layout}");
     assert!(
         header_bottom > 0.0 && header_bottom < viewport_height / 3.0,
         "header must leave the app most of the viewport: {layout}"
     );
+    assert_eq!(
+        number(layout, "count"),
+        example_showcase::catalog::Example::ALL.len() as f64
+    );
+    let compact = width <= 760;
+    let list_width = number(layout, "listWidth");
+    assert_eq!(list_width == 0.0, compact, "{layout}");
+    assert_eq!(number(layout, "backWidth") > 0.0, compact, "{layout}");
+    if compact {
+        assert!(
+            number(layout, "titleGap") >= 7.5,
+            "the example title must not touch the navigation labels: {layout}"
+        );
+    }
     assert!(
-        (number(layout, "frameTop") - header_bottom).abs() <= 1.0,
-        "showcase must start immediately below the shared header: {layout}"
+        (number(layout, "toolbarTop") - header_bottom).abs() <= 2.0,
+        "{layout}"
     );
     assert!(
-        (number(layout, "frameBottom") - viewport_height).abs() <= 1.0,
-        "showcase must reach the viewport bottom: {layout}"
+        (number(layout, "frameTop") - number(layout, "toolbarBottom")).abs() <= 2.0,
+        "{layout}"
     );
+    let margin = viewport_height - number(layout, "frameBottom");
+    assert!((0.0..=22.0).contains(&margin), "{layout}");
     assert!(
         number(layout, "frameHeight") >= viewport_height * 0.65,
-        "showcase must not collapse to an iframe's intrinsic height: {layout}"
+        "an example must still get most of the viewport: {layout}"
+    );
+    let left = number(layout, "frameLeft") - list_width;
+    let right = viewport_width - number(layout, "frameRight");
+    assert!(
+        (0.0..=38.0).contains(&left) && (left - right).abs() <= 2.0,
+        "{layout}"
     );
     assert!(
-        number(layout, "frameLeft").abs() <= 1.0
-            && (number(layout, "frameRight") - viewport_width).abs() <= 1.0
-            && number(layout, "scrollWidth") <= viewport_width + 1.0,
-        "showcase must fill the width without horizontal page overflow: {layout}"
+        number(layout, "scrollWidth") <= viewport_width + 1.0,
+        "{layout}"
     );
     assert!(
         (number(layout, "canvasWidth") - number(layout, "frameWidth")).abs() <= 1.0
@@ -127,9 +165,32 @@ fn screenshot_if_requested(browser: &LiveTestClient, name: &str) -> Result<()> {
 #[ignore = "requires FISSION_SHOWCASE_PAGE_URL, built docs2/showcase assets and Chromium"]
 fn showcase_fills_viewport_across_same_session_desktop_and_narrow_resizes() -> Result<()> {
     let url = std::env::var("FISSION_SHOWCASE_PAGE_URL").context("set the docs2 showcase URL")?;
-    let browser = LiveTestClient::launch_browser(BrowserTestOptions::new(url).website())?;
+    let mut options = BrowserTestOptions::new(url).website();
+    options.viewport_width = 1280;
+    options.viewport_height = 900;
+    let browser = LiveTestClient::launch_browser(options)?;
+    let landing = observe_rendered_layout(&browser)?;
+    verify_layout(&landing, 1280, 900);
+    assert_eq!(landing["open"], false);
+    assert_eq!(
+        browser.browser_evaluate_json(
+            r#"document.querySelector('[data-fission-semantics="showcase-selected"] a').pathname"#,
+        )?,
+        "/showcase/todo-design-system/"
+    );
+    screenshot_if_requested(&browser, "showcase-landing")?;
+    tap_visible(
+        &browser,
+        r#"[data-fission-semantics="showcase-list"] a[href$="counter/"]"#,
+    )?;
+    browser.wait_for_idle(15_000, true)?;
     let first = observe_rendered_layout(&browser)?;
-    for width in [1280, 390, 800, 1280] {
+    assert!(!first["open"].as_bool().unwrap());
+    assert!(first["appLocation"]
+        .as_str()
+        .unwrap()
+        .contains("example=counter"));
+    for width in [1280, 390, 760, 761, 1280] {
         browser.simulate_resize(width, 900)?;
         let layout = observe_rendered_layout(&browser)?;
         verify_layout(&layout, width, 900);
@@ -143,16 +204,87 @@ fn showcase_fills_viewport_across_same_session_desktop_and_narrow_resizes() -> R
     Ok(())
 }
 
+fn tap_visible(browser: &LiveTestClient, selector: &str) -> Result<()> {
+    let point = browser.browser_evaluate_json(&format!(
+        r#"(() => {{
+            const target = document.querySelector({selector:?});
+            if (!target) return null;
+            const r = target.getBoundingClientRect();
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            if (r.height < 40 || !target.contains(document.elementFromPoint(x, y))) return null;
+            return {{x,y}};
+        }})()"#
+    ))?;
+    anyhow::ensure!(
+        !point.is_null(),
+        "missing/covered navigation target: {selector}"
+    );
+    browser.tap(number(&point, "x") as f32, number(&point, "y") as f32)
+}
+
+fn verify_mobile_list(browser: &LiveTestClient) -> Result<()> {
+    browser.wait_for_idle(10_000, true)?;
+    let choices = browser.browser_evaluate_json(r#"(() => {
+        const list = document.querySelector('[data-fission-semantics="showcase-index"] [data-fission-semantics="showcase-list"]');
+        const stage = document.querySelector('[data-fission-semantics="showcase-stage"]');
+        if (!list?.clientWidth || stage.clientWidth || document.documentElement.scrollWidth > innerWidth) return null;
+        // A hidden stage must not start a second app behind the list.
+        const preview = stage.querySelector('iframe')?.contentWindow;
+        if (preview?.document.querySelector('canvas') ||
+            preview?.performance.getEntriesByType('resource').some(r => r.name.endsWith('.wasm'))) return null;
+        const links = Array.from(list.querySelectorAll('a'));
+        if (links.some(a => a.clientHeight < 44 || a.clientWidth < list.clientWidth * .85)) return null;
+        return links.map(a => a.pathname);
+    })()"#)?;
+    let expected: Vec<_> = example_showcase::catalog::Example::ALL
+        .iter()
+        .map(|app| app.path())
+        .collect();
+    assert_eq!(choices, serde_json::json!(expected));
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires FISSION_SHOWCASE_PAGE_URL, built docs2/showcase assets and Chromium"]
-fn showcase_fills_a_real_mobile_emulated_viewport() -> Result<()> {
+fn mobile_list_opens_a_working_app_and_discloses_details_without_resetting_it() -> Result<()> {
     let url = std::env::var("FISSION_SHOWCASE_PAGE_URL").context("set the docs2 showcase URL")?;
     let mut options = BrowserTestOptions::new(url).website().mobile(1.0);
     options.viewport_width = 390;
     options.viewport_height = 844;
     let browser = LiveTestClient::launch_browser(options)?;
+    verify_mobile_list(&browser)?;
+    screenshot_if_requested(&browser, "showcase-mobile-choices")?;
+    tap_visible(
+        &browser,
+        r#"[data-fission-semantics="showcase-list"] a[href$="field-inspector/"]"#,
+    )?;
+    browser.wait_for_idle(15_000, true)?;
     let layout = observe_rendered_layout(&browser)?;
     verify_layout(&layout, 390, 844);
+    assert!(layout["appLocation"]
+        .as_str()
+        .unwrap()
+        .contains("example=field-inspector"));
+    assert_eq!(layout["open"], false);
     screenshot_if_requested(&browser, "showcase-mobile-390")?;
+    for open in [true, false] {
+        tap_visible(
+            &browser,
+            r#"[data-fission-semantics="showcase-toolbar"] summary"#,
+        )?;
+        let after = observe_rendered_layout(&browser)?;
+        assert_eq!(after["open"], open);
+        assert_eq!(after["appTimeOrigin"], layout["appTimeOrigin"]);
+        if open {
+            screenshot_if_requested(&browser, "showcase-mobile-details")?;
+        }
+    }
+    browser.simulate_resize(320, 568)?;
+    let narrow = observe_rendered_layout(&browser)?;
+    verify_layout(&narrow, 320, 568);
+    assert_eq!(narrow["appTimeOrigin"], layout["appTimeOrigin"]);
+    screenshot_if_requested(&browser, "showcase-mobile-320")?;
+    tap_visible(&browser, r#"[data-fission-semantics="showcase-back"] a"#)?;
+    verify_mobile_list(&browser)?;
     Ok(())
 }
