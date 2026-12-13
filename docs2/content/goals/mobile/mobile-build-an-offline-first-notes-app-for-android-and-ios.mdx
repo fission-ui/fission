@@ -2535,6 +2535,12 @@ newer revision. No service or acknowledgement queue is implemented here.
 
 Test the boundary deliberately: store revision 5, edit and store revision 6, then dispatch the `SyncNoteSucceeded` completion for revision 5. The visible text must stay at revision 6 and remain waiting to sync. Also test an empty database, a failed local write, and a process restart with a pending revision. A successful remote sync requires a real service effect, which is outside this tutorial.
 
+<!-- fission:preview -->
+
+<!-- fission:checkpoint -->
+Write a note, choose **Save on this device** and reload the page. Is the note still there? Why does it still say **Waiting to sync**? We've written it to SQLite. We haven't sent it to a server.
+<!-- /fission:checkpoint -->
+
 ### Run the shared app on Android and iOS
 
 The final source includes normal `src/lib.rs` target launchers. The workspace binds migration unconditionally; each storage request binds its completion reducers. The startup action queues migration and then loading. The final Web preview follows that same SQLite path and contains no sample records.
