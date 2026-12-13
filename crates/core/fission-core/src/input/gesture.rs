@@ -1,3 +1,4 @@
+use super::selectable_text::SelectableTextController;
 use super::{ControllerContext, InputController};
 use crate::event::{ExternalDragEvent, GestureEvent, InputEvent, PointerEvent};
 use crate::scrollbar::{
@@ -330,9 +331,7 @@ impl InputController for GestureController {
                             return false;
                         }
 
-                        if crate::input::selectable_text::SelectableTextController::
-                            active_selection_has_default_action_ancestor(ctx)
-                        {
+                        if SelectableTextController::active_region(ctx).is_some() {
                             if let Some(start) = ctx.gesture.start_point {
                                 let dx = point.x - start.x;
                                 let dy = point.y - start.y;

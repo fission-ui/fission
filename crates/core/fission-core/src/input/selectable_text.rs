@@ -58,17 +58,12 @@ impl InputController for SelectableTextController {
                 ..
             }) => self.pointer_up(ctx, *point, button, *kind, event),
             InputEvent::Pointer(PointerEvent::Cancel { .. }) => {
-                if Self::active_selection_has_default_action_ancestor(ctx) {
-                    let mut gesture_controller = super::gesture::GestureController;
-                    let _ = gesture_controller.handle_event(ctx, event);
-                }
                 let Some(region_id) = Self::active_region(ctx) else {
                     return false;
                 };
-                ctx.selectable_text
-                    .region_mut_or_default(region_id)
-                    .selecting = false;
+                Self::forward_shared_press(ctx, event);
                 let state = ctx.selectable_text.region_mut_or_default(region_id);
+                state.selecting = false;
                 state.drag_started = false;
                 state.active_handle = None;
                 state.magnifier_visible = false;
@@ -89,6 +84,13 @@ impl SelectableTextController {
         kind: crate::event::PointerKind,
         event: &InputEvent,
     ) -> bool {
+        // Let GestureController reject an additional button press before it
+        // can start an unrelated selection on an already captured pointer.
+        if matches!(button, crate::event::PointerButton::Primary)
+            && ctx.gesture.pressed_button.is_some()
+        {
+            return false;
+        }
         let hit = crate::hit_test::hit_test_with_viewports(
             ctx.ir,
             ctx.layout,
@@ -231,10 +233,7 @@ impl SelectableTextController {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
-        if Self::active_selection_has_default_action_ancestor(ctx) {
-            let mut gesture_controller = super::gesture::GestureController;
-            let _ = gesture_controller.handle_event(ctx, event);
-        }
+        Self::forward_shared_press(ctx, event);
         let Some(document) = document_for_selection_owner(ctx.ir, region_id) else {
             return false;
         };
@@ -342,10 +341,7 @@ impl SelectableTextController {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
-        if Self::active_selection_has_default_action_ancestor(ctx) {
-            let mut gesture_controller = super::gesture::GestureController;
-            let _ = gesture_controller.handle_event(ctx, event);
-        }
+        Self::forward_shared_press(ctx, event);
         let controls = Self::controls(ctx, region_id);
         let (down_at, down_point, drag_started) = ctx
             .selectable_text
@@ -1259,16 +1255,24 @@ impl SelectableTextController {
         walk(ir, owner)
     }
 
-    fn active_region(ctx: &ControllerContext) -> Option<WidgetId> {
+    pub(super) fn active_region(ctx: &ControllerContext) -> Option<WidgetId> {
         ctx.selectable_text
             .regions
             .iter()
             .find_map(|(id, state)| state.selecting.then_some(*id))
     }
 
-    pub(crate) fn active_selection_has_default_action_ancestor(ctx: &ControllerContext) -> bool {
-        Self::active_region(ctx)
-            .is_some_and(|region_id| Self::has_default_action_ancestor(ctx.ir, region_id))
+    // A region may wrap several buttons. Only the pressed member has a button
+    // ancestor, so follow the gesture started on down instead of looking for
+    // an action above the region again on move, release or cancellation.
+    fn forward_shared_press(ctx: &mut ControllerContext, event: &InputEvent) {
+        if matches!(
+            ctx.gesture.pressed_button,
+            Some(crate::event::PointerButton::Primary)
+        ) {
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
     }
 
     fn has_default_action_ancestor(ir: &CoreIR, node_id: WidgetId) -> bool {

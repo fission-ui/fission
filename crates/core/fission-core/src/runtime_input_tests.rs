@@ -233,6 +233,240 @@ fn selectable_text_inside_button_clicks_and_still_supports_drag_selection() {
     );
 }
 
+mod selection_controls {
+    use super::*;
+    use crate::authoring::Lower;
+    use crate::env::Env;
+    use crate::lowering::{LoweringContext, build_layout_tree};
+    use crate::ui::widgets::{Button, Column, Scroll, SelectionRegion, Text};
+
+    #[derive(Debug, Default)]
+    struct Activations(Vec<ActionId>);
+    impl GlobalState for Activations {}
+
+    const FAILED: ActionId = ActionId::from_u128(1);
+    const PASSED: ActionId = ActionId::from_u128(2);
+    const FIRST: ActionId = ActionId::from_u128(3);
+    const SECOND: ActionId = ActionId::from_u128(4);
+
+    struct Panel {
+        runtime: Runtime,
+        widget: Column,
+    }
+
+    impl Panel {
+        fn new() -> Self {
+            let button = |label: &str, id: ActionId, selectable| Button {
+                id: Some(WidgetId::explicit(label)),
+                child: Some(
+                    Text {
+                        id: Some(WidgetId::explicit(&format!("{label}.text"))),
+                        selectable,
+                        ..Text::new(label)
+                    }
+                    .into(),
+                ),
+                on_press: Some(ActionEnvelope {
+                    id,
+                    payload: vec![],
+                }),
+                width: Some(180.0),
+                height: Some(48.0),
+                ..Default::default()
+            };
+            let details = WidgetId::explicit("details");
+            let widget = Column {
+                children: vec![
+                    button("Failed", FAILED, false).into(),
+                    button("Passed", PASSED, false).into(),
+                    SelectionRegion::new(Column {
+                        children: vec![
+                            button("First row", FIRST, true).into(),
+                            button("Second row", SECOND, true).into(),
+                        ],
+                        ..Default::default()
+                    })
+                    .into(),
+                    Scroll {
+                        id: Some(details),
+                        height: Some(48.0),
+                        child: Some(
+                            Column {
+                                children: (0..8).map(|_| Text::new("Details").into()).collect(),
+                                ..Default::default()
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            };
+
+            let mut runtime = Runtime::default()
+                .with_global_state(Activations::default())
+                .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
+            for action in [FAILED, PASSED, FIRST, SECOND] {
+                runtime
+                    .register_reducer::<Activations>(action, |log, action, _| {
+                        log.0.push(action.id);
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+
+            Self { runtime, widget }
+        }
+
+        // Lower a fresh tree between physical events, including down and up.
+        fn frame(&mut self) -> (CoreIR, LayoutSnapshot) {
+            let env = Env::default();
+            let mut lowering = LoweringContext::new(&env, &self.runtime.runtime_state, None, None);
+            let root = self.widget.lower(&mut lowering);
+            let mut ir = lowering.into_ir();
+            ir.root = Some(root);
+            self.runtime.reconcile_ir(&ir);
+            let nodes = build_layout_tree(&ir, &env);
+            let mut engine = fission_layout::LayoutEngine::new()
+                .with_measurer(std::sync::Arc::new(SelectionTestMeasurer));
+            engine.rebuild(&nodes).unwrap();
+            let layout = engine
+                .compute_layout(&nodes, root, LayoutSize::new(240.0, 280.0), &|_| 0.0)
+                .unwrap();
+            (ir, layout)
+        }
+
+        fn center(&mut self, id: WidgetId) -> LayoutPoint {
+            let (_, layout) = self.frame();
+            let rect = layout.get_node_rect(id).unwrap();
+            LayoutPoint::new(
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            )
+        }
+
+        fn send(&mut self, event: InputEvent) {
+            let (ir, layout) = self.frame();
+            self.runtime.handle_input(event, &ir, &layout).unwrap();
+        }
+
+        fn click(&mut self, label: &str) {
+            let point = self.center(WidgetId::explicit(&format!("{label}.text")));
+            for event in [pointer_move(point), down(point), up(point)] {
+                self.send(event);
+            }
+        }
+
+        fn activations(&self) -> &[ActionId] {
+            &self.runtime.get_global_state::<Activations>().unwrap().0
+        }
+    }
+
+    fn down(point: LayoutPoint) -> InputEvent {
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    }
+
+    fn up(point: LayoutPoint) -> InputEvent {
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        })
+    }
+
+    #[test]
+    fn filter_clicks_work_after_scrolling_and_after_a_selectable_row_click() {
+        let mut panel = Panel::new();
+        let details = WidgetId::explicit("details");
+        let point = panel.center(details);
+        panel.send(InputEvent::Pointer(PointerEvent::Scroll {
+            point,
+            delta: LayoutPoint::new(0.0, 2000.0),
+            delta_mode: Default::default(),
+            phase: Default::default(),
+            modifiers: 0,
+        }));
+        assert!(panel.runtime.runtime_state.scroll.get_offset(details) > 0.0);
+        panel.click("Failed");
+        panel.click("Passed");
+        panel.click("Failed");
+        assert_eq!(panel.activations(), [FAILED, PASSED, FAILED]);
+        panel.click("First row");
+        panel.click("Passed");
+        assert_eq!(panel.activations(), [FAILED, PASSED, FAILED, FIRST, PASSED]);
+    }
+
+    #[test]
+    fn dragging_across_row_buttons_selects_text_without_activating_either() {
+        let mut panel = Panel::new();
+        let first = WidgetId::explicit("First row.text");
+        let second = WidgetId::explicit("Second row.text");
+        let start = panel.center(first);
+        let end = panel.center(second);
+        panel.send(down(start));
+        panel.send(pointer_move(end));
+        panel.send(up(end));
+        for label in [first, second] {
+            assert!(
+                panel
+                    .runtime
+                    .runtime_state
+                    .selectable_text
+                    .selection_range(label)
+                    .is_some()
+            );
+        }
+        panel.click("Failed");
+        assert_eq!(panel.activations(), [FAILED]);
+    }
+
+    #[test]
+    fn cancelled_row_press_does_not_consume_the_next_filter_click() {
+        let mut panel = Panel::new();
+        let point = panel.center(WidgetId::explicit("First row.text"));
+        panel.send(down(point));
+        panel.send(InputEvent::Pointer(PointerEvent::Cancel {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            modifiers: 0,
+        }));
+        assert!(panel.runtime.runtime_state.gesture.pressed_button.is_none());
+        panel.click("Passed");
+        assert_eq!(panel.activations(), [PASSED]);
+    }
+
+    #[test]
+    fn extra_press_on_a_row_cannot_steal_an_existing_control_gesture() {
+        let mut panel = Panel::new();
+        let filter = panel.center(WidgetId::explicit("Passed.text"));
+        let row = panel.center(WidgetId::explicit("First row.text"));
+        panel.send(down(filter));
+        panel.send(down(row));
+        assert!(
+            panel
+                .runtime
+                .runtime_state
+                .selectable_text
+                .regions
+                .values()
+                .all(|region| !region.selecting)
+        );
+        panel.send(up(filter));
+        panel.click("Second row");
+        assert_eq!(panel.activations(), [PASSED, SECOND]);
+    }
+}
+
 #[test]
 fn pointer_click_dispatches_through_nested_lazy_columns() {
     use crate::action::{ActionEnvelope, ActionId};
