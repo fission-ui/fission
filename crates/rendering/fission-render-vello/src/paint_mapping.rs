@@ -60,7 +60,7 @@ pub(crate) fn map_extend(extend: fission_ir::GradientExtend) -> vello_cpu::penik
     }
 }
 
-pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> PaintType {
+pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> Paint {
     fn gradient_stops<C: Copy>(
         stops: &[(f32, C)],
         to_color: impl Fn(&C) -> Color,
@@ -75,13 +75,13 @@ pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> Paint
     }
 
     match f {
-        fission_render::Fill::Solid(c) => PaintType::from(map_color(c)),
+        fission_render::Fill::Solid(c) => Paint::from(map_color(c)),
         fission_render::Fill::LinearGradient {
             start,
             end,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_linear(
                 normalized_point(bounds, *start),
                 normalized_point(bounds, *end),
@@ -94,7 +94,7 @@ pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> Paint
             radius,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_radial(
                 normalized_point(bounds, *center),
                 radius * bounds.width().max(bounds.height()) as f32,
@@ -108,7 +108,7 @@ pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> Paint
             end_angle,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_sweep(
                 normalized_point(bounds, *center),
                 *start_angle,
@@ -120,7 +120,7 @@ pub(crate) fn map_fill_to_brush(f: &fission_render::Fill, bounds: Rect) -> Paint
     }
 }
 
-pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> PaintType {
+pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> Paint {
     fn ir_stops(stops: &[(f32, fission_ir::op::Color)]) -> Vec<vello_cpu::peniko::ColorStop> {
         stops
             .iter()
@@ -132,13 +132,13 @@ pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> 
     }
 
     match f {
-        fission_ir::op::Fill::Solid(c) => PaintType::from(Color::from_rgba8(c.r, c.g, c.b, c.a)),
+        fission_ir::op::Fill::Solid(c) => Paint::from(Color::from_rgba8(c.r, c.g, c.b, c.a)),
         fission_ir::op::Fill::LinearGradient {
             start,
             end,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_linear(
                 normalized_point(bounds, *start),
                 normalized_point(bounds, *end),
@@ -151,7 +151,7 @@ pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> 
             radius,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_radial(
                 normalized_point(bounds, *center),
                 radius * bounds.width().max(bounds.height()) as f32,
@@ -165,7 +165,7 @@ pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> 
             end_angle,
             stops,
             extend,
-        } => PaintType::from(
+        } => Paint::from(
             vello_cpu::peniko::Gradient::new_sweep(
                 normalized_point(bounds, *center),
                 *start_angle,
@@ -180,7 +180,7 @@ pub(crate) fn map_text_fill_to_brush(f: &fission_ir::op::Fill, bounds: Rect) -> 
 pub(crate) fn map_stroke(
     s: &fission_render::Stroke,
     bounds: Rect,
-) -> (vello_cpu::kurbo::Stroke, PaintType) {
+) -> (vello_cpu::kurbo::Stroke, Paint) {
     let cap = match s.line_cap {
         fission_render::LineCap::Butt => vello_cpu::kurbo::Cap::Butt,
         fission_render::LineCap::Round => vello_cpu::kurbo::Cap::Round,

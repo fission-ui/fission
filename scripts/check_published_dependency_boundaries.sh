@@ -42,7 +42,8 @@ approved = {
     ("dependencies", "vello_gpu"): ("fission-vello-gpu", "vello_gpu"),
 }
 fork_url = "https://github.com/fission-ui/vello.git"
-fork_branch = "fission-integration"
+vello_branch = "fission-integration-0.5"
+winit_branch = "fission-integration"
 winit_url = "https://github.com/fission-ui/winit.git"
 shells = Path("crates/shell")
 winit_key = ("dependencies", "winit")
@@ -57,7 +58,7 @@ with Path("Cargo.lock").open("rb") as lock:
     winit_packages = [
         pkg for pkg in tomllib.load(lock)["package"] if pkg["name"] == "fission-winit"
     ]
-winit_source = f"git+{winit_url}?branch={fork_branch}#"
+winit_source = f"git+{winit_url}?branch={winit_branch}#"
 if len(winit_packages) != 1 or not re.fullmatch(
     re.escape(winit_source) + "[0-9a-f]{40}", winit_packages[0].get("source", "")
 ):
@@ -82,7 +83,7 @@ for manifest in map(Path, sys.argv[1:]):
                     "package": "fission-winit",
                     "version": winit_packages[0]["version"],
                     "git": winit_url,
-                    "branch": fork_branch,
+                    "branch": winit_branch,
                 }
                 if keys == android_key:
                     expected["features"] = ["android-game-activity"]
@@ -98,9 +99,10 @@ for manifest in map(Path, sys.argv[1:]):
                     entry.get("package") == fork_package["name"] == package
                     and entry.get("version") == fork_package["version"]
                     and entry.get("git") == fork_url
-                    and entry.get("branch") == fork_branch
+                    and entry.get("branch") == vello_branch
                     and not entry.keys() & {"rev", "tag", "path", "registry", "registry-index"}
                 ):
+                    del approved[keys]
                     continue
             print(
                 f"error: {manifest}: {'.'.join(keys)} must use the registry or an approved "
@@ -108,6 +110,9 @@ for manifest in map(Path, sys.argv[1:]):
                 file=sys.stderr,
             )
             failed = True
+for keys in sorted(approved):
+    print(f"error: {renderer}: {'.'.join(keys)} must track the versioned Vello fork", file=sys.stderr)
+    failed = True
 for manifest, keys in sorted(winit_sources):
     print(f"error: {manifest}: {'.'.join(keys)} must track the versioned windowing fork", file=sys.stderr)
     failed = True

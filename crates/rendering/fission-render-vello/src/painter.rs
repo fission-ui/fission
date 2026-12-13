@@ -5,13 +5,15 @@
 //! backend only translates calls. That is what makes the CPU and GPU output agree: there is no
 //! second implementation of text, gradients, borders or filters for them to disagree about.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use vello_cpu::filter_effects::{Filter, FilterFunction};
 use vello_cpu::kurbo::{Affine, BezPath, Rect, Stroke};
 use vello_cpu::peniko::{BlendMode, Color, Compose, FontData, Mix};
-use vello_cpu::{Glyph, ImageSource, PaintType, Pixmap, Tint};
+use vello_cpu::{
+    BlurredRoundedRect, BlurredRoundedRectDraw, Brush, Clip, FillDraw, Glyph, ImageSource, Layer,
+    Paint, Pixmap, StrokeDraw, TextureRegion, Tint,
+};
 use vello_gpu::TextureId;
 
 use crate::gpu::ExternalTextureBindings;
@@ -22,25 +24,19 @@ use crate::gpu::ExternalTextureBindings;
 /// has to track which transform was last set.
 pub trait Painter {
     /// Fill `path` with `paint`.
-    fn fill_path(&mut self, transform: Affine, paint: PaintType, path: &BezPath);
+    fn fill_path(&mut self, transform: Affine, paint: Paint, path: &BezPath);
 
     /// Fill `rect` with `paint`.
-    fn fill_rect(&mut self, transform: Affine, paint: PaintType, rect: &Rect);
+    fn fill_rect(&mut self, transform: Affine, paint: Paint, rect: &Rect);
 
     /// Fill an image rectangle with an optional component-multiply tint.
     ///
     /// Tint belongs to this call rather than ambient renderer state so one
     /// batch instance cannot leak its tint into following display-list ops.
-    fn fill_image_rect(
-        &mut self,
-        transform: Affine,
-        paint: PaintType,
-        tint: Option<Tint>,
-        rect: &Rect,
-    );
+    fn fill_image_rect(&mut self, transform: Affine, paint: Paint, tint: Option<Tint>, rect: &Rect);
 
     /// Stroke `path` with `paint`.
-    fn stroke_path(&mut self, transform: Affine, stroke: &Stroke, paint: PaintType, path: &BezPath);
+    fn stroke_path(&mut self, transform: Affine, stroke: &Stroke, paint: Paint, path: &BezPath);
 
     /// Fill a Gaussian-blurred rounded rectangle, or its inverse when `invert` is set.
     ///
@@ -76,7 +72,7 @@ pub trait Painter {
     fn fill_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         glyphs: &[Glyph],
@@ -88,7 +84,7 @@ pub trait Painter {
     fn fill_variable_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         _normalized_coords: &[i16],
@@ -99,8 +95,10 @@ pub trait Painter {
 
     /// An image source this backend can paint `image` with.
     ///
-    /// The CPU paints pixmaps directly; the GPU has to upload them into its atlas first.
-    fn image_source(&mut self, image: &Arc<Pixmap>) -> ImageSource;
+    /// Both sparse backends take the same pixmap. Vello GPU caches uploads by pixmap identity.
+    fn image_source(&mut self, image: &Arc<Pixmap>) -> ImageSource {
+        ImageSource::Pixmap(Arc::clone(image))
+    }
 
     /// Resolve an externally-owned GPU texture used by an embedded surface.
     ///
@@ -117,6 +115,40 @@ pub trait Painter {
     }
 }
 
+fn tint_image(mut paint: Paint, tint: Option<Tint>) -> Paint {
+    if let Brush::Image(image) = &mut paint.brush {
+        image.tint = tint;
+    }
+    paint
+}
+
+fn blurred_rect(
+    transform: Affine,
+    color: Color,
+    rect: Rect,
+    radius: f32,
+    std_dev: f32,
+    invert: bool,
+) -> BlurredRoundedRectDraw<'static> {
+    BlurredRoundedRectDraw::new(BlurredRoundedRect {
+        rect,
+        radius,
+        std_dev,
+        color,
+    })
+    .with_inverted(invert)
+    .with_transform(transform)
+}
+
+fn layer(clip: Option<&BezPath>, blend_mode: BlendMode, opacity: f32) -> Layer<'_> {
+    Layer {
+        clip: clip.map(Clip::new),
+        blend_mode,
+        opacity,
+        ..Layer::default()
+    }
+}
+
 /// Paints into a [`vello_cpu::RenderContext`].
 pub struct CpuPainter<'a> {
     pub ctx: &'a mut vello_cpu::RenderContext,
@@ -124,43 +156,29 @@ pub struct CpuPainter<'a> {
 }
 
 impl Painter for CpuPainter<'_> {
-    fn fill_path(&mut self, transform: Affine, paint: PaintType, path: &BezPath) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(paint);
-        self.ctx.fill_path(path);
+    fn fill_path(&mut self, transform: Affine, paint: Paint, path: &BezPath) {
+        self.ctx
+            .fill(FillDraw::new(path, &paint).with_transform(transform));
     }
 
-    fn fill_rect(&mut self, transform: Affine, paint: PaintType, rect: &Rect) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(paint);
-        self.ctx.fill_rect(rect);
+    fn fill_rect(&mut self, transform: Affine, paint: Paint, rect: &Rect) {
+        self.ctx
+            .fill(FillDraw::new(rect, &paint).with_transform(transform));
     }
 
     fn fill_image_rect(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         tint: Option<Tint>,
         rect: &Rect,
     ) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(paint);
-        self.ctx.set_tint(tint);
-        self.ctx.fill_rect(rect);
-        self.ctx.reset_tint();
+        self.fill_rect(transform, tint_image(paint, tint), rect);
     }
 
-    fn stroke_path(
-        &mut self,
-        transform: Affine,
-        stroke: &Stroke,
-        paint: PaintType,
-        path: &BezPath,
-    ) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(paint);
-        self.ctx.set_stroke(stroke.clone());
-        self.ctx.stroke_path(path);
+    fn stroke_path(&mut self, transform: Affine, stroke: &Stroke, paint: Paint, path: &BezPath) {
+        self.ctx
+            .stroke(StrokeDraw::new(path, stroke, &paint).with_transform(transform));
     }
 
     fn fill_blurred_rounded_rect(
@@ -172,10 +190,9 @@ impl Painter for CpuPainter<'_> {
         std_dev: f32,
         invert: bool,
     ) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(color);
-        self.ctx
-            .fill_blurred_rounded_rect(rect, radius, std_dev, invert);
+        self.ctx.fill_blurred_rounded_rect(blurred_rect(
+            transform, color, *rect, radius, std_dev, invert,
+        ));
     }
 
     fn push_layer(
@@ -185,9 +202,7 @@ impl Painter for CpuPainter<'_> {
         blend: BlendMode,
         opacity: f32,
     ) {
-        self.ctx.set_transform(transform);
-        self.ctx
-            .push_layer(clip, Some(blend), Some(opacity), None, None);
+        self.ctx.push_layer(layer(clip, blend, opacity), transform);
     }
 
     fn pop_layer(&mut self) {
@@ -195,14 +210,13 @@ impl Painter for CpuPainter<'_> {
     }
 
     fn apply_backdrop_filter(&mut self, transform: Affine, clip: &BezPath, filter: Filter) {
-        self.ctx.set_transform(transform);
-        self.ctx.apply_backdrop_filter(clip, filter);
+        self.ctx.apply_backdrop_filter(clip, filter, transform);
     }
 
     fn fill_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         glyphs: &[Glyph],
@@ -213,81 +227,56 @@ impl Painter for CpuPainter<'_> {
     fn fill_variable_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         normalized_coords: &[i16],
         glyphs: &[Glyph],
     ) {
-        self.ctx.set_transform(transform);
-        self.ctx.set_paint(paint);
-        self.ctx
-            .glyph_run(self.resources, font)
+        if let Err(error) = self
+            .ctx
+            .glyph_run(self.resources, font, &paint, transform, None)
             .font_size(font_size)
             .normalized_coords(normalized_coords)
-            .fill_glyphs(glyphs.iter().copied());
+            .fill_glyphs(glyphs.iter().copied())
+        {
+            // Vello has already drawn the unaffected glyphs in this run.
+            eprintln!("fission-render-vello: some glyphs could not be drawn: {error:?}");
+        }
     }
-
-    fn image_source(&mut self, image: &Arc<Pixmap>) -> ImageSource {
-        ImageSource::Pixmap(Arc::clone(image))
-    }
-}
-
-/// What the GPU painter needs to upload images while it encodes.
-pub struct GpuUploader<'a> {
-    pub renderer: &'a mut vello_gpu::Renderer,
-    pub device: &'a wgpu::Device,
-    pub queue: &'a wgpu::Queue,
-    pub encoder: &'a mut wgpu::CommandEncoder,
 }
 
 /// Paints into a [`vello_gpu::Scene`].
 pub struct GpuPainter<'a> {
     pub scene: &'a mut vello_gpu::Scene,
     pub resources: &'a mut vello_gpu::Resources,
-    pub images: &'a mut GpuImageCache,
     pub external_textures: &'a ExternalTextureBindings,
-    pub uploader: GpuUploader<'a>,
 }
 
 impl Painter for GpuPainter<'_> {
-    fn fill_path(&mut self, transform: Affine, paint: PaintType, path: &BezPath) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(paint);
-        self.scene.fill_path(path);
+    fn fill_path(&mut self, transform: Affine, paint: Paint, path: &BezPath) {
+        self.scene
+            .fill(FillDraw::new(path, &paint).with_transform(transform));
     }
 
-    fn fill_rect(&mut self, transform: Affine, paint: PaintType, rect: &Rect) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(paint);
-        self.scene.fill_rect(rect);
+    fn fill_rect(&mut self, transform: Affine, paint: Paint, rect: &Rect) {
+        self.scene
+            .fill(FillDraw::new(rect, &paint).with_transform(transform));
     }
 
     fn fill_image_rect(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         tint: Option<Tint>,
         rect: &Rect,
     ) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(paint);
-        self.scene.set_tint(tint);
-        self.scene.fill_rect(rect);
-        self.scene.reset_tint();
+        self.fill_rect(transform, tint_image(paint, tint), rect);
     }
 
-    fn stroke_path(
-        &mut self,
-        transform: Affine,
-        stroke: &Stroke,
-        paint: PaintType,
-        path: &BezPath,
-    ) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(paint);
-        self.scene.set_stroke(stroke.clone());
-        self.scene.stroke_path(path);
+    fn stroke_path(&mut self, transform: Affine, stroke: &Stroke, paint: Paint, path: &BezPath) {
+        self.scene
+            .stroke(StrokeDraw::new(path, stroke, &paint).with_transform(transform));
     }
 
     fn fill_blurred_rounded_rect(
@@ -299,10 +288,9 @@ impl Painter for GpuPainter<'_> {
         std_dev: f32,
         invert: bool,
     ) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(color);
-        self.scene
-            .fill_blurred_rounded_rect(rect, radius, std_dev, invert);
+        self.scene.fill_blurred_rounded_rect(blurred_rect(
+            transform, color, *rect, radius, std_dev, invert,
+        ));
     }
 
     fn push_layer(
@@ -312,9 +300,8 @@ impl Painter for GpuPainter<'_> {
         blend: BlendMode,
         opacity: f32,
     ) {
-        self.scene.set_transform(transform);
         self.scene
-            .push_layer(clip, Some(blend), Some(opacity), None, None);
+            .push_layer(layer(clip, blend, opacity), transform);
     }
 
     fn pop_layer(&mut self) {
@@ -322,14 +309,13 @@ impl Painter for GpuPainter<'_> {
     }
 
     fn apply_backdrop_filter(&mut self, transform: Affine, clip: &BezPath, filter: Filter) {
-        self.scene.set_transform(transform);
-        self.scene.apply_backdrop_filter(clip, filter);
+        self.scene.apply_backdrop_filter(clip, filter, transform);
     }
 
     fn fill_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         glyphs: &[Glyph],
@@ -340,24 +326,22 @@ impl Painter for GpuPainter<'_> {
     fn fill_variable_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         font_size: f32,
         normalized_coords: &[i16],
         glyphs: &[Glyph],
     ) {
-        self.scene.set_transform(transform);
-        self.scene.set_paint(paint);
-        self.scene
-            .glyph_run(self.resources, font)
+        if let Err(error) = self
+            .scene
+            .glyph_run(self.resources, font, &paint, transform)
             .font_size(font_size)
             .normalized_coords(normalized_coords)
-            .fill_glyphs(glyphs.iter().copied());
-    }
-
-    fn image_source(&mut self, image: &Arc<Pixmap>) -> ImageSource {
-        self.images
-            .source_for(image, self.resources, &mut self.uploader)
+            .fill_glyphs(glyphs.iter().copied())
+        {
+            // Vello has already drawn the unaffected glyphs in this run.
+            eprintln!("fission-render-vello: some glyphs could not be drawn: {error:?}");
+        }
     }
 
     fn external_image_source(
@@ -380,118 +364,58 @@ fn bound_external_image_source(
     (width > 0 && height > 0 && bindings.contains(texture_id)).then(|| {
         ImageSource::external_texture(
             texture_id,
-            vello_cpu::geometry::RectU16::new(0, 0, width, height),
+            TextureRegion::Rect(vello_cpu::geometry::RectU16::new(0, 0, width, height)),
             true,
         )
     })
 }
 
 #[cfg(test)]
-mod external_texture_tests {
-    use super::bound_external_image_source;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reusing_a_pixmap_does_not_leak_a_batch_tint_into_the_next_draw() {
+        use vello_cpu::peniko::ImageSampler;
+        use vello_cpu::{Image, PixelMetadata, RenderContext, Resources, TintMode};
+
+        let mut ctx = RenderContext::new(4, 2);
+        let mut resources = Resources::new();
+        let image = Arc::new(Pixmap::from_parts(
+            vec![255; 16],
+            2,
+            2,
+            PixelMetadata::default(),
+        ));
+        let mut painter = CpuPainter {
+            ctx: &mut ctx,
+            resources: &mut resources,
+        };
+        let paint = Paint::from(Image {
+            image: painter.image_source(&image),
+            sampler: ImageSampler::default(),
+        });
+        let rect = Rect::new(0.0, 0.0, 2.0, 2.0);
+        let tint = Tint {
+            color: Color::from_rgba8(255, 0, 0, 255),
+            mode: TintMode::Multiply,
+        };
+        painter.fill_image_rect(Affine::IDENTITY, paint.clone(), Some(tint), &rect);
+        painter.fill_rect(Affine::translate((2.0, 0.0)), paint, &rect);
+
+        let mut output = Pixmap::new(4, 2);
+        ctx.flush();
+        ctx.render(&mut output, &mut resources);
+        let pixels = output.data_as_u8_slice();
+        assert_eq!(&pixels[..4], &[255, 0, 0, 255]);
+        assert_eq!(&pixels[8..12], &[255, 255, 255, 255]);
+    }
 
     #[test]
     fn unbound_external_texture_uses_the_surface_placeholder() {
         let bindings = crate::gpu::ExternalTextureBindings::new();
 
         assert!(bound_external_image_source(&bindings, 42, 320, 180).is_none());
-    }
-}
-
-/// Images uploaded to a GPU renderer's atlas, keyed by the decoded pixmap they came from.
-///
-/// Decoded images live in Fission's shared image cache as `Arc<Pixmap>`. Holding the `Arc`
-/// here keeps the pointer used as the key from being reused by a different image while the
-/// upload is still live.
-#[derive(Default)]
-pub struct GpuImageCache {
-    entries: HashMap<usize, GpuImageEntry>,
-    /// Images the atlas could not hold, so each is reported once rather than every frame.
-    failed: std::collections::HashSet<usize>,
-    frame: u64,
-}
-
-struct GpuImageEntry {
-    id: vello_cpu::ImageId,
-    may_have_transparency: bool,
-    _image: Arc<Pixmap>,
-    last_used: u64,
-}
-
-/// Distinct failed uploads remembered before the reporting set is reset.
-const MAX_REPORTED_IMAGE_FAILURES: usize = 1024;
-
-/// Frames an uploaded image may go unused before its atlas space is reclaimed.
-const GPU_IMAGE_IDLE_FRAMES: u64 = 120;
-
-impl GpuImageCache {
-    fn source_for(
-        &mut self,
-        image: &Arc<Pixmap>,
-        resources: &mut vello_gpu::Resources,
-        uploader: &mut GpuUploader<'_>,
-    ) -> ImageSource {
-        let key = Arc::as_ptr(image) as usize;
-        let frame = self.frame;
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.entries.entry(key) {
-            match uploader.renderer.try_upload_image(
-                resources,
-                uploader.device,
-                uploader.queue,
-                uploader.encoder,
-                image,
-            ) {
-                Ok(id) => {
-                    slot.insert(GpuImageEntry {
-                        id,
-                        may_have_transparency: image.may_have_transparency(),
-                        _image: Arc::clone(image),
-                        last_used: frame,
-                    });
-                }
-                Err(error) => {
-                    // An image the atlas cannot hold is skipped rather than ending the app. The
-                    // GPU renderer paints a pixmap source as transparent.
-                    if self.failed.insert(key) {
-                        eprintln!(
-                            "fission-render-vello: skipping a {}x{} image the GPU atlas cannot hold: {error}",
-                            image.width(),
-                            image.height()
-                        );
-                    }
-                    return ImageSource::Pixmap(Arc::clone(image));
-                }
-            }
-        }
-        let Some(entry) = self.entries.get_mut(&key) else {
-            return ImageSource::Pixmap(Arc::clone(image));
-        };
-        entry.last_used = frame;
-        ImageSource::OpaqueId {
-            id: entry.id,
-            may_have_transparency: entry.may_have_transparency,
-        }
-    }
-
-    /// Advance to the next frame and release uploads that have gone unused for a while.
-    pub fn end_frame(
-        &mut self,
-        renderer: &mut vello_gpu::Renderer,
-        resources: &mut vello_gpu::Resources,
-        encoder: &mut wgpu::CommandEncoder,
-    ) {
-        let frame = self.frame;
-        self.entries.retain(|_, entry| {
-            let keep = frame.saturating_sub(entry.last_used) <= GPU_IMAGE_IDLE_FRAMES;
-            if !keep {
-                renderer.destroy_image(resources, encoder, entry.id);
-            }
-            keep
-        });
-        if self.failed.len() > MAX_REPORTED_IMAGE_FAILURES {
-            self.failed.clear();
-        }
-        self.frame += 1;
     }
 }
 

@@ -16,7 +16,9 @@ use anyhow::{anyhow, Result};
 use fission_render::{Color as RenderColor, DisplayOp, RenderNode, RenderScene, Renderer};
 use vello_cpu::kurbo::{Affine, Rect};
 use vello_cpu::peniko::{Color, ImageAlphaType};
-use vello_cpu::{PaintType, Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+use vello_cpu::{
+    Paint, Pixmap, RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit,
+};
 
 use crate::{CpuPainter, Painter, VelloRenderer, VelloTextMeasurer};
 
@@ -27,7 +29,6 @@ use crate::{CpuPainter, Painter, VelloRenderer, VelloTextMeasurer};
 /// between frames and resized only when the output dimensions change.
 pub struct CpuRenderer {
     context: Option<RenderContext>,
-    context_size: Option<(u16, u16)>,
     resources: Resources,
     backdrop_filters_enabled: bool,
     exact_root_clip_elision: bool,
@@ -49,7 +50,6 @@ impl CpuRenderer {
     pub fn new() -> Self {
         Self {
             context: None,
-            context_size: None,
             resources: Resources::new(),
             backdrop_filters_enabled: true,
             exact_root_clip_elision: false,
@@ -103,14 +103,12 @@ impl CpuRenderer {
         let trace_web = crate::web_test_trace_enabled();
 
         match self.context.as_mut() {
-            Some(context) if self.context_size == Some(dimensions) => context.reset(),
-            Some(context) => context.reset_and_resize(width, height),
+            Some(context) => context.reset_with(ResetOptions {
+                size: Some(dimensions),
+                ..Default::default()
+            }),
             None => self.context = Some(RenderContext::new(width, height)),
         }
-        self.context_size = Some(dimensions);
-        // Images are registered for this frame while glyph preparation data is
-        // retained by Resources for later frames.
-        self.resources.clear_images();
         // A software fallback only needs the rasterized background layer when
         // the scene actually samples it through a backdrop filter. Avoid that
         // extra full-window layer for ordinary scenes, even when the renderer
@@ -239,7 +237,7 @@ fn render_scene_to_pixmap(
             // the root sees the background exactly as it would on the GPU.
             painter.fill_rect(
                 Affine::IDENTITY,
-                PaintType::from(background),
+                Paint::from(background),
                 &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
             );
         }

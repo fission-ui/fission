@@ -1062,21 +1062,8 @@ fn present_startup_clear_frame(
     device_handle.queue.submit(Some(encoder.finish()));
     // The startup clear is deliberately skipped on Linux Wayland, so the
     // normal winit presentation coordination remains required here.
-    present_native_surface_frame(window, surface_texture, false);
+    device_handle.present_native_surface_frame(window, surface_texture, false);
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn present_native_surface_frame(
-    window: &Window,
-    surface_texture: wgpu::SurfaceTexture,
-    linux_wayland: bool,
-) {
-    present_frame_with_winit_coordination(
-        linux_wayland,
-        || window.pre_present_notify(),
-        || surface_texture.present(),
-    );
 }
 
 fn present_frame_with_winit_coordination(
@@ -1289,7 +1276,11 @@ fn create_vello_main_renderer(device_handle: &DeviceHandle) -> anyhow::Result<Ma
     // creation runs inside a validation scope to let a broken adapter fall back to the CPU.
     let device = &device_handle.device;
     let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let renderer = GpuSceneRenderer::new(device, wgpu::TextureFormat::Rgba8Unorm);
+    let renderer = GpuSceneRenderer::new(
+        device,
+        &device_handle.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
     let texture_compositor = TextureLayerCompositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
     if let Some(error) = block_on(validation_scope.pop()) {
         return Err(anyhow::anyhow!(
@@ -1553,7 +1544,11 @@ fn create_webgpu_main_renderer(
             "webgpu renderer disabled by renderer request"
         ));
     }
-    let renderer = GpuSceneRenderer::new(&device_handle.device, wgpu::TextureFormat::Rgba8Unorm);
+    let renderer = GpuSceneRenderer::new(
+        &device_handle.device,
+        &device_handle.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
     let texture_compositor =
         TextureLayerCompositor::new(&device_handle.device, wgpu::TextureFormat::Rgba8Unorm);
     Ok(MainRenderer::Vello {
@@ -1732,7 +1727,9 @@ async fn preflight_webgpu_main_renderer(
         .await
         .map_err(|error| anyhow::anyhow!("webgpu Vello preflight readback failed: {error:?}"))?;
 
-    let mapped = readback.slice(..).get_mapped_range();
+    let mapped = readback
+        .get_mapped_range(..)
+        .map_err(|error| anyhow::anyhow!("webgpu Vello preflight buffer view failed: {error}"))?;
     let mut non_black = 0_u32;
     let mut non_transparent = 0_u32;
     for row in mapped
@@ -9473,7 +9470,7 @@ where
                                                         .queue
                                                         .submit(Some(encoder.finish()));
                                                     record_web_test_diagnostic(502, 0);
-                                                    surface_texture.present();
+                                                    device_handle.queue.present(surface_texture);
                                                     record_web_test_diagnostic(503, 0);
                                                     drop(surface_view);
                                                     record_web_test_diagnostic(369, 2);
@@ -10199,7 +10196,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                             let screenshot_ms =
                                                 screenshot_started.elapsed().as_secs_f64() * 1000.0;
                                             let surface_present_started = Instant::now();
-                                            present_native_surface_frame(
+                                            device_handle.present_native_surface_frame(
                                                 window,
                                                 surface_texture,
                                                 is_linux_wayland_event_loop(elwt),

@@ -80,6 +80,20 @@ impl DeviceHandle {
     pub fn adapter(&self) -> &Adapter {
         &self.adapter
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn present_native_surface_frame(
+        &self,
+        window: &winit::window::Window,
+        surface_texture: wgpu::SurfaceTexture,
+        linux_wayland: bool,
+    ) {
+        super::present_frame_with_winit_coordination(
+            linux_wayland,
+            || window.pre_present_notify(),
+            || self.queue.present(surface_texture),
+        );
+    }
 }
 
 fn surface_device_limits(supported: Limits) -> Limits {
@@ -153,6 +167,7 @@ impl RenderContext {
         let config = SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width,
             height,
             present_mode,

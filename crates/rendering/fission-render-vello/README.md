@@ -2,20 +2,60 @@
 
 Vello rendering backend for the Fission UI framework.
 
-`fission-render-vello` is the primary GPU rendering backend for Fission. It implements the
-`Renderer` trait by translating `DisplayList` operations into a Vello `Scene` graph, which is
-then rasterized on the GPU via `wgpu`. Text shaping and layout are handled by
-[Parley](https://github.com/linebender/parley) through the `VelloTextMeasurer`, which also
-implements the `TextMeasurer` trait for the layout engine. The crate includes caches for text
-layouts (simple and rich), decoded images, and parsed SVG paths to keep frame times low.
+The desktop and Web shells use this crate to draw Fission scenes. Both the CPU and GPU
+paths use `VelloRenderer` to translate a `RenderScene` into sparse Vello draws. They share
+the same text layout, image decoding, path handling and filter logic. Parley shapes text;
+`VelloTextMeasurer` provides the layout engine with measurements, hit tests and caret positions.
 
-## Key types
+## Rendering a frame
 
-| Type | Description |
-|------|-------------|
-| `VelloRenderer<'a>` | Implements `fission_render::Renderer`. Writes display ops into a Vello `Scene` using the current affine transform stack. Handles rectangles, text, rich text (with per-run styling and background highlights), images, SVG paths, inline SVG, and box shadows. |
-| `VelloTextMeasurer` | Implements `fission_layout::TextMeasurer`. Wraps a Parley `FontContext` and `LayoutContext` with an LRU-style layout cache (4096 simple entries, 2048 rich entries). Provides `measure`, `measure_rich_text`, `hit_test`, `get_line_metrics`, and `get_caret_position`. |
-| `ParleyBrush` | A simple `[u8; 4]` RGBA brush type used as the generic parameter for `parley::layout::Layout`. |
+If you're using a Fission shell, it owns the renderer. If you're embedding Fission in your
+own wgpu application, create one `GpuSceneRenderer` for the target format and reuse it
+across frames. Use the same device and queue that own the target view.
+
+```rust
+use fission_render::{Color, RenderScene};
+use fission_render_vello::{gpu::GpuSceneRenderer, VelloTextMeasurer};
+use std::sync::Arc;
+
+// At setup: let mut renderer = GpuSceneRenderer::new(&device, &queue, format);
+fn draw_frame(
+    renderer: &mut GpuSceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    scene: &RenderScene,
+    measurer: Arc<VelloTextMeasurer>,
+    scale_factor: f64,
+    view: &wgpu::TextureView,
+    size: (u32, u32),
+    background: Color,
+) -> anyhow::Result<()> {
+    renderer.render(device, queue, scene, measurer, scale_factor, view,
+                    size.0, size.1, Some(background))
+}
+```
+
+Dimensions are physical pixels. Pass `None` instead of `Some(background)` when
+compositing over an existing target. For software rendering, reuse a
+`cpu::CpuRenderer` and call `render_to_rgba8` to get premultiplied RGBA bytes.
+
+## Migrating a custom renderer to Vello 0.5
+
+The following changes affect direct backend consumers, not Fission widgets:
+
+- Upgrade your device, queue and texture types to **wgpu 30.0.1 or a later
+  30.x release**. The GPU constructor needs the queue as well as the device and
+  target format. Present surface textures through the queue after rendering.
+- Keep the decoded `Arc<Pixmap>` alive for reuse. Both painters use
+  `ImageSource::Pixmap`; Vello owns the GPU atlas and uploads. Remove the old
+  `GpuUploader` and `GpuImageCache` fields from your integration. Bind externally
+  owned views via `gpu::ExternalTextureBindings` and `render_with_external_textures`.
+- Custom `Painter` implementations take `Paint` rather than `PaintType`. Inspect
+  `paint.brush` when matching a solid, gradient or image. Pass paint and transform
+  with each draw; tint belongs to the individual image draw.
+- If you depend on the fork directly, use the `fission-integration-0.5` branch
+  for both sparse backends. The old `fission-integration` branch stays on the
+  previous API for existing consumers.
 
 ## Supported display ops
 
@@ -25,7 +65,7 @@ layouts (simple and rich), decoded images, and parsed SVG paths to keep frame ti
 - `DrawImage` with Fill, Contain, Cover, and None fit modes (image cache)
 - `DrawPath` from SVG path data
 - `DrawSvg` with viewBox-aware scaling and fill/stroke (SVG parse cache)
-- `DrawSurface` (video surface placeholder)
+- `DrawSurface` (externally owned textures on GPU, fallback on CPU)
 - `Save` / `Restore` / `ClipRect` / `ClipRoundedRect` / `Translate` / `Transform`
 
 ## Web font fallback
@@ -37,30 +77,6 @@ browser's own font fallback stack, then paints the resulting image in the Vello 
 lets installed CJK and emoji fonts work without embedding large fallback files in every app.
 The fallback image uses the width and vertical metrics already assigned by Parley and is cached
 for reuse across frames.
-
-## Usage example
-
-```rust
-use fission_render_vello::{VelloRenderer, VelloTextMeasurer};
-use parley::FontContext;
-use std::sync::{Arc, Mutex};
-use vello::Scene;
-
-// Set up text measurement
-let font_cx = Arc::new(Mutex::new(FontContext::new()));
-let measurer = Arc::new(VelloTextMeasurer::new(font_cx));
-
-// Render a frame
-let mut scene = Scene::new();
-let mut renderer = VelloRenderer::new(&mut scene, measurer, 2.0 /* scale factor */);
-renderer.render(&display_list)?;
-// `scene` is now ready to be submitted to a Vello `Renderer` backed by wgpu.
-```
-
-## Status
-
-**Supported** -- this is the default and recommended rendering backend for Fission on desktop.
-Used in production by `fission-shell-desktop`.
 
 ## License
 

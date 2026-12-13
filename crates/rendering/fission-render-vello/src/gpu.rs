@@ -1,8 +1,8 @@
 //! Rendering scenes on the GPU.
 
+use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
-use std::{collections::HashSet, sync::Arc};
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
@@ -10,9 +10,9 @@ use anyhow::{anyhow, Result};
 use fission_render::{Color as RenderColor, RenderScene, Renderer};
 use vello_cpu::kurbo::{Affine, Rect};
 use vello_cpu::peniko::Color;
-use vello_cpu::PaintType;
+use vello_cpu::{Paint, ResetOptions};
 
-use crate::{GpuImageCache, GpuPainter, GpuUploader, Painter, VelloRenderer, VelloTextMeasurer};
+use crate::{GpuPainter, Painter, VelloRenderer, VelloTextMeasurer};
 
 /// Stable identifier connecting a retained surface operation to its texture.
 pub use vello_gpu::TextureId as ExternalTextureId;
@@ -21,7 +21,6 @@ pub use vello_gpu::TextureId as ExternalTextureId;
 #[derive(Debug, Default, Clone)]
 pub struct ExternalTextureBindings {
     bindings: vello_gpu::TextureBindings,
-    ids: HashSet<ExternalTextureId>,
 }
 
 impl ExternalTextureBindings {
@@ -30,17 +29,18 @@ impl ExternalTextureBindings {
     }
 
     pub fn insert(&mut self, texture_id: ExternalTextureId, view: wgpu::TextureView) {
-        self.ids.insert(texture_id);
         self.bindings.insert(texture_id, view);
     }
 
     pub fn remove(&mut self, texture_id: ExternalTextureId) -> Option<wgpu::TextureView> {
-        self.ids.remove(&texture_id);
-        self.bindings.remove(texture_id)
+        match self.bindings.remove(texture_id)? {
+            vello_gpu::TextureBinding::TextureView(view) => Some(view),
+            _ => None,
+        }
     }
 
     pub(crate) fn contains(&self, texture_id: ExternalTextureId) -> bool {
-        self.ids.contains(&texture_id)
+        self.bindings.contains(texture_id)
     }
 }
 
@@ -51,26 +51,34 @@ impl ExternalTextureBindings {
 pub struct GpuSceneRenderer {
     renderer: vello_gpu::Renderer,
     resources: vello_gpu::Resources,
-    images: GpuImageCache,
     scene: vello_gpu::Scene,
     format: wgpu::TextureFormat,
 }
 
 impl GpuSceneRenderer {
     /// Create a renderer for targets of `format`.
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let (renderer, resources) = vello_gpu::Renderer::new(
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let (renderer, mut resources) = vello_gpu::Renderer::new(
             device,
+            queue,
             &vello_gpu::RenderTargetConfig {
                 format,
                 width: 1,
                 height: 1,
             },
         );
+        // Keep rendering the rest of the frame when one image is too large
+        // or the atlas is temporarily full. Vello retries these on later frames.
+        resources.set_pixmap_allocation_fallback(Some(|image, error| {
+            eprintln!(
+                "fission-render-vello: skipping a {}x{} image the GPU atlas cannot hold: {error}",
+                image.width(),
+                image.height()
+            );
+        }));
         Self {
             renderer,
             resources,
-            images: GpuImageCache::default(),
             scene: vello_gpu::Scene::new(1, 1),
             format,
         }
@@ -132,11 +140,10 @@ impl GpuSceneRenderer {
         let trace_renderer_ops = crate::web_test_trace_renderer_ops_enabled();
         let width = target_dimension(width, "width")?;
         let height = target_dimension(height, "height")?;
-        if self.scene.width() != width || self.scene.height() != height {
-            self.scene.reset_and_resize(width, height);
-        } else {
-            self.scene.reset();
-        }
+        self.scene.reset_with(ResetOptions {
+            size: Some((width, height)),
+            ..ResetOptions::default()
+        });
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Fission scene"),
@@ -145,21 +152,14 @@ impl GpuSceneRenderer {
             let mut painter = GpuPainter {
                 scene: &mut self.scene,
                 resources: &mut self.resources,
-                images: &mut self.images,
                 external_textures,
-                uploader: GpuUploader {
-                    renderer: &mut self.renderer,
-                    device,
-                    queue,
-                    encoder: &mut encoder,
-                },
             };
             // Drawn into the scene rather than used as a clear colour, so a backdrop filter at
             // the root sees the background, as it does on the CPU.
             if let Some(background) = background {
                 painter.fill_rect(
                     Affine::IDENTITY,
-                    PaintType::from(Color::from_rgba8(
+                    Paint::from(Color::from_rgba8(
                         background.r,
                         background.g,
                         background.b,
@@ -178,11 +178,8 @@ impl GpuSceneRenderer {
                 crate::trace_web_test_stage(382, 0);
             }
         }
-        self.images
-            .end_frame(&mut self.renderer, &mut self.resources, &mut encoder);
         if trace_renderer_ops {
-            // Separate image/atlas end-of-frame work from the main Vello render call
-            // when diagnosing synchronous WebGPU stalls in a browser frame.
+            // Atlas updates now run inside Vello's render call.
             crate::trace_web_test_stage(515, 0);
         }
 
@@ -195,32 +192,30 @@ impl GpuSceneRenderer {
         if trace_renderer_ops {
             crate::trace_web_test_stage(516, 0);
         }
+        let target = vello_gpu::RenderTarget {
+            view,
+            depth_view: None,
+        };
+        let mut options = vello_gpu::RenderOptions::default();
+        options.target_init = target_init;
         let render_result = if trace_renderer_ops {
             self.renderer.render_with_diagnostic_callback(
                 &self.scene,
                 &mut self.resources,
-                device,
-                queue,
                 &mut encoder,
-                &vello_gpu::RenderSize { width, height },
-                view,
-                None,
+                target,
                 &external_textures.bindings,
-                target_init,
+                options,
                 crate::trace_web_test_stage,
             )
         } else {
             self.renderer.render(
                 &self.scene,
                 &mut self.resources,
-                device,
-                queue,
                 &mut encoder,
-                &vello_gpu::RenderSize { width, height },
-                view,
-                None,
+                target,
                 &external_textures.bindings,
-                target_init,
+                options,
             )
         };
         render_result

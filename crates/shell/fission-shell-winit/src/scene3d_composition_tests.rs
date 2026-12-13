@@ -32,7 +32,7 @@ impl SceneProbe {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let renderer = Scene3DRenderer::new(&device, &queue, 32, 32, TextureFormat::Rgba8Unorm);
-        let compositor = GpuSceneRenderer::new(&device, TextureFormat::Rgba8Unorm);
+        let compositor = GpuSceneRenderer::new(&device, &queue, TextureFormat::Rgba8Unorm);
         let measurer = Arc::new(VelloTextMeasurer::new(Arc::new(Mutex::new(
             FontContext::new(),
         ))));
