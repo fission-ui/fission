@@ -1,0 +1,21 @@
+[package]
+name = "estimate"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+fission = { version = "0.16.0", default-features = false, features = ["desktop"] }
+
+[dev-dependencies]
+fission-test = "0.16.0"
+fission-test-driver = "0.16.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"

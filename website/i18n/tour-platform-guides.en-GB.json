@@ -1,0 +1,110 @@
+{
+  "targetExplanation.terminal": [
+    "The terminal takes a key press instead of a click. Look at edit in src/app.rs: the Right arrow adds one screen. TerminalApp connects that function to the keyboard and renders the quote as text."
+  ],
+  "targetExplanation.static-site": [
+    "PriceList calculates the original quote and one with an extra screen. The site builder writes both prices into index.html. If the rates change, rebuild the page."
+  ],
+  "targetExplanation.ssr": [
+    "Each button is now a link with two numbers in the URL. The server reads them, creates a Quote and uses the same total method to return the price as HTML. No state needs to be stored between requests."
+  ],
+  "targetKit": [
+    "<p>This edition uses the same <code>Quote</code> and <code>total()</code> as the desktop app. We’ve put its launcher and view in a separate project so you can run both versions without replacing any of your files.</p>",
+    "<p>{{explanation}}</p>",
+    "<p><button class=\"solid\" data-kit=\"{{targetId}}\">Download {{folder}}.zip ↓</button></p>",
+    "<details class=\"asideNote\"><summary>Read the {{targetLabel}} project files</summary>",
+    "{{fileListings}}</details>",
+    "<h3>1. Try it locally</h3>",
+    "<p>Use a terminal in the folder containing <code>{{folder}}</code>. If you haven’t installed the Fission CLI, run <code>{{installCommand}}</code> once.</p>",
+    "<p>{{setup}}</p>{{runCode}}",
+    "{{detail}}",
+    "<p>{{verify}} {{stop}} Keep your terminal in <code>{{folder}}</code> for the following commands.</p>"
+  ],
+  "targetDetail": [
+    "<p><a href=\"{{detailUrl}}\">How the {{targetLabel}} entry point works ↗</a></p>"
+  ],
+  "stopTerminal": [
+    "Press Q when you’re done."
+  ],
+  "stopServer": [
+    "Press Ctrl+C in the terminal to stop the server."
+  ],
+  "firstRun.android": [
+    "<details class=\"asideNote\"><summary>First Android build?</summary>",
+    "<p>Use the <a href=\"https://fission.rs/blog/set-up-rust-android-gui-development-with-fission/\">Android SDK and NDK setup guide</a> if these tools are new to you. You already have a project: keep using <code>estimate</code>. The SDK provides the emulator and device tools; the NDK lets Rust link your code for Android.</p>",
+    "<p>Run the first two commands below once. They add the Android project and install Rust’s Arm64 target. You’ll find the generated instructions in <code>platforms/android/README.md</code>. Check <code>ANDROID_HOME</code> points to the SDK. If you have more than one NDK installed, set <code>ANDROID_NDK</code> to the one you want.</p>",
+    "<p>Run <code>fission doctor android</code> and resolve any missing tools. Then <a href=\"https://fission.rs/blog/create-and-launch-a-fission-android-emulator/\">start an Arm64 emulator</a> or <a href=\"https://fission.rs/blog/run-a-fission-app-on-a-physical-android-phone/\">connect a phone</a>. Run <code>fission devices</code> to check it appears. If you have several devices, add <code>--device</code> and the serial number to the last command.</p></details>"
+  ],
+  "firstRun.ios": [
+    "<details class=\"asideNote\"><summary>First iPhone build?</summary>",
+    "<p>On an Apple silicon Mac, follow the <a href=\"https://fission.rs/blog/set-up-rust-ios-development-with-fission/\">Xcode setup guide</a> using your existing <code>estimate</code> project. The first two commands below add the iOS launcher and install Rust’s targets for device and simulator. Check <code>platforms/ios/README.md</code> for the generated instructions.</p>",
+    "<p>Run <code>fission doctor ios</code> and resolve missing tools. <a href=\"https://fission.rs/blog/choose-boot-and-launch-an-ios-simulator-with-fission/\">Boot an iPhone simulator</a> and check it appears in <code>fission devices</code>. You can add <code>--device</code> and its UDID to the last command. We’ll use a signed device build later for TestFlight.</p></details>"
+  ],
+  "firstRun.web": [
+    "<details class=\"asideNote\"><summary>First browser build?</summary><p>WebAssembly lets the browser run the compiled Rust code. Use <code>cargo install wasm-pack</code> once if you don’t have wasm-pack already. The first two commands below install the compiler target and add the launcher. See <code>platforms/web/README.md</code> for the generated setup instructions.</p></details>"
+  ],
+  "desktopKit": [
+    "<p>Start in <strong>estimate</strong>. If you built it from scratch, skip the next two commands. If you downloaded the ZIP, run them once to add the command line tools and the missing platform files. Your Rust files stay in place.</p>",
+    "{{setupCode}}",
+    "<h3>1. Run the calculator</h3>",
+    "<p>The launcher in {{launcherFile}} reuses <code>Calculator</code>. If you’re adding a platform, replace the example ID in {{configFile}} with your app ID first.</p>",
+    "<p>{{setup}}</p>{{firstRunHelp}}{{runCode}}",
+    "<p>Press <strong>Add screen</strong>. The price should rise from £1,020 to £1,100. Press <strong>Reset</strong> to get the original quote back. {{stop}}</p>"
+  ],
+  "stopWeb": [
+    "Stop the local server with Ctrl+C."
+  ],
+  "closeApp": [
+    "Close the local app when you’re done."
+  ],
+  "packageGuide": [
+    "<h3>2. Prepare the {{targetName}}</h3>",
+    "<p>{{prepare}} Follow the <a href=\"{{guideUrl}}\">{{targetLabel}} package guide ↗</a> for the configuration.</p>",
+    "{{checkCode}}",
+    "<p>Resolve anything the check reports before building. Run the package command on the intended build host.</p>",
+    "{{packageCode}}",
+    "<p>Look for the build record here:</p><p><code>{{manifest}}</code></p><p>The manifest lists what was built. Keep it alongside the output files. The next step uses it to select this package.</p>"
+  ],
+  "releaseGuide": [
+    "<p>You’ve packaged the calculator for {{targetLabel}}. Start with the files you generated in the Package step. Check that the version, build number and checksums match the copy you intend to share.</p>",
+    "<p><code>{{manifest}}</code></p>",
+    "<h3>1. Prepare {{via}}</h3><p>{{config}}</p>",
+    "{{githubHelp}}",
+    "<p><a href=\"{{releaseUrl}}\">Configuration for {{via}} ↗</a></p>",
+    "{{destinationCheck}}",
+    "<p>{{last}}</p><p>{{verify}}</p>"
+  ],
+  "releaseGithub": [
+    "<p>Set the release owner and repository in <code>fission.toml</code> and sign in with the GitHub CLI. The example uses <code>v0.1.0</code>; use the version you actually built.</p>"
+  ],
+  "releaseProvider": [
+    "<h3>2. Check the destination</h3>",
+    "{{readinessCode}}",
+    "<p>Read the report, resolve missing settings and check the destination. This page never connects to your account.</p>",
+    "<details class=\"asideNote\"><summary>Show the command that publishes the build</summary>",
+    "<p>Running this in your terminal can upload the package or submit it for distribution. Review the project, account and destination first.</p>",
+    "{{publishCode}}</details>",
+    "<h3>3. Check what the client receives</h3>"
+  ],
+  "releaseWeb": [
+    "<h3>2. Check the public URL</h3><p>Open the browser’s Network panel and reload the page. Confirm the HTML, JavaScript and WebAssembly all load from their published paths.</p>"
+  ],
+  "code.run": [
+    "Run · {{targetLabel}}"
+  ],
+  "code.downloadedZip": [
+    "Downloaded ZIP only"
+  ],
+  "code.checkPrerequisites": [
+    "Check prerequisites"
+  ],
+  "code.createPackage": [
+    "Create the release package"
+  ],
+  "code.readiness": [
+    "Readiness check"
+  ],
+  "code.publish": [
+    "Publish to {{via}}"
+  ]
+}

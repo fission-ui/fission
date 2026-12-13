@@ -7,6 +7,7 @@
 commit_msg.txt
 **/*.rs.bk
 inbox.png
+!website/site/assets/img/examples/inbox.png
 debug.log
 tarpaulin-report.html
 LAYOUT_ANALYSIS.md

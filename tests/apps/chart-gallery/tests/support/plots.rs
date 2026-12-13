@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 pub fn reference_pages() -> Vec<(String, bool)> {
     let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs2/content/reference/charts");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../website/content/reference/charts");
     let mut pages = Vec::new();
     collect(&root, &mut pages);
     pages.sort();

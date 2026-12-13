@@ -5,7 +5,7 @@
 //! cannot show code that does not build. Edit the guide and this file together.
 
 const GUIDE: &str =
-    include_str!("../../../../docs2/content/legacy/docs/guides/advanced-widget-authoring.mdx");
+    include_str!("../../../../website/content/legacy/docs/guides/advanced-widget-authoring.mdx");
 const THIS_FILE: &str = include_str!("advanced_widget_authoring_guide.rs");
 
 #[test]

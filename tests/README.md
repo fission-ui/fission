@@ -79,5 +79,5 @@ a software compatibility surface is not a pass and is never published.
 
 Other tests marked `#[ignore]` need the stated host, service or hardware.
 Select those tests by name; running every ignored test also includes capture
-and fixture-generation tools. [Showcase](../docs2/showcase/README.md) has its
+and fixture-generation tools. [Showcase](../website/showcase/README.md) has its
 own browser checks against the actual site.

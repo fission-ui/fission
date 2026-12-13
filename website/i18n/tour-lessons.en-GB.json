@@ -1,0 +1,38 @@
+[
+  {
+    "title": "Start with a working window",
+    "why": "You’ll need <a class=\"link\" href=\"https://rustup.rs/\">Rust and Cargo</a> on your computer. Cargo is Rust’s build tool. Open a terminal in the folder where you keep your projects and run these commands, one line at a time.",
+    "task": "<div class=\"code starter\"><pre>{{setupCommand}}</pre></div><p class=\"copy\">Open <strong>Setup and first file</strong> to get <code>src/app.rs</code>. Save it, then run <code>cargo run</code>. We’ll start with one button that changes a number. Soon we’ll use it to count pages and screens.</p>",
+    "button": "Setup and first file",
+    "next": "Next: calculate the price →",
+    "preview": "Starter project",
+    "tip": "Click Increment. The number starts at zero and goes up by one each time."
+  },
+  {
+    "title": "Work out the first quote",
+    "why": "The website and app cost £600 together, plus £45 for each page and £80 for each screen. Start with four pages and three screens. That’s £600 + £180 + £240, or <strong>£1,020</strong>.",
+    "task": "<p class=\"copy\">Open <code>estimate</code> in your editor. We’ll replace the counter with a <code>Quote</code> that stores two numbers and a <code>Calculator</code> that shows the price.</p><p class=\"copy\">Choose <strong>Write the first three files</strong>, save them and run <code>cargo run</code> again. You should see the quote without any buttons.</p>",
+    "button": "Write the first three files",
+    "next": "Next: add a button →",
+    "preview": "Your first quote",
+    "tip": "This is the result to look for. The two quantities are fixed until we add a button."
+  },
+  {
+    "title": "Let the client add a screen",
+    "why": "We quoted for three screens. The client now wants a fourth. We could edit the number in Rust and rebuild the app every time they change their mind. Let’s give them a button instead.",
+    "task": "<p class=\"copy\">In <code>src/app.rs</code> we’ll add a button that increases <code>screens</code> by one. Fission updates the view and our existing formula works out the new price.</p><p class=\"copy\">Run <code>cargo run</code> and press <strong>Add screen</strong>. The page count should stay at four.</p>",
+    "button": "Add the button to app.rs",
+    "next": "Next: finish the controls →",
+    "preview": "One working button",
+    "tip": "Click Add screen. The fourth screen adds £80. Look for £1,100."
+  },
+  {
+    "title": "Let them change both quantities",
+    "why": "What if the client drops the sign-in screen and asks for a contact page instead? They need to be able to remove a screen and add a page without starting again.",
+    "task": "<p class=\"copy\">Replace <code>src/app.rs</code> one last time. This version puts a pair of buttons beside each other and adds <strong>Reset</strong> to get back to the original quote.</p><p class=\"copy\">Run <code>cargo run</code>. Starting at £1,020, add a page. You should see <strong>£1,065</strong>.</p>",
+    "button": "Finish app.rs",
+    "next": "Next: test the buttons →",
+    "preview": "Finished calculator",
+    "tip": "Try adding a screen, removing it and adding a page. Reset takes you back to the original £1,020."
+  }
+]

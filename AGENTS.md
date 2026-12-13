@@ -317,7 +317,7 @@ writes, job startup, or ordinary domain data.
 ## Internationalization
 
 Follow the Fission theming and i18n guide:
-<https://github.com/fission-ui/fission/blob/main/docs2/content/legacy/docs/guides/theming-and-i18n.mdx>.
+<https://github.com/fission-ui/fission/blob/main/website/content/legacy/docs/guides/theming-and-i18n.mdx>.
 
 - Include an i18n setup from the start with at least two languages. Always
   include English. If the system default language is not English, add that
@@ -407,11 +407,11 @@ widgets guess.
 - Design-system example `main.rs`:
   <https://github.com/fission-ui/fission/blob/main/examples/todo-design-system/src/main.rs>
 - Design-system guide:
-  <https://github.com/fission-ui/fission/blob/main/docs2/content/legacy/docs/guides/design-system.mdx>
+  <https://github.com/fission-ui/fission/blob/main/website/content/legacy/docs/guides/design-system.mdx>
 - Theming and i18n guide:
-  <https://github.com/fission-ui/fission/blob/main/docs2/content/legacy/docs/guides/theming-and-i18n.mdx>
+  <https://github.com/fission-ui/fission/blob/main/website/content/legacy/docs/guides/theming-and-i18n.mdx>
 - State, handles, and providers guide:
-  <https://github.com/fission-ui/fission/blob/main/docs2/content/legacy/docs/guides/state-handles-and-providers.mdx>
+  <https://github.com/fission-ui/fission/blob/main/website/content/legacy/docs/guides/state-handles-and-providers.mdx>
 - Default DSP package:
   <https://github.com/fission-ui/fission/blob/main/crates/core/fission-theme/design/default/dsp.json>
 - Default token file:

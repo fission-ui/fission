@@ -5,10 +5,10 @@ on:
     branches:
       - main
     paths:
-      - 'docs2/**'
+      - 'website/**'
   pull_request:
     paths:
-      - 'docs2/**'
+      - 'website/**'
 
 permissions:
   contents: read
@@ -75,7 +75,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/tutorial-tools
-          key: docs2-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ steps.preview-toolchain.outputs.wasm-bindgen-version }}
+          key: website-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ steps.preview-toolchain.outputs.wasm-bindgen-version }}
 
       - name: Install matching wasm-bindgen CLI
         env:
@@ -94,11 +94,11 @@ jobs:
           path: |
             target/tutorial-preview-cache
             target/tutorial-sites
-          key: docs2-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('docs2/src/tutorials.rs', 'docs2/src/tutorials/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: website-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('website/src/tutorials.rs', 'website/src/tutorials/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            docs2-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('docs2/src/tutorials.rs', 'docs2/src/tutorials/**') }}-
-            docs2-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-
-            docs2-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-
+            website-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('website/src/tutorials.rs', 'website/src/tutorials/**') }}-
+            website-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}-
+            website-previews-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.preview-toolchain.outputs.rustc }}-
 
       - name: Install Linux native build dependencies
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
@@ -111,11 +111,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p docs2/data
-          gh release download crate-index --pattern fission-crates.sqlite3 --dir docs2/data || true
+          mkdir -p website/data
+          gh release download crate-index --pattern fission-crates.sqlite3 --dir website/data || true
 
       - name: Refresh Fission crate index
-        run: cargo run --locked -p fission-docs2 --features crate-indexer --bin update-crate-index -- docs2/data/fission-crates.sqlite3
+        run: cargo run --locked -p fission-website --features crate-indexer --bin update-crate-index -- website/data/fission-crates.sqlite3
 
       - name: Test browser protocol regressions
         run: |
@@ -125,7 +125,7 @@ jobs:
           node --disallow-code-generation-from-strings --test crates/shell/fission-shell-winit/tests/web_test_control.test.mjs
 
       - name: Test documentation routes and source contracts
-        run: cargo test --locked -p fission-docs2 --lib
+        run: cargo test --locked -p fission-website --lib
 
       - name: Check Web shell with and without LiveTest exports
         env:
@@ -142,7 +142,7 @@ jobs:
 
       - name: Verify SQLite browser context lifetimes
         run: |
-          python3 scripts/serve_docs2_qa.py --port 8124 --directory crates/core/fission-store-sqlite \
+          python3 scripts/serve_website_qa.py --port 8124 --directory crates/core/fission-store-sqlite \
             >"$CARGO_TARGET_DIR/fission-sqlite-web-test.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -166,7 +166,7 @@ jobs:
           fi
 
       - name: Check static site routes
-        run: cargo run --locked -p cargo-fission --bin fission -- site check --project-dir docs2
+        run: cargo run --locked -p cargo-fission --bin fission -- site check --project-dir website
 
       - name: Verify showcase static deployment boundary
         run: |
@@ -181,25 +181,25 @@ jobs:
           FISSION_WEB_PROFILE: release
           # Share Web dependency output with the tutorial apps, not host tools.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/tutorial-wasm
-        run: ./scripts/build_docs2_showcase_app.sh
+        run: ./scripts/build_website_showcase_app.sh
 
-      - name: Build and verify docs2 showcase route
-        id: docs2-build
+      - name: Build and verify website showcase route
+        id: website-build
         env:
           FISSION_SERVING_STARTUP_TIMEOUT_SECONDS: 3600
         run: |
-          cargo run --locked -p cargo-fission --bin fission -- site build --project-dir docs2
-          test -f docs2/dist/site/showcase/index.html
-          test -f docs2/dist/site/showcase-app/index.html
-          test -f docs2/dist/site/showcase-app/pkg/example_showcase.js
-          find docs2/dist/site/showcase-app/pkg -maxdepth 1 -name '*_bg.wasm' -print -quit | grep -q .
-          scripts/check_docs2_showcase_page.sh docs2/dist/site
+          cargo run --locked -p cargo-fission --bin fission -- site build --project-dir website
+          test -f website/dist/site/showcase/index.html
+          test -f website/dist/site/showcase-app/index.html
+          test -f website/dist/site/showcase-app/pkg/example_showcase.js
+          find website/dist/site/showcase-app/pkg -maxdepth 1 -name '*_bg.wasm' -print -quit | grep -q .
+          scripts/check_website_showcase_page.sh website/dist/site
 
       # Save finished previews even when a later preview or link check fails.
       # The builder validates each package's own inputs and integrity after restore;
       # a broad restore prefix never permits stale examples to satisfy the build.
       - name: Save completed tutorial preview packages
-        if: ${{ !cancelled() && steps.docs2-build.outcome != 'skipped' && steps.tutorial-cache.outputs.cache-primary-key != '' }}
+        if: ${{ !cancelled() && steps.website-build.outcome != 'skipped' && steps.tutorial-cache.outputs.cache-primary-key != '' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -211,17 +211,17 @@ jobs:
         run: |
           # `site build` emits the site, not `package`'s artifact-manifest.json.
           for asset in index.html site.css sitemap.xml robots.txt search/search.js search/manifest.json search/docs.json img/fission-mark.svg img/charts/line-gradient-area.png crates/index.html es/crates/index.html; do
-            if [ ! -f "docs2/dist/site/$asset" ]; then
-              echo "Missing generated site asset: docs2/dist/site/$asset" >&2
+            if [ ! -f "website/dist/site/$asset" ]; then
+              echo "Missing generated site asset: website/dist/site/$asset" >&2
               exit 1
             fi
           done
-          scripts/check_homepage_seo.sh docs2/dist/site
-          scripts/check_docs2_showcase_page.sh docs2/dist/site
+          scripts/check_homepage_seo.sh website/dist/site
+          scripts/check_website_showcase_page.sh website/dist/site
 
       - name: Verify rendered documentation and showcase layouts
         run: |
-          python3 scripts/serve_docs2_qa.py --port 8123 --directory docs2/dist/site \
+          python3 scripts/serve_website_qa.py --port 8123 --directory website/dist/site \
             >"$CARGO_TARGET_DIR/fission-showcase-site.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -231,20 +231,20 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:8123/showcase/ >/dev/null
           FISSION_SHOWCASE_PAGE_URL=http://127.0.0.1:8123/showcase/ \
-          FISSION_DOCS2_QA_URL=http://127.0.0.1:8123 \
-            cargo test --locked -p fission-docs2 --test showcase_layout --test page_layout -- --ignored --nocapture --test-threads=1
+          FISSION_WEBSITE_QA_URL=http://127.0.0.1:8123 \
+            cargo test --locked -p fission-website --test showcase_layout --test page_layout -- --ignored --nocapture --test-threads=1
 
       - name: Preserve refreshed crate index
         uses: actions/upload-artifact@v4
         with:
           name: crate-index
-          path: docs2/data/fission-crates.sqlite3
+          path: website/data/fission-crates.sqlite3
 
       - name: Upload static site artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs2/dist/site
+          path: website/dist/site
 
   refresh-index:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

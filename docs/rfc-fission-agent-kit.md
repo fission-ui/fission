@@ -136,7 +136,7 @@ allow_write_tools = false
 allow_command_tools = false
 allow_network_tools = false
 allow_screenshot_tools = true
-include = ["src/**", "examples/**", "content/**", "docs2/**"]
+include = ["src/**", "examples/**", "content/**", "website/**"]
 exclude = ["target/**", ".git/**", "dist/**", ".fission/agent/index/**"]
 
 [agent.mcp]
