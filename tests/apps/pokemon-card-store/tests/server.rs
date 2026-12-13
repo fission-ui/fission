@@ -2,8 +2,11 @@ use fission::server::{
     BrowserArtifactBuild, BrowserArtifactBuildOptions, ServerActionSigner, ServerRenderer,
     ServerRequest,
 };
-use pokemon_card_store::{app::AddToCart, cart::cart_service, pokemon_card_store_server};
+use pokemon_card_store::{app::AddToCart, pokemon_card_store_server};
 use std::time::Duration;
+
+// Each request without a cookie starts a fresh session. The cart service is
+// shared by renderers, so resetting it here would erase other tests' carts.
 
 fn cookie_header(response: &fission::server::ServerResponse) -> String {
     response
@@ -24,7 +27,6 @@ fn get_with_cookie(path: &str, cookie: &str) -> ServerRequest {
 
 #[test]
 fn store_home_renders_real_product_html_after_draining_catalog_job() {
-    cart_service().clear_all();
     let renderer = ServerRenderer::new(pokemon_card_store_server());
     let response = renderer.handle(ServerRequest::get("/")).unwrap();
     let html = response.body_string();
@@ -52,7 +54,6 @@ fn store_home_renders_real_product_html_after_draining_catalog_job() {
 
 #[test]
 fn signed_action_dispatches_reducer_before_rendering_response() {
-    cart_service().clear_all();
     let renderer = ServerRenderer::new(pokemon_card_store_server());
     let token = renderer.sign_action(
         "/",
@@ -73,7 +74,6 @@ fn signed_action_dispatches_reducer_before_rendering_response() {
 
 #[test]
 fn form_encoded_action_token_dispatches_like_browser_submit() {
-    cart_service().clear_all();
     let renderer = ServerRenderer::new(pokemon_card_store_server());
     let token = renderer.sign_action(
         "/",
@@ -98,7 +98,29 @@ fn form_encoded_action_token_dispatches_like_browser_submit() {
         .any(|(name, value)| name.eq_ignore_ascii_case("location") && value == "/"));
 
     let cookie = cookie_header(&response);
+    // Let another shopper add a different item between the POST and the
+    // redirect. Neither request may reset or inherit the other's basket.
+    let other = ServerRenderer::new(pokemon_card_store_server());
+    let other_token = other.sign_action(
+        "/",
+        0,
+        AddToCart("charizard-holo".to_string()),
+        Duration::from_secs(60),
+    );
+    let other_response = other
+        .handle(ServerRequest::post(
+            "/__fission/action",
+            serde_json::to_vec(&other_token).unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(other_response.status, 200);
+    assert_ne!(cookie_header(&other_response), cookie);
+    let other_html = other_response.body_string();
+    assert!(other_html.contains("1 item in the server cart"));
+    assert!(other_html.contains("Last added: Charizard Holo"));
+
     let redirected = renderer.handle(get_with_cookie("/", &cookie)).unwrap();
+    assert_eq!(redirected.status, 200);
     let html = redirected.body_string();
     assert!(html.contains("1 item in the server cart"));
     assert!(html.contains("Last added: Pikachu Yellow Cheeks"));
@@ -106,7 +128,6 @@ fn form_encoded_action_token_dispatches_like_browser_submit() {
 
 #[test]
 fn card_detail_route_renders_a_session_aware_product_page() {
-    cart_service().clear_all();
     let renderer = ServerRenderer::new(pokemon_card_store_server());
     let response = renderer
         .handle(ServerRequest::get("/cards/charizard-holo"))
@@ -121,7 +142,6 @@ fn card_detail_route_renders_a_session_aware_product_page() {
 
 #[test]
 fn cart_state_persists_across_requests_for_the_same_session() {
-    cart_service().clear_all();
     let renderer = ServerRenderer::new(pokemon_card_store_server());
 
     let first = renderer.handle(ServerRequest::get("/")).unwrap();

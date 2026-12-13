@@ -43,15 +43,6 @@ impl CartService for InMemoryCartService {
     }
 }
 
-impl InMemoryCartService {
-    pub fn clear_all(&self) {
-        self.carts
-            .write()
-            .expect("cart service lock poisoned")
-            .clear();
-    }
-}
-
 static CART_SERVICE: OnceLock<InMemoryCartService> = OnceLock::new();
 
 pub fn cart_service() -> &'static InMemoryCartService {
