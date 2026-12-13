@@ -16,6 +16,20 @@ const OBSERVE_LAYOUT: &str = r#"(() => {
     if (!iframe || !header || !toolbar || !list || !back) return null;
     const frame = iframe.getBoundingClientRect();
     const navigation = header.getBoundingClientRect();
+    const wide = header.querySelector('[data-fission-semantics="site-primary-nav"]');
+    const toggle = header.querySelector('[data-fission-sidebar-toggle]');
+    const controls = [...header.querySelectorAll('a,button')]
+        .filter(el => el.clientWidth && !el.closest('[data-fission-semantics="site-mobile-menu"]'));
+    const headerProblems = controls.filter((el, i) => {
+        const bounds = el.getBoundingClientRect();
+        const label = el.querySelector('.fission-site-text-run');
+        const text = document.createRange();
+        text.selectNodeContents(label ?? el);
+        const lines = [...text.getClientRects()].filter(r => r.width > 0);
+        return bounds.left < 0 || bounds.right > innerWidth ||
+            (i && bounds.left < controls[i - 1].getBoundingClientRect().right - 1) ||
+            lines.some(line => line.top >= lines[0].bottom);
+    }).map(el => el.textContent.trim());
     const title = toolbar.querySelector('h1').getBoundingClientRect();
     const backLabel = back.querySelector('.fission-site-text-run').getBoundingClientRect();
     const details = toolbar.querySelector('summary').getBoundingClientRect();
@@ -28,6 +42,9 @@ const OBSERVE_LAYOUT: &str = r#"(() => {
         scrollWidth: document.documentElement.scrollWidth,
         headerTop: navigation.top,
         headerBottom: navigation.bottom,
+        primaryNav: !!wide?.clientWidth,
+        hasMenu: !!toggle?.clientWidth,
+        headerProblems,
         toolbarTop: toolbar.getBoundingClientRect().top,
         toolbarBottom: toolbar.getBoundingClientRect().bottom,
         listWidth: list.getBoundingClientRect().width,
@@ -90,6 +107,15 @@ fn verify_layout(layout: &Value, width: u32, height: u32) {
         "loading status must clear after mount: {layout}"
     );
     assert!(number(layout, "headerTop").abs() <= 1.0, "{layout}");
+    assert_ne!(
+        layout["primaryNav"], layout["hasMenu"],
+        "show either desktop navigation or Menu: {layout}"
+    );
+    assert_eq!(
+        layout["headerProblems"],
+        serde_json::json!([]),
+        "header controls must not overlap or break labels across lines: {layout}"
+    );
     assert!(
         header_bottom > 0.0 && header_bottom < viewport_height / 3.0,
         "header must leave the app most of the viewport: {layout}"
@@ -190,7 +216,7 @@ fn showcase_fills_viewport_across_same_session_desktop_and_narrow_resizes() -> R
         .as_str()
         .unwrap()
         .contains("example=counter"));
-    for width in [1280, 390, 760, 761, 1280] {
+    for width in [1280, 390, 760, 761, 980, 1181, 1248, 1249, 1280] {
         browser.simulate_resize(width, 900)?;
         let layout = observe_rendered_layout(&browser)?;
         verify_layout(&layout, width, 900);
@@ -200,7 +226,44 @@ fn showcase_fills_viewport_across_same_session_desktop_and_narrow_resizes() -> R
             "resizing must not reload the embedded application"
         );
         screenshot_if_requested(&browser, &format!("showcase-desktop-{width}"))?;
+        if width == 980 {
+            verify_navigation_menu(&browser, &layout)?;
+        }
     }
+    Ok(())
+}
+
+fn verify_navigation_menu(browser: &LiveTestClient, before: &Value) -> Result<()> {
+    let toggle = "[data-fission-sidebar-toggle]";
+    tap_visible(browser, toggle)?;
+    let menu_fits = browser.browser_evaluate_json(
+        r#"(() => {
+        const menu = document.querySelector('[data-fission-semantics="site-mobile-menu"]');
+        const button = document.querySelector('[data-fission-sidebar-toggle]');
+        const bounds = menu.getBoundingClientRect();
+        return button.getAttribute('aria-expanded') === 'true' &&
+            bounds.top >= button.getBoundingClientRect().bottom && bounds.height > 0 &&
+            bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
+            menu.scrollWidth <= menu.clientWidth && !!menu.querySelector('a[href$="showcase/"]');
+    })()"#,
+    )?;
+    assert_eq!(menu_fits, true, "navigation must fit below its toggle");
+    let open = observe_rendered_layout(browser)?;
+    assert_eq!(open["frameTop"], before["frameTop"]);
+    assert_eq!(open["frameHeight"], before["frameHeight"]);
+    screenshot_if_requested(
+        browser,
+        &format!("showcase-menu-{}", before["viewportWidth"]),
+    )?;
+    tap_visible(browser, toggle)?;
+    let closed = observe_rendered_layout(browser)?;
+    assert_eq!(closed["appTimeOrigin"], before["appTimeOrigin"]);
+    assert_eq!(
+        browser.browser_evaluate_json(
+            r#"document.querySelector('[data-fission-sidebar-toggle]').getAttribute('aria-expanded')"#
+        )?,
+        "false"
+    );
     Ok(())
 }
 
@@ -283,6 +346,7 @@ fn mobile_list_opens_a_working_app_and_discloses_details_without_resetting_it() 
     let narrow = observe_rendered_layout(&browser)?;
     verify_layout(&narrow, 320, 568);
     assert_eq!(narrow["appTimeOrigin"], layout["appTimeOrigin"]);
+    verify_navigation_menu(&browser, &narrow)?;
     screenshot_if_requested(&browser, "showcase-mobile-320")?;
     tap_visible(&browser, r#"[data-fission-semantics="showcase-back"] a"#)?;
     verify_mobile_list(&browser)?;

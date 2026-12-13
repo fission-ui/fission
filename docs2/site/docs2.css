@@ -929,26 +929,53 @@ details:not([open]) > :not(summary) { display: none !important; }
 }
 [data-fission-semantics="playground-preview"] iframe { display: block; width: 100% !important; min-height: 520px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 
-@media (max-width: 1180px) {
-  [data-fission-semantics="site-desktop-nav"] { display: none !important; }
-  .fission-site-sidebar-toggle { display: inline-flex !important; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-  [data-fission-semantics="site-mobile-menu"] { order: 5; flex: 1 0 100%; padding: 10px 0; border-top: 1px solid var(--line); }
-  [data-fission-semantics="site-mobile-menu"] a { display: flex; min-height: 44px; padding-inline: 10px; color: var(--ink); text-decoration: none; }
-  [data-fission-semantics="site-mobile-menu"] a .fission-site-text-run { color: inherit !important; text-decoration: none !important; }
+/* Switch the entire header together, before the desktop links need to wrap.
+   The menu overlays the page so opening it never resizes the running app. */
+@media (max-width: 78rem) {
+  [data-fission-semantics="site-primary-nav"],
+  [data-fission-semantics="site-header-cta"],
+  [data-fission-semantics="site-github-link"] { display: none !important; }
+  [data-fission-semantics="site-header"] .fission-site-sidebar-toggle {
+    display: inline-flex;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  [data-fission-semantics="site-mobile-menu"] {
+    position: absolute;
+    top: 100%;
+    inset-inline-end: var(--gutter);
+    width: min(21rem, calc(100% - 2 * var(--gutter)));
+    max-height: calc(100vh - var(--header) - 8px);
+    max-height: calc(100dvh - var(--header) - 8px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 10px 24px rgb(21 34 52 / 12%);
+  }
+  [data-fission-semantics="site-mobile-menu"] a { display: flex; padding-inline: 10px; }
+  [data-fission-semantics="site-mobile-menu"] a:hover { background: var(--blue-soft); }
   html.fission-site-sidebar-open [data-fission-semantics="site-mobile-menu"] { display: block !important; }
+}
+@media (max-width: 1180px) {
   [data-fission-semantics="goal-shell"] > * { grid-template-columns: minmax(190px, 220px) minmax(0, 1fr); }
   [data-fission-semantics="goal-shell"] > .fission-site-row > :last-child { display: none; }
   [data-fission-semantics="home-goals"] > * > :nth-child(2) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 900px) {
-  [data-fission-semantics="site-header"] > * { flex-wrap: wrap !important; }
+/* The site shell hides the search label at this width. Keep its icon and
+   accessible name without showing a desktop shortcut on its own. */
+@media (max-width: 960px) {
   [data-fission-semantics="site-header"] > * > :nth-child(2) { display: none !important; }
-  .fission-site-sidebar-toggle { margin-left: auto; }
-  [data-fission-semantics="site-primary-nav"] { display: none !important; }
-  [data-fission-semantics="site-header-cta"] { display: none !important; }
-  [data-fission-semantics="site-github-link"] { display: none !important; }
-  [data-fission-semantics="site-search-trigger"] { min-width: 44px; }
+  .fission-site-sidebar-toggle { margin-inline-start: auto; }
   [data-fission-search-trigger] { min-width: 44px; }
+  [data-fission-semantics="site-header"] [data-fission-search-trigger] > .fission-site-row > :not(:first-child) { display: none; }
+}
+@media (max-width: 900px) {
   [data-fission-semantics="home-hero"] > *,
   [data-fission-semantics="home-browser"] > *,
   [data-fission-semantics="home-compose"] > * > :nth-child(2) { grid-template-columns: minmax(0, 1fr); }
