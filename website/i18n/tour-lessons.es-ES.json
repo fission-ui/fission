@@ -1,0 +1,38 @@
+[
+  {
+    "title": "Empieza con una ventana funcional",
+    "why": "Necesitas <a class=\"link\" href=\"https://rustup.rs/\">Rust y Cargo</a> en tu equipo. Cargo es la herramienta de compilación de Rust. Abre una terminal en tu carpeta de proyectos y ejecuta estos comandos de uno en uno.",
+    "task": "<div class=\"code starter\"><pre>{{setupCommand}}</pre></div><p class=\"copy\">Abre <strong>Inicio y primer archivo</strong> para obtener <code>src/app.rs</code>. Guárdalo y ejecuta <code>cargo run</code>. Empezaremos con un botón que cambia un número. Luego lo usaremos para contar páginas y pantallas.</p>",
+    "button": "Inicio y primer archivo",
+    "next": "Calcular el precio →",
+    "preview": "Proyecto inicial",
+    "tip": "Pulsa «Incrementar». El contador empieza en cero y suma uno con cada pulsación."
+  },
+  {
+    "title": "Calcula el primer presupuesto",
+    "why": "La web y la app cuestan £600 en total, más £45 por página y £80 por pantalla. Empieza con cuatro páginas y tres pantallas. Son £600 + £180 + £240, es decir, <strong>£1,020</strong>.",
+    "task": "<p class=\"copy\">Abre <code>estimate</code> en tu editor. Sustituiremos el contador por <code>Quote</code>, que guarda dos números, y <code>Calculator</code>, que muestra el precio.</p><p class=\"copy\">Elige <strong>Crear los tres archivos</strong>, guárdalos y vuelve a ejecutar <code>cargo run</code>. Deberías ver el presupuesto sin botones.</p>",
+    "button": "Crear los tres archivos",
+    "next": "Añadir un botón →",
+    "preview": "Tu primer presupuesto",
+    "tip": "Este es el resultado esperado. Las cantidades no cambiarán hasta que añadamos un botón."
+  },
+  {
+    "title": "Deja que el cliente añada una pantalla",
+    "why": "El presupuesto incluía tres pantallas. Ahora el cliente quiere una cuarta. Podríamos cambiar el número en Rust y recompilar la app cada vez que cambie de idea. Mejor le damos un botón.",
+    "task": "<p class=\"copy\">En <code>src/app.rs</code> añadiremos un botón que suma uno a <code>screens</code>. Fission actualiza la vista y nuestra fórmula calcula el nuevo precio.</p><p class=\"copy\">Ejecuta <code>cargo run</code> y pulsa <strong>Add screen</strong>. El número de páginas debe seguir en cuatro.</p>",
+    "button": "Añadir botón a app.rs",
+    "next": "Completar los controles →",
+    "preview": "Un botón que funciona",
+    "tip": "Pulsa «Añadir pantalla». La cuarta pantalla suma £80. El total debe ser £1,100."
+  },
+  {
+    "title": "Deja que cambie ambas cantidades",
+    "why": "¿Y si el cliente ya no quiere la pantalla de inicio de sesión y pide una página de contacto en su lugar? Debe poder quitar una pantalla y añadir una página sin empezar de nuevo.",
+    "task": "<p class=\"copy\">Sustituye <code>src/app.rs</code> por última vez. Esta versión coloca dos botones uno junto al otro y añade <strong>Reset</strong> para recuperar el presupuesto inicial.</p><p class=\"copy\">Ejecuta <code>cargo run</code>. Con el total en £1,020, añade una página. Deberías ver <strong>£1,065</strong>.</p>",
+    "button": "Terminar app.rs",
+    "next": "Probar los botones →",
+    "preview": "Calculadora terminada",
+    "tip": "Prueba a añadir una pantalla, quitarla y añadir una página. «Restablecer» recupera el total inicial de £1,020."
+  }
+]

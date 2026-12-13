@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs2/site/assets/img/fission-mark.svg" alt="Fission" width="72" />
+  <img src="website/site/assets/img/fission-mark.svg" alt="Fission" width="72" />
 </p>
 
 <h1 align="center">Fission</h1>
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://fission.rs/showcase/interactive-canvas/"><img src="docs2/site/assets/img/examples/interactive-canvas.png" alt="Pipeline: edit and preview a connected flow in Fission" width="100%" /></a>
+  <a href="https://fission.rs/showcase/interactive-canvas/"><img src="website/site/assets/img/examples/interactive-canvas.png" alt="Pipeline: edit and preview a connected flow in Fission" width="100%" /></a>
 </p>
 
 ---
@@ -159,7 +159,7 @@ All seven use Compose. The [regression fixtures](tests/README.md) exercise the
 framework itself, including galleries, platform hosts and embedded surfaces.
 
 The documentation site at [fission.rs](https://fission.rs) is itself a Fission static site; its
-source is in [`docs2`](docs2).
+source is in [`website`](website).
 
 ## Learn more
 

@@ -1,0 +1,2595 @@
+/* This route uses the static renderer's native semantic nodes as its layout
+   boundaries. Let the intermediate Fission flex and text wrappers inherit the
+   responsive type scale rather than imposing the native viewport's geometry. */
+html {
+  scroll-behavior: auto;
+  scroll-padding: 0;
+}
+.fission-site-root {
+  font-family: inherit;
+}
+.fission-site-root div.fission-site-node:not(.fission-site-semantics),
+.fission-site-root nav > .fission-site-row,
+.fission-site-tour-nav nav {
+  display: contents !important;
+}
+.fission-site-root .fission-site-rich-text,
+.fission-site-root .fission-site-text-run {
+  color: inherit !important;
+  background: transparent;
+  font: inherit !important;
+  letter-spacing: inherit !important;
+  white-space: normal !important;
+  text-decoration: inherit;
+  overflow-wrap: inherit;
+  text-align: inherit;
+}
+.fission-site-root .fission-site-rich-text {
+  display: contents;
+}
+.fission-site-root main :is(h1, h2, h3) {
+  font-family: inherit;
+}
+.fission-site-root :is(section, .fission-site-heading-1, .fission-site-heading-2, .fission-site-heading-3) {
+  scroll-margin: 0;
+}
+.fission-site-root .fission-site-footer {
+  color: inherit;
+  background: none;
+  border: none;
+  padding-inline: 0;
+}
+.fission-site-root .fission-site-footer a,
+.fission-site-root .fission-site-footer a .fission-site-text-run {
+  color: inherit !important;
+}
+.fission-site-root .fission-site-footer > .fission-site-row > .fission-site-box {
+  display: block !important;
+}
+.fission-site-root .fission-site-footer .fission-site-text-run {
+  color: inherit !important;
+}
+.fission-site-root .fission-site-tour-nav nav > .fission-site-row > :last-child {
+  flex: 0 0 auto;
+}
+.fission-site-root .fission-site-tour-routebar nav {
+  flex-wrap: nowrap;
+}
+.fission-site-root .fission-site-tour-lead:not([data-copy]):not([data-fission-semantics$=':try']) {
+  display: none;
+}
+.fission-site-root
+  :is(#invitation, [data-copy='2'] .fission-site-tour-copy)
+  .fission-site-text-run:nth-child(even) {
+  font-weight: 620 !important;
+  color: var(--ink) !important;
+}
+:root {
+  --ink: #121528;
+  --mid: #50576a;
+  --blue: #314bea;
+  --violet: #6544d8;
+  --rule: #dfe3ed;
+  --mono: DM, ui-monospace, monospace;
+  --paper: #fbfbfe;
+  --edge: clamp(24px, 6.1vw, 110px);
+  --elev: 0 12px 48px #2335730e, 0 2px 6px #11265f09;
+  --wrap: 1320px;
+  --pad: clamp(26px, 3vw, 56px);
+  --lav: #edeeff;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+pre,
+figure,
+ol {
+  margin: 0;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    16px/1.5 Space,
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a,
+button,
+select {
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+}
+button,
+select {
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button:focus-visible,
+select:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid #fc692d;
+  outline-offset: 4px;
+}
+a:hover,
+:is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ):hover {
+  color: var(--blue);
+}
+::selection {
+  background: #c9d2ff;
+  color: #0c164d;
+}
+[hidden] {
+  display: none !important;
+}
+.fission-site-tour-skip a {
+  position: absolute;
+  background: white;
+  left: 8px;
+  top: -150px;
+  padding: 12px;
+  z-index: 10;
+}
+.fission-site-tour-skip a:focus {
+  top: 12px;
+}
+:is(
+  .fission-site-tour-nav,
+  .fission-site-tour-stage,
+  .fission-site-tour-routebar,
+  .fission-site-tour-cases,
+  .fission-site-tour-teaser,
+  .fission-site-footer
+) {
+  width: min(calc(100% - 2 * var(--edge)), var(--wrap));
+  margin-inline: auto;
+}
+#start {
+  position: relative;
+}
+.fission-site-tour-pin {
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 87% 45%, #ededff88, transparent 58%), #fbfbfe;
+}
+.is-sticky #start {
+  height: calc(100svh + var(--run));
+}
+.is-sticky .fission-site-tour-pin {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+}
+.fission-site-tour-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2.6vw, 48px);
+  min-height: clamp(68px, 9vh, 96px);
+  border-bottom: 1px solid var(--rule);
+  font-size: 15px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.fission-site-tour-nav a[href='#start'] {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+}
+.fission-site-tour-nav a[href='#start']::before {
+  content: '';
+  height: 34px;
+  width: 34px;
+  margin-left: -4px;
+  background: center/contain no-repeat url(../img/fission-mark.svg);
+}
+.fission-site-tour-nav [data-fission-client-action='guide:start'],
+:is(.solid, .fission-site-tour-cta button:where(:first-child)),
+:is(
+  .light,
+  .fission-site-tour-cases :where(.fission-site-tour-intro a),
+  button[data-fission-client-action='guide:download']
+),
+.fission-site-tour-teaser a {
+  display: inline-flex;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+  padding: 13px 20px;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 650;
+  border-radius: 10px;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+.fission-site-tour-nav [data-fission-client-action='guide:start'] {
+  background: var(--ink);
+  color: #fff;
+  font-size: 14px;
+  padding: 11px 17px;
+}
+:is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+  background: #334de4;
+  color: white;
+  box-shadow: 0 3px 6px #3a48a423;
+}
+.fission-site-tour-nav [data-fission-client-action='guide:start']:hover,
+:is(.solid, .fission-site-tour-cta button:where(:first-child)):hover {
+  background: #2333bb;
+  color: #fff;
+}
+:is(
+  .light,
+  .fission-site-tour-cases :where(.fission-site-tour-intro a),
+  button[data-fission-client-action='guide:download']
+) {
+  border: 1px solid #ccd1e2;
+  background: #fff;
+}
+:is(
+    .light,
+    .fission-site-tour-cases :where(.fission-site-tour-intro a),
+    button[data-fission-client-action='guide:download']
+  ):hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.arrow {
+  font: 1.25em/1 Arial;
+}
+.fission-site-tour-stage {
+  display: grid;
+  grid-template-columns: 0.98fr 1.02fr;
+  gap: clamp(26px, 5vw, 88px);
+  align-items: center;
+  flex: 1;
+  padding-block: clamp(30px, 5.5vh, 84px);
+}
+.fission-site-tour-lead {
+  max-width: 620px;
+}
+.fission-site-tour-kicker,
+.fission-site-tour-over,
+.over,
+:is(.cap, .fission-site-tour-cap),
+.smalltag {
+  font: 400 12px/1.4 var(--mono);
+  letter-spacing: 0.07em;
+  color: var(--blue);
+  text-transform: uppercase;
+}
+.fission-site-tour-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: clamp(15px, 2.4vh, 30px);
+}
+.fission-site-tour-kicker::before {
+  content: '';
+  width: 24px;
+  height: 2px;
+  background: currentColor;
+}
+
+main h1,
+main h2,
+main h3,
+.guideBody :is(h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.055em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(54px, min(5.5vw, 9.3vh), 90px);
+  line-height: 1.01;
+}
+.fission-site-root h1 .fission-site-text-run:last-child {
+  color: var(--blue) !important;
+  font-style: normal;
+}
+h2 {
+  font-size: clamp(44px, min(4.5vw, 7.6vh), 74px);
+}
+h3 {
+  font-size: 28px;
+}
+:is(.copy, .fission-site-tour-copy) {
+  max-width: 50ch;
+  font-size: clamp(17px, 1.35vw, 22px);
+  line-height: 1.5;
+  margin: clamp(16px, 2.4vh, 30px) 0;
+  color: var(--mid);
+  letter-spacing: -0.015em;
+}
+.fission-site-tour-cta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 24px;
+}
+:is(
+  .link,
+  .fission-site-tour-cta
+    :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+  .fission-site-tour-under :is(button, a)
+) {
+  font-weight: 600;
+  color: #3a48b6;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+}
+.small {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  color: var(--mid);
+}
+.fission-site-tour-under {
+  margin-top: 19px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
+}
+.fission-site-tour-example {
+  position: relative;
+  display: grid;
+  align-content: center;
+  isolation: isolate;
+  padding: 4px 0;
+}
+.fission-site-tour-example:before {
+  content: '';
+  position: absolute;
+  inset: -6% -7%;
+  background: radial-gradient(#9ca1db88 0.85px, transparent 1px) 0 0/14px 14px;
+  mask-image: radial-gradient(closest-side, #000 74%, transparent);
+  z-index: -1;
+}
+:is(.demo, .fission-site-tour-quote) {
+  background: #fff;
+  box-shadow:
+    0 12px 50px #24285f10,
+    0 30px 60px -24px #3839ad29;
+  max-width: 570px;
+  width: 95%;
+  margin-inline: auto;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid #dfe0ef;
+}
+:is(.bar, .fission-site-tour-bar) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--rule);
+}
+:is(.bar, .fission-site-tour-bar) :is(.cap, .fission-site-tour-cap) {
+  font: 400 11px/1.5 var(--mono);
+  letter-spacing: 0.04em;
+  color: #626679;
+}
+:is(.appmark, .fission-site-tour-appmark) {
+  letter-spacing: -0.05em;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 680;
+  font-size: 16px;
+}
+.tiles {
+  display: flex;
+  transform: skewX(-19deg);
+  gap: 2px;
+  align-items: end;
+  margin: 0 3px;
+}
+.tiles b {
+  height: 14px;
+  width: 5px;
+  background: #563cec;
+}
+.tiles b:nth-child(2) {
+  height: 20px;
+  background: #8064fc;
+}
+.tiles b:last-child {
+  height: 10px;
+  background: #a392fc;
+}
+.fission-site-tour-app {
+  padding: clamp(20px, 3.8vh, 38px) var(--pad) 0;
+}
+.fission-site-tour-app h3 {
+  font-size: clamp(23px, 2vw, 32px);
+  line-height: 1.22;
+}
+.fission-site-tour-byline {
+  margin: 5px 0 12px;
+  color: var(--mid);
+  font-size: 14px;
+}
+.fission-site-tour-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-block: clamp(13px, 2.3vh, 24px);
+}
+.fission-site-tour-item[data-fission-semantics$=':screens'] {
+  border-top: 1px solid #eaebf1;
+}
+.fission-site-tour-item::before {
+  content: '';
+  width: 37px;
+  height: 37px;
+  background: center/contain no-repeat url(pages.svg);
+}
+[data-fission-semantics='site-tour-item:screens']::before {
+  background-image: url(screens.svg);
+}
+.fission-site-tour-item .fission-site-tour-name {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+}
+.fission-site-tour-name .fission-site-tour-label {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.fission-site-tour-name .fission-site-tour-rate {
+  color: var(--mid);
+  font-size: 13px;
+}
+
+.fission-site-tour-stepper {
+  display: flex;
+  align-items: center;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.fission-site-tour-stepper .fission-site-anchor {
+  text-align: center;
+  width: 42px;
+}
+.fission-site-tour-stepper button,
+.iconbtn {
+  text-align: center;
+  border-radius: 11px;
+  width: 42px;
+  height: 42px;
+  background: #eff1fb;
+  color: #2e3dac;
+  font: 23px/1 Arial;
+}
+.fission-site-tour-stepper [data-fission-client-action='count:screens:1'] {
+  background: var(--blue);
+  color: white;
+}
+.fission-site-tour-stepper button:not(:disabled):hover,
+.iconbtn:not(:disabled):hover {
+  background: #121528;
+  color: white;
+}
+.fission-site-tour-amount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 9px 0 0;
+  background: #f0f2ff;
+  color: #141940;
+  border-top: 1px solid #e1e3fa;
+  padding: 17px var(--pad);
+}
+.fission-site-tour-amount .fission-site-tour-total-label {
+  font-weight: bold;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+[id='total'] {
+  font-size: clamp(34px, 3.8vw, 58px);
+  letter-spacing: -0.066em;
+  font-weight: 650;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.fission-site-tour-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 54px;
+  padding: 8px var(--pad);
+  color: #4b5271;
+  font-size: 14px;
+}
+.fission-site-tour-hint button {
+  font-weight: 650;
+  color: #3845c3;
+  min-height: 38px;
+}
+.fission-site-tour-hint [id='hint'] {
+  font-size: 13px;
+}
+
+[id='caption'] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  margin-top: 18px;
+  color: #565c76;
+  font-size: 13px;
+  font-weight: 450;
+}
+[id='caption'] a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fission-site-tour-routebar {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2.4vw, 36px);
+  padding-bottom: clamp(20px, 4.2vh, 60px);
+}
+.fission-site-tour-routebar nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  flex: 1;
+}
+.fission-site-tour-routebar nav button {
+  display: flex;
+  gap: 11px;
+  align-items: baseline;
+  color: #5a6077;
+  line-height: 1.35;
+  position: relative;
+  text-align: left;
+  padding-block: 16px 10px;
+  letter-spacing: -0.02em;
+  font-weight: 560;
+}
+.fission-site-tour-routebar nav button:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  border-radius: 4px;
+  background: #dfe3ef;
+}
+.fission-site-tour-routebar nav .fission-site-tour-number {
+  font: 400 12px var(--mono);
+  letter-spacing: 0;
+}
+.fission-site-tour-routebar nav .active,
+.fission-site-tour-routebar nav button:hover {
+  color: var(--blue);
+}
+.fission-site-tour-routebar nav .active:before {
+  background: var(--blue);
+}
+.fission-site-tour-routebar nav button:hover:not(.active):before {
+  background: #a6afea;
+}
+.fission-site-tour-routebar a {
+  padding: 10px 0 0;
+  text-align: right;
+  font-size: 14px;
+  color: #515970;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fission-site-tour-routebar a::after {
+  content: '';
+  width: 24px;
+  height: 24px;
+  background: center/contain no-repeat url(more.svg);
+}
+:is(.code, [id='checkCommand']) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.6 var(--mono);
+  color: #e5e9fe;
+  background: #171931;
+  padding: 20px 24px;
+  text-align: left;
+  border-radius: 14px;
+}
+:is(.code, [id='checkCommand']) i {
+  color: #baa7ff;
+  font-style: normal;
+}
+:is(.code, [id='checkCommand']) b {
+  color: #85e7db;
+  font-weight: 400;
+}
+:is(.code, [id='checkCommand']) .muted {
+  color: #b4b8db;
+}
+:is(.code, [id='checkCommand']) + .fission-site-tour-under {
+  margin-top: 14px;
+}
+.codeTitle {
+  font: 13px var(--mono);
+  color: #b5bcdf;
+  border-bottom: 1px solid #373b55;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+
+.targets {
+  padding: clamp(20px, 3vw, 32px);
+}
+.outputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+.outputs button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  background: #f8f9fd;
+  border: 1px solid #e1e3ee;
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-height: 64px;
+  color: #1b2145;
+  line-height: 1.2;
+  font-size: 16px;
+  font-weight: 650;
+}
+.outputs button[aria-pressed='true'] {
+  border-color: #324fe2;
+  background: #eff1ff;
+  color: #2437bf;
+  box-shadow: inset 0 0 0 1px #324fe2;
+}
+.outputs button:hover {
+  border-color: var(--blue);
+}
+.outputs button span {
+  font: 12px var(--mono);
+  letter-spacing: -0.03em;
+  color: #51597b;
+  margin-top: 5px;
+}
+.cmd {
+  font: 14px/1.65 var(--mono);
+  overflow-wrap: anywhere;
+  background: #13152b;
+  color: #fff;
+  padding: 19px;
+  border-radius: 10px;
+}
+.cmd pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 6.6em;
+}
+.cmdSwitch {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid #444969;
+  margin-bottom: 12px;
+}
+.cmdSwitch button {
+  font:
+    560 14px/1.5 Space,
+    sans-serif;
+  padding: 0 0 7px;
+  border-bottom: 2px solid transparent;
+  color: #c5c6e4;
+}
+.cmdSwitch button[aria-pressed='true'] {
+  color: white;
+  border-color: #96aaff;
+}
+.cmdSwitch
+  :is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ) {
+  margin-left: auto;
+  color: #c5c6e4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 440px) {
+  .cmdSwitch {
+    gap: 9px;
+  }
+  .cmdSwitch button {
+    font-size: 12px;
+  }
+}
+
+.flow {
+  list-style: none;
+  padding: 0;
+  counter-reset: stages;
+  display: grid;
+  gap: 26px;
+  margin: 26px 0 10px;
+}
+.flow li {
+  display: flex;
+  gap: 17px;
+  position: relative;
+  align-items: flex-start;
+}
+.flow li > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.flow li:before {
+  display: grid;
+  place-items: center;
+  content: counter(stages, decimal-leading-zero);
+  counter-increment: stages;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #eef1ff;
+  color: #3649c4;
+  font: 15px var(--mono);
+}
+.flow li:not(:last-child):after {
+  position: absolute;
+  content: '';
+  border-inline-start: 1px dashed #b5c3ef;
+  left: 19px;
+  top: 42px;
+  bottom: -22px;
+}
+.flow li b {
+  font-size: 18px;
+  line-height: 1.3;
+}
+.flow code,
+.file {
+  font: 14px/1.5 var(--mono);
+  color: #4d5575;
+  overflow-wrap: anywhere;
+}
+.flow .small {
+  max-width: 35ch;
+}
+select {
+  appearance: auto;
+  padding: 7px 12px;
+  border: 1px solid #cdd2ee;
+  border-radius: 8px;
+  max-width: 60%;
+  font-size: 15px;
+  font-weight: 600;
+  background: white;
+  color: #263299;
+}
+.fission-site-tour-cases {
+  padding: clamp(64px, 9vw, 142px) 0;
+}
+.fission-site-tour-cases h2,
+.fission-site-tour-teaser h2 {
+  margin-block: 14px 18px;
+}
+.fission-site-tour-cases {
+  display: grid;
+  grid-template-columns: 0.94fr 1.06fr;
+  gap: clamp(28px, 6.6vw, 120px);
+  align-items: center;
+}
+.fission-site-tour-cases h2 {
+  max-width: 16ch;
+}
+[id='built'] {
+  background: #fff;
+  border-block: 1px solid var(--rule);
+}
+.fission-site-tour-list {
+  border-top: 1px solid #d6dae7;
+}
+.fission-site-tour-list a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-block: 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.fission-site-tour-list .fission-site-tour-product {
+  flex: 1;
+}
+.fission-site-tour-list .fission-site-tour-nameplate {
+  font-size: clamp(20px, 1.8vw, 26px);
+  font-weight: 620;
+  letter-spacing: -0.04em;
+}
+.fission-site-tour-list .fission-site-tour-summary {
+  color: var(--mid);
+  font-size: 15px;
+  margin-top: 2px;
+}
+.fission-site-tour-list a::after {
+  color: var(--blue);
+  font-size: 25px;
+  align-self: start;
+  margin-top: 4px;
+}
+[id='wrap'] {
+  background: #191935;
+  color: white;
+  overflow: hidden;
+}
+.fission-site-tour-teaser {
+  padding-block: clamp(60px, 8vw, 132px);
+  display: grid;
+  grid-template-columns: 1fr 0.8fr;
+  gap: 30px;
+}
+.fission-site-tour-teaser :is(.copy, .fission-site-tour-copy) {
+  color: #dfdff8;
+  font-size: 18px;
+}
+.fission-site-tour-teaser .fission-site-tour-over {
+  color: #c3bffe;
+}
+.fission-site-tour-stat {
+  align-self: center;
+  text-align: center;
+  position: relative;
+  isolation: isolate;
+}
+.fission-site-tour-stat .fission-site-tour-value {
+  display: block;
+  color: #a8ffcb;
+  font-size: clamp(140px, 16vw, 280px);
+  letter-spacing: -0.105em;
+  line-height: 1;
+  font-weight: 650;
+  margin-right: 0.09em;
+}
+.fission-site-tour-stat .fission-site-tour-units {
+  display: inline;
+  font: 16px/1.5 var(--mono);
+  color: #e3ddfe;
+}
+.fission-site-tour-stat:before {
+  content: '';
+  position: absolute;
+  aspect-ratio: 1;
+  width: 123%;
+  background: repeating-radial-gradient(circle, #7068f579 0 1px, transparent 1.5px 16px);
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: -1;
+  mask-image: radial-gradient(closest-side, transparent 28%, #000 55%, transparent 100%);
+}
+.fission-site-tour-teaser a {
+  background: #aaffcc;
+  color: #161932;
+}
+.fission-site-tour-teaser a:hover {
+  color: #131439;
+  background: #dcffeb;
+}
+.fission-site-footer {
+  padding-block: 32px;
+  display: flex;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.fission-site-footer > .fission-site-row > .fission-site-box {
+  color: var(--mid);
+  margin-right: auto;
+}
+
+@media (min-width: 1021px) and (max-height: 790px) {
+  .fission-site-tour-nav {
+    min-height: 64px;
+  }
+  .fission-site-tour-stage {
+    padding-block: 26px;
+  }
+  :is(.bar, .fission-site-tour-bar) {
+    padding-block: 11px;
+  }
+  :is(.code, [id='checkCommand']) {
+    font-size: 13px;
+    padding: 15px 20px;
+  }
+  .fission-site-tour-app {
+    padding-top: 24px;
+  }
+  .fission-site-tour-item {
+    padding-block: 14px;
+  }
+  .targets {
+    padding: 24px 28px;
+  }
+  .fission-site-tour-cta {
+    margin-top: 20px;
+  }
+  :is(.copy, .fission-site-tour-copy) {
+    margin: 16px 0;
+    font-size: 18px;
+  }
+  .fission-site-tour-lead h2 {
+    font-size: clamp(41px, 4vw, 55px);
+  }
+  .fission-site-tour-kicker {
+    margin-bottom: 16px;
+  }
+  .fission-site-tour-lead h1 {
+    font-size: clamp(56px, 5.1vw, 76px);
+  }
+  .fission-site-tour-amount {
+    padding-block: 14px;
+  }
+  [id='total'] {
+    font-size: 38px;
+  }
+  .fission-site-tour-routebar {
+    padding-bottom: 22px;
+  }
+  .flow {
+    gap: 20px;
+  }
+  .flow li b {
+    font-size: 17px;
+  }
+}
+@media (max-width: 1120px) {
+  :root {
+    --edge: 4.7vw;
+    --pad: 25px;
+  }
+  .fission-site-tour-stage {
+    grid-template-columns: 1fr 1.07fr;
+    gap: 3vw;
+  }
+  .fission-site-tour-example :is(.demo, .fission-site-tour-quote) {
+    width: 98%;
+  }
+  .fission-site-tour-item {
+    gap: 10px;
+  }
+  .fission-site-tour-app .fission-site-tour-name .fission-site-tour-label {
+    font-size: 16px;
+  }
+  .outputs button {
+    font-size: 14px;
+    padding: 10px;
+  }
+  .fission-site-tour-routebar nav button {
+    font-size: 15px;
+    gap: 6px;
+  }
+  .fission-site-tour-nav {
+    font-size: 14px;
+  }
+  .fission-site-tour-routebar a {
+    font-size: 13px;
+  }
+  .fission-site-tour-routebar a [id='scrollLabel'] {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
+  .fission-site-tour-nav a[href='#wrap'] {
+    display: none;
+  }
+  .fission-site-tour-stage {
+    grid-template-columns: 1fr;
+    gap: 32px;
+    max-width: 660px;
+  }
+  .fission-site-tour-lead {
+    max-width: 100%;
+  }
+  :is(.copy, .fission-site-tour-copy) {
+    max-width: 55ch;
+    margin: 15px 0 18px;
+    font-size: 18px;
+  }
+  h1,
+  h2 {
+    font-size: clamp(38px, 7vw, 58px);
+  }
+  h1 br {
+    display: none;
+  }
+  .fission-site-tour-lead h1 {
+    max-width: 16ch;
+  }
+  .fission-site-tour-lead h2 {
+    max-width: 19ch;
+  }
+  :is(.demo, .fission-site-tour-quote),
+  .fission-site-tour-example :is(.demo, .fission-site-tour-quote) {
+    width: 100%;
+    max-width: 100%;
+  }
+  .fission-site-tour-cases {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .fission-site-tour-cases h2 {
+    max-width: 100%;
+  }
+  .fission-site-tour-teaser {
+    grid-template-columns: 1fr;
+  }
+  .fission-site-tour-stat {
+    grid-row: 1;
+  }
+  .fission-site-tour-stat .fission-site-tour-value {
+    font-size: 140px;
+  }
+  .fission-site-tour-stat:before {
+    width: min(440px, 100%);
+  }
+  [id='caption'] {
+    margin-top: 12px;
+  }
+  .fission-site-tour-nav {
+    min-height: 68px;
+  }
+  .fission-site-tour-cta {
+    margin-top: 16px;
+  }
+  .fission-site-tour-under {
+    margin-top: 14px;
+  }
+  :is(.bar, .fission-site-tour-bar) {
+    padding: 12px 20px;
+  }
+  .fission-site-tour-kicker {
+    margin-bottom: 12px;
+  }
+}
+:not(.is-sticky) > body .fission-site-tour-pin {
+  min-height: 0;
+}
+html:not(.is-sticky) .fission-site-tour-stage {
+  flex: none;
+  padding-block: 28px 40px;
+}
+html:not(.is-sticky) .fission-site-tour-routebar {
+  order: -1;
+  padding: 20px 0 0;
+  max-width: 660px;
+}
+html:not(.is-sticky) .fission-site-tour-nav {
+  order: -2;
+}
+html:not(.is-sticky) .fission-site-tour-routebar a {
+  display: none;
+}
+html:not(.is-sticky) .fission-site-tour-routebar nav {
+  gap: 6px;
+}
+html:not(.is-sticky) .fission-site-tour-routebar nav button {
+  padding: 11px 0 6px;
+}
+@media (max-width: 650px) {
+  :root {
+    --edge: 5.1vw;
+    --pad: 21px;
+  }
+  .fission-site-tour-nav a[href='#start'] {
+    font-size: 23px;
+    gap: 3px;
+  }
+  .fission-site-tour-nav a[href='#start']::before {
+    width: 29px;
+    height: 29px;
+  }
+  .fission-site-tour-nav :is(a[href$='showcase/'],a[href='#built'],a[href^='https://github.com/'])
+  {
+    display: none;
+  }
+  .fission-site-tour-nav {
+    gap: 16px;
+    min-height: 60px;
+  }
+  .fission-site-tour-nav [data-fission-client-action='guide:start'] {
+    font-size: 13px;
+    padding: 9px 13px;
+    border-radius: 8px;
+    gap: 6px;
+  }
+  .fission-site-tour-kicker {
+    font-size: 11px;
+  }
+  .fission-site-tour-kicker:before {
+    width: 16px;
+  }
+  .fission-site-tour-stage {
+    gap: 24px;
+  }
+  :is(.copy, .fission-site-tour-copy) {
+    font-size: 16px;
+    max-width: 46ch;
+    line-height: 1.45;
+  }
+  html:not(.is-sticky) .fission-site-tour-stage {
+    padding-top: 20px;
+  }
+  /* “Empaquetar” needs more room than “Crear” on narrow screens. */
+  html:lang(es) .fission-site-tour-routebar nav {
+    grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  }
+  .fission-site-tour-routebar nav .fission-site-tour-number {
+    font-size: 10px;
+    display: none;
+  }
+  .fission-site-tour-routebar nav button {
+    font-size: clamp(11px, 3.35vw, 14px);
+    justify-content: center;
+    letter-spacing: -0.03em;
+  }
+  :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+  :is(
+    .light,
+    .fission-site-tour-cases :where(.fission-site-tour-intro a),
+    button[data-fission-client-action='guide:download']
+  ),
+  .fission-site-tour-teaser a {
+    font-size: 14px;
+    min-height: 42px;
+    padding: 11px 15px;
+    gap: 6px;
+  }
+  .fission-site-tour-cta {
+    gap: 10px;
+  }
+  .fission-site-tour-under {
+    font-size: 13px;
+  }
+  .fission-site-tour-app {
+    padding-top: 18px;
+  }
+  .fission-site-tour-app h3 {
+    font-size: 23px;
+  }
+  .fission-site-tour-hint {
+    min-height: 48px;
+    gap: 6px;
+  }
+  .fission-site-tour-hint,
+  .fission-site-tour-hint [id='hint'] {
+    font-size: 12px;
+  }
+  :is(.bar, .fission-site-tour-bar) {
+    padding: 10px var(--pad);
+  }
+  :is(.appmark, .fission-site-tour-appmark) {
+    font-size: 14px;
+  }
+  :is(.bar, .fission-site-tour-bar) :is(.cap, .fission-site-tour-cap) {
+    font-size: 10px;
+  }
+  .fission-site-tour-byline {
+    font-size: 13px;
+    margin: 6px 0 4px;
+  }
+  .fission-site-tour-amount {
+    padding-block: 13px;
+  }
+  .fission-site-tour-amount .fission-site-tour-total-label {
+    font-size: 14px;
+  }
+  .fission-site-tour-item {
+    padding: 13px 0;
+  }
+  .fission-site-tour-item::before {
+    width: 30px;
+    height: 30px;
+  }
+  .fission-site-tour-stepper button {
+    width: 38px;
+    height: 38px;
+  }
+  .fission-site-tour-stepper .fission-site-anchor {
+    width: 31px;
+  }
+  .fission-site-tour-item .fission-site-tour-name .fission-site-tour-label {
+    font-size: 15px;
+  }
+  .outputs button {
+    font-size: 14px;
+    padding: 9px 8px;
+    min-height: 60px;
+  }
+  .outputs {
+    gap: 6px;
+  }
+  .outputs button span {
+    font-size: 11px;
+  }
+
+  .cmd,
+  :is(.code, [id='checkCommand']) {
+    font-size: 12px;
+    line-height: 1.65;
+    padding: 14px;
+  }
+  .flow {
+    gap: 21px;
+  }
+  .flow li b {
+    font-size: 16px;
+  }
+  .flow .small {
+    font-size: 13px;
+  }
+  .fission-site-tour-list a {
+    padding: 16px 0;
+  }
+  .fission-site-tour-list .fission-site-tour-summary {
+    font-size: 14px;
+  }
+  .fission-site-tour-teaser :is(.copy, .fission-site-tour-copy) {
+    font-size: 16px;
+  }
+  [id='caption'] {
+    font-size: 12px;
+    line-height: 1.3;
+  }
+}
+@media (max-width: 385px) {
+  .fission-site-tour-nav a[href$='docs/'],
+  .fission-site-tour-item::before {
+    display: none;
+  }
+  h1,
+  h2 {
+    font-size: 35px;
+  }
+  :root {
+    --pad: 16px;
+  }
+  .fission-site-tour-item {
+    gap: 4px;
+  }
+  .fission-site-tour-cta {
+    gap: 8px;
+  }
+  .fission-site-tour-cta a,
+  .fission-site-tour-cta button {
+    padding-inline: 11px;
+    font-size: 13px;
+  }
+  [id='total'] {
+    font-size: 30px;
+  }
+  :is(.demo, .fission-site-tour-quote) {
+    border-radius: 16px;
+  }
+  :is(.code, [id='checkCommand']) {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .is-sticky .fission-site-tour-lead:not([hidden]),
+  .is-sticky :is(.demo, .fission-site-tour-quote):not([hidden]) {
+    animation: appear 0.32s ease-out both;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+:is(.code, [id='checkCommand']) pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:is(.code, [id='checkCommand']) summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.is-sticky .fission-site-tour-stage {
+  padding-block: clamp(16px, 2.7vh, 46px);
+}
+@media (max-height: 870px) and (min-width: 921px) {
+  .is-sticky .fission-site-tour-lead h2 {
+    font-size: clamp(37px, 3.8vw, 59px);
+  }
+  .is-sticky .fission-site-tour-app,
+  .is-sticky .targets {
+    padding-top: 22px;
+  }
+  .is-sticky .fission-site-tour-item {
+    padding-block: 14px;
+  }
+  .is-sticky :is(.copy, .fission-site-tour-copy) {
+    margin: 14px 0;
+    font-size: 17px;
+  }
+  :is(.code, [id='checkCommand']) {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .fission-site-tour-amount {
+    padding-block: 13px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    margin-top: 16px;
+  }
+}
+.fission-site-tour-example:before {
+  inset-inline: -3%;
+}
+.cmd {
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+
+@media (max-width: 920px) {
+  .fission-site-tour-example:before {
+    inset-inline: 0;
+  }
+  .fission-site-tour-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fission-site-tour-lead,
+  :is(.demo, .fission-site-tour-quote),
+  .fission-site-tour-example,
+  :is(.code, [id='checkCommand']) {
+    min-width: 0;
+  }
+  .cmd {
+    font-size: 12px;
+  }
+}
+@media (min-width: 921px) and (max-width: 1100px) {
+  :is(.code, [id='checkCommand']) {
+    font-size: 12px;
+    padding: 14px;
+  }
+  .fission-site-tour-lead h1 {
+    font-size: clamp(42px, 5.25vw, 57px);
+  }
+  .is-sticky .fission-site-tour-lead h2 {
+    font-size: 40px;
+  }
+}
+@media (max-width: 650px) {
+  .fission-site-tour-app .fission-site-tour-byline {
+    font-size: 12px;
+  }
+  .fission-site-tour-app h3 {
+    margin-bottom: 5px;
+  }
+}
+:is(.code, [id='checkCommand']) {
+  white-space: normal;
+}
+.fission-site-tour-lead:focus {
+  outline: none;
+}
+@media (max-width: 920px) {
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-lead {
+    display: contents;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) {
+    gap: 14px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    .fission-site-tour-kicker {
+    margin: 0;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    :is(.copy, .fission-site-tour-copy) {
+    margin: 0 0 2px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    :is(.code, [id='checkCommand']) {
+    order: 0;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-cta {
+    order: 3;
+    margin-top: 3px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) [id='caption'] {
+    display: none;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-app {
+    padding-top: 4px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    .fission-site-tour-app
+    :is(h3, .fission-site-tour-byline) {
+    display: none;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    .fission-site-tour-amount {
+    margin-top: 0;
+    padding-block: 9px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-item {
+    padding-block: 9px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-hint {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='2']:not([hidden])) {
+    gap: 16px;
+  }
+
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='2']:not([hidden])) .fission-site-tour-cta {
+    margin-top: 10px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='2']:not([hidden]))
+    :is(.copy, .fission-site-tour-copy) {
+    margin-block: 11px 14px;
+  }
+
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='2']:not([hidden]))
+    :is(.code, [id='checkCommand']) {
+    padding: 10px 14px;
+  }
+}
+@media (min-width: 921px) and (max-width: 1180px) {
+  :is(.code, [id='checkCommand']) {
+    font-size: 12px;
+    padding: 14px;
+  }
+}
+@media (max-width: 360px) {
+  .outputs button {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .cmd {
+    font-size: 11px;
+  }
+}
+.fission-site-tour-teaser {
+  align-items: center;
+  min-height: min(760px, 88svh);
+  padding-block: clamp(54px, 8vw, 108px);
+  position: relative;
+}
+[id='wrap'] {
+  --mint: #a8ffcb;
+  --inkdark: #191935;
+  --soft: #dfdff8;
+  --rings: #7068f579;
+  background: var(--inkdark);
+  transition: background 0.28s;
+}
+.fission-site-tour-teaser :is(.copy, .fission-site-tour-copy),
+.fission-site-tour-stat .fission-site-tour-units,
+.fission-site-tour-teaser .fission-site-tour-over {
+  color: var(--soft);
+}
+.fission-site-tour-teaser h2 {
+  max-width: 16ch;
+}
+.fission-site-tour-stat .fission-site-tour-value {
+  color: var(--mint);
+  line-height: 1.04;
+}
+.fission-site-tour-stat:before {
+  background: repeating-radial-gradient(circle, var(--rings) 0 1px, transparent 1.5px 16px);
+}
+
+.fission-site-tour-teaser a {
+  background: var(--mint);
+}
+
+@media (max-width: 920px) {
+  .fission-site-tour-teaser {
+    gap: 20px;
+    align-content: center;
+    max-width: 650px;
+    min-height: min(780px, 100svh);
+  }
+  .fission-site-tour-teaser h2 {
+    max-width: 22ch;
+  }
+  .fission-site-tour-teaser :is(.copy, .fission-site-tour-copy) {
+    margin: 12px 0;
+  }
+  .fission-site-tour-stat .fission-site-tour-value {
+    font-size: 118px;
+  }
+
+  .fission-site-tour-stat:before {
+    width: min(360px, 100%);
+    pointer-events: none;
+  }
+  .fission-site-tour-stat .fission-site-tour-units {
+    font-size: 13px;
+  }
+}
+@media (max-width: 400px) {
+  .fission-site-tour-teaser .fission-site-tour-over {
+    font-size: 11px;
+  }
+  .fission-site-tour-teaser h2 {
+    font-size: 34px;
+  }
+}
+.fission-site-tour-stat .fission-site-tour-value {
+  letter-spacing: -0.043em;
+  margin-right: 0.04em;
+}
+
+@media (max-width: 920px) {
+  .fission-site-tour-stat:before {
+    width: min(315px, 98%);
+    opacity: 0.65;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [id='wrap'] {
+    transition: none;
+  }
+}
+.fission-site-tour-stage > * {
+  min-width: 0;
+}
+.fission-site-tour-stage h1 {
+  font-size: clamp(48px, min(5vw, 8vh), 76px);
+  max-width: 14ch;
+  line-height: 1.04;
+}
+.fission-site-tour-stage h1 .fission-site-text-run:last-child {
+  display: block;
+}
+.fission-site-tour-stage .fission-site-tour-lead h2 {
+  font-size: clamp(35px, min(3.55vw, 6.2vh), 55px);
+  max-width: 22ch;
+  line-height: 1.06;
+}
+.fission-site-tour-stage :is(.copy, .fission-site-tour-copy) {
+  font-size: clamp(17px, 1.28vw, 20px);
+  line-height: 1.45;
+  margin: 17px 0;
+  max-width: 52ch;
+}
+.fission-site-tour-stage :is(.copy, .fission-site-tour-copy) strong {
+  color: var(--ink);
+  font-weight: 620;
+}
+.fission-site-tour-stage [data-copy='0'] :is(.copy, .fission-site-tour-copy) {
+  font-size: clamp(17px, 1.38vw, 21px);
+}
+.fission-site-tour-stage :is(.copy, .fission-site-tour-copy) code {
+  font: 0.85em var(--mono);
+  color: #353762;
+}
+.fission-site-tour-stage .fission-site-tour-kicker {
+  margin-bottom: 14px;
+}
+.fission-site-tour-stage .fission-site-tour-cta {
+  gap: 14px 18px;
+  font-size: 15px;
+  margin-top: 20px;
+}
+.fission-site-tour-stage
+  .fission-site-tour-cta
+  :is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ) {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+}
+.fission-site-tour-stage :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+.fission-site-tour-stage
+  :is(
+    .light,
+    .fission-site-tour-cases :where(.fission-site-tour-intro a),
+    button[data-fission-client-action='guide:download']
+  ) {
+  padding: 13px 17px;
+  font-size: 15px;
+}
+.fission-site-tour-lead :is(.code, [id='checkCommand']) pre {
+  line-height: 1.46;
+}
+:is(.code, [id='checkCommand']) .muted {
+  color: #c3caec;
+}
+
+[data-copy='2'] :is(.copy, .fission-site-tour-copy) {
+  font-size: clamp(16px, 1.24vw, 19px);
+  margin: 14px 0;
+}
+#checkCommand pre {
+  overflow-wrap: anywhere;
+}
+#caption
+  :is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ) {
+  font-weight: 500;
+  max-width: 100%;
+}
+html:has(#guide[open]) {
+  overflow: hidden;
+}
+#guide {
+  padding: 0;
+  border: none;
+  background: #fff;
+  color: var(--ink);
+  width: min(830px, 96vw);
+  height: min(90dvh, 1000px);
+  max-width: none;
+  max-height: none;
+  box-shadow: 0 10px 150px #18183647;
+  border-radius: 20px;
+  --g: clamp(18px, 3vw, 34px);
+}
+#guide[open] {
+  display: flex;
+  flex-direction: column;
+}
+#guide::backdrop {
+  background: #10153199;
+}
+.guideTop {
+  padding: 13px var(--g) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.guideHead,
+.guideActions,
+.listingTitle,
+.picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.guideTop .over {
+  font-size: 13px;
+}
+.dismiss {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 37px;
+}
+.dismiss span {
+  font: 24px/1 Arial;
+}
+.guideTabs {
+  display: flex;
+  gap: 25px;
+  padding-top: 6px;
+  max-width: 100%;
+}
+.guideTabs button {
+  color: var(--mid);
+  padding: 10px 0 11px;
+  font-size: 15px;
+  font-weight: 600;
+  border-bottom: 3px solid transparent;
+}
+.guideTabs button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.guideBody {
+  padding: 26px var(--g) 36px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  font-size: 17px;
+  line-height: 1.57;
+}
+.guideBody h2 {
+  font-size: clamp(26px, 3vw, 35px);
+  line-height: 1.14;
+  letter-spacing: -0.04em;
+}
+.guideBody h2:focus,
+.guideBody #captures:focus,
+.fission-site-tour-lead :is(h1, h2):focus {
+  outline: none;
+}
+.guideBody h3 {
+  font-size: 21px;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  margin: 28px 0 10px;
+}
+.guideBody p,
+.guideBody li {
+  color: #424b63;
+  overflow-wrap: anywhere;
+}
+.guideBody p {
+  margin: 14px 0;
+}
+.guideBody p > code,
+.guideBody li > code {
+  font: 0.87em var(--mono);
+  color: #212355;
+}
+.guideBody p > strong {
+  color: var(--ink);
+}
+.guideBody a,
+.guideBody
+  :is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ) {
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: #253caf;
+  line-height: inherit;
+  text-align: left;
+}
+.guideBody .listing {
+  margin: 16px 0;
+  padding: 16px 20px;
+  font-size: 14px;
+}
+.listingTitle {
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #40425b;
+  color: #b8c5f6;
+}
+.copySource {
+  color: #d6dcff;
+  border: 1px solid #525878;
+  padding: 5px 13px;
+  border-radius: 6px;
+  font:
+    550 14px Space,
+    sans-serif;
+}
+.copySource:hover {
+  color: white;
+  border-color: white;
+}
+.listing .jump {
+  margin-left: auto;
+  color: #bacbff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font:
+    550 14px Space,
+    sans-serif;
+}
+.listing .added {
+  background: #244661;
+  color: inherit;
+  box-shadow: -3px 0 #83e9c2;
+  scroll-margin-block-start: 18px;
+}
+.listing .sourceLine.added {
+  display: inline-block;
+  min-width: 100%;
+}
+.guideBody .listing:has(mark) .listingTitle {
+  position: sticky;
+  top: -26px;
+  z-index: 1;
+  background: #181b34;
+  padding: 8px 0;
+}
+.listing:has(mark) .added {
+  scroll-margin-block-start: 72px;
+}
+@media (max-width: 600px) {
+  .guideBody .listing:has(mark) .listingTitle {
+    top: -20px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .listing .jump {
+    font-size: 13px;
+  }
+  .listing:has(mark) .listingTitle > span {
+    width: 100%;
+  }
+  .listing .jump {
+    margin-right: auto;
+    margin-left: 0;
+  }
+  .listing:has(mark) .added {
+    scroll-margin-block-start: 100px;
+  }
+}
+.guideBody .listing pre {
+  white-space: pre;
+  overflow: auto;
+  line-height: 1.6;
+  tab-size: 4;
+  padding-bottom: 5px;
+}
+.guideBody .listing.sh pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.guideActions {
+  padding: 14px var(--g);
+  border-top: 1px solid var(--rule);
+  background: #fafbff;
+}
+.guideActions :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+  font-size: 15px;
+}
+.guideActions
+  :is(
+    .link,
+    .fission-site-tour-cta
+      :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+    .fission-site-tour-under :is(button, a)
+  ) {
+  font-size: 15px;
+}
+.picker {
+  border-block: 1px solid var(--rule);
+  padding: 11px 0;
+  margin: 20px 0 10px;
+  font-weight: 600;
+}
+.picker select {
+  max-width: 75%;
+  min-width: 160px;
+  font-size: 16px;
+}
+.asideNote {
+  margin-top: 24px;
+  border-block: 1px solid var(--rule);
+  padding: 14px 0;
+}
+.asideNote summary {
+  font-weight: 600;
+  color: #30429b;
+  cursor: pointer;
+}
+.frameChoices {
+  display: flex;
+  gap: 8px;
+  margin: 17px 0;
+}
+.frameChoices button {
+  border: 1px solid #ccd1e2;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.frameChoices button[aria-pressed='true'] {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+}
+#capture {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+}
+#fileCaption {
+  font-size: 14px;
+}
+#guide.reading .guideTabs,
+#guide.reading #downloadProject {
+  display: none;
+}
+#guide.reading .guideHead {
+  padding-bottom: 10px;
+}
+@media (max-height: 820px) and (min-width: 921px) {
+  .fission-site-tour-stage .fission-site-tour-lead h2 {
+    font-size: clamp(34px, 3.55vw, 45px);
+  }
+  .fission-site-tour-stage :is(.copy, .fission-site-tour-copy) {
+    margin: 12px 0;
+    font-size: 16px;
+  }
+  .fission-site-tour-stage .fission-site-tour-kicker {
+    margin-bottom: 10px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    margin-top: 14px;
+  }
+  .fission-site-tour-lead :is(.code, [id='checkCommand']) {
+    font-size: 12px;
+    padding: 14px 18px;
+  }
+  .fission-site-tour-stage :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+  .fission-site-tour-stage
+    :is(
+      .light,
+      .fission-site-tour-cases :where(.fission-site-tour-intro a),
+      button[data-fission-client-action='guide:download']
+    ) {
+    padding: 10px 14px;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead :is(.code, [id='checkCommand']) pre {
+    line-height: 1.42;
+  }
+}
+@media (max-width: 920px) {
+  .fission-site-tour-stage h1 {
+    font-size: clamp(35px, 8.6vw, 56px);
+    max-width: 18ch;
+  }
+  .fission-site-tour-stage h1 .fission-site-text-run:last-child {
+    display: inline;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead h2 {
+    font-size: clamp(33px, 6vw, 44px);
+  }
+  .fission-site-tour-stage :is(.copy, .fission-site-tour-copy),
+  .fission-site-tour-stage [data-copy='0'] :is(.copy, .fission-site-tour-copy) {
+    font-size: 17px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    gap: 7px 14px;
+    margin-top: 14px;
+  }
+  .fission-site-tour-stage :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+  .fission-site-tour-stage
+    :is(
+      .light,
+      .fission-site-tour-cases :where(.fission-site-tour-intro a),
+      button[data-fission-client-action='guide:download']
+    ) {
+    font-size: 14px;
+    padding: 11px 14px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden]))
+    :is(.code, [id='checkCommand']) {
+    width: 100%;
+    margin-top: 3px;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-hint {
+    display: flex;
+  }
+}
+@media (max-width: 650px) {
+  .fission-site-tour-stage :is(.copy, .fission-site-tour-copy),
+  .fission-site-tour-stage [data-copy='0'] :is(.copy, .fission-site-tour-copy) {
+    font-size: 16px;
+    margin-block: 12px;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead h2 {
+    font-size: 32px;
+  }
+  .fission-site-tour-stage .fission-site-tour-kicker {
+    margin-bottom: 8px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    font-size: 14px;
+  }
+  .fission-site-tour-stage :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+  .fission-site-tour-stage
+    :is(
+      .light,
+      .fission-site-tour-cases :where(.fission-site-tour-intro a),
+      button[data-fission-client-action='guide:download']
+    ) {
+    padding: 10px 12px;
+  }
+  .fission-site-tour-stage .fission-site-tour-hint,
+  .fission-site-tour-stage .fission-site-tour-item {
+    gap: 7px;
+  }
+
+  .fission-site-tour-stage :is(.code, [id='checkCommand']) {
+    font-size: 12px;
+  }
+  .fission-site-tour-stage :is(.code, [id='checkCommand']) pre {
+    line-height: 1.55;
+  }
+
+  #guide {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    --g: 17px;
+  }
+  .guideTop {
+    padding-top: max(8px, env(safe-area-inset-top));
+  }
+  .guideTabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .guideTabs button {
+    font-size: clamp(12px, 3.55vw, 15px);
+    padding-top: 6px;
+    min-height: 40px;
+  }
+  .guideBody {
+    font-size: 16px;
+    padding: 20px var(--g) 26px;
+  }
+  .guideBody .listing {
+    font-size: 12px;
+    padding: 12px;
+  }
+  .guideActions {
+    gap: 8px;
+    padding: 10px var(--g) max(10px, env(safe-area-inset-bottom));
+  }
+  .guideActions :is(.solid, .fission-site-tour-cta button:where(:first-child)),
+  .guideActions
+    :is(
+      .link,
+      .fission-site-tour-cta
+        :is(button:where(:not(:first-child, button[data-fission-client-action='guide:download'])), a),
+      .fission-site-tour-under :is(button, a)
+    ) {
+    font-size: 13px;
+    letter-spacing: -0.02em;
+  }
+  .guideActions :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+    padding: 11px 9px;
+  }
+  .picker,
+  .picker select {
+    font-size: 14px;
+  }
+  .frameChoices button {
+    font-size: 13px;
+    padding: 10px;
+  }
+  .frameChoices {
+    gap: 6px;
+  }
+  .guideBody .listingTitle {
+    font-size: 12px;
+  }
+}
+@media (max-width: 400px) {
+  .fission-site-tour-stage
+    .fission-site-tour-lead[data-copy='0']
+    .fission-site-tour-cta
+    :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+    padding-inline: 10px;
+  }
+  .fission-site-tour-stage
+    [data-copy='0']
+    .fission-site-tour-cta
+    :is(
+      .light,
+      .fission-site-tour-cases :where(.fission-site-tour-intro a),
+      button[data-fission-client-action='guide:download']
+    ) {
+    background: none;
+    border: none;
+    text-decoration: underline;
+    color: #30429b;
+    padding-inline: 0;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    gap: 5px 11px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta button,
+  .fission-site-tour-stage .fission-site-tour-cta a {
+    font-size: 13px;
+  }
+  .fission-site-tour-stage .fission-site-tour-under {
+    font-size: 12px;
+  }
+  .fission-site-tour-stage :is(.code, [id='checkCommand']) pre {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 920px) {
+  .fission-site-tour-stage .fission-site-tour-lead:not([hidden]) {
+    display: contents;
+  }
+  .fission-site-tour-pin .fission-site-tour-stage {
+    gap: 14px;
+  }
+  .fission-site-tour-stage .fission-site-tour-kicker {
+    margin: 0;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead :is(.copy, .fission-site-tour-copy) {
+    margin: 0 !important;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead .fission-site-tour-cta {
+    order: 6;
+    margin: 0;
+  }
+  .fission-site-tour-stage:has(.fission-site-tour-lead[data-copy='1']:not([hidden])) .fission-site-tour-cta {
+    order: 0;
+    margin: 0 0 4px;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead .fission-site-tour-under {
+    order: 7;
+    margin-top: 0;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead #checkCommand {
+    order: 5;
+  }
+  .fission-site-tour-stage
+    .fission-site-tour-lead[data-copy='0']
+    :is(.copy, .fission-site-tour-copy)
+    + :is(.copy, .fission-site-tour-copy) {
+    margin: 0;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead[data-copy='0'] h1 {
+    line-height: 1.04;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead[data-copy='0'] h1 .fission-site-text-run:last-child {
+    display: inline;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead h2 {
+    max-width: none;
+    text-wrap: pretty;
+  }
+  .fission-site-tour-stage .fission-site-tour-example {
+    padding: 0;
+  }
+  .fission-site-tour-stage [id='caption'] {
+    margin-top: 9px;
+  }
+  .fission-site-tour-stage .targets {
+    padding-top: 16px;
+  }
+  .fission-site-tour-stage .outputs {
+    margin-top: 0;
+  }
+}
+@media (min-width: 921px) and (max-width: 1060px) and (max-height: 820px) {
+  .fission-site-tour-stage .fission-site-tour-lead h2 {
+    font-size: 33px;
+  }
+  .fission-site-tour-stage .fission-site-tour-cta {
+    gap: 10px;
+    font-size: 14px;
+  }
+  .fission-site-tour-stage
+    :is(
+      .light,
+      .fission-site-tour-cases :where(.fission-site-tour-intro a),
+      button[data-fission-client-action='guide:download']
+    ),
+  .fission-site-tour-stage :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+    font-size: 14px;
+    padding: 10px;
+  }
+  .fission-site-tour-stage :is(.code, [id='checkCommand']) {
+    padding: 13px;
+    font-size: 12px;
+  }
+}
+.fission-site-tour-build-nav,
+.choice,
+.adjust {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fission-site-tour-build-nav {
+  margin: 0 0 22px;
+  gap: clamp(12px, 1.9vw, 28px);
+  border-bottom: 1px solid var(--rule);
+}
+.fission-site-tour-build-nav button {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--mid);
+  padding: 10px 0;
+  border-bottom: 3px solid transparent;
+  font-size: 15px;
+}
+.fission-site-tour-build-nav button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.starter {
+  margin: 14px 0;
+}
+.starter pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.expected {
+  background: #f4f7f7;
+  padding: 32px 12px;
+  color: #0f2022;
+  text-align: center;
+  display: grid;
+  align-content: center;
+  min-height: 320px;
+}
+.expected #counterView,
+.expected #quoteView {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+.expected #counterView {
+  gap: 20px;
+}
+.expected #countLabel {
+  font-size: 38px;
+  letter-spacing: -0.04em;
+}
+.expected h3 {
+  font-size: clamp(23px, 2.1vw, 30px);
+  letter-spacing: -0.04em;
+}
+.expected button {
+  padding: 9px 16px;
+  font-weight: 600;
+  color: white;
+  background: #0a7068;
+  font-size: 15px;
+  border-radius: 10px;
+}
+.expected button:enabled:hover {
+  background: #0b4a47;
+}
+.expected button:disabled {
+  opacity: 0.55;
+}
+.expected .adjust {
+  justify-content: center;
+}
+.buildTotal {
+  font-size: 37px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.06em;
+}
+.checkpoint {
+  padding: 17px 24px;
+  color: var(--mid);
+  font-size: 15px;
+  border-top: 1px solid var(--rule);
+  min-height: 80px;
+}
+.testPlay {
+  padding: clamp(18px, 2.4vw, 36px);
+}
+.testPlay .choice {
+  margin: 12px 0 15px;
+}
+.choice button {
+  padding: 10px 13px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--mid);
+  font-size: 15px;
+  font-weight: 550;
+}
+.choice button[aria-pressed='true'] {
+  color: #1a35cd;
+  background: #edf0ff;
+  box-shadow: inset 0 0 0 1px var(--blue);
+  border-color: var(--blue);
+}
+.audit > div {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 0.74fr;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--rule);
+  padding: 15px 3px;
+}
+.audit strong {
+  font-size: 19px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.audit span {
+  font-size: 14px;
+  color: var(--mid);
+}
+.audit b {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+#observed.pass {
+  color: #086354;
+  background: #e6fff6;
+}
+#observed.fail {
+  color: #a12734;
+  background: #fff0ee;
+}
+#verdict {
+  margin: 18px 0;
+  min-height: 3em;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.expect {
+  background: #eff2ff;
+  border-radius: 12px;
+  margin: 20px 0;
+  padding: 16px 21px;
+}
+.expect p {
+  margin: 4px 0 0;
+}
+.fileFold {
+  margin: 18px 0;
+  border-block: 1px solid #dfe1ea;
+}
+.fileFold summary {
+  cursor: pointer;
+  padding: 15px 0;
+  font-weight: 600;
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+.guideBody .fileFold .listing {
+  margin-top: 0;
+}
+.guideBody .listing.rust pre {
+  font-size: 14px;
+}
+.guideActions :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+  margin-left: auto;
+}
+.guideActions #downloadProject {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(13px, 3.8vw, 15px);
+  padding: 10px 12px;
+}
+#guideNext {
+  flex-shrink: 0;
+  max-width: 67%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 440px) {
+  .guideActions #downloadProject:not([hidden]) + #guideNext {
+    max-width: 44%;
+  }
+  .guideActions {
+    gap: 7px;
+  }
+}
+#guideBack {
+  color: #374271;
+  font-weight: 600;
+}
+[data-kit] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  [data-kit] {
+    padding: 12px 9px;
+    font-size: 14px;
+  }
+}
+@media (min-width: 921px) and (max-height: 850px) {
+  .fission-site-tour-build-nav {
+    margin-bottom: 14px;
+  }
+  .expected {
+    padding: 22px 10px;
+  }
+  .expected #quoteView {
+    gap: 9px;
+  }
+  .checkpoint {
+    padding-block: 12px;
+    min-height: 68px;
+  }
+  .fission-site-tour-stage .fission-site-tour-lead[data-copy='1'] :is(.copy, .fission-site-tour-copy) {
+    margin-block: 13px;
+    font-size: 16px;
+  }
+}
+@media (max-width: 920px) {
+  .fission-site-tour-build-nav {
+    margin: 0;
+    gap: 0;
+    justify-content: space-between;
+  }
+  #buildTask :is(.copy, .fission-site-tour-copy) + :is(.copy, .fission-site-tour-copy) {
+    margin-top: 14px !important;
+  }
+  #buildTask .starter {
+    margin-top: 0;
+  }
+  .fission-site-tour-stage .fission-site-tour-example [id='caption'] {
+    display: flex;
+  }
+  .expected {
+    min-height: 220px;
+    padding-block: 22px;
+  }
+  .fission-site-tour-stage .testPlay :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+    font-size: 15px;
+  }
+}
+@media (max-width: 520px) {
+  .guideBody .listing.rust pre {
+    font-size: 12px;
+  }
+  .listing.rust .sourceLine {
+    display: inline-block;
+    vertical-align: top;
+    min-width: 100%;
+    max-width: 100%;
+    padding-inline-start: calc(var(--level) * 1ch + 1.5ch);
+    text-indent: -1.5ch;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .sourceLine .pad {
+    font-size: 0;
+  }
+  .fission-site-tour-build-nav button {
+    font-size: clamp(12px, 3.55vw, 15px);
+    padding-top: 2px;
+  }
+  .expected {
+    font-size: 15px;
+  }
+  .expected button,
+  .choice button {
+    font-size: 14px;
+    padding: 10px 12px;
+  }
+  .audit > div {
+    grid-template-columns: 1fr auto;
+    gap: 0;
+    padding: 10px 6px;
+  }
+  .audit span {
+    grid-row: 1;
+    grid-column: 1;
+    color: #58617b;
+    font-size: 12px;
+  }
+  .audit strong {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
+  .checkpoint {
+    font-size: 14px;
+    padding: 12px 17px;
+    min-height: 0;
+  }
+  .guideActions :is(.solid, .fission-site-tour-cta button:where(:first-child)) {
+    font-size: 14px;
+  }
+}
+@media (max-width: 360px) {
+  .expected button,
+  .choice button {
+    font-size: 13px;
+    padding: 9px;
+  }
+  .adjust {
+    gap: 5px;
+  }
+}
+/* Pictograms and decorative arrows are not part of button names. */
+.fission-site-tour-tiles {
+  display: flex;
+  transform: skewX(-19deg);
+  gap: 2px;
+  align-items: end;
+  margin: 0 3px;
+}
+.fission-site-root .fission-site-tour-tiles div.fission-site-box {
+  display: block !important;
+  width: 5px;
+  height: 20px;
+  background: #8064fc;
+}
+.fission-site-tour-tiles::before,
+.fission-site-tour-tiles::after {
+  content: '';
+  height: 14px;
+  width: 5px;
+  background: #563cec;
+}
+.fission-site-tour-tiles::after {
+  height: 10px;
+  background: #a392fc;
+}
+.fission-site-tour-nav a[href^="https://github.com/"]::after
+{
+  content: ' ↗';
+}
+.fission-site-tour-nav button::after,
+.fission-site-tour-cta :is([data-go='1'], [data-guide='test'])::after,
+.fission-site-tour-intro a::after {
+  content: '→';
+}
+.fission-site-tour-cta [data-go='1']::after,
+.fission-site-tour-list a::after {
+  font: 1.25em/1 Arial;
+}
+.fission-site-tour-list a::after {
+  content: '↗';
+  font-size: 25px;
+}

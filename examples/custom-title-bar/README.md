@@ -18,7 +18,7 @@ window only, so once you discard it there's nothing to reopen.
 [The app](src/app.rs) gives the title bar a `WindowDragRegion`.
 [The three controls](src/window_buttons.rs) request changes through
 `WINDOW_CONTROL`; they don't pretend the window was maximised if the host
-rejected the request. The [website preview](../../docs2/showcase/) reuses the
+rejected the request. The [website preview](../../website/showcase/) reuses the
 note editor and leaves out controls that can't move or close a browser tab.
 
 There's a difference between the Close button we drew and a close request

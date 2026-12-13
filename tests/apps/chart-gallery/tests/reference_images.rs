@@ -10,7 +10,7 @@ use std::path::PathBuf;
 #[test]
 fn the_published_captures_contain_visible_chart_data() -> anyhow::Result<()> {
     let directory =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs2/site/assets/img/charts");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../website/site/assets/img/charts");
     let mut blank = Vec::new();
     let mut seen = HashMap::new();
     for (slug, _) in plots::reference_pages() {

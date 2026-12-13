@@ -1,0 +1,110 @@
+{
+  "targetExplanation.terminal": [
+    "En la terminal, en vez de hacer clic, pulsas una tecla. Fíjate en la función edit de src/app.rs: la flecha derecha añade una pantalla. TerminalApp conecta esa función con el teclado y muestra el presupuesto como texto."
+  ],
+  "targetExplanation.static-site": [
+    "PriceList calcula el presupuesto inicial y otro con una pantalla más. El generador del sitio escribe ambos precios en index.html. Si cambian las tarifas, vuelve a generar la página."
+  ],
+  "targetExplanation.ssr": [
+    "Ahora cada botón es un enlace con dos números en la URL. El servidor los lee, crea un objeto Quote y usa el mismo método total para devolver el precio en HTML. No hace falta guardar el estado entre peticiones."
+  ],
+  "targetKit": [
+    "<p>Esta versión usa la misma estructura <code>Quote</code> y el mismo método <code>total()</code> que la aplicación de escritorio. Hemos puesto el lanzador y la vista en un proyecto aparte para que puedas ejecutar ambas versiones sin sobrescribir tus archivos.</p>",
+    "<p>{{explanation}}</p>",
+    "<p><button class=\"solid\" data-kit=\"{{targetId}}\">Descargar {{folder}}.zip ↓</button></p>",
+    "<details class=\"asideNote\"><summary>Ver los archivos del proyecto para {{targetLabel}}</summary>",
+    "{{fileListings}}</details>",
+    "<h3>1. Pruébalo en local</h3>",
+    "<p>Abre una terminal en la carpeta que contiene <code>{{folder}}</code>. Si aún no has instalado la CLI de Fission, ejecuta <code>{{installCommand}}</code> una sola vez.</p>",
+    "<p>{{setup}}</p>{{runCode}}",
+    "{{detail}}",
+    "<p>{{verify}} {{stop}} Para los siguientes comandos, deja la terminal en <code>{{folder}}</code>.</p>"
+  ],
+  "targetDetail": [
+    "<p><a href=\"{{detailUrl}}\">Cómo funciona el punto de entrada de {{targetLabel}} ↗</a></p>"
+  ],
+  "stopTerminal": [
+    "Cuando termines, pulsa Q."
+  ],
+  "stopServer": [
+    "Pulsa Ctrl+C en la terminal para detener el servidor."
+  ],
+  "firstRun.android": [
+    "<details class=\"asideNote\"><summary>¿Es la primera vez que compilas para Android?</summary>",
+    "<p>Si no conoces estas herramientas, consulta la <a href=\"https://fission.rs/blog/set-up-rust-android-gui-development-with-fission/\">guía de configuración del SDK y el NDK de Android</a>. Ya tienes un proyecto: sigue usando <code>estimate</code>. El SDK incluye el emulador y las herramientas para trabajar con dispositivos. El NDK permite que Rust enlace tu código para Android.</p>",
+    "<p>Ejecuta una sola vez los dos primeros comandos que aparecen a continuación. Añaden el proyecto de Android e instalan el destino Arm64 de Rust. Encontrarás las instrucciones generadas en <code>platforms/android/README.md</code>. Comprueba que <code>ANDROID_HOME</code> apunte al SDK. Si tienes varias versiones del NDK instaladas, usa <code>ANDROID_NDK</code> para indicar cuál quieres utilizar.</p>",
+    "<p>Ejecuta <code>fission doctor android</code> e instala las herramientas que falten. Después, <a href=\"https://fission.rs/blog/create-and-launch-a-fission-android-emulator/\">inicia un emulador Arm64</a> o <a href=\"https://fission.rs/blog/run-a-fission-app-on-a-physical-android-phone/\">conecta un móvil</a>. Ejecuta <code>fission devices</code> para comprobar que aparezca en la lista. Si tienes varios dispositivos, añade <code>--device</code> y el número de serie al último comando.</p></details>"
+  ],
+  "firstRun.ios": [
+    "<details class=\"asideNote\"><summary>¿Es la primera vez que compilas para iPhone?</summary>",
+    "<p>En un Mac con chip de Apple, sigue la <a href=\"https://fission.rs/blog/set-up-rust-ios-development-with-fission/\">guía de configuración de Xcode</a> con el proyecto <code>estimate</code> que ya tienes. Los dos primeros comandos que aparecen a continuación añaden el lanzador de iOS e instalan los destinos de Rust para el dispositivo y el simulador. Consulta las instrucciones generadas en <code>platforms/ios/README.md</code>.</p>",
+    "<p>Ejecuta <code>fission doctor ios</code> e instala las herramientas que falten. <a href=\"https://fission.rs/blog/choose-boot-and-launch-an-ios-simulator-with-fission/\">Inicia un simulador de iPhone</a> y comprueba que aparezca en <code>fission devices</code>. Puedes añadir <code>--device</code> y su UDID al último comando. Más adelante usaremos una compilación firmada para dispositivos físicos en TestFlight.</p></details>"
+  ],
+  "firstRun.web": [
+    "<details class=\"asideNote\"><summary>¿Es la primera vez que compilas para el navegador?</summary><p>WebAssembly permite que el navegador ejecute el código de Rust ya compilado. Si aún no tienes wasm-pack, ejecuta <code>cargo install wasm-pack</code> una sola vez. Los dos primeros comandos que aparecen a continuación instalan el destino de compilación y añaden el lanzador. Consulta las instrucciones de configuración generadas en <code>platforms/web/README.md</code>.</p></details>"
+  ],
+  "desktopKit": [
+    "<p>Empieza en la carpeta <strong>estimate</strong>. Si creaste el proyecto desde cero, omite los dos comandos siguientes. Si descargaste el ZIP, ejecútalos una sola vez para añadir las herramientas de línea de comandos y los archivos de plataforma que faltan. Tus archivos de Rust se quedan donde están.</p>",
+    "{{setupCode}}",
+    "<h3>1. Ejecuta la calculadora</h3>",
+    "<p>El lanzador de {{launcherFile}} reutiliza <code>Calculator</code>. Si vas a añadir una plataforma, sustituye primero el ID de ejemplo de {{configFile}} por el de tu aplicación.</p>",
+    "<p>{{setup}}</p>{{firstRunHelp}}{{runCode}}",
+    "<p>Pulsa <strong>Add screen</strong>. El precio debería subir de £1,020 a £1,100. Pulsa <strong>Reset</strong> para recuperar el presupuesto inicial. {{stop}}</p>"
+  ],
+  "stopWeb": [
+    "Detén el servidor local con Ctrl+C."
+  ],
+  "closeApp": [
+    "Cuando termines, cierra la aplicación local."
+  ],
+  "packageGuide": [
+    "<h3>2. Prepara el paquete: {{targetName}}</h3>",
+    "<p>{{prepare}} Para configurarlo, consulta la <a href=\"{{guideUrl}}\">guía de empaquetado para {{targetLabel}} ↗</a>.</p>",
+    "{{checkCode}}",
+    "<p>Antes de compilar, corrige los problemas que indique la comprobación. Ejecuta el comando de empaquetado en el equipo que vayas a usar para compilar.</p>",
+    "{{packageCode}}",
+    "<p>Busca aquí el registro de la compilación:</p><p><code>{{manifest}}</code></p><p>El manifiesto enumera los archivos generados. Guárdalo junto a los archivos de salida. En el siguiente paso se usa para seleccionar este paquete.</p>"
+  ],
+  "releaseGuide": [
+    "<p>Ya has empaquetado la calculadora para {{targetLabel}}. Usa los archivos que generaste en el paso de empaquetado. Comprueba que la versión, el número de compilación y las sumas de comprobación coincidan con los de la copia que quieres compartir.</p>",
+    "<p><code>{{manifest}}</code></p>",
+    "<h3>1. Prepara el destino: {{via}}</h3><p>{{config}}</p>",
+    "{{githubHelp}}",
+    "<p><a href=\"{{releaseUrl}}\">Configuración de {{via}} ↗</a></p>",
+    "{{destinationCheck}}",
+    "<p>{{last}}</p><p>{{verify}}</p>"
+  ],
+  "releaseGithub": [
+    "<p>Indica en <code>fission.toml</code> el propietario y el repositorio de la publicación e inicia sesión con la CLI de GitHub. El ejemplo usa <code>v0.1.0</code>. Sustituye ese valor por la versión que has compilado.</p>"
+  ],
+  "releaseProvider": [
+    "<h3>2. Comprueba el destino</h3>",
+    "{{readinessCode}}",
+    "<p>Lee el informe, completa la configuración que falte y comprueba el destino. Esta página nunca se conecta a tu cuenta.</p>",
+    "<details class=\"asideNote\"><summary>Mostrar el comando para publicar la compilación</summary>",
+    "<p>Si ejecutas este comando en la terminal, podrías subir el paquete o enviarlo para su distribución. Revisa antes el proyecto, la cuenta y el destino.</p>",
+    "{{publishCode}}</details>",
+    "<h3>3. Comprueba qué recibe el cliente</h3>"
+  ],
+  "releaseWeb": [
+    "<h3>2. Comprueba la URL pública</h3><p>Abre el panel Red de las herramientas de desarrollo del navegador y vuelve a cargar la página. Comprueba que el HTML, el JavaScript y el módulo WebAssembly se carguen desde las rutas donde los publicaste.</p>"
+  ],
+  "code.run": [
+    "Ejecutar · {{targetLabel}}"
+  ],
+  "code.downloadedZip": [
+    "Solo si descargaste el ZIP"
+  ],
+  "code.checkPrerequisites": [
+    "Comprobar requisitos previos"
+  ],
+  "code.createPackage": [
+    "Crear el paquete de distribución"
+  ],
+  "code.readiness": [
+    "Comprobar la configuración"
+  ],
+  "code.publish": [
+    "Publicar en {{via}}"
+  ]
+}

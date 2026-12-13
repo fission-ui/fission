@@ -239,7 +239,7 @@ unit checks do not establish device behaviour or registry installability.
 - Keep the registry prerequisites aligned and validate package contents and
   downstream installation separately from a workspace build.
 
-The new documentation source is `docs2`; there is no need to restore the removed
+The new documentation source is `website`; there is no need to restore the removed
 legacy documentation project for migration or release qualification.
 
 ## Documentation cutover evidence and remaining gates

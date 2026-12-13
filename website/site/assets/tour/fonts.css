@@ -1,0 +1,11 @@
+@font-face {
+  font-family: Space;
+  src: url(../fonts/fission/space-grotesk-latin-wght-normal.woff2) format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: DM;
+  src: url(../fonts/fission/dm-mono-latin-400-normal.woff2) format('woff2');
+  font-display: swap;
+}

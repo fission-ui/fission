@@ -235,7 +235,7 @@ fn generate_real_chart_doc_screenshots() -> anyhow::Result<()> {
         "set FISSION_UPDATE_CHART_DOCS=1 to update the checked-in captures"
     );
     let docs =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs2/site/assets/img/charts");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../website/site/assets/img/charts");
     let selection = std::env::var("FISSION_CHART_DOC_SLUG").ok();
     let pages = plots::reference_pages();
     if let Some(list) = &selection {
