@@ -252,7 +252,15 @@ fn build_selected(project_dir: &Path, selected_app: Option<&str>) -> Result<()> 
         previews.len(), previews.len() - hits, if tools.optimization_context().is_some() { "enabled" } else { "disabled" },
     );
     let packaging_started = Instant::now();
-    package_previews(&previews, &cargo_target, workers, &tools)?;
+    let packages = project_dir.join("generated-assets/tutorial-packages");
+    package_previews(&previews, &cargo_target, &packages, workers, &tools)?;
+    if selected_app.is_none() {
+        prune_packages(
+            &packages,
+            &previews,
+            tools.optimization_context().as_deref(),
+        )?;
+    }
     eprintln!(
         "Tutorial packaging completed in {:.2?}; all tutorials ready in {:.2?}.",
         packaging_started.elapsed(),
@@ -540,6 +548,7 @@ fn packaged_module(preview: &PreparedPreview) -> String {
 fn package_previews(
     previews: &[PreparedPreview],
     cargo_target: &Path,
+    packages: &Path,
     workers: usize,
     tools: &packaging::PackagingTools,
 ) -> Result<()> {
@@ -561,6 +570,7 @@ fn package_previews(
                     };
                     if let Err(error) = build_preview(
                         cargo_target,
+                        packages,
                         preview,
                         preview_index,
                         previews.len(),
@@ -761,6 +771,7 @@ fn tutorial_update_simd_flags(flags: &str, enabled: bool) -> Result<String> {
 
 fn build_preview(
     cargo_target: &Path,
+    packages: &Path,
     preview: &PreparedPreview,
     preview_index: usize,
     preview_count: usize,
@@ -799,10 +810,7 @@ fn build_preview(
     }
     let mut published_package = preview.cache_dir.clone();
     if let Some(context) = tools.optimization_context() {
-        let mut hasher = PreviewCacheHasher::default();
-        hasher.field(preview.cache_key.as_bytes());
-        hasher.field(context.as_bytes());
-        let key = format!("{:016x}", hasher.finish());
+        let key = optimized_package_key(&preview.cache_key, &context);
         let optimized = preview
             .cache_dir
             .parent()
@@ -834,24 +842,77 @@ fn build_preview(
         }
         published_package = optimized;
     }
+    publish_preview(preview, &published_package, packages)?;
+    eprintln!("  Preview packaged/published in {:.2?}", started.elapsed());
+    Ok(())
+}
+
+fn optimized_package_key(base: &str, context: &str) -> String {
+    let mut hasher = PreviewCacheHasher::default();
+    hasher.field(base.as_bytes());
+    hasher.field(context.as_bytes());
+    format!("{:016x}", hasher.finish())
+}
+
+/// Only a successful, full build knows which published versions are obsolete.
+/// Do not touch the persistent build cache or unrecognised directories.
+fn prune_packages(
+    root: &Path,
+    previews: &[PreparedPreview],
+    optimization: Option<&str>,
+) -> Result<()> {
+    let active = previews
+        .iter()
+        .map(|preview| match optimization {
+            Some(context) => optimized_package_key(&preview.cache_key, context),
+            None => preview.cache_key.clone(),
+        })
+        .collect::<std::collections::HashSet<_>>();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.len() == 16
+            && name.bytes().all(|b| b.is_ascii_hexdigit())
+            && !active.contains(&name)
+            && entry.file_type()?.is_dir()
+        {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Every identical checkpoint shares a browser package. The package is a
+/// sibling of the tutorial tree, so rebuilding one app never replaces another
+/// app's entry point. The version also separates wasm-opt variants.
+fn publish_preview(
+    preview: &PreparedPreview,
+    published_package: &Path,
+    packages: &Path,
+) -> Result<()> {
     let version = published_package
         .file_name()
         .and_then(|name| name.to_str())
         .context("package has no version")?;
+    let package_dir = packages.join(version);
+    copy_dir(published_package, &package_dir)?;
+    fs::remove_file(package_dir.join(".complete"))?;
+    let module = packaged_module(preview);
+    let source = format!("../../../tutorial-packages/{version}/{module}");
     for step in &preview.outputs {
         if step.path.exists() {
             fs::remove_dir_all(&step.path)?;
         }
-        copy_dir(&published_package, &step.path.join("pkg"))?;
-        fs::remove_file(step.path.join("pkg/.complete"))?;
-        fs::write(
-            step.path.join("bootstrap.mjs"),
-            format!("import init from './pkg/{module}.js?v={version}';\nawait init({{ module_or_path: new URL('./pkg/{module}_bg.wasm?v={version}', import.meta.url) }});\n"),
-        )?;
+        fs::create_dir_all(&step.path)?;
         if let Some(assets) = &preview.sqlite_assets {
-            let module = preview_bootstrap_module(&step.path)?
-                .context("SQLite preview bootstrap has no packaged module")?;
-            install_sqlite_preview(&step.path, assets, &step.app, &module, version)?;
+            install_sqlite_preview(&step.path, assets, &step.app, &source, version)?;
+        } else {
+            fs::write(
+                step.path.join("bootstrap.mjs"),
+                format!("import init from '{source}.js?v={version}';\nawait init({{ module_or_path: new URL('{source}_bg.wasm?v={version}', import.meta.url) }});\n"),
+            )?;
         }
         fs::write(
             step.path.join("index.html"),
@@ -859,7 +920,6 @@ fn build_preview(
         )?;
         eprintln!("  Ready: {} / {}", step.app, step.step);
     }
-    eprintln!("  Preview packaged/published in {:.2?}", started.elapsed());
     Ok(())
 }
 
@@ -889,7 +949,7 @@ fn install_sqlite_preview(
     fs::write(
         output.join("bootstrap.mjs"),
         format!(
-            "import init from './pkg/{module}.js?v={version}';\n\
+            "import init from '{module}.js?v={version}';\n\
              import {{ installFissionSqlite }} from './sqlite-{version}/fission-sqlite.mjs';\n\
              if (!globalThis.crossOriginIsolated) {{\n\
                  const mount = document.getElementById('fission-web-mount');\n\
@@ -898,37 +958,11 @@ fn install_sqlite_preview(
                  mount.textContent = 'This preview uses SQLite and cannot run here because cross-origin isolation is unavailable. Both the documentation page and embedded app need Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp. Run the tutorial’s Web app locally, or use a host configured with those headers. This preview has not opened the database.';\n\
              }} else {{\n\
              installFissionSqlite({{ appId: {application_id} }});\n\
-             await init({{ module_or_path: new URL('./pkg/{module}_bg.wasm?v={version}', import.meta.url) }});\n\
+             await init({{ module_or_path: new URL('{module}_bg.wasm?v={version}', import.meta.url) }});\n\
              }}\n"
         ),
     )?;
     Ok(())
-}
-
-fn preview_bootstrap_module(output: &Path) -> Result<Option<String>> {
-    let bootstrap_path = output.join("bootstrap.mjs");
-    let bootstrap = match fs::read_to_string(&bootstrap_path) {
-        Ok(bootstrap) => bootstrap,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to read {}", bootstrap_path.display()))
-        }
-    };
-    let Some((_, module_path)) = bootstrap.split_once("from './pkg/") else {
-        return Ok(None);
-    };
-    let Some((module, _)) = module_path.split_once(".js") else {
-        return Ok(None);
-    };
-    if module.is_empty()
-        || !module
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_')
-    {
-        return Ok(None);
-    }
-    Ok(Some(module.to_owned()))
 }
 
 // Match the shell build script: presence, even with an empty value, enables
@@ -1516,7 +1550,14 @@ mod tests {
             .parent()
             .unwrap()
             .join("crates/core/fission-store-sqlite/assets/web");
-        install_sqlite_preview(&root, &assets, "reading-list", "preview_007", "v1").unwrap();
+        install_sqlite_preview(
+            &root,
+            &assets,
+            "reading-list",
+            "../../../tutorial-packages/v1/preview_007",
+            "v1",
+        )
+        .unwrap();
         let first = fs::read_to_string(root.join("bootstrap.mjs")).unwrap();
         assert!(first.contains("rs.fission.docs2.reading-list"));
         assert!(first.contains("if (!globalThis.crossOriginIsolated)"));
@@ -1524,17 +1565,21 @@ mod tests {
         assert!(
             first.find("installFissionSqlite({").unwrap() < first.find("await init({").unwrap()
         );
-        assert_eq!(
-            preview_bootstrap_module(&root).unwrap().as_deref(),
-            Some("preview_007")
-        );
+        assert!(first.contains("../../../tutorial-packages/v1/preview_007.js?v=v1"));
         assert_eq!(
             fs::read(root.join("sqlite-v1/NOTICE.txt")).unwrap(),
             fs::read(assets.join("NOTICE.txt")).unwrap()
         );
         assert!(root.join("sqlite-v1/sqlite3.wasm").is_file());
         assert!(root.join("sqlite-v1/fission-sqlite-worker.mjs").is_file());
-        install_sqlite_preview(&root, &assets, "reading-list", "preview_108", "v2").unwrap();
+        install_sqlite_preview(
+            &root,
+            &assets,
+            "reading-list",
+            "../../../tutorial-packages/v2/preview_108",
+            "v2",
+        )
+        .unwrap();
         let shifted = fs::read_to_string(root.join("bootstrap.mjs")).unwrap();
         assert!(shifted.contains("rs.fission.docs2.reading-list"));
         assert!(!shifted.contains("preview_007"));
@@ -1542,6 +1587,74 @@ mod tests {
         assert!(shifted.contains("preview_108_bg.wasm?v=v2"));
         assert!(shifted.contains("sqlite-v2/fission-sqlite.mjs"));
         assert!(tutorial_html("Goal", "Step", "Task", "v2").contains("bootstrap.mjs?v=v2"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn identical_checkpoints_share_a_package_not_their_entry_points() {
+        let root = temporary_directory("shared-preview");
+        let assets = root.join("generated-assets");
+        let version = "57d13e17cfe804f4";
+        let cache_dir = root.join("cache").join(version);
+        fs::create_dir_all(&cache_dir).unwrap();
+        let checkpoint = |app: &str, step: &str| PreviewOutput {
+            app: app.into(),
+            step: step.into(),
+            goal_title: app.into(),
+            step_title: step.into(),
+            goal: format!("Goal for {app}"),
+            path: assets.join("tutorials").join(app).join(step),
+        };
+        let mut preview = PreparedPreview {
+            package: "docs2-tutorial-preview-stable".into(),
+            cache_dir,
+            cache_key: version.into(),
+            package_cached: true,
+            sqlite_assets: None,
+            outputs: vec![
+                checkpoint("alpha", "first"),
+                checkpoint("alpha", "second"),
+                checkpoint("beta", "final"),
+            ],
+        };
+        let module = packaged_module(&preview);
+        fs::write(preview.cache_dir.join(format!("{module}.js")), "js").unwrap();
+        fs::write(preview.cache_dir.join(format!("{module}_bg.wasm")), "wasm").unwrap();
+        cache::mark_complete(&preview.cache_dir, version).unwrap();
+        let packages = assets.join("tutorial-packages");
+        publish_preview(&preview, &preview.cache_dir, &packages).unwrap();
+        let public = packages.join(version);
+        assert!(preview_package_is_cached(&preview).unwrap());
+        assert!(!public.join(".complete").exists());
+        assert_eq!(fs::read_dir(public.parent().unwrap()).unwrap().count(), 1);
+        for output in &preview.outputs {
+            let html = fs::read_to_string(output.path.join("index.html")).unwrap();
+            assert!(html.contains(&format!("Goal for {}", output.app)));
+            assert!(!output.path.join("pkg").exists());
+            let js = fs::read_to_string(output.path.join("bootstrap.mjs")).unwrap();
+            for suffix in [".js", "_bg.wasm"] {
+                let name = format!("{module}{suffix}");
+                let relative = format!("../../../tutorial-packages/{version}/{name}");
+                assert!(js.contains(&format!("'{relative}?v={version}'")));
+                assert_eq!(
+                    output.path.join(relative).canonicalize().unwrap(),
+                    public.join(name).canonicalize().unwrap()
+                );
+            }
+        }
+        // A focused authoring build must leave every other preview runnable.
+        let other = preview.outputs.pop().unwrap();
+        let before = fs::read(other.path.join("bootstrap.mjs")).unwrap();
+        publish_preview(&preview, &preview.cache_dir, &packages).unwrap();
+        assert_eq!(fs::read(other.path.join("bootstrap.mjs")).unwrap(), before);
+        let expired = packages.join("abcdabcdabcdabcd");
+        let other_dir = packages.join("manual");
+        fs::create_dir(&expired).unwrap();
+        fs::create_dir(&other_dir).unwrap();
+        prune_packages(&packages, &[preview], None).unwrap();
+        assert!(!expired.exists());
+        assert!(other_dir.is_dir());
+        assert!(public.join(format!("{module}_bg.wasm")).is_file());
         fs::remove_dir_all(root).unwrap();
     }
 

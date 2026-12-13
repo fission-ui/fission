@@ -52,6 +52,14 @@ separate generated workspaces. Cargo compiles uncached previews in release mode 
 `wasm-bindgen` packages those exact artifacts for the browser. Packaging does not
 invoke Cargo again.
 
+Two steps can have different explanations and exactly the same code. Each gets
+its own page and bootstrap under `generated-assets/tutorials/<app>/<step>/`,
+but both load the same JavaScript and Wasm from
+`generated-assets/tutorial-packages/<version>/`. Serve both directories from
+the site root. Sharing a package doesn't share the running app or its SQLite
+database across tutorials. A full build retires unused published versions;
+building just one app leaves the others alone.
+
 The normal tutorial build does not run Binaryen's additional `wasm-opt` pass.
 Rust release optimisation remains enabled. To request the additional pass,
 install `wasm-opt` and opt in explicitly:
