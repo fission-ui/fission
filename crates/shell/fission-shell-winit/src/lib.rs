@@ -3469,7 +3469,7 @@ fn start_text_trace(
     enabled: bool,
     traces: &mut VecDeque<PendingTextTrace>,
     next_seq: &mut u64,
-    source: String,
+    source: impl Into<String>,
     target: Option<WidgetId>,
     presented_frames: u64,
 ) -> Option<u64> {
@@ -3480,7 +3480,7 @@ fn start_text_trace(
     let seq = *next_seq;
     traces.push_back(PendingTextTrace {
         seq,
-        source,
+        source: source.into(),
         target,
         started_at: Instant::now(),
         handled_at: None,
@@ -11105,15 +11105,22 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     input_id,
                                                 )
                                             });
+                                        let source = source.as_deref().unwrap_or("ime");
                                         let trace_seq = start_text_trace(
                                             text_trace_enabled && target.is_some(),
                                             &mut pending_text_traces,
                                             &mut next_text_trace_seq,
-                                            source.unwrap_or_else(|| "ime".to_string()),
+                                            source,
                                             target,
                                             presented_frames,
                                         );
-                                        let _ = runtime.handle_input(e, ir, layout);
+                                        let _ = dispatch_input_with_trace(
+                                            &mut runtime,
+                                            e,
+                                            ir,
+                                            layout,
+                                            text_trace_enabled.then_some(source),
+                                        );
                                         let patched = if commit_input {
                                             target.and_then(|input_id| {
                                                 patch_coalesced_text_input_ir(

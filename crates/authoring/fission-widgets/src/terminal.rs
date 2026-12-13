@@ -527,17 +527,17 @@ impl TerminalRenderNode {
         }
     }
 
-    fn cursor_rect(&self, node_rect: LayoutRect) -> Option<LayoutRect> {
+    // Paint and IME both take owner-local geometry. The runtime maps the IME
+    // rectangle through the panel's position, transforms and scroll offsets.
+    fn local_cursor_rect(&self) -> Option<LayoutRect> {
         if !self.snapshot.cursor_visible || self.snapshot.scrollback_offset > 0 {
             return None;
         }
         if self.snapshot.cursor_y >= self.snapshot.rows {
             return None;
         }
-        let x =
-            node_rect.origin.x + self.padding_x + self.snapshot.cursor_x as f32 * self.char_width;
-        let y =
-            node_rect.origin.y + self.padding_y + self.snapshot.cursor_y as f32 * self.line_height;
+        let x = self.padding_x + self.snapshot.cursor_x as f32 * self.char_width;
+        let y = self.padding_y + self.snapshot.cursor_y as f32 * self.line_height;
         let (width, height, y_offset) = match self.snapshot.cursor_shape {
             CursorShape::BlinkingUnderline | CursorShape::SteadyUnderline => {
                 (self.char_width.max(4.0), 2.0, self.line_height - 2.0)
@@ -600,7 +600,7 @@ impl TerminalRenderNode {
         }
     }
 
-    fn row_runs(&self, line: &Line) -> Vec<TextRun> {
+    fn row_runs(&self, line: &Line, base: &TextStyle) -> Vec<TextRun> {
         let mut runs = Vec::new();
         let mut current_style: Option<TerminalRunStyle> = None;
         let mut current_text = String::new();
@@ -620,7 +620,7 @@ impl TerminalRenderNode {
                         underline: false,
                     },
                     gap,
-                    self.font_size,
+                    base,
                 );
             }
 
@@ -639,7 +639,7 @@ impl TerminalRenderNode {
                 &mut current_text,
                 style,
                 text,
-                self.font_size,
+                base,
             );
             cursor_col = cell_index + cell.width().max(1);
         }
@@ -655,32 +655,15 @@ impl TerminalRenderNode {
                     underline: false,
                 },
                 " ".repeat(self.snapshot.cols - cursor_col),
-                self.font_size,
+                base,
             );
         }
 
-        flush_run(
-            &mut runs,
-            &mut current_style,
-            &mut current_text,
-            self.font_size,
-        );
+        flush_run(&mut runs, &mut current_style, &mut current_text, base);
         if runs.is_empty() {
             runs.push(TextRun {
                 text: " ".into(),
-                style: TextStyle {
-                    font_size: self.font_size,
-                    color: to_ir_color(self.snapshot.palette.foreground),
-                    underline: false,
-                    font_family: None,
-                    locale: None,
-                    font_weight: 400,
-                    font_style: fission_ir::op::FontStyle::Normal,
-                    line_height: None,
-                    letter_spacing: 0.0,
-                    background_color: None,
-                    typography: Default::default(),
-                },
+                style: base.clone(),
             });
         }
         runs
@@ -714,11 +697,26 @@ impl LowerWidget for TerminalRenderNode {
 
         let mut row_ids = Vec::with_capacity(self.snapshot.lines.len());
         let text_width = outer_width - self.padding_x * 2.0;
+        // The caret and selection advance in cells, including across ANSI
+        // colour changes. Use the same monospace family on every run.
+        let base = TextStyle {
+            font_size: self.font_size,
+            font_family: Some(cx.env().theme.tokens.typography.font_family_mono.clone()),
+            color: to_ir_color(self.snapshot.palette.foreground),
+            underline: false,
+            locale: None,
+            font_weight: 400,
+            font_style: fission_ir::op::FontStyle::Normal,
+            line_height: None,
+            letter_spacing: 0.0,
+            background_color: None,
+            typography: Default::default(),
+        };
         for (row_idx, line) in self.snapshot.lines.iter().enumerate() {
             let row_paint = IrBuilder::new(
                 cx.next_node_id(),
                 Op::Paint(PaintOp::DrawRichText {
-                    runs: self.row_runs(line),
+                    runs: self.row_runs(line, &base),
                     paragraph_styles: Vec::new(),
                     display_breaks: Vec::new(),
                     wrap: false,
@@ -815,36 +813,34 @@ impl LowerWidget for TerminalRenderNode {
             builder.build(cx)
         };
 
-        let cursor_box = self
-            .cursor_rect(LayoutRect::new(0.0, 0.0, outer_width, outer_height))
-            .map(|rect| {
-                let cursor_paint = IrBuilder::new(
-                    cx.next_node_id(),
-                    Op::Paint(PaintOp::DrawRect {
-                        fill: Some(Fill::Solid(to_ir_color(self.snapshot.palette.cursor_bg))),
-                        stroke: None,
-                        corner_radius: 0.0,
-                        shadow: None,
-                        corner_radii: None,
-                        border_sides: None,
-                    }),
-                )
-                .build(cx);
-                let id = cx.next_node_id();
-                let mut builder = IrBuilder::new(
-                    id,
-                    Op::Layout(LayoutOp::Positioned {
-                        left: Some(rect.origin.x),
-                        top: Some(rect.origin.y),
-                        right: None,
-                        bottom: None,
-                        width: Some(rect.size.width),
-                        height: Some(rect.size.height),
-                    }),
-                );
-                builder.add_child(cursor_paint);
-                builder.build(cx)
-            });
+        let cursor_box = self.local_cursor_rect().map(|rect| {
+            let cursor_paint = IrBuilder::new(
+                cx.next_node_id(),
+                Op::Paint(PaintOp::DrawRect {
+                    fill: Some(Fill::Solid(to_ir_color(self.snapshot.palette.cursor_bg))),
+                    stroke: None,
+                    corner_radius: 0.0,
+                    shadow: None,
+                    corner_radii: None,
+                    border_sides: None,
+                }),
+            )
+            .build(cx);
+            let id = cx.next_node_id();
+            let mut builder = IrBuilder::new(
+                id,
+                Op::Layout(LayoutOp::Positioned {
+                    left: Some(rect.origin.x),
+                    top: Some(rect.origin.y),
+                    right: None,
+                    bottom: None,
+                    width: Some(rect.size.width),
+                    height: Some(rect.size.height),
+                }),
+            );
+            builder.add_child(cursor_paint);
+            builder.build(cx)
+        });
 
         let layered = {
             let id = cx.next_node_id();
@@ -1091,8 +1087,8 @@ impl CustomRenderObject for TerminalRenderNode {
         }
     }
 
-    fn ime_cursor_area(&self, node_rect: LayoutRect) -> Option<LayoutRect> {
-        self.cursor_rect(node_rect)
+    fn ime_cursor_area(&self, _node_rect: LayoutRect) -> Option<LayoutRect> {
+        self.local_cursor_rect()
     }
 
     fn blur_actions(&self, _node_id: WidgetId) -> Vec<(WidgetId, fission_core::ActionEnvelope)> {
@@ -1652,13 +1648,13 @@ fn append_run(
     current_text: &mut String,
     style: TerminalRunStyle,
     text: String,
-    font_size: f32,
+    base: &TextStyle,
 ) {
     if current_style.as_ref() == Some(&style) {
         current_text.push_str(&text);
         return;
     }
-    flush_run(runs, current_style, current_text, font_size);
+    flush_run(runs, current_style, current_text, base);
     *current_style = Some(style);
     current_text.push_str(&text);
 }
@@ -1667,7 +1663,7 @@ fn flush_run(
     runs: &mut Vec<TextRun>,
     current_style: &mut Option<TerminalRunStyle>,
     current_text: &mut String,
-    font_size: f32,
+    base: &TextStyle,
 ) {
     let Some(style) = current_style.take() else {
         current_text.clear();
@@ -1679,17 +1675,10 @@ fn flush_run(
     runs.push(TextRun {
         text: std::mem::take(current_text),
         style: TextStyle {
-            font_size,
             color: style.fg,
             underline: style.underline,
-            font_family: None,
-            locale: None,
-            font_weight: 400,
-            font_style: fission_ir::op::FontStyle::Normal,
-            line_height: None,
-            letter_spacing: 0.0,
             background_color: style.bg,
-            typography: Default::default(),
+            ..base.clone()
         },
     });
 }

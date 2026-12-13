@@ -1,5 +1,11 @@
 use super::*;
-use fission_core::event::MOD_SHIFT;
+use fission_core::authoring::lower_widget;
+use fission_core::event::{PointerButton, PointerId, PointerKind, MOD_SHIFT};
+use fission_core::input::TextEditingConvention;
+use fission_core::internal::{build_layout_tree, BuildCtx};
+use fission_core::ui::{Column, GestureDetector, TextInput, WidgetIdExt};
+use fission_core::{ActionEnvelope, ActionId, Env, Runtime, TextEditSource, View};
+use fission_layout::{LayoutEngine, LayoutSize, LayoutSnapshot};
 use portable_pty::{ChildKiller, ExitStatus};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -164,6 +170,245 @@ fn terminal_with_recorded_input() -> (TerminalRenderNode, Receiver<Vec<u8>>) {
         false,
     );
     (render_node, output)
+}
+
+const FIELD: &str = "other-editor";
+
+// Keep the initial 20x4 geometry of the recording PTY. Wrap the real terminal
+// in the same kind of secondary-click detector as a docked terminal panel.
+fn terminal_panel(
+    runtime: &Runtime,
+    session: &Arc<TerminalSession>,
+) -> (fission_ir::CoreIR, LayoutSnapshot) {
+    let env = Env::default();
+    let view = View::new(&(), &runtime.runtime_state, &env, None);
+    let mut build = BuildCtx::<()>::new();
+    let panel: Widget = fission_core::build::enter(&mut build, &view, || {
+        let terminal = TerminalView::new(session.clone(), 176.0, 88.0)
+            .autofocus(true)
+            .id(WidgetId::explicit("terminal-session"));
+        let menu = GestureDetector {
+            semantics_identifier: Some("session-menu".into()),
+            on_secondary_click: Some(ActionEnvelope {
+                id: ActionId::from_name("session.menu"),
+                payload: Vec::new(),
+            }),
+            ..GestureDetector::new(terminal)
+        };
+        let field = TextInput {
+            id: Some(WidgetId::explicit(FIELD)),
+            ..Default::default()
+        };
+        Column::default()
+            .children(vec![field.into(), menu.into()])
+            .into()
+    });
+    let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+    let root = lower_widget(&panel, &mut cx);
+    cx.set_root(root);
+    let tree = build_layout_tree(cx.ir(), &env);
+    let mut engine = LayoutEngine::new();
+    engine.rebuild(&tree).unwrap();
+    let layout = engine
+        .compute_layout(&tree, root, LayoutSize::new(260.0, 180.0), &|_| 0.0)
+        .unwrap();
+    (cx.into_ir(), layout)
+}
+
+#[test]
+fn terminal_echo_keeps_the_monospace_family_across_style_changes() {
+    let (terminal, _output) = terminal_with_recorded_input();
+    terminal
+        .session
+        .inner
+        .terminal
+        .lock()
+        .unwrap()
+        .advance_bytes(b"iii\x1b[31mWWW\x1b[0m");
+    let (ir, _) = terminal_panel(&Runtime::default(), &terminal.session);
+    let family = Env::default()
+        .theme
+        .tokens
+        .typography
+        .font_family_mono
+        .clone();
+    let row = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Paint(PaintOp::DrawRichText { runs, .. })
+                if runs.iter().any(|run| run.text.contains("iii")) =>
+            {
+                Some(runs)
+            }
+            _ => None,
+        })
+        .expect("terminal echo row");
+    assert!(row.iter().any(|run| run.text.contains("WWW")));
+    assert!(row
+        .iter()
+        .all(|run| run.style.font_family.as_ref() == Some(&family)));
+}
+
+#[derive(Default)]
+struct TerminalImeProbe {
+    allowed: AtomicBool,
+    caret: Mutex<Option<LayoutRect>>,
+}
+
+impl fission_core::ImeHandler for TerminalImeProbe {
+    fn set_ime_allowed(&self, allowed: bool) {
+        self.allowed.store(allowed, Ordering::Relaxed);
+    }
+
+    fn set_ime_cursor_area(&self, area: LayoutRect) {
+        *self.caret.lock().unwrap() = Some(area);
+    }
+}
+
+#[test]
+fn docked_terminal_reports_the_painted_caret_to_the_ime() {
+    let (terminal, _output) = terminal_with_recorded_input();
+    terminal.session.set_focused(true);
+    let ime = Arc::new(TerminalImeProbe::default());
+    let mut runtime = Runtime::default().with_ime_handler(ime.clone());
+    let (ir, layout) = terminal_panel(&runtime, &terminal.session);
+    runtime.reconcile_focus_with_layout(&ir, &layout).unwrap();
+    runtime.update_focused_ime_state(&ir, &layout);
+    assert!(ime.allowed.load(Ordering::Relaxed));
+
+    let focus = runtime.runtime_state.interaction.focused.unwrap();
+    let owner = layout.get_node_rect(focus).unwrap();
+    assert!(
+        owner.y() > 0.0,
+        "the terminal must be below the other input"
+    );
+    // At the prompt's first cell the cursor starts inside the terminal's
+    // padding. The window offset must be applied once, not once per layer.
+    let caret = ime.caret.lock().unwrap().expect("IME caret");
+    assert_eq!(caret.x(), owner.x() + DEFAULT_PADDING_X);
+    assert_eq!(caret.y(), owner.y() + DEFAULT_PADDING_Y);
+}
+
+#[test]
+fn terminal_click_routes_printable_keys_before_enter_across_rebuilds() {
+    let (terminal, output) = terminal_with_recorded_input();
+    let mut runtime = Runtime::default();
+    runtime.editing_convention = TextEditingConvention::Apple;
+    let (ir, layout) = terminal_panel(&runtime, &terminal.session);
+    runtime.reconcile_focus_with_layout(&ir, &layout).unwrap();
+    let focus = runtime
+        .runtime_state
+        .interaction
+        .focused
+        .expect("terminal autofocus");
+    assert!(
+        matches!(&ir.nodes[&focus].op, Op::Semantics(s) if s.label.as_deref() == Some("Terminal"))
+    );
+    let field = WidgetId::explicit(FIELD);
+    runtime
+        .set_focused_widget(&ir, Some(field), TextEditSource::Programmatic)
+        .unwrap();
+    runtime.reconcile_focus_with_layout(&ir, &layout).unwrap();
+    assert_eq!(runtime.runtime_state.interaction.focused, Some(field));
+
+    let rect = layout.get_node_rect(focus).expect("terminal layout");
+    let point = LayoutPoint::new(
+        rect.x() + rect.width() / 2.0,
+        rect.y() + rect.height() / 2.0,
+    );
+    for event in [
+        PointerEvent::Down {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        },
+        PointerEvent::Up {
+            pointer_id: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        },
+    ] {
+        let outcome = runtime
+            .handle_input_with_outcome(InputEvent::Pointer(event), &ir, &layout)
+            .unwrap();
+        assert!(outcome.custom_render_object_handled);
+        assert_eq!(runtime.runtime_state.interaction.focused, Some(focus));
+    }
+    assert!(terminal.session.inner.focused.load(Ordering::Relaxed));
+
+    let mut observed = Vec::new();
+    for (event, expected) in [
+        (
+            InputEvent::Keyboard(KeyEvent::DownWithText {
+                key_code: KeyCode::Char('x'),
+                modifiers: 0,
+                text: "x".into(),
+            }),
+            "x",
+        ),
+        (
+            InputEvent::Keyboard(KeyEvent::DownWithText {
+                key_code: KeyCode::Char('Y'),
+                modifiers: MOD_SHIFT,
+                text: "Y".into(),
+            }),
+            "xY",
+        ),
+        (
+            InputEvent::Ime(ImeEvent::Preedit {
+                text: "え".into(),
+                cursor: None,
+            }),
+            "xY",
+        ),
+        (
+            InputEvent::Ime(ImeEvent::Commit { text: "絵".into() }),
+            "xY絵",
+        ),
+        (
+            InputEvent::Keyboard(KeyEvent::Down {
+                key_code: KeyCode::Enter,
+                modifiers: 0,
+            }),
+            "xY絵\r",
+        ),
+    ] {
+        let (ir, layout) = terminal_panel(&runtime, &terminal.session);
+        let outcome = runtime
+            .handle_input_with_outcome(event.clone(), &ir, &layout)
+            .unwrap();
+        assert!(
+            outcome.custom_render_object_handled,
+            "terminal did not consume {event:?}"
+        );
+        assert!(outcome.handled_text_input.is_none());
+        assert_eq!(runtime.runtime_state.interaction.focused, Some(focus));
+        assert_recorded_input(&output, &mut observed, expected.as_bytes());
+    }
+    runtime
+        .set_focused_widget(&ir, Some(field), TextEditSource::Pointer)
+        .unwrap();
+    assert!(!terminal.session.inner.focused.load(Ordering::Relaxed));
+    let other_key = runtime
+        .handle_input_with_outcome(
+            InputEvent::Keyboard(KeyEvent::DownWithText {
+                key_code: KeyCode::Char('z'),
+                modifiers: 0,
+                text: "z".into(),
+            }),
+            &ir,
+            &layout,
+        )
+        .unwrap();
+    assert!(!other_key.custom_render_object_handled);
+    assert_eq!(runtime.runtime_state.interaction.focused, Some(field));
+    drop(ir);
+    assert_no_more_input(terminal, output);
 }
 
 #[test]
