@@ -3642,9 +3642,8 @@ dependencies = [
 
 [[package]]
 name = "fission-winit"
-version = "0.30.13-fission.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e586194b2f318e49202bd6dddcdb2aa61a2bdb9f12d553349745f7217a743e1c"
+version = "0.30.13-fission.8"
+source = "git+https://github.com/fission-ui/winit.git?branch=fission-integration#14c471b3280e9288aba2a15677e6ec184369c1d7"
 dependencies = [
  "ahash",
  "android-activity",

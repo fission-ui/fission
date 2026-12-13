@@ -65,6 +65,30 @@ Read [`src/lib.rs`](src/lib.rs) first. It starts the shared Compose tree and
 registers the document-reading job on the normal shell async host. The tap
 counter and image remain basic input/rendering checks.
 
+## Verify the iOS window is actually visible
+
+The simulator health check can pass while UIKit displays a black screen. Run
+the fixture on a Mac with a scene-enabled SDK, using the same Fission CLI and
+checkout as the app. Check that the lock contains the scene-aware
+`fission-winit` (`0.30.13-fission.8` or later). A scene manifest alone does not
+fix a host still using `fission.7`.
+
+```bash
+export IOS_SIM_DEVICE_ID="<simulator-udid>"
+export CARGO_TARGET_DIR=/path/to/shared/build/mobile-smoke
+cargo tree --locked -p mobile-smoke --target aarch64-apple-ios-sim -i fission-winit
+./tests/apps/mobile-smoke/platforms/ios/test-sim.sh
+xcrun simctl io "$IOS_SIM_DEVICE_ID" screenshot "$CARGO_TARGET_DIR/ios-launch.png"
+```
+
+Replace both placeholders before running these commands. In the simulator,
+check that the logo, counter and button are visible. Tap the button once,
+go to the Home Screen, then reopen the app without terminating it.
+The counter should still show 1 and tapping again
+should change it to 2. Capture the resumed screen with the same `simctl io`
+command and a different filename. Repeat on the previous supported runtime.
+Use a fixture with a text field to qualify keyboard focus separately.
+
 ## Native document and print qualification
 
 [`src/document_probe.rs`](src/document_probe.rs) adds four explicit checks using

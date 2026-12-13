@@ -32,7 +32,7 @@ fission-shell-winit = { path = "../fission-shell-winit", default-features = fals
 fission-core = { path = "../../core/fission-core", version = "0.16.0" }
 fission-store = { path = "../../core/fission-store", optional = true, version = "0.16.0" }
 fission-theme = { path = "../../core/fission-theme", version = "0.16.0" }
-winit = { package = "fission-winit", version = "0.30.13-fission.7" }
+winit = { package = "fission-winit", version = "0.30.13-fission.8", git = "https://github.com/fission-ui/winit.git", branch = "fission-integration" }
 anyhow = "1.0"
 
 [dev-dependencies]
