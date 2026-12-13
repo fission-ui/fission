@@ -976,44 +976,16 @@ impl VelloTextMeasurer {
         fallback_idx.min(text.len())
     }
 
-    #[allow(dead_code)]
+    // Activation belongs to the cluster under the pointer, not to the closest
+    // caret. A visual glyph run can share its shaping run with other styles,
+    // and one glyph need not represent one Unicode scalar.
     pub(crate) fn hit_test_layout_index_at_point<B: Brush>(
-        text: &str,
         layout: &Layout<B>,
         x: f32,
         y: f32,
     ) -> Option<usize> {
-        for line in layout.lines() {
-            let metrics = line.metrics();
-            let top = metrics.baseline - metrics.ascent;
-            let bottom = metrics.baseline + metrics.descent;
-            if y < top || y > bottom {
-                continue;
-            }
-
-            let mut left = f32::INFINITY;
-            let mut right = f32::NEG_INFINITY;
-            for item in line.items() {
-                match item {
-                    PositionedLayoutItem::GlyphRun(glyph_run) => {
-                        left = left.min(glyph_run.offset());
-                        right = right.max(glyph_run.offset() + glyph_run.advance());
-                    }
-                    PositionedLayoutItem::InlineBox(inline_box) => {
-                        left = left.min(inline_box.x);
-                        right = right.max(inline_box.x + inline_box.width);
-                    }
-                }
-            }
-
-            if !left.is_finite() || x < left || x > right {
-                return None;
-            }
-
-            return Some(Self::hit_test_layout_impl(text, layout, x, y));
-        }
-
-        None
+        let (cluster, _) = Cluster::from_point_exact(layout, x, y)?;
+        Some(cluster.text_range().start)
     }
 
     fn next_char_boundary(text: &str, idx: usize) -> usize {
@@ -1027,17 +999,6 @@ impl VelloTextMeasurer {
         } else {
             text.len()
         }
-    }
-
-    fn prev_char_boundary(text: &str, idx: usize) -> usize {
-        if idx == 0 || idx > text.len() {
-            return 0;
-        }
-        let mut prev = 0usize;
-        for (offset, _) in text[..idx].char_indices() {
-            prev = offset;
-        }
-        prev
     }
 
     pub(crate) fn layout_rich(
@@ -1417,20 +1378,6 @@ fn upsert_resolved_action(actions: &mut Vec<ActionEntry>, action: ActionEntry) {
     actions.push(action);
 }
 
-fn annotation_contains_index(text: &str, annotation: &RichTextAnnotation, idx: usize) -> bool {
-    if annotation.range.start >= annotation.range.end {
-        return false;
-    }
-    if annotation.range.contains(&idx) {
-        return true;
-    }
-    if idx == annotation.range.end {
-        let prev = VelloTextMeasurer::prev_char_boundary(text, idx);
-        return prev >= annotation.range.start && prev < annotation.range.end;
-    }
-    false
-}
-
 pub(crate) fn resolve_rich_text_annotation_at_index(
     text: &str,
     annotations: &[RichTextAnnotation],
@@ -1438,7 +1385,9 @@ pub(crate) fn resolve_rich_text_annotation_at_index(
 ) -> Option<RichTextAnnotation> {
     let mut matches = annotations
         .iter()
-        .filter(|annotation| annotation_contains_index(text, annotation, idx))
+        .filter(|annotation| {
+            annotation.range.contains(&idx) && text.get(annotation.range.clone()).is_some()
+        })
         .collect::<Vec<_>>();
     if matches.is_empty() {
         return None;
@@ -1766,7 +1715,7 @@ impl TextMeasurer for VelloTextMeasurer {
             &rich.inline_boxes,
             available_width,
         );
-        let idx = Self::hit_test_layout_impl(&rich.text, &layout, x, y);
+        let idx = Self::hit_test_layout_index_at_point(&layout, x, y)?;
         resolve_rich_text_annotation_at_index(&rich.text, annotations, idx)
     }
 

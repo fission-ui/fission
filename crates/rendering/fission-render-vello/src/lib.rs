@@ -1420,12 +1420,8 @@ impl<'a> VelloRenderer<'a> {
             paragraph.text_height_behavior,
             visible_lines == 1,
         );
-        let idx = crate::text::VelloTextMeasurer::hit_test_layout_index_at_point(
-            &prepared.text,
-            &layout,
-            x,
-            local_y,
-        )?;
+        let idx =
+            crate::text::VelloTextMeasurer::hit_test_layout_index_at_point(&layout, x, local_y)?;
         let raw_idx = idx
             .saturating_sub(prepared.text_byte_offset)
             .min(text.len());
