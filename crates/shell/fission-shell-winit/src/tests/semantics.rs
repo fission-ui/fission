@@ -1,3 +1,5 @@
+mod nested_scroll;
+
 use super::*;
 use crate::semantic_records::{
     SemanticRecord, WebTextSemanticChild, collect_semantic_records_with_runtime,
