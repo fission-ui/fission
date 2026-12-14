@@ -307,8 +307,9 @@ impl Runtime {
     /// and closing barriers restores the most recent valid target.
     pub fn reconcile_focus(&mut self, ir: &CoreIR) -> Result<bool> {
         use crate::hit_test::{
-            focus_barriers_in_tree_order, get_all_focusable_nodes, is_descendant_or_self,
-            is_enabled_focus_node, preferred_focus_node_in_scope,
+            focus_barriers_in_tree_order, get_all_focusable_nodes,
+            get_all_focusable_semantics_nodes, is_descendant_or_self, is_enabled_focus_node,
+            preferred_focus_node_in_scope,
         };
 
         let mut focus_changed = false;
@@ -426,8 +427,8 @@ impl Runtime {
             current.filter(|id| is_enabled_focus_node(ir, *id))
         };
 
-        let focusable_nodes = get_all_focusable_nodes(ir);
-        let newly_mounted_autofocus = focusable_nodes.iter().copied().find(|id| {
+        let focusable_semantics_nodes = get_all_focusable_semantics_nodes(ir);
+        let newly_mounted_autofocus = focusable_semantics_nodes.iter().copied().find(|id| {
             let is_autofocus = matches!(
                 ir.nodes.get(id).map(|node| &node.op),
                 Some(Op::Semantics(semantics))
@@ -439,7 +440,7 @@ impl Runtime {
                     .last()
                     .is_none_or(|barrier| is_descendant_or_self(ir, *id, *barrier))
         });
-        self.autofocus_nodes = focusable_nodes
+        self.autofocus_nodes = focusable_semantics_nodes
             .into_iter()
             .filter(|id| {
                 matches!(

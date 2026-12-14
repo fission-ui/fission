@@ -473,3 +473,112 @@ fn newly_mounted_autofocus_takes_focus_once_and_can_request_it_again_after_remov
         "remounting the autofocus control should request focus again"
     );
 }
+
+#[test]
+fn newly_mounted_non_sequential_autofocus_takes_focus_without_entering_tab_order() {
+    use fission_core::internal::{IrBuilder, LowerWidget, LoweringContext};
+    use fission_core::ui::widgets::column::Column;
+    use fission_ir::{CoreIR, WidgetId};
+
+    #[derive(Debug)]
+    struct FocusTarget {
+        identifier: &'static str,
+        autofocus: bool,
+        sequential_focusable: bool,
+    }
+
+    impl LowerWidget for FocusTarget {
+        fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
+            let id = cx.next_node_id();
+            let semantics = Semantics {
+                role: if self.autofocus {
+                    Role::Group
+                } else {
+                    Role::Button
+                },
+                identifier: Some(self.identifier.into()),
+                focusable: true,
+                sequential_focusable: self.sequential_focusable,
+                autofocus: self.autofocus,
+                ..Default::default()
+            };
+            IrBuilder::new(id, Op::Semantics(semantics)).build(cx)
+        }
+
+        fn stable_key(&self) -> u64 {
+            self.identifier.bytes().fold(0_u64, |key, byte| {
+                key.wrapping_mul(31).wrapping_add(u64::from(byte))
+            })
+        }
+    }
+
+    fn tree(include_region: bool) -> (CoreIR, WidgetId, Option<WidgetId>) {
+        let env = Env::default();
+        let runtime_state = RuntimeState::default();
+        let mut children = vec![fission_core::authoring::custom_widget(
+            "editor-toggle",
+            FocusTarget {
+                identifier: "editor.file.toggle",
+                autofocus: false,
+                sequential_focusable: true,
+            },
+        )];
+        if include_region {
+            children.push(fission_core::authoring::custom_widget(
+                "editor-ribbon-region",
+                FocusTarget {
+                    identifier: "editor.focus_region.ribbon",
+                    autofocus: true,
+                    sequential_focusable: false,
+                },
+            ));
+        }
+
+        let root = Column {
+            children,
+            ..Default::default()
+        };
+        let mut cx = LoweringContext::new(&env, &runtime_state, None, None);
+        let root_id = root.lower(&mut cx);
+        cx.ir.root = Some(root_id);
+        let id_for = |identifier: &str| {
+            cx.ir.nodes.iter().find_map(|(id, node)| match &node.op {
+                Op::Semantics(semantics) if semantics.identifier.as_deref() == Some(identifier) => {
+                    Some(*id)
+                }
+                _ => None,
+            })
+        };
+        let editor = id_for("editor.file.toggle").expect("editor toggle");
+        let region = id_for("editor.focus_region.ribbon");
+        (cx.ir, editor, region)
+    }
+
+    let mut runtime = Runtime::default();
+    let (editor_ir, editor_toggle, _) = tree(false);
+    runtime
+        .set_focused_widget(
+            &editor_ir,
+            Some(editor_toggle),
+            fission_core::TextEditSource::Programmatic,
+        )
+        .unwrap();
+
+    let (ribbon_ir, _, ribbon_region) = tree(true);
+    let ribbon_region = ribbon_region.expect("autofocus region");
+    assert_eq!(
+        crate::hit_test::get_all_focusable_nodes(&ribbon_ir),
+        vec![editor_toggle],
+        "the region must stay out of sequential Tab traversal"
+    );
+    assert!(
+        crate::hit_test::get_all_focusable_semantics_nodes(&ribbon_ir).contains(&ribbon_region)
+    );
+
+    runtime.reconcile_focus(&ribbon_ir).unwrap();
+    assert_eq!(
+        runtime.runtime_state.interaction.focused,
+        Some(ribbon_region),
+        "a newly mounted autofocus region should receive focus even when it is not tabbable"
+    );
+}

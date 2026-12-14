@@ -842,6 +842,20 @@ pub fn get_all_focusable_nodes(ir: &CoreIR) -> Vec<WidgetId> {
     sort_focusable_nodes(ir, list)
 }
 
+/// Returns all enabled focusable semantics nodes in tree order, including
+/// targets excluded from sequential keyboard traversal.
+///
+/// This is useful for programmatic focus requests such as autofocus. Keep
+/// [`get_all_focusable_nodes`] for Tab traversal, where only sequentially
+/// focusable nodes belong in the list.
+pub fn get_all_focusable_semantics_nodes(ir: &CoreIR) -> Vec<WidgetId> {
+    let mut list = Vec::new();
+    if let Some(root) = ir.root {
+        collect_focusable_nodes(root, ir, &mut list, false, false, 0);
+    }
+    sort_focusable_nodes(ir, list)
+}
+
 /// Returns focus barriers in tree order. The last barrier is the topmost active
 /// barrier because overlays lower after their underlying content.
 pub fn focus_barriers_in_tree_order(ir: &CoreIR) -> Vec<WidgetId> {
