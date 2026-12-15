@@ -104,6 +104,7 @@ impl Runtime {
         layout: &LayoutSnapshot,
     ) -> Result<InputOutcome> {
         let dispatch_before = self.action_dispatch_epoch;
+        let pointer_scroll = matches!(&event, InputEvent::Pointer(PointerEvent::Scroll { .. }));
         let captured_before = self.custom_pointer_captures.len();
         let interaction = &self.runtime_state.interaction;
         let focus_before = focus_snapshot(interaction);
@@ -116,6 +117,13 @@ impl Runtime {
             )
         });
         let mut outcome = self.route_input(event, ir, layout)?;
+        if pointer_scroll {
+            outcome.requires_build |= crate::text_control::update_text_input_scroll_snapshots(
+                &mut self.runtime_state,
+                ir,
+                layout,
+            );
+        }
         let interaction = &self.runtime_state.interaction;
         let hover_changed = hover_before.is_some_and(|(path, annotation, cursor)| {
             path != interaction.hovered_path()

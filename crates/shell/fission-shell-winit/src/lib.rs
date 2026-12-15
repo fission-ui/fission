@@ -8743,6 +8743,7 @@ where
                                         portals,
                                         route_outcome,
                                         scroll_build_dependencies,
+                                        text_input_scroll_dependencies,
                                     ) = {
                                         let state = runtime.get_global_state::<S>().unwrap();
                                         let view = View::new(
@@ -8784,6 +8785,8 @@ where
                                         let route_outcome = ctx.take_route_outcome();
                                         let scroll_build_dependencies =
                                             ctx.take_scroll_build_dependencies();
+                                        let text_input_scroll_dependencies =
+                                            ctx.take_text_input_scroll_dependencies();
 
                                         let portals = portals_with_ids
                                             .into_iter()
@@ -8809,6 +8812,7 @@ where
                                             portals,
                                             route_outcome,
                                             scroll_build_dependencies,
+                                            text_input_scroll_dependencies,
                                         )
                                     };
 
@@ -8925,6 +8929,9 @@ where
                                         );
                                         for scroll_id in scroll_build_dependencies {
                                             lower_cx.mark_scroll_build_dependency(scroll_id);
+                                        }
+                                        for input_id in text_input_scroll_dependencies {
+                                            lower_cx.mark_text_input_scroll_dependency(input_id);
                                         }
                                         let shell_root_id =
                                             fission_core::internal::shell_root_id(root_widget_id);

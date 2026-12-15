@@ -15,6 +15,7 @@ pub struct LoweringContext<'a> {
     pub(crate) layout: Option<&'a LayoutSnapshot>,
     id_stack: Vec<(WidgetId, u32)>,
     form_field_stack: Vec<FormFieldContext>,
+    text_input_scroll_dependencies: HashSet<WidgetId>,
     global_seq: u32,
 }
 
@@ -46,6 +47,7 @@ impl<'a> LoweringContext<'a> {
             layout,
             id_stack: Vec::new(),
             form_field_stack: Vec::new(),
+            text_input_scroll_dependencies: HashSet::new(),
             global_seq: 0,
         }
     }
@@ -68,6 +70,17 @@ impl<'a> LoweringContext<'a> {
     /// call this directly when they create offset-dependent children.
     pub fn mark_scroll_build_dependency(&mut self, node_id: WidgetId) {
         self.ir.scroll_build_dependencies.insert(node_id);
+    }
+
+    /// Marks a public TextInput ID whose internal scroll position affects the
+    /// authored tree. The TextInput lowering pass resolves this to its private
+    /// scroll node and registers the ordinary scroll build dependency.
+    pub fn mark_text_input_scroll_dependency(&mut self, input_id: WidgetId) {
+        self.text_input_scroll_dependencies.insert(input_id);
+    }
+
+    pub(crate) fn take_text_input_scroll_dependency(&mut self, input_id: WidgetId) -> bool {
+        self.text_input_scroll_dependencies.remove(&input_id)
     }
 
     /// Marks a text input as safe for shells to update directly from retained
@@ -155,6 +168,9 @@ impl<'a> LoweringContext<'a> {
             layout: self.layout,
             id_stack: std::mem::take(&mut self.id_stack),
             form_field_stack: std::mem::take(&mut self.form_field_stack),
+            text_input_scroll_dependencies: std::mem::take(
+                &mut self.text_input_scroll_dependencies,
+            ),
             global_seq: self.global_seq,
         };
         // `lower` is application/widget code and can panic. Restore the parent
@@ -164,6 +180,7 @@ impl<'a> LoweringContext<'a> {
         self.ir = scoped.ir;
         self.id_stack = scoped.id_stack;
         self.form_field_stack = scoped.form_field_stack;
+        self.text_input_scroll_dependencies = scoped.text_input_scroll_dependencies;
         self.global_seq = scoped.global_seq;
         match result {
             Ok(result) => result,

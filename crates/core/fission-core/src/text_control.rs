@@ -1,10 +1,13 @@
 //! Programmatic control of retained editable text sessions.
 
-use crate::{RuntimeState, ScrollStateMap, TextEditingValue, TextRange, TextSelection};
+use crate::{
+    RuntimeState, ScrollStateMap, TextEditingValue, TextInputScrollSnapshot, TextRange,
+    TextSelection,
+};
 use fission_ir::{op::FlexDirection, CoreIR, LayoutOp, Op, WidgetId};
 use fission_layout::LayoutSnapshot;
 use serde::{Deserialize, Serialize};
-use std::{error::Error, fmt};
+use std::{collections::HashSet, error::Error, fmt};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextEditingCommand {
@@ -137,8 +140,52 @@ impl TextScrollController {
                 padding,
             );
         }
+        changed |= update_text_input_scroll_snapshots(state, ir, layout);
         Ok(changed)
     }
+}
+
+pub(crate) fn update_text_input_scroll_snapshots(
+    state: &mut RuntimeState,
+    ir: &CoreIR,
+    layout: &LayoutSnapshot,
+) -> bool {
+    let mut changed = false;
+    let mut active_inputs = HashSet::new();
+    for (input_id, node) in &ir.nodes {
+        let Op::Semantics(semantics) = &node.op else {
+            continue;
+        };
+        if !semantics.supports_text_editing() {
+            continue;
+        }
+        let Some((scroll_id, _, direction)) = text_scroll_nodes(ir, *input_id) else {
+            continue;
+        };
+        if !ir.scroll_build_dependencies.contains(&scroll_id) {
+            continue;
+        }
+        let Some(geometry) = layout.get_node_geometry(scroll_id) else {
+            continue;
+        };
+        let (viewport_extent, content_extent) = match direction {
+            FlexDirection::Row => (geometry.rect.width(), geometry.content_size.width),
+            FlexDirection::Column => (geometry.rect.height(), geometry.content_size.height),
+        };
+        changed |= state.text_input_scroll.set(
+            *input_id,
+            TextInputScrollSnapshot {
+                offset: state.scroll.get_offset(scroll_id),
+                viewport_extent,
+                content_extent,
+            },
+        );
+        active_inputs.insert(*input_id);
+    }
+    changed |= state
+        .text_input_scroll
+        .retain(|input_id| active_inputs.contains(&input_id));
+    changed
 }
 
 pub(crate) fn text_scroll_nodes(
@@ -445,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn programmatic_caret_reveals_nested_scrolls_using_the_input_paint_node() {
+    fn text_input_scroll_snapshot_tracks_programmatic_caret_reveal() {
         let outer = WidgetId::explicit("editor.outer");
         let inner = WidgetId::explicit("editor.inner");
         let horizontal = WidgetId::explicit("editor.horizontal");
@@ -504,6 +551,7 @@ mod tests {
         );
         ir.add_node(inner, scroll(FlexDirection::Column), vec![input]);
         ir.add_node(outer, scroll(FlexDirection::Column), vec![inner]);
+        ir.scroll_build_dependencies.insert(horizontal);
         ir.set_root(outer);
         assert_eq!(
             text_scroll_nodes(&ir, input),
@@ -559,6 +607,14 @@ mod tests {
         assert_eq!(state.scroll.get_offset(inner), 83.0);
         assert_eq!(state.scroll.get_offset(outer), 75.0);
         assert_eq!(state.scroll.get_offset(suffix_scroll), 0.0);
+        assert_eq!(
+            state.text_input_scroll.get(input),
+            Some(&TextInputScrollSnapshot {
+                offset: 22.0,
+                viewport_extent: 40.0,
+                content_extent: 100.0,
+            })
+        );
         assert!(!scroll
             .apply_changed(&mut state, &ir, &layout, TextScrollCommand::Caret)
             .unwrap());

@@ -23,6 +23,10 @@ use std::collections::HashSet;
 /// - **Scroll dependencies** -- `mark_scroll_build_dependency` declares when a
 ///   custom composed tree reads an offset to virtualize or change its children.
 ///   The Winit shell rebuilds the tree when a declared offset changes.
+/// - **TextInput scroll dependencies** --
+///   `mark_text_input_scroll_dependency` opts a stable TextInput ID into a public
+///   scroll snapshot and rebuilds the tree when that input's scroll position
+///   changes.
 /// - **Video / WebView registration** -- [`register_video`](BuildCtx::register_video),
 ///   [`register_web_view`](BuildCtx::register_web_view).
 ///
@@ -46,6 +50,8 @@ pub struct BuildCtx<S: GlobalState> {
     pub motion_declarations: Vec<MotionDeclaration>,
     /// Scroll nodes whose offsets affect the authored widget tree.
     scroll_build_dependencies: HashSet<WidgetId>,
+    /// TextInput IDs whose internal scroll offsets affect the authored tree.
+    text_input_scroll_dependencies: HashSet<WidgetId>,
     /// Registered video nodes.
     pub video_nodes: Vec<VideoRegistration>,
     /// Registered web view nodes.
@@ -64,6 +70,7 @@ impl<S: GlobalState> BuildCtx<S> {
             resources: ResourceRegistry::new(),
             motion_declarations: Vec::new(),
             scroll_build_dependencies: HashSet::new(),
+            text_input_scroll_dependencies: HashSet::new(),
             video_nodes: Vec::new(),
             web_nodes: Vec::new(),
             portals: Vec::new(),
@@ -141,6 +148,17 @@ impl<S: GlobalState> BuildCtx<S> {
         self.scroll_build_dependencies.insert(scroll_id);
     }
 
+    /// Declares that a composed tree reads the scroll snapshot for a TextInput.
+    ///
+    /// The public input ID is resolved to the TextInput's internal scroll node
+    /// during lowering. That scroll position is exposed in
+    /// `view.runtime().text_input_scroll` and causes the authored tree to be
+    /// rebuilt only when the opted-in input scrolls. TextInputs that are not
+    /// declared here continue to scroll through compositor translation alone.
+    pub(crate) fn mark_text_input_scroll_dependency(&mut self, input_id: WidgetId) {
+        self.text_input_scroll_dependencies.insert(input_id);
+    }
+
     pub fn register_video(&mut self, registration: VideoRegistration) {
         self.video_nodes.push(registration);
     }
@@ -156,6 +174,11 @@ impl<S: GlobalState> BuildCtx<S> {
     /// Takes the scroll offsets read by the active widget build.
     pub fn take_scroll_build_dependencies(&mut self) -> HashSet<WidgetId> {
         std::mem::take(&mut self.scroll_build_dependencies)
+    }
+
+    /// Takes the TextInput IDs whose scroll snapshots affect the authored tree.
+    pub fn take_text_input_scroll_dependencies(&mut self) -> HashSet<WidgetId> {
+        std::mem::take(&mut self.text_input_scroll_dependencies)
     }
 
     pub fn take_video_registrations(&mut self) -> Vec<VideoRegistration> {

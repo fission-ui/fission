@@ -1038,6 +1038,10 @@ impl Runtime {
             }
             semantic_input || custom_input
         });
+        self.runtime_state.text_input_scroll.retain(|input_id| {
+            crate::text_control::text_input_scroll_node_id(ir, input_id)
+                .is_some_and(|scroll_id| ir.scroll_build_dependencies.contains(&scroll_id))
+        });
         for (id, node) in &ir.nodes {
             let Op::Semantics(semantics) = &node.op else {
                 continue;
@@ -1199,6 +1203,11 @@ impl Runtime {
         }
 
         self.runtime_state.hero.positions = current_heroes;
+        needs_follow_up_frame |= crate::text_control::update_text_input_scroll_snapshots(
+            &mut self.runtime_state,
+            ir,
+            layout,
+        );
         needs_follow_up_frame
     }
 

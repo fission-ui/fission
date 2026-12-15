@@ -158,6 +158,28 @@ fn focused_text_input_frame_with_scroll_padding(
     width: f32,
     scroll_padding: Option<[f32; 4]>,
 ) -> (CoreIR, fission_layout::LayoutSnapshot, WidgetId) {
+    text_input_frame(state, engine, input_id, value, width, scroll_padding, false)
+}
+
+fn focused_text_input_frame_with_scroll_dependency(
+    state: &RuntimeState,
+    engine: &mut LayoutEngine,
+    input_id: WidgetId,
+    value: &str,
+    width: f32,
+) -> (CoreIR, fission_layout::LayoutSnapshot, WidgetId) {
+    text_input_frame(state, engine, input_id, value, width, None, true)
+}
+
+fn text_input_frame(
+    state: &RuntimeState,
+    engine: &mut LayoutEngine,
+    input_id: WidgetId,
+    value: &str,
+    width: f32,
+    scroll_padding: Option<[f32; 4]>,
+    observe_scroll: bool,
+) -> (CoreIR, fission_layout::LayoutSnapshot, WidgetId) {
     let env = Env {
         viewport_size: LayoutSize::new(width, 80.0),
         ..Env::default()
@@ -173,7 +195,19 @@ fn focused_text_input_frame_with_scroll_padding(
         ..Default::default()
     }
     .into();
+    let app_state = ();
+    let view = fission_core::View::new(&app_state, state, &env, None);
+    let mut build_ctx = fission_core::authoring::BuildCtx::new();
+    fission_core::build::enter(&mut build_ctx, &view, || {
+        if observe_scroll {
+            let (ctx, _) = fission_core::build::current::<()>();
+            ctx.mark_text_input_scroll_dependency(input_id);
+        }
+    });
     let mut lowering = LoweringContext::new(&env, state, None, None);
+    for dependency in build_ctx.take_text_input_scroll_dependencies() {
+        lowering.mark_text_input_scroll_dependency(dependency);
+    }
     let root = fission_core::internal::lower_widget(&widget, &mut lowering);
     lowering.set_root(root);
     let ir = lowering.into_ir();
@@ -243,7 +277,145 @@ fn focused_text_input_keeps_caret_visible_when_viewport_narrows() {
 }
 
 #[test]
-fn pending_text_edit_scroll_uses_current_layout_and_preserves_padding() {
+fn text_input_scroll_snapshot_tracks_pointer_scroll_only_when_opted_in() {
+    let value = "x".repeat(80);
+    let measurer = Arc::new(FixedTextMeasurer);
+    let mut engine = LayoutEngine::new().with_measurer(measurer.clone());
+
+    let input_id = WidgetId::explicit("observed-scroll-input");
+    let mut runtime = Runtime::default().with_measurer(measurer.clone());
+    let (ir, layout, scroll_id) = focused_text_input_frame_with_scroll_dependency(
+        &runtime.runtime_state,
+        &mut engine,
+        input_id,
+        &value,
+        100.0,
+    );
+    assert!(ir.scroll_build_dependencies.contains(&scroll_id));
+    runtime.reconcile_ir(&ir);
+    runtime.post_layout_hook(&ir, &layout);
+    let initial = runtime
+        .runtime_state
+        .text_input_scroll
+        .get(input_id)
+        .expect("opted-in input exposes its initial scroll snapshot");
+    assert_eq!(initial.offset, 0.0);
+    assert!(initial.content_extent > initial.viewport_extent);
+
+    let geometry = layout
+        .get_node_geometry(scroll_id)
+        .expect("internal TextInput scroll node has geometry");
+    let point = LayoutPoint::new(
+        geometry.rect.origin.x + geometry.rect.size.width / 2.0,
+        geometry.rect.origin.y + geometry.rect.size.height / 2.0,
+    );
+    let outcome = runtime
+        .handle_input_with_outcome(
+            fission_core::InputEvent::Pointer(fission_core::PointerEvent::Scroll {
+                point,
+                delta: LayoutPoint::new(35.0, 0.0),
+                delta_mode: Default::default(),
+                phase: Default::default(),
+                modifiers: 0,
+            }),
+            &ir,
+            &layout,
+        )
+        .expect("pointer scroll is handled");
+    let observed = runtime
+        .runtime_state
+        .text_input_scroll
+        .get(input_id)
+        .expect("opted-in input keeps its snapshot current after pointer scroll");
+    assert!(observed.offset > 0.0);
+    assert!(
+        outcome.requires_build,
+        "the opted-in tree reads this offset"
+    );
+
+    let previous_viewport_extent = observed.viewport_extent;
+    let (resized_ir, resized_layout, resized_scroll_id) =
+        focused_text_input_frame_with_scroll_dependency(
+            &runtime.runtime_state,
+            &mut engine,
+            input_id,
+            &value,
+            80.0,
+        );
+    assert_eq!(resized_scroll_id, scroll_id);
+    runtime.reconcile_ir(&resized_ir);
+    assert!(runtime.post_layout_hook_after_frame(&resized_ir, &resized_layout, false));
+    let resized_snapshot = runtime
+        .runtime_state
+        .text_input_scroll
+        .get(input_id)
+        .expect("opted-in input refreshes its snapshot after layout changes");
+    assert_ne!(resized_snapshot.viewport_extent, previous_viewport_extent);
+
+    let ordinary_id = WidgetId::explicit("ordinary-scroll-input");
+    let mut ordinary_runtime = Runtime::default().with_measurer(measurer.clone());
+    let (ordinary_ir, ordinary_layout, ordinary_scroll_id) = focused_text_input_frame(
+        &ordinary_runtime.runtime_state,
+        &mut engine,
+        ordinary_id,
+        &value,
+        100.0,
+    );
+    assert!(!ordinary_ir
+        .scroll_build_dependencies
+        .contains(&ordinary_scroll_id));
+    let ordinary_geometry = ordinary_layout
+        .get_node_geometry(ordinary_scroll_id)
+        .expect("ordinary internal scroll node has geometry");
+    let ordinary_point = LayoutPoint::new(
+        ordinary_geometry.rect.origin.x + ordinary_geometry.rect.size.width / 2.0,
+        ordinary_geometry.rect.origin.y + ordinary_geometry.rect.size.height / 2.0,
+    );
+    ordinary_runtime
+        .handle_input(
+            fission_core::InputEvent::Pointer(fission_core::PointerEvent::Move {
+                pointer_id: fission_core::PointerId::MOUSE,
+                kind: fission_core::PointerKind::Mouse,
+                point: ordinary_point,
+                modifiers: 0,
+            }),
+            &ordinary_ir,
+            &ordinary_layout,
+        )
+        .expect("pointer hover is established before ordinary scrolling");
+    let ordinary_outcome = ordinary_runtime
+        .handle_input_with_outcome(
+            fission_core::InputEvent::Pointer(fission_core::PointerEvent::Scroll {
+                point: ordinary_point,
+                delta: LayoutPoint::new(35.0, 0.0),
+                delta_mode: Default::default(),
+                phase: Default::default(),
+                modifiers: 0,
+            }),
+            &ordinary_ir,
+            &ordinary_layout,
+        )
+        .expect("ordinary TextInput scroll is handled");
+    assert!(
+        ordinary_runtime
+            .runtime_state
+            .scroll
+            .get_offset(ordinary_scroll_id)
+            > 0.0
+    );
+    assert!(ordinary_runtime
+        .runtime_state
+        .text_input_scroll
+        .get(ordinary_id)
+        .is_none());
+    assert!(
+        !ordinary_outcome.requires_build,
+        "ordinary TextInput scrolling remains compositor-only"
+    );
+}
+
+#[test]
+fn text_input_scroll_snapshot_tracks_caret_auto_scroll_and_preserves_padding() {
     let input_id = WidgetId::explicit("pending-scroll-input");
     let value = "x".repeat(80);
     let metric_calls = Arc::new(AtomicUsize::default());
@@ -270,13 +442,14 @@ fn pending_text_edit_scroll_uses_current_layout_and_preserves_padding() {
     );
     assert!(state.pending_model_sync);
 
-    let (ir, layout, scroll_id) = focused_text_input_frame_with_scroll_padding(
+    let (ir, layout, scroll_id) = text_input_frame(
         &runtime.runtime_state,
         &mut engine,
         input_id,
         &value,
         100.0,
         Some([18.0, 24.0, 2.0, 3.0]),
+        true,
     );
     let text_id = ir
         .nodes
@@ -301,6 +474,24 @@ fn pending_text_edit_scroll_uses_current_layout_and_preserves_padding() {
     assert!(
         scroll_offset > 0.0,
         "the long value should scroll to its caret"
+    );
+    let snapshot = runtime
+        .runtime_state
+        .text_input_scroll
+        .get(input_id)
+        .expect("opted-in TextInput exposes its caret auto-scroll snapshot");
+    assert_eq!(snapshot.offset, scroll_offset);
+    assert_eq!(
+        snapshot.viewport_extent,
+        layout.get_node_geometry(scroll_id).unwrap().rect.width()
+    );
+    assert_eq!(
+        snapshot.content_extent,
+        layout
+            .get_node_geometry(scroll_id)
+            .unwrap()
+            .content_size
+            .width
     );
     let viewport_width = layout
         .get_node_geometry(scroll_id)

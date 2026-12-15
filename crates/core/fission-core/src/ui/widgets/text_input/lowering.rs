@@ -796,6 +796,9 @@ impl Lower for TextInput {
         );
         scroll.add_child(text_layout_id);
         let scroll_id = scroll.build(cx);
+        if cx.take_text_input_scroll_dependency(input_id) {
+            cx.mark_scroll_build_dependency(scroll_id);
+        }
 
         // 4. Editable content row and vertical alignment container.
         let mut content_row = IrBuilder::new(

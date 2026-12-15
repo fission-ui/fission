@@ -338,6 +338,9 @@ pub struct RuntimeState {
     pub motion: MotionStateMap,
     pub interaction: InteractionStateMap,
     pub text_edit: TextEditStateMap,
+    /// Scroll snapshots for TextInputs opted in through
+    /// [`crate::build::BuildCtxHandle::mark_text_input_scroll_dependency`].
+    pub text_input_scroll: TextInputScrollStateMap,
     pub selectable_text: SelectableTextStateMap,
     pub context_menu: ContextMenuState,
     pub clipboard: String,
@@ -425,6 +428,48 @@ impl ScrollStateMap {
 
     pub fn retain_active(&mut self, active: &std::collections::HashSet<WidgetId>) {
         self.offsets.retain(|id, _| active.contains(id));
+    }
+}
+
+/// Scroll position and extents for an opted-in [`crate::ui::TextInput`].
+///
+/// The snapshot is keyed by the public TextInput ID, not the internal scroll
+/// node ID used by layout and rendering.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextInputScrollSnapshot {
+    /// Current offset along the TextInput's scroll axis.
+    pub offset: f32,
+    /// Visible extent along the scroll axis.
+    pub viewport_extent: f32,
+    /// Full content extent along the scroll axis.
+    pub content_extent: f32,
+}
+
+/// Runtime scroll observations for TextInputs that have a stable public ID.
+#[derive(Clone, Debug, Default)]
+pub struct TextInputScrollStateMap {
+    snapshots: HashMap<WidgetId, TextInputScrollSnapshot>,
+}
+
+impl TextInputScrollStateMap {
+    /// Returns the current scroll snapshot for `input_id`, when the input has
+    /// been laid out and its scroll position observed.
+    pub fn get(&self, input_id: WidgetId) -> Option<&TextInputScrollSnapshot> {
+        self.snapshots.get(&input_id)
+    }
+
+    pub(crate) fn set(&mut self, input_id: WidgetId, snapshot: TextInputScrollSnapshot) -> bool {
+        if self.snapshots.get(&input_id) == Some(&snapshot) {
+            return false;
+        }
+        self.snapshots.insert(input_id, snapshot);
+        true
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(WidgetId) -> bool) -> bool {
+        let previous_len = self.snapshots.len();
+        self.snapshots.retain(|input_id, _| keep(*input_id));
+        previous_len != self.snapshots.len()
     }
 }
 

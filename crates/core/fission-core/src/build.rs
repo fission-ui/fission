@@ -764,6 +764,17 @@ impl<S: GlobalState> BuildCtxHandle<S> {
         self.with_exact_ctx(|ctx| ctx.mark_scroll_build_dependency(scroll_id));
     }
 
+    /// Opts a TextInput into an observable scroll snapshot keyed by its public ID.
+    ///
+    /// Call this while composing the widget tree when a component reads
+    /// `view.runtime().text_input_scroll` to update content as the input scrolls.
+    /// The shell resolves the input ID to its internal scroll node and rebuilds
+    /// the authored tree only when that scroll offset changes. Inputs that are
+    /// not opted in retain compositor-only scrolling.
+    pub fn mark_text_input_scroll_dependency(&self, input_id: crate::WidgetId) {
+        self.with_exact_ctx(|ctx| ctx.mark_text_input_scroll_dependency(input_id));
+    }
+
     pub fn register_video(&self, registration: crate::registry::VideoRegistration) {
         let video_nodes = BUILD_SCOPES.with(|scopes| {
             let scopes = scopes.borrow();

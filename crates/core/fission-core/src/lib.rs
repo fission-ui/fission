@@ -466,8 +466,8 @@ pub mod public {
     };
     pub use crate::env::{
         Clipboard, DragSessionPayload, DragSessionState, Env, ImeHandler, InteractionStateMap,
-        LayoutDirection, MotionPreference, RuntimeState, ScrollStateMap, WidgetMotion, WindowEnv,
-        WindowTitle,
+        LayoutDirection, MotionPreference, RuntimeState, ScrollStateMap, TextInputScrollSnapshot,
+        TextInputScrollStateMap, WidgetMotion, WindowEnv, WindowTitle,
     };
     pub use crate::platform_filesystem::*;
     pub use crate::platform_incoming_files::*;
@@ -699,8 +699,8 @@ pub use effect::{
 };
 pub use env::{
     Clipboard, DragSessionPayload, DragSessionState, Env, ImeHandler, InteractionStateMap,
-    LayoutDirection, MotionPreference, RouteLocation, RuntimeState, ScrollStateMap, WidgetMotion,
-    WindowEnv, WindowTitle,
+    LayoutDirection, MotionPreference, RouteLocation, RuntimeState, ScrollStateMap,
+    TextInputScrollSnapshot, TextInputScrollStateMap, WidgetMotion, WindowEnv, WindowTitle,
 };
 #[cfg(feature = "store")]
 pub use fission_store::*;
