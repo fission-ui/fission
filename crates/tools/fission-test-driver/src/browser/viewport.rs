@@ -60,10 +60,9 @@ impl BrowserController {
         validate_dimensions(width, height)?; // before any host/runtime mutation
         let deadline =
             Instant::now() + Duration::from_millis(self.options.timeout_ms.clamp(1, 60_000));
-        let previous_deadline = self.client.operation_deadline.replace(deadline);
+        let _operation_deadline = self.client.operation_deadline.scoped(deadline);
         let mut last = Value::Null;
         let result = self.resize_until(width, height, deadline, &mut last);
-        self.client.operation_deadline = previous_deadline;
         // The report is observed state, including after an unsuccessful resize.
         if let (Some(w), Some(h)) = (last["width"].as_u64(), last["height"].as_u64()) {
             self.report.width = w as u32;
@@ -268,7 +267,9 @@ mod tests {
                 }
             });
             let mut c = CdpClient::connect(&format!("ws://{address}")).unwrap();
-            c.operation_deadline = Some(Instant::now() + Duration::from_millis(50));
+            let _operation_deadline = c
+                .operation_deadline
+                .scoped(Instant::now() + Duration::from_millis(50));
             let start = Instant::now();
             let error = c
                 .send("Runtime.evaluate", json!({}))

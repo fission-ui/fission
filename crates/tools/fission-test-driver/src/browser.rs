@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{json, Value};
 #[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
@@ -20,6 +22,8 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
+#[cfg(not(target_arch = "wasm32"))]
+use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(not(target_arch = "wasm32"))]
@@ -692,6 +696,10 @@ impl BrowserController {
         );
         let retry_after_navigation = bridge_command_is_safe_to_retry(&command);
         let deadline = Instant::now() + Duration::from_secs(30);
+        // Keep startup/readiness checks, the submit call, and every poll under
+        // the same bridge budget. Without this outer scope, a Runtime.evaluate
+        // in wait_for_live_test_bridge falls back to the shorter 15s default.
+        let _operation_deadline = self.client.operation_deadline.scoped(deadline);
         loop {
             if self.bridge_ready_navigation_count != Some(self.client.main_frame_navigation_count) {
                 self.wait_for_live_test_bridge(deadline)?;
@@ -720,6 +728,7 @@ impl BrowserController {
         command: TestCommand,
         deadline: Instant,
     ) -> Result<TestResponse> {
+        let _operation_deadline = self.client.operation_deadline.scoped(deadline);
         let command_json = serde_json::to_string(&command)?;
         let submit = format!(
             "globalThis.__FISSION_TEST__.submit({})",
@@ -768,18 +777,26 @@ impl BrowserController {
     }
 
     fn wait_for_live_test_bridge(&mut self, deadline: Instant) -> Result<()> {
+        let mut last_probe_error = None;
         loop {
             self.client.drain_events(Duration::from_millis(5))?;
             self.fail_on_browser_errors()?;
-            match read_runtime_status(&mut self.client) {
+            let probe_deadline = (Instant::now() + Duration::from_secs(5)).min(deadline);
+            let status = {
+                let _probe_deadline = self.client.operation_deadline.scoped(probe_deadline);
+                read_runtime_status(&mut self.client)
+            };
+            match status {
                 Ok(status) if browser_is_ready(&status, self.options.mode, true) => return Ok(()),
                 Ok(_) => {}
-                Err(error) if is_transient_execution_context_error(&error) => {}
+                Err(error) if is_transient_bridge_readiness_error(&error) => {
+                    last_probe_error = Some(format!("{error:#}"));
+                }
                 Err(error) => return Err(error),
             }
             if Instant::now() >= deadline {
                 return Err(anyhow!(
-                    "timed out waiting for the Fission Web test bridge to become ready"
+                    "timed out waiting for the Fission Web test bridge to become ready; last transient probe error: {last_probe_error:?}"
                 ));
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -840,15 +857,10 @@ impl BrowserController {
     }
 
     fn capture_page_screenshot(&mut self) -> Result<Vec<u8>> {
-        let previous = self.client.operation_deadline;
-        if previous.is_none() {
-            self.client.operation_deadline = Some(
-                Instant::now() + Duration::from_millis(self.options.timeout_ms.clamp(1, 60_000)),
-            );
-        }
-        let result = self.capture_verified_viewport();
-        self.client.operation_deadline = previous;
-        result
+        let _operation_deadline = self.client.operation_deadline.scoped(
+            Instant::now() + Duration::from_millis(self.options.timeout_ms.clamp(1, 60_000)),
+        );
+        self.capture_verified_viewport()
     }
 
     fn capture_verified_viewport(&mut self) -> Result<Vec<u8>> {
@@ -1111,6 +1123,13 @@ fn is_transient_execution_context_error(error: &anyhow::Error) -> bool {
     .any(|phrase| message.contains(phrase))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn is_transient_bridge_readiness_error(error: &anyhow::Error) -> bool {
+    let message = format!("{error:#}").to_ascii_lowercase();
+    is_transient_execution_context_error(error)
+        || message.contains("cdp command timed out: runtime.evaluate")
+}
+
 fn is_transient_bridge_context_error(error: &anyhow::Error) -> bool {
     let message = format!("{error:#}").to_ascii_lowercase();
     is_transient_execution_context_error(error)
@@ -1326,7 +1345,7 @@ struct CdpClient {
     next_id: u64,
     backlog: VecDeque<Value>,
     errors: Vec<String>,
-    operation_deadline: Option<Instant>,
+    operation_deadline: CdpOperationDeadline,
     review_events: Vec<Value>,
     web_test_trace: VecDeque<String>,
     web_text_input_trace: VecDeque<String>,
@@ -1334,6 +1353,43 @@ struct CdpClient {
     network_requests: HashSet<String>,
     network_last_activity: Instant,
     main_frame_navigation_count: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+struct CdpOperationDeadline(Rc<Cell<Option<Instant>>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CdpOperationDeadline {
+    fn current(&self) -> Instant {
+        self.0
+            .get()
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(15))
+    }
+
+    fn scoped(&self, deadline: Instant) -> CdpOperationDeadlineGuard {
+        let previous = self.0.get();
+        self.0.set(Some(
+            previous.map_or(deadline, |previous| previous.min(deadline)),
+        ));
+        CdpOperationDeadlineGuard {
+            deadline: self.clone(),
+            previous,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct CdpOperationDeadlineGuard {
+    deadline: CdpOperationDeadline,
+    previous: Option<Instant>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for CdpOperationDeadlineGuard {
+    fn drop(&mut self) {
+        self.deadline.0.set(self.previous);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1349,7 +1405,7 @@ impl CdpClient {
             next_id: 1,
             backlog: VecDeque::new(),
             errors: Vec::new(),
-            operation_deadline: None,
+            operation_deadline: CdpOperationDeadline::default(),
             review_events: Vec::new(),
             web_test_trace: VecDeque::new(),
             web_text_input_trace: VecDeque::new(),
@@ -1361,9 +1417,7 @@ impl CdpClient {
     }
 
     fn send(&mut self, method: &str, params: Value) -> Result<Value> {
-        let deadline = self
-            .operation_deadline
-            .unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
+        let deadline = self.operation_deadline.current();
         self.set_socket_budget(deadline)?;
         let id = self.next_id;
         self.next_id += 1;
@@ -1673,6 +1727,38 @@ mod tests {
     use crate::{Bounds, SemanticNode};
 
     #[test]
+    fn bridge_poll_scope_uses_bridge_deadline_and_restores_after_error() {
+        let started = Instant::now();
+        let bridge_deadline = started + Duration::from_secs(30);
+        let operation_deadline = CdpOperationDeadline::default();
+
+        let default_deadline = operation_deadline.current();
+        assert!(default_deadline > started + Duration::from_secs(14));
+        assert!(default_deadline < started + Duration::from_secs(16));
+
+        let poll_result: Result<()> = (|| {
+            let _bridge_scope = operation_deadline.scoped(bridge_deadline);
+            assert_eq!(operation_deadline.current(), bridge_deadline);
+
+            let reattach_probe_deadline = started + Duration::from_secs(5);
+            {
+                let _probe_scope = operation_deadline.scoped(reattach_probe_deadline);
+                assert_eq!(operation_deadline.current(), reattach_probe_deadline);
+            }
+            assert_eq!(operation_deadline.current(), bridge_deadline);
+
+            let _later_nested_scope = operation_deadline.scoped(started + Duration::from_secs(60));
+            assert_eq!(operation_deadline.current(), bridge_deadline);
+            Err(anyhow!("simulated Runtime.evaluate poll failure"))
+        })();
+
+        assert!(poll_result.is_err());
+        let restored_deadline = operation_deadline.current();
+        assert!(restored_deadline > started + Duration::from_secs(14));
+        assert!(restored_deadline < started + Duration::from_secs(16));
+    }
+
+    #[test]
     fn web_text_input_trace_keeps_bridge_and_fill_stages_disjoint() {
         assert!(is_web_text_input_trace_stage(410));
         assert!(is_web_text_input_trace_stage(435));
@@ -1962,6 +2048,19 @@ mod tests {
                 "unexpectedly treated permanent error as transient: {message}"
             );
         }
+    }
+
+    #[test]
+    fn runtime_evaluate_timeout_is_transient_during_bridge_reattachment() {
+        assert!(is_transient_bridge_readiness_error(&anyhow!(
+            "CDP command timed out: Runtime.evaluate"
+        )));
+        assert!(is_transient_bridge_readiness_error(&anyhow!(
+            "Execution context was destroyed, most likely because of a navigation."
+        )));
+        assert!(!is_transient_bridge_readiness_error(&anyhow!(
+            "Runtime.evaluate: target closed"
+        )));
     }
 
     #[test]
