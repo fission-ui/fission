@@ -3477,6 +3477,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "getrandom 0.4.3",
  "glam 0.29.3",
  "gstreamer",
  "gstreamer-video",

@@ -130,6 +130,11 @@ pub struct PickOpenFilesRequest {
     pub allow_multiple: bool,
     pub mime_types: Vec<String>,
     pub extensions: Vec<String>,
+    /// Ask the host to retain a reopenable reference to each selection. Hosts
+    /// report Unavailable on the returned file when durable retention is not
+    /// supported or the platform grant could not be retained.
+    #[serde(default)]
+    pub retain_reference: bool,
     /// Preferred number of bytes yielded by each selected-file stream item.
     ///
     /// This is a performance hint rather than a stream contract. Providers may
@@ -151,6 +156,111 @@ pub struct PickedFile {
     pub byte_len: Option<u64>,
     /// Runtime-owned stream containing the selected file contents.
     pub stream: DataStreamId,
+    /// Durable host-issued reference, when the picker was asked to retain one.
+    /// The consumer may serialize and store this value, but must treat it as
+    /// opaque and pass it back only to the host operations below.
+    #[serde(default)]
+    pub persistent_reference: PersistentFileReferenceState,
+}
+
+/// A serializable, opaque reference issued by a host after a user-selected
+/// file can be reopened in a later runtime session.
+///
+/// Its serialized contents are host-specific. Consumers should store and
+/// compare the value as a whole; they must not treat it as a path, URI, or
+/// runtime stream ID.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(transparent)]
+pub struct PersistentFileReference(String);
+
+impl PersistentFileReference {
+    /// Constructs a host token. This is intended for shell implementations;
+    /// consumers should retain values returned by pick_open_files instead.
+    #[doc(hidden)]
+    pub fn from_host_token(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+
+    /// Returns the opaque serialized token for host-side decoding.
+    #[doc(hidden)]
+    pub fn host_token(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Why a requested persistent reference could not be retained.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentFileReferenceError {
+    pub code: String,
+    pub message: String,
+}
+
+impl PersistentFileReferenceError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Result of asking the host to retain a selected file for future reopening.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PersistentFileReferenceState {
+    /// The picker request did not ask for durable retention.
+    #[default]
+    NotRequested,
+    /// The host retained a reference that can be reopened under its normal
+    /// permission model.
+    Available { reference: PersistentFileReference },
+    /// The file was selected and opened, but durable retention was unavailable.
+    Unavailable { error: PersistentFileReferenceError },
+}
+
+/// Opens a file using an opaque reference returned by an earlier file picker.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenPersistentFileRequest {
+    pub reference: PersistentFileReference,
+    /// Preferred number of bytes yielded by each stream item. Zero is treated
+    /// as omitted; providers may clamp or ignore this hint.
+    pub preferred_chunk_bytes: Option<u32>,
+}
+
+/// Reopened file metadata and a fresh runtime-owned stream.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenPersistentFileResult {
+    pub name: String,
+    pub content_type: Option<String>,
+    pub byte_len: Option<u64>,
+    pub stream: DataStreamId,
+}
+
+/// Requests the host to forget a previously issued persistent reference.
+///
+/// The host releases any permission lease or provider-side mapping it owns.
+/// The caller must also remove its serialized copy of the reference. Some
+/// platforms encode a self-contained operating-system grant and expose no API
+/// to revoke that grant independently of deleting the caller's saved token.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForgetPersistentFileRequest {
+    pub reference: PersistentFileReference,
+}
+
+/// Typed error returned for stale, malformed, denied, or unavailable references.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentFileOperationError {
+    pub code: String,
+    pub message: String,
+}
+
+impl PersistentFileOperationError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
 }
 
 /// Result payload for a file picker operation.
@@ -200,6 +310,28 @@ impl OperationCapability for PickOpenFilesCapability {
 pub const PICK_OPEN_FILES: CapabilityType<PickOpenFilesCapability> =
     CapabilityType::new("fission.fs.pick_open");
 
+pub struct OpenPersistentFileCapability;
+
+impl OperationCapability for OpenPersistentFileCapability {
+    type Request = OpenPersistentFileRequest;
+    type Ok = OpenPersistentFileResult;
+    type Err = PersistentFileOperationError;
+}
+
+pub const OPEN_PERSISTENT_FILE: CapabilityType<OpenPersistentFileCapability> =
+    CapabilityType::new("fission.fs.open_persistent_file");
+
+pub struct ForgetPersistentFileCapability;
+
+impl OperationCapability for ForgetPersistentFileCapability {
+    type Request = ForgetPersistentFileRequest;
+    type Ok = ();
+    type Err = PersistentFileOperationError;
+}
+
+pub const FORGET_PERSISTENT_FILE: CapabilityType<ForgetPersistentFileCapability> =
+    CapabilityType::new("fission.fs.forget_persistent_file");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +342,7 @@ mod tests {
             allow_multiple: true,
             mime_types: vec!["image/png".into(), "application/pdf".into()],
             extensions: vec!["png".into(), "pdf".into()],
+            retain_reference: true,
             preferred_chunk_bytes: Some(1024 * 1024),
         };
         let bytes = serde_json::to_vec(&request).unwrap();
@@ -227,11 +360,23 @@ mod tests {
                 content_type: Some("application/pdf".into()),
                 byte_len: Some(5),
                 stream: DataStreamId(7),
+                persistent_reference: PersistentFileReferenceState::Available {
+                    reference: PersistentFileReference::from_host_token("host:v1:token"),
+                },
             }],
         };
         let bytes = serde_json::to_vec(&result).unwrap();
         let decoded: PickOpenFilesResult = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(decoded, result);
+
+        let legacy_result: PickOpenFilesResult = serde_json::from_str(
+            r#"{"files":[{"name":"legacy.pdf","content_type":"application/pdf","byte_len":1,"stream":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy_result.files[0].persistent_reference,
+            PersistentFileReferenceState::NotRequested
+        );
     }
 
     #[test]

@@ -258,7 +258,10 @@ fn create_window_completion_waits_for_the_event_loop() {
         .next()
         .expect("the create request should be returned to the event loop")
         .complete(Ok(()));
-    assert_eq!(response.try_recv().expect("completion should be delivered"), Ok(()));
+    assert_eq!(
+        response.try_recv().expect("completion should be delivered"),
+        Ok(())
+    );
 }
 
 #[test]
@@ -281,9 +284,14 @@ fn create_window_after_close_is_rejected() {
 
     assert!(outcome.close);
     assert!(outcome.create_windows.is_empty());
-    assert_eq!(close_response.try_recv().expect("close should complete"), Ok(()));
     assert_eq!(
-        create_response.try_recv().expect("creation should be rejected"),
+        close_response.try_recv().expect("close should complete"),
+        Ok(())
+    );
+    assert_eq!(
+        create_response
+            .try_recv()
+            .expect("creation should be rejected"),
         Err(WindowControlError::Unavailable)
     );
 }

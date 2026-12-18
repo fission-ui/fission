@@ -1,11 +1,13 @@
 use block::ConcreteBlock;
 use fission_core::{
     Bytes, CapabilityCtx, FileSystemError, FileWriteSource, FissionDataStreamError,
-    FissionDataStreamErrorKind, PickOpenFilesError, PickOpenFilesRequest, PickOpenFilesResult,
-    PickSaveFileRequest, PickSaveFileResult, PickedFile, ReleaseWritableFileRequest,
-    SaveFileDestination, WritableFileHandle, WritableFileHandleId, WritePickedFileRequest,
-    WritePickedFileResult, PICK_OPEN_FILES, PICK_SAVE_FILE, RELEASE_WRITABLE_FILE,
-    WRITE_PICKED_FILE,
+    FissionDataStreamErrorKind, ForgetPersistentFileRequest, OpenPersistentFileRequest,
+    OpenPersistentFileResult, PersistentFileOperationError, PersistentFileReference,
+    PersistentFileReferenceError, PersistentFileReferenceState, PickOpenFilesError,
+    PickOpenFilesRequest, PickOpenFilesResult, PickSaveFileRequest, PickSaveFileResult, PickedFile,
+    ReleaseWritableFileRequest, SaveFileDestination, WritableFileHandle, WritableFileHandleId,
+    WritePickedFileRequest, WritePickedFileResult, FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE,
+    PICK_OPEN_FILES, PICK_SAVE_FILE, RELEASE_WRITABLE_FILE, WRITE_PICKED_FILE,
 };
 use fission_shell::async_host::AsyncRegistry;
 use futures_core::Stream;
@@ -53,10 +55,11 @@ struct IosPickedFile {
     content_type: Option<String>,
     byte_len: Option<u64>,
     lease: Arc<IosSecurityScope>,
+    persistent_reference: PersistentFileReferenceState,
 }
 
 enum PickerMode {
-    Open,
+    Open { retain_reference: bool },
     Save { temporary_file: PathBuf },
 }
 
@@ -111,9 +114,10 @@ pub(crate) fn register_ios_file_picker_capabilities(async_registry: &mut AsyncRe
         PICK_OPEN_FILES,
         |request: PickOpenFilesRequest, ctx: CapabilityCtx| async move {
             let file_types = document_types(&request.mime_types, &request.extensions);
-            let files = open_document_picker(request.allow_multiple, file_types)
-                .await
-                .map_err(|error| PickOpenFilesError::new(error.code, error.message))?;
+            let files =
+                open_document_picker(request.allow_multiple, file_types, request.retain_reference)
+                    .await
+                    .map_err(|error| PickOpenFilesError::new(error.code, error.message))?;
             let files = files
                 .into_iter()
                 .map(|file| {
@@ -127,11 +131,23 @@ pub(crate) fn register_ios_file_picker_capabilities(async_registry: &mut AsyncRe
                             file: stream,
                             finished: false,
                         })),
+                        persistent_reference: file.persistent_reference,
                     })
                 })
                 .collect::<Result<Vec<_>, PickOpenFilesError>>()?;
             Ok(PickOpenFilesResult { files })
         },
+    );
+
+    async_registry.register_operation_capability(
+        OPEN_PERSISTENT_FILE,
+        |request: OpenPersistentFileRequest, ctx: CapabilityCtx| async move {
+            open_persistent_file(request, &ctx)
+        },
+    );
+    async_registry.register_operation_capability(
+        FORGET_PERSISTENT_FILE,
+        |request: ForgetPersistentFileRequest, _| async move { forget_persistent_file(request) },
     );
 
     async_registry.register_operation_capability(
@@ -172,6 +188,7 @@ pub(crate) fn register_ios_file_picker_capabilities(async_registry: &mut AsyncRe
                     content_type: file.content_type.clone(),
                     byte_len: file.byte_len,
                     lease: file.lease.clone(),
+                    persistent_reference: file.persistent_reference.clone(),
                 })
                 .ok_or_else(|| {
                     FileSystemError::new(
@@ -197,8 +214,12 @@ pub(crate) fn register_ios_file_picker_capabilities(async_registry: &mut AsyncRe
     );
 }
 
-fn open_document_picker(allow_multiple: bool, types: Vec<String>) -> PickerFuture {
-    begin_picker(PickerMode::Open, types, allow_multiple)
+fn open_document_picker(
+    allow_multiple: bool,
+    types: Vec<String>,
+    retain_reference: bool,
+) -> PickerFuture {
+    begin_picker(PickerMode::Open { retain_reference }, types, allow_multiple)
 }
 
 fn save_document_picker(temporary_file: &std::path::Path) -> PickerFuture {
@@ -240,7 +261,7 @@ unsafe fn present_picker(
     allow_multiple: bool,
 ) -> Result<(), FileSystemError> {
     let picker: *mut Object = match &state.mode {
-        PickerMode::Open => {
+        PickerMode::Open { .. } => {
             let values = ns_array(types);
             let picker: *mut Object = msg_send![class!(UIDocumentPickerViewController), alloc];
             msg_send![picker, initWithDocumentTypes: values inMode: 1i64]
@@ -354,7 +375,13 @@ unsafe fn selected_files(
         let mut files = Vec::with_capacity(count);
         for index in 0..count {
             let url: *mut Object = msg_send![urls, objectAtIndex: index];
-            files.push(selected_file(url)?);
+            let retain_reference = matches!(
+                mode,
+                PickerMode::Open {
+                    retain_reference: true
+                }
+            );
+            files.push(selected_file(url, retain_reference)?);
         }
         Ok(files)
     })();
@@ -364,7 +391,10 @@ unsafe fn selected_files(
     result
 }
 
-unsafe fn selected_file(url: *mut Object) -> Result<IosPickedFile, FileSystemError> {
+unsafe fn selected_file(
+    url: *mut Object,
+    retain_reference: bool,
+) -> Result<IosPickedFile, FileSystemError> {
     if url.is_null() {
         return Err(fs_error(
             "picker_failed",
@@ -391,13 +421,224 @@ unsafe fn selected_file(url: *mut Object) -> Result<IosPickedFile, FileSystemErr
         )
     })?;
     let name = ns_string(name_value).unwrap_or_else(|| "selected-file".into());
+    let persistent_reference = if retain_reference {
+        match ios_bookmark_reference(url) {
+            Ok(reference) => PersistentFileReferenceState::Available { reference },
+            Err(error) => PersistentFileReferenceState::Unavailable { error },
+        }
+    } else {
+        PersistentFileReferenceState::NotRequested
+    };
     Ok(IosPickedFile {
         path: PathBuf::from(path),
         name: name.clone(),
         content_type: content_type_for_name(&name),
         byte_len: None,
         lease,
+        persistent_reference,
     })
+}
+
+unsafe fn ios_bookmark_reference(
+    url: *mut Object,
+) -> Result<PersistentFileReference, PersistentFileReferenceError> {
+    let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
+    let result = (|| {
+        let mut error: *mut Object = ptr::null_mut();
+        let data: *mut Object = msg_send![url, bookmarkDataWithOptions: (1usize << 11) includingResourceValuesForKeys: ptr::null::<Object>() relativeToURL: ptr::null::<Object>() error: &mut error];
+        if data.is_null() {
+            return Err(PersistentFileReferenceError::new(
+                "reference_unavailable",
+                ns_error(error)
+                    .unwrap_or_else(|| "iOS could not create a security-scoped bookmark".into()),
+            ));
+        }
+        let length: usize = msg_send![data, length];
+        let bytes: *const u8 = msg_send![data, bytes];
+        if bytes.is_null() || length == 0 || length > MAX_BOOKMARK_BYTES {
+            return Err(PersistentFileReferenceError::new(
+                "reference_unavailable",
+                "iOS returned invalid security-scoped bookmark data",
+            ));
+        }
+        let uuid: *mut Object = msg_send![class!(NSUUID), UUID];
+        let uuid_string: *mut Object = msg_send![uuid, UUIDString];
+        let uuid = ns_string(uuid_string).ok_or_else(|| {
+            PersistentFileReferenceError::new(
+                "reference_unavailable",
+                "iOS could not create a persistent file reference",
+            )
+        })?;
+        let reference = PersistentFileReference::from_host_token(format!("ios-bookmark:v1:{uuid}"));
+        let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let storage_key = format!("fission.open-file.bookmark.ios.{uuid}");
+        let key = ns_owned_string(&storage_key);
+        let _: () = msg_send![defaults, setObject: data forKey: key];
+        let synchronized: bool = msg_send![defaults, synchronize];
+        let stored: *mut Object = msg_send![defaults, dataForKey: key];
+        let persisted = synchronized && !stored.is_null();
+        if !persisted {
+            let _: () = msg_send![defaults, removeObjectForKey: key];
+            let _: bool = msg_send![defaults, synchronize];
+        }
+        if !persisted {
+            return Err(PersistentFileReferenceError::new(
+                "reference_unavailable",
+                "iOS could not persist the security-scoped bookmark",
+            ));
+        }
+        Ok(reference)
+    })();
+    if !pool.is_null() {
+        let _: () = msg_send![pool, drain];
+    }
+    result
+}
+
+fn open_persistent_file(
+    request: OpenPersistentFileRequest,
+    ctx: &CapabilityCtx,
+) -> Result<OpenPersistentFileResult, PersistentFileOperationError> {
+    let file = resolve_ios_reference(&request.reference)?;
+    let metadata = std::fs::metadata(&file.path).map_err(|error| {
+        PersistentFileOperationError::new(
+            ios_io_error_code(&error),
+            format!("the referenced file could not be inspected: {error}"),
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(PersistentFileOperationError::new(
+            "stale_reference",
+            "the reference no longer identifies a regular file",
+        ));
+    }
+    let stream = open_coordinated_file(&file.path).map_err(|error| {
+        PersistentFileOperationError::new(
+            match error.code.as_str() {
+                "permission_denied" => "permission_denied",
+                "stale_reference" => "stale_reference",
+                _ => "open_failed",
+            },
+            error.message,
+        )
+    })?;
+    let name = file.name.clone();
+    let content_type = file.content_type.clone();
+    let _lease = file.lease;
+    Ok(OpenPersistentFileResult {
+        name,
+        content_type,
+        byte_len: Some(metadata.len()),
+        stream: ctx.register_data_stream(Box::pin(IosFileStream {
+            file: stream,
+            finished: false,
+        })),
+    })
+}
+
+fn resolve_ios_reference(
+    reference: &PersistentFileReference,
+) -> Result<IosPickedFile, PersistentFileOperationError> {
+    let key = ios_bookmark_key(reference)?;
+    unsafe {
+        let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
+        let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let data: *mut Object = msg_send![defaults, dataForKey: ns_owned_string(&key)];
+        let result = if data.is_null() {
+            Err(PersistentFileOperationError::new(
+                "stale_reference",
+                "iOS no longer has the stored security-scoped bookmark",
+            ))
+        } else {
+            let mut stale = false;
+            let mut error: *mut Object = ptr::null_mut();
+            let url: *mut Object = msg_send![class!(NSURL), URLByResolvingBookmarkData: data options: (1usize << 10) relativeToURL: ptr::null::<Object>() bookmarkDataIsStale: &mut stale error: &mut error];
+            if url.is_null() {
+                Err(PersistentFileOperationError::new(
+                    "stale_reference",
+                    ns_error(error).unwrap_or_else(|| {
+                        "iOS could not resolve the security-scoped bookmark".into()
+                    }),
+                ))
+            } else if stale {
+                Err(PersistentFileOperationError::new(
+                    "stale_reference",
+                    "the iOS security-scoped bookmark is stale",
+                ))
+            } else {
+                selected_file(url, false).map_err(|error| {
+                    PersistentFileOperationError::new(
+                        if error.code == "permission_denied" {
+                            "permission_denied"
+                        } else {
+                            "open_failed"
+                        },
+                        error.message,
+                    )
+                })
+            }
+        };
+        if !pool.is_null() {
+            let _: () = msg_send![pool, drain];
+        }
+        result
+    }
+}
+
+fn forget_persistent_file(
+    request: ForgetPersistentFileRequest,
+) -> Result<(), PersistentFileOperationError> {
+    let key = ios_bookmark_key(&request.reference)?;
+    unsafe {
+        let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let _: () = msg_send![defaults, removeObjectForKey: ns_owned_string(&key)];
+        let synchronized: bool = msg_send![defaults, synchronize];
+        if !synchronized {
+            return Err(PersistentFileOperationError::new(
+                "forget_failed",
+                "iOS could not confirm removal of the stored security-scoped bookmark",
+            ));
+        }
+    }
+    Ok(())
+}
+
+const MAX_BOOKMARK_BYTES: usize = 4 * 1024 * 1024;
+
+fn ios_bookmark_key(
+    reference: &PersistentFileReference,
+) -> Result<String, PersistentFileOperationError> {
+    let uuid = reference
+        .host_token()
+        .strip_prefix("ios-bookmark:v1:")
+        .ok_or_else(invalid_ios_reference)?;
+    let valid_uuid = uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    if !valid_uuid {
+        return Err(invalid_ios_reference());
+    }
+    Ok(format!("fission.open-file.bookmark.ios.{uuid}"))
+}
+
+fn invalid_ios_reference() -> PersistentFileOperationError {
+    PersistentFileOperationError::new(
+        "invalid_reference",
+        "the persistent file reference is malformed or belongs to another host",
+    )
+}
+
+fn ios_io_error_code(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "stale_reference",
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        _ => "open_failed",
+    }
 }
 
 fn complete_picker(state: &PickerState, result: Result<Vec<IosPickedFile>, FileSystemError>) {

@@ -1,12 +1,15 @@
 use crate::web_data_stream::{browser_data_stream, BrowserDataStream, BrowserDataStreamSink};
 use fission_core::{
     Bytes, FileSystemError, FileSystemPermission, FileWriteSource, FissionDataStreamError,
-    FissionDataStreamErrorKind, ForgetSaveFileRequest, PickOpenFilesError, PickOpenFilesRequest,
-    PickOpenFilesResult, PickSaveFileRequest, PickSaveFileResult, PickedFile,
-    ReadPickedFileRequest, ReadPickedFileResult, ReleaseWritableFileRequest,
-    RestoreSaveFileRequest, RestoreSaveFileResult, SaveFileDestination, WritableFileHandle,
-    WritableFileHandleId, WritableFilePermissionRequest, WritableFilePermissionResult,
-    WritePickedFileRequest, WritePickedFileResult, FORGET_SAVE_FILE, PICK_OPEN_FILES,
+    FissionDataStreamErrorKind, ForgetPersistentFileRequest, ForgetSaveFileRequest,
+    OpenPersistentFileRequest, OpenPersistentFileResult, PersistentFileOperationError,
+    PersistentFileReference, PersistentFileReferenceError, PersistentFileReferenceState,
+    PickOpenFilesError, PickOpenFilesRequest, PickOpenFilesResult, PickSaveFileRequest,
+    PickSaveFileResult, PickedFile, ReadPickedFileRequest, ReadPickedFileResult,
+    ReleaseWritableFileRequest, RestoreSaveFileRequest, RestoreSaveFileResult, SaveFileDestination,
+    WritableFileHandle, WritableFileHandleId, WritableFilePermissionRequest,
+    WritableFilePermissionResult, WritePickedFileRequest, WritePickedFileResult,
+    FORGET_PERSISTENT_FILE, FORGET_SAVE_FILE, OPEN_PERSISTENT_FILE, PICK_OPEN_FILES,
     PICK_SAVE_FILE, READ_PICKED_FILE, RELEASE_WRITABLE_FILE, RESTORE_SAVE_FILE,
     WRITABLE_FILE_PERMISSION, WRITE_PICKED_FILE,
 };
@@ -22,7 +25,16 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 #[wasm_bindgen(module = "/src/web_file_picker.mjs")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    fn fissionPickOpenFiles(allow_multiple: bool, accept: &str) -> Result<Promise, JsValue>;
+    fn fissionPickOpenFiles(
+        allow_multiple: bool,
+        accept: &str,
+        serialized_types: &str,
+        retain_reference: bool,
+    ) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionOpenPersistentFile(token: &str) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn fissionForgetPersistentFile(token: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionPickSaveFile(
         suggested_name: &str,
@@ -60,6 +72,44 @@ extern "C" {
 }
 
 pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
+    async_registry.register_operation_capability(
+        OPEN_PERSISTENT_FILE,
+        |request: OpenPersistentFileRequest, ctx| async move {
+            let value = await_promise(fissionOpenPersistentFile(request.reference.host_token()))
+                .await
+                .map_err(persistent_file_error)?;
+            let file_id = f64_prop(&value, "fileId")
+                .filter(|value| value.is_finite() && *value >= 1.0 && *value <= u32::MAX as f64)
+                .map(|value| value as u32)
+                .ok_or_else(|| {
+                    PersistentFileOperationError::new(
+                        "invalid_result",
+                        "browser did not return a valid stream handle for the reopened file",
+                    )
+                })?;
+            let byte_len = f64_prop(&value, "byteLen")
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value as u64);
+            Ok(OpenPersistentFileResult {
+                name: string_prop(&value, "name").unwrap_or_else(|| "selected-file".into()),
+                content_type: string_prop(&value, "contentType").filter(|value| !value.is_empty()),
+                byte_len,
+                stream: ctx.register_data_stream(Box::pin(BrowserPickedFileStream::new(
+                    file_id,
+                    request.preferred_chunk_bytes,
+                ))),
+            })
+        },
+    );
+    async_registry.register_operation_capability(
+        FORGET_PERSISTENT_FILE,
+        |request: ForgetPersistentFileRequest, _| async move {
+            await_promise(fissionForgetPersistentFile(request.reference.host_token()))
+                .await
+                .map_err(persistent_file_error)?;
+            Ok(())
+        },
+    );
     async_registry.register_operation_capability(
         PICK_SAVE_FILE,
         |request: PickSaveFileRequest, _| async move {
@@ -201,9 +251,21 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                 }))
                 .collect::<Vec<_>>()
                 .join(",");
-            let value = await_promise(fissionPickOpenFiles(request.allow_multiple, &accept))
-                .await
-                .map_err(file_picker_error)?;
+            let types = browser_save_file_types(&PickSaveFileRequest {
+                extensions: request.extensions.clone(),
+                mime_types: request.mime_types.clone(),
+                ..Default::default()
+            });
+            let serialized_types = serde_json::to_string(&types)
+                .map_err(|error| PickOpenFilesError::new("invalid_request", error.to_string()))?;
+            let value = await_promise(fissionPickOpenFiles(
+                request.allow_multiple,
+                &accept,
+                &serialized_types,
+                request.retain_reference,
+            ))
+            .await
+            .map_err(file_picker_error)?;
             let values = value.dyn_into::<Array>().map_err(|_| {
                 PickOpenFilesError::new(
                     "invalid_result",
@@ -224,6 +286,14 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                 let byte_len = f64_prop(&value, "byteLen")
                     .filter(|value| value.is_finite() && *value >= 0.0)
                     .map(|value| value as u64);
+                let persistent_reference =
+                    match persistent_reference_state(&value, request.retain_reference) {
+                        Ok(reference) => reference,
+                        Err(error) => {
+                            fissionReleasePickedFile(file_id);
+                            return Err(error);
+                        }
+                    };
                 files.push(PickedFile {
                     name: string_prop(&value, "name").unwrap_or_else(|| "selected-file".into()),
                     content_type: string_prop(&value, "contentType")
@@ -233,6 +303,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                         file_id,
                         request.preferred_chunk_bytes,
                     ))),
+                    persistent_reference,
                 });
             }
             Ok(PickOpenFilesResult { files })
@@ -433,6 +504,67 @@ fn file_picker_error(value: JsValue) -> PickOpenFilesError {
 fn file_system_error(value: JsValue) -> FileSystemError {
     let (code, message) = js_error(value);
     FileSystemError::new(code, message)
+}
+
+fn persistent_file_error(value: JsValue) -> PersistentFileOperationError {
+    let (code, message) = js_error(value);
+    PersistentFileOperationError::new(code, message)
+}
+
+fn persistent_reference_state(
+    file: &JsValue,
+    requested: bool,
+) -> Result<PersistentFileReferenceState, PickOpenFilesError> {
+    if !requested {
+        return Ok(PersistentFileReferenceState::NotRequested);
+    }
+    let status =
+        Reflect::get(file, &JsValue::from_str("persistentReference")).map_err(|error| {
+            let (code, message) = js_error(error);
+            PickOpenFilesError::new(code, message)
+        })?;
+    let kind = string_prop(&status, "status").ok_or_else(|| {
+        PickOpenFilesError::new(
+            "invalid_result",
+            "browser did not report whether the file reference can be retained",
+        )
+    })?;
+    match kind.as_str() {
+        "available" => {
+            let token = string_prop(&status, "token")
+                .filter(|token| valid_web_reference_token(token))
+                .ok_or_else(|| {
+                    PickOpenFilesError::new(
+                        "invalid_result",
+                        "browser returned a malformed persistent file reference",
+                    )
+                })?;
+            Ok(PersistentFileReferenceState::Available {
+                reference: PersistentFileReference::from_host_token(token),
+            })
+        }
+        "unavailable" => Ok(PersistentFileReferenceState::Unavailable {
+            error: PersistentFileReferenceError::new(
+                string_prop(&status, "code").unwrap_or_else(|| "reference_unavailable".into()),
+                string_prop(&status, "message")
+                    .unwrap_or_else(|| "browser could not retain this file reference".into()),
+            ),
+        }),
+        _ => Err(PickOpenFilesError::new(
+            "invalid_result",
+            "browser returned an unknown persistent file reference status",
+        )),
+    }
+}
+
+fn valid_web_reference_token(token: &str) -> bool {
+    let Some(suffix) = token.strip_prefix("web-file:v1:") else {
+        return false;
+    };
+    suffix.len() == 32
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn browser_save_file_types(

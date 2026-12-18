@@ -215,16 +215,16 @@ mod scene3d_renderer;
 #[cfg(target_arch = "wasm32")]
 use renderer_diagnostics::renderer_request_from_value;
 use renderer_diagnostics::{emit_renderer_report, RendererReport, RendererRequest};
+mod file_download;
 mod native_surface;
 #[cfg(target_arch = "wasm32")]
 mod web_console;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_data_stream;
 #[cfg(target_arch = "wasm32")]
-mod web_file_picker;
-mod file_download;
-#[cfg(target_arch = "wasm32")]
 mod web_file_download;
+#[cfg(target_arch = "wasm32")]
+mod web_file_picker;
 #[cfg(all(target_arch = "wasm32", feature = "filesystem"))]
 mod web_file_system;
 mod web_input;
@@ -279,7 +279,11 @@ mod passkey;
 pub use passkey::{MemoryPasskeyHost, PasskeyHost, UnsupportedPasskeyHost};
 #[cfg(feature = "tray")]
 pub mod tray;
-#[cfg(all(not(feature = "tray"), feature = "application-menu", target_os = "macos"))]
+#[cfg(all(
+    not(feature = "tray"),
+    feature = "application-menu",
+    target_os = "macos"
+))]
 mod tray;
 #[cfg(feature = "tray")]
 pub use tray::{
@@ -300,12 +304,10 @@ pub use volume::{MemoryVolumeHost, UnsupportedVolumeHost, VolumeHost};
 mod android_capabilities;
 #[cfg(target_os = "android")]
 mod android_file_picker;
-#[cfg(target_os = "android")]
-mod android_incoming_files;
-#[cfg(target_os = "ios")]
-mod ios_incoming_files;
 #[cfg(all(target_os = "android", feature = "filesystem"))]
 mod android_file_system;
+#[cfg(target_os = "android")]
+mod android_incoming_files;
 #[cfg(target_os = "android")]
 mod android_print;
 #[cfg(target_os = "android")]
@@ -316,6 +318,8 @@ mod ios_capabilities;
 mod ios_file_picker;
 #[cfg(all(target_os = "ios", feature = "filesystem"))]
 mod ios_file_system;
+#[cfg(target_os = "ios")]
+mod ios_incoming_files;
 #[cfg(target_os = "ios")]
 mod ios_print;
 #[cfg(target_os = "macos")]
@@ -524,6 +528,26 @@ fn register_unsupported_file_picker_capability(async_registry: &mut AsyncRegistr
             Err::<fission_core::PickOpenFilesResult, _>(
                 fission_core::PickOpenFilesError::unsupported("pick_open_files"),
             )
+        },
+    );
+    async_registry.register_operation_capability(
+        fission_core::OPEN_PERSISTENT_FILE,
+        |_request: fission_core::OpenPersistentFileRequest, _| async move {
+            Err::<fission_core::OpenPersistentFileResult, _>(
+                fission_core::PersistentFileOperationError::new(
+                    "unsupported",
+                    "persistent file references are unavailable on this host",
+                ),
+            )
+        },
+    );
+    async_registry.register_operation_capability(
+        fission_core::FORGET_PERSISTENT_FILE,
+        |_request: fission_core::ForgetPersistentFileRequest, _| async move {
+            Err::<(), _>(fission_core::PersistentFileOperationError::new(
+                "unsupported",
+                "persistent file references are unavailable on this host",
+            ))
         },
     );
     async_registry.register_operation_capability(
@@ -2260,14 +2284,22 @@ impl PlatformWindow for Arc<Window> {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 #[derive(Default)]
 struct EventLoopControlFlowAccumulator {
     poll: bool,
     wake_at: Option<Instant>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 impl EventLoopControlFlowAccumulator {
     fn record(&mut self, flow: ControlFlow) {
         match flow {
@@ -2290,19 +2322,31 @@ impl EventLoopControlFlowAccumulator {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 std::thread_local! {
     static EVENT_LOOP_CONTROL_FLOW: std::cell::RefCell<
         Option<Arc<Mutex<EventLoopControlFlowAccumulator>>>
     > = std::cell::RefCell::new(None);
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 struct EventLoopControlFlowGuard {
     previous: Option<Arc<Mutex<EventLoopControlFlowAccumulator>>>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 impl EventLoopControlFlowGuard {
     fn install(accumulator: Arc<Mutex<EventLoopControlFlowAccumulator>>) -> Self {
         let previous = EVENT_LOOP_CONTROL_FLOW.with(|current| current.replace(Some(accumulator)));
@@ -2310,7 +2354,11 @@ impl EventLoopControlFlowGuard {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 impl Drop for EventLoopControlFlowGuard {
     fn drop(&mut self) {
         let previous = self.previous.take();
@@ -2320,7 +2368,11 @@ impl Drop for EventLoopControlFlowGuard {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn request_event_loop_control_flow(elwt: &EventLoopWindowTarget, flow: ControlFlow) {
     let accumulator = EVENT_LOOP_CONTROL_FLOW.with(|current| current.borrow().clone());
     if let Some(accumulator) = accumulator {
@@ -2338,7 +2390,11 @@ fn request_event_loop_control_flow(elwt: &EventLoopWindowTarget, flow: ControlFl
     elwt.set_control_flow(flow);
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn apply_accumulated_control_flow(
     elwt: &EventLoopWindowTarget,
     accumulator: &Arc<Mutex<EventLoopControlFlowAccumulator>>,
@@ -5710,7 +5766,11 @@ where
     deep_link_config: DeepLinkConfig,
     startup_deep_links: Vec<DeepLink>,
     startup_notification_responses: Vec<NotificationResponse>,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     window_factory: Option<Arc<dyn Fn() -> WinitApp<S, W>>>,
     _phantom: std::marker::PhantomData<S>,
 }
@@ -5796,7 +5856,11 @@ where
             deep_link_config: DeepLinkConfig::default(),
             startup_deep_links: Vec::new(),
             startup_notification_responses: Vec::new(),
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             window_factory: None,
             _phantom: std::marker::PhantomData,
         }
@@ -5808,7 +5872,11 @@ where
     /// The returned app contributes its own runtime, layout engine, pipeline,
     /// focus, accessibility, and input state. Host-level event-loop services
     /// remain shared by the shell.
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub fn with_window_factory<F>(mut self, factory: F) -> Self
     where
         F: Fn() -> Self + 'static,
@@ -6576,7 +6644,10 @@ where
                 send_wake_event(&proxy);
             })
         });
-        #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
+        #[cfg(any(
+            feature = "tray",
+            all(feature = "application-menu", target_os = "macos")
+        ))]
         let shared_tray_event_rx = Arc::new(Mutex::new({
             #[cfg(feature = "tray")]
             let has_tray_config = self.tray_config.is_some();
@@ -6599,11 +6670,7 @@ where
             self.application_menu_config
                 .clone()
                 .map(|config| {
-                    application_menu::ActiveApplicationMenu::build(
-                        config,
-                        &window_title,
-                        &self.env,
-                    )
+                    application_menu::ActiveApplicationMenu::build(config, &window_title, &self.env)
                 })
                 .transpose()?,
         ));
@@ -6626,16 +6693,36 @@ where
         #[cfg(target_os = "android")]
         let mut platform_window: Option<Arc<Window>> = None;
 
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let root_factory = self.window_factory.clone();
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let shared_create_window_requests: window_controls::CreateWindowQueue =
             Arc::new(Mutex::new(Vec::new()));
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let dispatcher_create_window_requests = shared_create_window_requests.clone();
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let shared_active_window = Arc::new(Mutex::new(None::<WindowId>));
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let dispatcher_active_window = shared_active_window.clone();
 
         let context_event_proxy = event_proxy.clone();
@@ -6669,21 +6756,30 @@ where
             let close_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let context_window = platform_window.clone();
             #[cfg(all(
-                any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                any(
+                    feature = "tray",
+                    all(feature = "application-menu", target_os = "macos")
+                ),
                 not(target_arch = "wasm32"),
                 not(target_os = "android"),
                 not(target_os = "ios")
             ))]
             let context_window_id = platform_window.active_window_id();
             #[cfg(all(
-                any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
+                any(
+                    feature = "tray",
+                    all(feature = "application-menu", target_os = "macos")
+                ),
                 not(target_arch = "wasm32"),
                 not(target_os = "android"),
                 not(target_os = "ios")
             ))]
             let shared_active_window = shared_active_window.clone();
             let mut accessibility_bridge = AccessibilityBridge::new(event_proxy.clone());
-            #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
+            #[cfg(any(
+                feature = "tray",
+                all(feature = "application-menu", target_os = "macos")
+            ))]
             let tray_event_rx = shared_tray_event_rx.clone();
             #[cfg(feature = "tray")]
             let tray_config = shared_tray_config.clone();
@@ -6691,7 +6787,11 @@ where
             let active_tray = shared_active_tray.clone();
             #[cfg(all(feature = "application-menu", target_os = "macos"))]
             let active_application_menu = shared_active_application_menu.clone();
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             let create_window_requests = shared_create_window_requests.clone();
             let window_title = app.title.clone();
             let initial_maximized = app.initial_maximized;
@@ -6709,1728 +6809,859 @@ where
                 .transpose()
                 .map_err(anyhow::Error::msg)?;
 
-        // Rendering state is created lazily so Android can wait for a valid
-        // native surface after the first resume event.
-        #[cfg(target_os = "android")]
-        if std::env::var_os("WGPU_BACKEND").is_none() {
-            eprintln!("fission-shell-winit: forcing WGPU_BACKEND=gl on Android");
-            std::env::set_var("WGPU_BACKEND", "gl");
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut render_cx = RenderContext::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut render_state: Option<RenderState<'_>> = None;
-        #[cfg(target_arch = "wasm32")]
-        let mut web_renderer: Option<WebRenderer> = None;
-        #[cfg(target_arch = "wasm32")]
-        let pending_webgpu_init: PendingWebGpuInit = Rc::new(RefCell::new(None));
-        #[cfg(target_arch = "wasm32")]
-        let mut webgpu_init_in_flight = false;
-        #[cfg(target_arch = "wasm32")]
-        let mut webgpu_init_started_at: Option<Instant> = None;
-        #[cfg(target_arch = "wasm32")]
-        let webgpu_init_generation = Rc::new(Cell::new(0_u64));
-        #[cfg(target_arch = "wasm32")]
-        let mut web_renderer_reported = false;
-        #[cfg(target_arch = "wasm32")]
-        let mut web_rendered_frames: u64 = 0;
-        #[cfg(target_arch = "wasm32")]
-        let mut webgpu_queue_backpressure = WebGpuQueueBackpressure::default();
+            // Rendering state is created lazily so Android can wait for a valid
+            // native surface after the first resume event.
+            #[cfg(target_os = "android")]
+            if std::env::var_os("WGPU_BACKEND").is_none() {
+                eprintln!("fission-shell-winit: forcing WGPU_BACKEND=gl on Android");
+                std::env::set_var("WGPU_BACKEND", "gl");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut render_cx = RenderContext::new();
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut render_state: Option<RenderState<'_>> = None;
+            #[cfg(target_arch = "wasm32")]
+            let mut web_renderer: Option<WebRenderer> = None;
+            #[cfg(target_arch = "wasm32")]
+            let pending_webgpu_init: PendingWebGpuInit = Rc::new(RefCell::new(None));
+            #[cfg(target_arch = "wasm32")]
+            let mut webgpu_init_in_flight = false;
+            #[cfg(target_arch = "wasm32")]
+            let mut webgpu_init_started_at: Option<Instant> = None;
+            #[cfg(target_arch = "wasm32")]
+            let webgpu_init_generation = Rc::new(Cell::new(0_u64));
+            #[cfg(target_arch = "wasm32")]
+            let mut web_renderer_reported = false;
+            #[cfg(target_arch = "wasm32")]
+            let mut web_rendered_frames: u64 = 0;
+            #[cfg(target_arch = "wasm32")]
+            let mut webgpu_queue_backpressure = WebGpuQueueBackpressure::default();
 
-        let mut runtime = app.runtime;
-        let mut env = app.env;
-        #[cfg(target_arch = "wasm32")]
-        {
-            env.current_route = initial_browser_route.clone();
+            let mut runtime = app.runtime;
+            let mut env = app.env;
+            #[cfg(target_arch = "wasm32")]
+            {
+                env.current_route = initial_browser_route.clone();
+                runtime.dispatch(
+                    fission_core::ShellRouteChanged {
+                        location: initial_browser_route,
+                    }
+                    .into(),
+                    WidgetId::from_u128(0),
+                )?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             runtime.dispatch(
                 fission_core::ShellRouteChanged {
-                    location: initial_browser_route,
+                    location: env.current_route.clone(),
                 }
                 .into(),
                 WidgetId::from_u128(0),
             )?;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        runtime.dispatch(
-            fission_core::ShellRouteChanged {
-                location: env.current_route.clone(),
+            let mut startup_deep_links = app.startup_deep_links.clone();
+            startup_deep_links.extend(collect_startup_deep_links(&app.deep_link_config));
+            let startup_notification_responses = app.startup_notification_responses.clone();
+
+            for link in startup_deep_links {
+                runtime.dispatch(DeepLinkReceived { link }.into(), WidgetId::from_u128(0))?;
             }
-            .into(),
-            WidgetId::from_u128(0),
-        )?;
-        let mut startup_deep_links = app.startup_deep_links.clone();
-        startup_deep_links.extend(collect_startup_deep_links(&app.deep_link_config));
-        let startup_notification_responses = app.startup_notification_responses.clone();
-
-        for link in startup_deep_links {
-            runtime.dispatch(DeepLinkReceived { link }.into(), WidgetId::from_u128(0))?;
-        }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        for received in incoming_files::drain_pending() {
-            runtime.dispatch(received.into(), WidgetId::from_u128(0))?;
-        }
-        for response in startup_notification_responses {
-            runtime.dispatch(
-                NotificationResponseReceived { response }.into(),
-                WidgetId::from_u128(0),
-            )?;
-        }
-        let mut layout_engine = app.layout_engine;
-        let root_widget = app.root_widget;
-        let root_widget_id = app.root_widget_id;
-        env.window.title = fission_core::WindowTitle::plain(window_title.clone());
-        let mut applied_window_title = window_title.clone();
-        let mut pipeline = app.pipeline;
-        let mut native_surface_handlers = app.native_surface_handlers;
-        let measurer = app.measurer;
-        let effect_result_tx = app.effect_result_tx;
-        let effect_result_rx = app.effect_result_rx;
-        let mut async_registry = app.async_registry;
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-        let window_controls = window_controls::WindowControls::new(
-            &mut async_registry,
-            event_proxy.clone(),
-            create_window_requests.clone(),
-        );
-        #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
-        window_controls::register_unsupported(&mut async_registry);
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-        let mut window_drag = window_controls::WindowDragState::default();
-        let startup_action = app.startup_action;
-        let mut startup_dispatched = false;
-        let mut next_service_instance_id = 1_u64;
-        let mut active_services: HashMap<ServiceKey, ActiveServiceHandle> = HashMap::new();
-        let mut service_bindings: HashMap<ServiceBindingKey, ServiceBindings> = HashMap::new();
-
-        #[cfg(not(target_os = "android"))]
-        let video_backend = create_video_backend(Some(&platform_window));
-        #[cfg(target_os = "android")]
-        let video_backend = create_video_backend(platform_window.as_deref());
-        #[cfg(not(target_os = "android"))]
-        let web_backend = PlatformWebBackend::new(Some(&platform_window));
-        #[cfg(target_os = "android")]
-        let web_backend = PlatformWebBackend::new(platform_window.as_deref());
-        let mut players: HashMap<WidgetId, ActivePlayer> = HashMap::new();
-
-        let mut last_cursor_position: Option<PhysicalPosition<f64>> = None;
-        #[cfg(target_arch = "wasm32")]
-        let mut last_web_secondary_up: Option<(LayoutPoint, Instant)> = None;
-        let mut touch_positions: HashMap<u64, PhysicalPosition<f64>> = HashMap::new();
-        let max_fps = std::env::var("FISSION_MAX_FPS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v > 0)
-            .unwrap_or(60);
-        let min_frame = Duration::from_secs_f32(1.0 / max_fps as f32);
-        let repeat_animation_fps = std::env::var("FISSION_REPEAT_ANIMATION_FPS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v > 0)
-            .map(|v| v.min(max_fps))
-            .unwrap_or(10);
-        let repeat_animation_frame = Duration::from_secs_f32(1.0 / repeat_animation_fps as f32);
-        let resize_fps = std::env::var("FISSION_RESIZE_FPS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v > 0)
-            .map(|v| v.min(max_fps))
-            .unwrap_or(60);
-        let resize_frame = Duration::from_secs_f32(1.0 / resize_fps as f32);
-        let resize_settle_delay = Duration::from_millis(
-            std::env::var("FISSION_RESIZE_SETTLE_MS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-                .filter(|v| *v > 0)
-                .unwrap_or(90),
-        );
-        let mut last_redraw_at = Instant::now()
-            .checked_sub(min_frame)
-            .unwrap_or_else(Instant::now);
-        let mut redraw_pending = false;
-        // Set while the window is covered and its surface cannot be acquired. Redraws pause
-        // until the window is visible again instead of retrying every frame.
-        let mut surface_occluded = false;
-        let mut last_frame_time = Instant::now();
-        let mut test_animations_paused = false;
-        let mut pending_test_clock_advance_ms: Option<u64> = None;
-        let blink_override = std::env::var("FISSION_TEXTINPUT_BLINK").ok();
-        let blink_period = Duration::from_millis(
-            std::env::var("FISSION_TEXTINPUT_BLINK_MS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-                .filter(|v| *v > 0)
-                .unwrap_or(530),
-        );
-        let mut last_blink_toggle = Instant::now();
-        let mut blink_focus_id: Option<WidgetId> = None;
-        let text_trace_enabled = std::env::var("FISSION_TEXT_TRACE")
-            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
-        let mut frame_trace = FrameScheduleState::new(frame_trace_enabled());
-        #[cfg(target_arch = "wasm32")]
-        let mut web_wake_dispatched_in_cycle = false;
-        #[cfg(target_arch = "wasm32")]
-        if let Err(error) = frame_trace.install_web_redraw_scheduler(event_proxy.clone()) {
-            eprintln!("failed to install Web animation-frame scheduler: {error}");
-        }
-        let mut presented_frames: u64 = 0;
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut software_frame_valid = false;
-        let mut next_text_trace_seq: u64 = 0;
-        let mut pending_text_traces: VecDeque<PendingTextTrace> = VecDeque::new();
-        let mut pending_input_at: Option<Instant> = None;
-        let mut current_mods: u8 = 0;
-
-        #[cfg(not(target_os = "android"))]
-        request_redraw_once(&platform_window, &mut frame_trace);
-
-        // Test control (enabled via FISSION_TEST_CONTROL_PORT env var).
-        // The TCP server injects TestEvents via the EventLoopProxy. Query
-        // events carry per-command response channels, so a timed-out command
-        // cannot poison the next command with a stale response.
-        #[cfg(not(target_arch = "wasm32"))]
-        let test_control_port = if _is_initial {
-            app.test_control_port.or_else(|| {
-                std::env::var("FISSION_TEST_CONTROL_PORT")
-                    .ok()
-                    .and_then(|v| v.parse::<u16>().ok())
-            })
-        } else {
-            None
-        };
-        #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
-        let pending_test_events = test_control::create_pending_event_queue();
-        #[cfg(not(target_arch = "wasm32"))]
-        let test_control_enabled = test_control_port
-            .map(|port| {
-                #[cfg(target_os = "android")]
-                let injector = test_control::EventInjector::Queue {
-                    queue: pending_test_events.clone(),
-                    wake_proxy: Some(event_proxy.clone()),
-                };
-                #[cfg(not(target_os = "android"))]
-                let injector = test_control::EventInjector::Proxy(event_proxy.clone());
-                test_control::spawn_server(port, app.test_control_token.clone(), injector);
-                true
-            })
-            .unwrap_or(false);
-        #[cfg(target_arch = "wasm32")]
-        let test_control_enabled = web_test_control::install(event_proxy.clone());
-        #[cfg(not(target_os = "android"))]
-        let _ = test_control_enabled;
-        // Pending screenshot requests are capture barriers; LiveTest pump waiters
-        // are completed after an ordinary frame without forcing a full repaint.
-        let mut pending_screenshot_path: Option<String> = None;
-        let mut pending_screenshot_response_tx: Option<test_control::ResponseSender> = None;
-        let mut pending_pump_response_txs: Vec<test_control::ResponseSender> = Vec::new();
-        #[cfg(not(target_os = "android"))]
-        let mut window_viewport = WindowViewportState::from_window(&platform_window);
-        #[cfg(target_os = "android")]
-        let mut window_viewport: Option<WindowViewportState> = None;
-        #[cfg(not(target_os = "android"))]
-        let mut pending_resize = Some(window_viewport);
-        #[cfg(target_os = "android")]
-        let mut pending_resize = None;
-        let mut resize_needs_settled_frame = pending_resize.is_some();
-        let mut pending_capture_settle = false;
-        let mut last_built_viewport: Option<LayoutSize> = None;
-        let mut live_resize = LiveResizeController::new(resize_settle_delay);
-        let mut invalidations = InvalidationSet {
-            build: true,
-            layout: true,
-            paint: true,
-            composite: true,
-        };
-        let mut coalesced_text_rebuild_deadline: Option<Instant> = None;
-        // Full app-tree rebuilds remain coalesced during a typing burst, but
-        // the first committed edit must publish app-state changes (for example
-        // dirty markers) immediately. Later edits patch the retained input;
-        // the idle deadline performs the final full rebuild.
-        let mut coalesced_text_input_burst: Option<WidgetId> = None;
-        let mut coalesced_text_state_build_pending = false;
-        let mut pending_coalesced_text_focus_build: Option<WidgetId> = None;
-        let mut vello_image_cache_generation = fission_render_vello::image_cache_generation();
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut navigation_history = navigation::NavigationHistory::new(env.current_route.clone());
-
-        let close_signal = close_requested.clone();
-        let event_handler = move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| {
-            #[cfg(target_arch = "wasm32")]
-            let _keep_navigation_listeners_alive = &web_navigation_listeners;
-            #[cfg(target_arch = "wasm32")]
-            let _keep_motion_preference_listener_alive = &web_motion_preference_listener;
-            #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-            record_web_test_diagnostic(
-                492,
-                match &event {
-                    Event::UserEvent(TestEvent::HeadlessFrame) => 1,
-                    Event::UserEvent(TestEvent::WebRedrawFrame) => 2,
-                    Event::WindowEvent {
-                        event: WindowEvent::RedrawRequested,
-                        ..
-                    } => 3,
-                    _ => 0,
-                },
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            for received in incoming_files::drain_pending() {
+                runtime.dispatch(received.into(), WidgetId::from_u128(0))?;
+            }
+            for response in startup_notification_responses {
+                runtime.dispatch(
+                    NotificationResponseReceived { response }.into(),
+                    WidgetId::from_u128(0),
+                )?;
+            }
+            let mut layout_engine = app.layout_engine;
+            let root_widget = app.root_widget;
+            let root_widget_id = app.root_widget_id;
+            env.window.title = fission_core::WindowTitle::plain(window_title.clone());
+            let mut applied_window_title = window_title.clone();
+            let mut pipeline = app.pipeline;
+            let mut native_surface_handlers = app.native_surface_handlers;
+            let measurer = app.measurer;
+            let effect_result_tx = app.effect_result_tx;
+            let effect_result_rx = app.effect_result_rx;
+            let mut async_registry = app.async_registry;
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+            let window_controls = window_controls::WindowControls::new(
+                &mut async_registry,
+                event_proxy.clone(),
+                create_window_requests.clone(),
             );
-            request_event_loop_control_flow(elwt, ControlFlow::Wait);
-            // A covered window receives no redraws, so live test commands waiting on a frame run
-            // one through this event instead.
-            let event = match event {
-                Event::UserEvent(TestEvent::HeadlessFrame) => {
-                    #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                    record_web_test_diagnostic(493, 1);
-                    let Some(window_id) = platform_window.active_window_id() else {
-                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                        record_web_test_diagnostic(494, 0);
-                        return;
-                    };
-                    #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                    record_web_test_diagnostic(494, 1);
-                    Event::WindowEvent {
-                        window_id,
-                        event: WindowEvent::RedrawRequested,
-                    }
-                }
-                Event::UserEvent(TestEvent::WebRedrawFrame) => {
-                    record_web_test_diagnostic(439, 1);
-                    let Some(window_id) = platform_window.active_window_id() else {
-                        return;
-                    };
-                    Event::WindowEvent {
-                        window_id,
-                        event: WindowEvent::RedrawRequested,
-                    }
-                }
-                other => other,
-            };
-            let debug_android_events = cfg!(target_os = "android")
-                && std::env::var_os("FISSION_DEBUG_ANDROID_EVENTS").is_some();
+            #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+            window_controls::register_unsupported(&mut async_registry);
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+            let mut window_drag = window_controls::WindowDragState::default();
+            let startup_action = app.startup_action;
+            let mut startup_dispatched = false;
+            let mut next_service_instance_id = 1_u64;
+            let mut active_services: HashMap<ServiceKey, ActiveServiceHandle> = HashMap::new();
+            let mut service_bindings: HashMap<ServiceBindingKey, ServiceBindings> = HashMap::new();
 
-            let mut handle_test_event = |test_event: TestEvent| {
-                if debug_android_events {
-                    eprintln!("[android-events] user_event={test_event:?}");
-                }
-                let diagnostic_kind = match &test_event {
-                    TestEvent::MouseMove { .. } => 1,
-                    TestEvent::MouseDown { .. } => 2,
-                    TestEvent::MouseUp { .. } => 3,
-                    TestEvent::PointerDown { .. } => 4,
-                    TestEvent::PointerMove { .. } => 5,
-                    TestEvent::PointerUp { .. } => 6,
-                    TestEvent::PointerCancel { .. } => 7,
-                    TestEvent::KeyDown { .. } => 8,
-                    TestEvent::KeyUp { .. } => 9,
-                    TestEvent::TextInput { .. } => 10,
-                    TestEvent::ImePreedit { .. } => 11,
-                    TestEvent::ImeCommit { .. } => 12,
-                    TestEvent::ImeCancel => 13,
-                    TestEvent::Scroll { .. } => 14,
-                    TestEvent::PointerScroll { .. } => 15,
-                    TestEvent::Magnify { .. } => 16,
-                    TestEvent::ExternalFileHover { .. } => 17,
-                    TestEvent::ExternalFileDrop { .. } => 18,
-                    TestEvent::ExternalFileCancel => 19,
-                    TestEvent::Resize { .. } => 20,
-                    TestEvent::Screenshot { .. } => 21,
-                    TestEvent::CaptureScreenshot { .. } => 22,
-                    TestEvent::PauseAnimations { .. } => 23,
-                    TestEvent::ResumeAnimations { .. } => 24,
-                    TestEvent::AdvanceClock { .. } => 25,
-                    TestEvent::CaptureAt { .. } => 26,
-                    TestEvent::MotionStatus { .. } => 27,
-                    TestEvent::GetText { .. } => 28,
-                    TestEvent::GetTree { .. } => 29,
-                    TestEvent::Pump { .. } => 30,
-                    TestEvent::Wake => 31,
-                    TestEvent::HeadlessFrame => 32,
-                    TestEvent::Quit => 33,
-                    TestEvent::TapText { .. } => 34,
-                    TestEvent::ResolveSelector { .. } => 35,
-                    TestEvent::TapSelector { .. } => 36,
-                    TestEvent::ActivateSelector { .. } => 37,
-                    TestEvent::FocusSelector { .. } => 38,
-                    TestEvent::HoverSelector { .. } => 39,
-                    TestEvent::RightClickSelector { .. } => 40,
-                    TestEvent::ScrollIntoView { .. } => 41,
-                    TestEvent::FillText { .. } => 42,
-                    TestEvent::ClearText { .. } => 43,
-                    TestEvent::Toggle { .. } => 44,
-                    TestEvent::SelectOption { .. } => 45,
-                    TestEvent::Wait { .. } => 46,
-                    TestEvent::WebRedrawFrame => 47,
+            #[cfg(not(target_os = "android"))]
+            let video_backend = create_video_backend(Some(&platform_window));
+            #[cfg(target_os = "android")]
+            let video_backend = create_video_backend(platform_window.as_deref());
+            #[cfg(not(target_os = "android"))]
+            let web_backend = PlatformWebBackend::new(Some(&platform_window));
+            #[cfg(target_os = "android")]
+            let web_backend = PlatformWebBackend::new(platform_window.as_deref());
+            let mut players: HashMap<WidgetId, ActivePlayer> = HashMap::new();
+
+            let mut last_cursor_position: Option<PhysicalPosition<f64>> = None;
+            #[cfg(target_arch = "wasm32")]
+            let mut last_web_secondary_up: Option<(LayoutPoint, Instant)> = None;
+            let mut touch_positions: HashMap<u64, PhysicalPosition<f64>> = HashMap::new();
+            let max_fps = std::env::var("FISSION_MAX_FPS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(60);
+            let min_frame = Duration::from_secs_f32(1.0 / max_fps as f32);
+            let repeat_animation_fps = std::env::var("FISSION_REPEAT_ANIMATION_FPS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|v| *v > 0)
+                .map(|v| v.min(max_fps))
+                .unwrap_or(10);
+            let repeat_animation_frame = Duration::from_secs_f32(1.0 / repeat_animation_fps as f32);
+            let resize_fps = std::env::var("FISSION_RESIZE_FPS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|v| *v > 0)
+                .map(|v| v.min(max_fps))
+                .unwrap_or(60);
+            let resize_frame = Duration::from_secs_f32(1.0 / resize_fps as f32);
+            let resize_settle_delay = Duration::from_millis(
+                std::env::var("FISSION_RESIZE_SETTLE_MS")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .filter(|v| *v > 0)
+                    .unwrap_or(90),
+            );
+            let mut last_redraw_at = Instant::now()
+                .checked_sub(min_frame)
+                .unwrap_or_else(Instant::now);
+            let mut redraw_pending = false;
+            // Set while the window is covered and its surface cannot be acquired. Redraws pause
+            // until the window is visible again instead of retrying every frame.
+            let mut surface_occluded = false;
+            let mut last_frame_time = Instant::now();
+            let mut test_animations_paused = false;
+            let mut pending_test_clock_advance_ms: Option<u64> = None;
+            let blink_override = std::env::var("FISSION_TEXTINPUT_BLINK").ok();
+            let blink_period = Duration::from_millis(
+                std::env::var("FISSION_TEXTINPUT_BLINK_MS")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .filter(|v| *v > 0)
+                    .unwrap_or(530),
+            );
+            let mut last_blink_toggle = Instant::now();
+            let mut blink_focus_id: Option<WidgetId> = None;
+            let text_trace_enabled = std::env::var("FISSION_TEXT_TRACE")
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                .unwrap_or(false);
+            let mut frame_trace = FrameScheduleState::new(frame_trace_enabled());
+            #[cfg(target_arch = "wasm32")]
+            let mut web_wake_dispatched_in_cycle = false;
+            #[cfg(target_arch = "wasm32")]
+            if let Err(error) = frame_trace.install_web_redraw_scheduler(event_proxy.clone()) {
+                eprintln!("failed to install Web animation-frame scheduler: {error}");
+            }
+            let mut presented_frames: u64 = 0;
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut software_frame_valid = false;
+            let mut next_text_trace_seq: u64 = 0;
+            let mut pending_text_traces: VecDeque<PendingTextTrace> = VecDeque::new();
+            let mut pending_input_at: Option<Instant> = None;
+            let mut current_mods: u8 = 0;
+
+            #[cfg(not(target_os = "android"))]
+            request_redraw_once(&platform_window, &mut frame_trace);
+
+            // Test control (enabled via FISSION_TEST_CONTROL_PORT env var).
+            // The TCP server injects TestEvents via the EventLoopProxy. Query
+            // events carry per-command response channels, so a timed-out command
+            // cannot poison the next command with a stale response.
+            #[cfg(not(target_arch = "wasm32"))]
+            let test_control_port = if _is_initial {
+                app.test_control_port.or_else(|| {
+                    std::env::var("FISSION_TEST_CONTROL_PORT")
+                        .ok()
+                        .and_then(|v| v.parse::<u16>().ok())
+                })
+            } else {
+                None
+            };
+            #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
+            let pending_test_events = test_control::create_pending_event_queue();
+            #[cfg(not(target_arch = "wasm32"))]
+            let test_control_enabled = test_control_port
+                .map(|port| {
+                    #[cfg(target_os = "android")]
+                    let injector = test_control::EventInjector::Queue {
+                        queue: pending_test_events.clone(),
+                        wake_proxy: Some(event_proxy.clone()),
+                    };
+                    #[cfg(not(target_os = "android"))]
+                    let injector = test_control::EventInjector::Proxy(event_proxy.clone());
+                    test_control::spawn_server(port, app.test_control_token.clone(), injector);
+                    true
+                })
+                .unwrap_or(false);
+            #[cfg(target_arch = "wasm32")]
+            let test_control_enabled = web_test_control::install(event_proxy.clone());
+            #[cfg(not(target_os = "android"))]
+            let _ = test_control_enabled;
+            // Pending screenshot requests are capture barriers; LiveTest pump waiters
+            // are completed after an ordinary frame without forcing a full repaint.
+            let mut pending_screenshot_path: Option<String> = None;
+            let mut pending_screenshot_response_tx: Option<test_control::ResponseSender> = None;
+            let mut pending_pump_response_txs: Vec<test_control::ResponseSender> = Vec::new();
+            #[cfg(not(target_os = "android"))]
+            let mut window_viewport = WindowViewportState::from_window(&platform_window);
+            #[cfg(target_os = "android")]
+            let mut window_viewport: Option<WindowViewportState> = None;
+            #[cfg(not(target_os = "android"))]
+            let mut pending_resize = Some(window_viewport);
+            #[cfg(target_os = "android")]
+            let mut pending_resize = None;
+            let mut resize_needs_settled_frame = pending_resize.is_some();
+            let mut pending_capture_settle = false;
+            let mut last_built_viewport: Option<LayoutSize> = None;
+            let mut live_resize = LiveResizeController::new(resize_settle_delay);
+            let mut invalidations = InvalidationSet {
+                build: true,
+                layout: true,
+                paint: true,
+                composite: true,
+            };
+            let mut coalesced_text_rebuild_deadline: Option<Instant> = None;
+            // Full app-tree rebuilds remain coalesced during a typing burst, but
+            // the first committed edit must publish app-state changes (for example
+            // dirty markers) immediately. Later edits patch the retained input;
+            // the idle deadline performs the final full rebuild.
+            let mut coalesced_text_input_burst: Option<WidgetId> = None;
+            let mut coalesced_text_state_build_pending = false;
+            let mut pending_coalesced_text_focus_build: Option<WidgetId> = None;
+            let mut vello_image_cache_generation = fission_render_vello::image_cache_generation();
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut navigation_history =
+                navigation::NavigationHistory::new(env.current_route.clone());
+
+            let close_signal = close_requested.clone();
+            let event_handler = move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| {
+                #[cfg(target_arch = "wasm32")]
+                let _keep_navigation_listeners_alive = &web_navigation_listeners;
+                #[cfg(target_arch = "wasm32")]
+                let _keep_motion_preference_listener_alive = &web_motion_preference_listener;
+                #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                record_web_test_diagnostic(
+                    492,
+                    match &event {
+                        Event::UserEvent(TestEvent::HeadlessFrame) => 1,
+                        Event::UserEvent(TestEvent::WebRedrawFrame) => 2,
+                        Event::WindowEvent {
+                            event: WindowEvent::RedrawRequested,
+                            ..
+                        } => 3,
+                        _ => 0,
+                    },
+                );
+                request_event_loop_control_flow(elwt, ControlFlow::Wait);
+                // A covered window receives no redraws, so live test commands waiting on a frame run
+                // one through this event instead.
+                let event = match event {
+                    Event::UserEvent(TestEvent::HeadlessFrame) => {
+                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                        record_web_test_diagnostic(493, 1);
+                        let Some(window_id) = platform_window.active_window_id() else {
+                            #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                            record_web_test_diagnostic(494, 0);
+                            return;
+                        };
+                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                        record_web_test_diagnostic(494, 1);
+                        Event::WindowEvent {
+                            window_id,
+                            event: WindowEvent::RedrawRequested,
+                        }
+                    }
+                    Event::UserEvent(TestEvent::WebRedrawFrame) => {
+                        record_web_test_diagnostic(439, 1);
+                        let Some(window_id) = platform_window.active_window_id() else {
+                            return;
+                        };
+                        Event::WindowEvent {
+                            window_id,
+                            event: WindowEvent::RedrawRequested,
+                        }
+                    }
+                    other => other,
                 };
-                record_web_test_diagnostic(90, diagnostic_kind);
-                match test_event {
-                    TestEvent::MouseMove { x, y } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        let scale_factor = window.scale_factor();
-                        last_cursor_position = Some(PhysicalPosition::new(
-                            (x as f64) * scale_factor,
-                            (y as f64) * scale_factor,
-                        ));
-                        handle_cursor_moved(
-                            x,
-                            y,
-                            PointerId::MOUSE,
-                            PointerKind::Mouse,
-                            0,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
+                let debug_android_events = cfg!(target_os = "android")
+                    && std::env::var_os("FISSION_DEBUG_ANDROID_EVENTS").is_some();
+
+                let mut handle_test_event = |test_event: TestEvent| {
+                    if debug_android_events {
+                        eprintln!("[android-events] user_event={test_event:?}");
                     }
-                    TestEvent::MouseDown { x, y, button } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        let btn = map_test_button(button);
-                        handle_mouse_button(
+                    let diagnostic_kind = match &test_event {
+                        TestEvent::MouseMove { .. } => 1,
+                        TestEvent::MouseDown { .. } => 2,
+                        TestEvent::MouseUp { .. } => 3,
+                        TestEvent::PointerDown { .. } => 4,
+                        TestEvent::PointerMove { .. } => 5,
+                        TestEvent::PointerUp { .. } => 6,
+                        TestEvent::PointerCancel { .. } => 7,
+                        TestEvent::KeyDown { .. } => 8,
+                        TestEvent::KeyUp { .. } => 9,
+                        TestEvent::TextInput { .. } => 10,
+                        TestEvent::ImePreedit { .. } => 11,
+                        TestEvent::ImeCommit { .. } => 12,
+                        TestEvent::ImeCancel => 13,
+                        TestEvent::Scroll { .. } => 14,
+                        TestEvent::PointerScroll { .. } => 15,
+                        TestEvent::Magnify { .. } => 16,
+                        TestEvent::ExternalFileHover { .. } => 17,
+                        TestEvent::ExternalFileDrop { .. } => 18,
+                        TestEvent::ExternalFileCancel => 19,
+                        TestEvent::Resize { .. } => 20,
+                        TestEvent::Screenshot { .. } => 21,
+                        TestEvent::CaptureScreenshot { .. } => 22,
+                        TestEvent::PauseAnimations { .. } => 23,
+                        TestEvent::ResumeAnimations { .. } => 24,
+                        TestEvent::AdvanceClock { .. } => 25,
+                        TestEvent::CaptureAt { .. } => 26,
+                        TestEvent::MotionStatus { .. } => 27,
+                        TestEvent::GetText { .. } => 28,
+                        TestEvent::GetTree { .. } => 29,
+                        TestEvent::Pump { .. } => 30,
+                        TestEvent::Wake => 31,
+                        TestEvent::HeadlessFrame => 32,
+                        TestEvent::Quit => 33,
+                        TestEvent::TapText { .. } => 34,
+                        TestEvent::ResolveSelector { .. } => 35,
+                        TestEvent::TapSelector { .. } => 36,
+                        TestEvent::ActivateSelector { .. } => 37,
+                        TestEvent::FocusSelector { .. } => 38,
+                        TestEvent::HoverSelector { .. } => 39,
+                        TestEvent::RightClickSelector { .. } => 40,
+                        TestEvent::ScrollIntoView { .. } => 41,
+                        TestEvent::FillText { .. } => 42,
+                        TestEvent::ClearText { .. } => 43,
+                        TestEvent::Toggle { .. } => 44,
+                        TestEvent::SelectOption { .. } => 45,
+                        TestEvent::Wait { .. } => 46,
+                        TestEvent::WebRedrawFrame => 47,
+                    };
+                    record_web_test_diagnostic(90, diagnostic_kind);
+                    match test_event {
+                        TestEvent::MouseMove { x, y } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            let scale_factor = window.scale_factor();
+                            last_cursor_position = Some(PhysicalPosition::new(
+                                (x as f64) * scale_factor,
+                                (y as f64) * scale_factor,
+                            ));
+                            handle_cursor_moved(
+                                x,
+                                y,
+                                PointerId::MOUSE,
+                                PointerKind::Mouse,
+                                0,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::MouseDown { x, y, button } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            let btn = map_test_button(button);
+                            handle_mouse_button(
+                                x,
+                                y,
+                                btn,
+                                true,
+                                PointerId::MOUSE,
+                                PointerKind::Mouse,
+                                0,
+                                &mut runtime,
+                                &mut pipeline,
+                                &env,
+                                &mut coalesced_text_rebuild_deadline,
+                                &mut pending_coalesced_text_focus_build,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                text_trace_enabled,
+                                &mut pending_text_traces,
+                                &mut next_text_trace_seq,
+                                presented_frames,
+                                &mut last_blink_toggle,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::MouseUp { x, y, button } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            let btn = map_test_button(button);
+                            handle_mouse_button(
+                                x,
+                                y,
+                                btn,
+                                false,
+                                PointerId::MOUSE,
+                                PointerKind::Mouse,
+                                0,
+                                &mut runtime,
+                                &mut pipeline,
+                                &env,
+                                &mut coalesced_text_rebuild_deadline,
+                                &mut pending_coalesced_text_focus_build,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                text_trace_enabled,
+                                &mut pending_text_traces,
+                                &mut next_text_trace_seq,
+                                presented_frames,
+                                &mut last_blink_toggle,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::PointerDown {
+                            pointer_id,
+                            kind,
                             x,
                             y,
-                            btn,
-                            true,
-                            PointerId::MOUSE,
-                            PointerKind::Mouse,
-                            0,
-                            &mut runtime,
-                            &mut pipeline,
-                            &env,
-                            &mut coalesced_text_rebuild_deadline,
-                            &mut pending_coalesced_text_focus_build,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            text_trace_enabled,
-                            &mut pending_text_traces,
-                            &mut next_text_trace_seq,
-                            presented_frames,
-                            &mut last_blink_toggle,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::MouseUp { x, y, button } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        let btn = map_test_button(button);
-                        handle_mouse_button(
-                            x,
-                            y,
-                            btn,
-                            false,
-                            PointerId::MOUSE,
-                            PointerKind::Mouse,
-                            0,
-                            &mut runtime,
-                            &mut pipeline,
-                            &env,
-                            &mut coalesced_text_rebuild_deadline,
-                            &mut pending_coalesced_text_focus_build,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            text_trace_enabled,
-                            &mut pending_text_traces,
-                            &mut next_text_trace_seq,
-                            presented_frames,
-                            &mut last_blink_toggle,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::PointerDown {
-                        pointer_id,
-                        kind,
-                        x,
-                        y,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_mouse_button(
-                            x,
-                            y,
-                            PointerButton::Primary,
-                            true,
-                            map_test_pointer_id(pointer_id, kind),
-                            map_test_pointer_kind(kind),
                             modifiers,
-                            &mut runtime,
-                            &mut pipeline,
-                            &env,
-                            &mut coalesced_text_rebuild_deadline,
-                            &mut pending_coalesced_text_focus_build,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            text_trace_enabled,
-                            &mut pending_text_traces,
-                            &mut next_text_trace_seq,
-                            presented_frames,
-                            &mut last_blink_toggle,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::PointerMove {
-                        pointer_id,
-                        kind,
-                        x,
-                        y,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_cursor_moved(
-                            x,
-                            y,
-                            map_test_pointer_id(pointer_id, kind),
-                            map_test_pointer_kind(kind),
-                            modifiers,
-                            &mut runtime,
-                            &mut pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::PointerUp {
-                        pointer_id,
-                        kind,
-                        x,
-                        y,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_mouse_button(
-                            x,
-                            y,
-                            PointerButton::Primary,
-                            false,
-                            map_test_pointer_id(pointer_id, kind),
-                            map_test_pointer_kind(kind),
-                            modifiers,
-                            &mut runtime,
-                            &mut pipeline,
-                            &env,
-                            &mut coalesced_text_rebuild_deadline,
-                            &mut pending_coalesced_text_focus_build,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            text_trace_enabled,
-                            &mut pending_text_traces,
-                            &mut next_text_trace_seq,
-                            presented_frames,
-                            &mut last_blink_toggle,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::PointerCancel {
-                        pointer_id,
-                        kind,
-                        x,
-                        y,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_pointer_signal(
-                            PointerEvent::Cancel {
-                                pointer_id: map_test_pointer_id(pointer_id, kind),
-                                kind: map_test_pointer_kind(kind),
-                                point: LayoutPoint::new(x, y),
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_mouse_button(
+                                x,
+                                y,
+                                PointerButton::Primary,
+                                true,
+                                map_test_pointer_id(pointer_id, kind),
+                                map_test_pointer_kind(kind),
                                 modifiers,
-                            },
-                            "test_pointer_cancel",
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::KeyDown {
-                        key_code,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        let code = parse_key_code(&key_code);
-                        handle_key_down::<S>(
-                            code,
+                                &mut runtime,
+                                &mut pipeline,
+                                &env,
+                                &mut coalesced_text_rebuild_deadline,
+                                &mut pending_coalesced_text_focus_build,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                text_trace_enabled,
+                                &mut pending_text_traces,
+                                &mut next_text_trace_seq,
+                                presented_frames,
+                                &mut last_blink_toggle,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::PointerMove {
+                            pointer_id,
+                            kind,
+                            x,
+                            y,
                             modifiers,
-                            None,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            text_trace_enabled,
-                            &mut pending_text_traces,
-                            &mut next_text_trace_seq,
-                            presented_frames,
-                            &mut last_blink_toggle,
-                            app.key_handler.as_ref(),
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::KeyUp {
-                        key_code,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_key_up(
-                            parse_key_code(&key_code),
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_cursor_moved(
+                                x,
+                                y,
+                                map_test_pointer_id(pointer_id, kind),
+                                map_test_pointer_kind(kind),
+                                modifiers,
+                                &mut runtime,
+                                &mut pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::PointerUp {
+                            pointer_id,
+                            kind,
+                            x,
+                            y,
                             modifiers,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::TextInput { text } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        if let (Some(ir), Some(layout)) =
-                            (&pipeline.prev_ir, &pipeline.last_snapshot)
-                        {
-                            let invalidations_before_input = invalidations;
-                            let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                            let publish_app_state = target.is_some_and(|input_id| {
-                                coalesced_text_input_needs_state_build(
-                                    coalesced_text_input_burst,
-                                    input_id,
-                                )
-                            });
-                            if target.is_some()
-                                || focused_custom_text_input(&runtime, pipeline.prev_ir.as_ref())
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_mouse_button(
+                                x,
+                                y,
+                                PointerButton::Primary,
+                                false,
+                                map_test_pointer_id(pointer_id, kind),
+                                map_test_pointer_kind(kind),
+                                modifiers,
+                                &mut runtime,
+                                &mut pipeline,
+                                &env,
+                                &mut coalesced_text_rebuild_deadline,
+                                &mut pending_coalesced_text_focus_build,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                text_trace_enabled,
+                                &mut pending_text_traces,
+                                &mut next_text_trace_seq,
+                                presented_frames,
+                                &mut last_blink_toggle,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::PointerCancel {
+                            pointer_id,
+                            kind,
+                            x,
+                            y,
+                            modifiers,
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_pointer_signal(
+                                PointerEvent::Cancel {
+                                    pointer_id: map_test_pointer_id(pointer_id, kind),
+                                    kind: map_test_pointer_kind(kind),
+                                    point: LayoutPoint::new(x, y),
+                                    modifiers,
+                                },
+                                "test_pointer_cancel",
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::KeyDown {
+                            key_code,
+                            modifiers,
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            let code = parse_key_code(&key_code);
+                            handle_key_down::<S>(
+                                code,
+                                modifiers,
+                                None,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                text_trace_enabled,
+                                &mut pending_text_traces,
+                                &mut next_text_trace_seq,
+                                presented_frames,
+                                &mut last_blink_toggle,
+                                app.key_handler.as_ref(),
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::KeyUp {
+                            key_code,
+                            modifiers,
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_key_up(
+                                parse_key_code(&key_code),
+                                modifiers,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::TextInput { text } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            if let (Some(ir), Some(layout)) =
+                                (&pipeline.prev_ir, &pipeline.last_snapshot)
                             {
-                                let trace_seq = start_text_trace(
-                                    text_trace_enabled && target.is_some(),
-                                    &mut pending_text_traces,
-                                    &mut next_text_trace_seq,
-                                    format!("test_text_input:{}", text.chars().count()),
-                                    target,
-                                    presented_frames,
-                                );
-                                let _ = runtime.handle_input(
-                                    InputEvent::Ime(fission_core::event::ImeEvent::Commit {
-                                        text: text.clone(),
-                                    }),
-                                    ir,
-                                    layout,
-                                );
-                                let patched = target.and_then(|input_id| {
-                                    patch_coalesced_text_input_ir(
-                                        &runtime,
-                                        &mut pipeline,
-                                        &env,
+                                let invalidations_before_input = invalidations;
+                                let target =
+                                    focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                                let publish_app_state = target.is_some_and(|input_id| {
+                                    coalesced_text_input_needs_state_build(
+                                        coalesced_text_input_burst,
                                         input_id,
                                     )
                                 });
-                                let coalesced_text_patched = patched.is_some();
-                                let patch_invalidation = patched.unwrap_or_default();
-                                if build_phase_trace_enabled() {
-                                    let opted_in = target.is_some_and(|input_id| {
-                                        pipeline.prev_ir.as_ref().is_some_and(|ir| {
-                                            ir.coalesced_text_inputs.contains(&input_id)
-                                        })
+                                if target.is_some()
+                                    || focused_custom_text_input(
+                                        &runtime,
+                                        pipeline.prev_ir.as_ref(),
+                                    )
+                                {
+                                    let trace_seq = start_text_trace(
+                                        text_trace_enabled && target.is_some(),
+                                        &mut pending_text_traces,
+                                        &mut next_text_trace_seq,
+                                        format!("test_text_input:{}", text.chars().count()),
+                                        target,
+                                        presented_frames,
+                                    );
+                                    let _ = runtime.handle_input(
+                                        InputEvent::Ime(fission_core::event::ImeEvent::Commit {
+                                            text: text.clone(),
+                                        }),
+                                        ir,
+                                        layout,
+                                    );
+                                    let patched = target.and_then(|input_id| {
+                                        patch_coalesced_text_input_ir(
+                                            &runtime,
+                                            &mut pipeline,
+                                            &env,
+                                            input_id,
+                                        )
                                     });
-                                    eprintln!(
+                                    let coalesced_text_patched = patched.is_some();
+                                    let patch_invalidation = patched.unwrap_or_default();
+                                    if build_phase_trace_enabled() {
+                                        let opted_in = target.is_some_and(|input_id| {
+                                            pipeline.prev_ir.as_ref().is_some_and(|ir| {
+                                                ir.coalesced_text_inputs.contains(&input_id)
+                                            })
+                                        });
+                                        eprintln!(
                                         "[fission-perf] text_input_live_patch opted_in={opted_in} patched={coalesced_text_patched}"
                                     );
-                                }
-                                if coalesced_text_patched {
-                                    invalidations.merge(patch_invalidation);
-                                    if let Some(input_id) = target {
-                                        if publish_app_state {
-                                            invalidations.mark_build();
-                                            coalesced_text_state_build_pending = true;
+                                    }
+                                    if coalesced_text_patched {
+                                        invalidations.merge(patch_invalidation);
+                                        if let Some(input_id) = target {
+                                            if publish_app_state {
+                                                invalidations.mark_build();
+                                                coalesced_text_state_build_pending = true;
+                                            }
+                                            coalesced_text_input_burst = Some(input_id);
                                         }
-                                        coalesced_text_input_burst = Some(input_id);
-                                    }
-                                    coalesced_text_rebuild_deadline =
-                                        Some(Instant::now() + Duration::from_millis(100));
-                                } else {
-                                    invalidations.mark_build();
-                                    coalesced_text_input_burst = None;
-                                    coalesced_text_state_build_pending = false;
-                                }
-                                mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                                let effects_changed = process_pending_effects(
-                                    &mut runtime,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                );
-                                if effects_changed {
-                                    mark_text_trace_effects(&mut pending_text_traces, trace_seq);
-                                    if !coalesced_text_patched {
-                                        invalidations.mark_build();
-                                    }
-                                }
-                                if build_phase_trace_enabled() {
-                                    eprintln!(
-                                        "[fission-perf] text_input_invalidations before={} patch={} effects_changed={} after={}",
-                                        invalidations_before_input.highest_class(),
-                                        patch_invalidation.highest_class(),
-                                        effects_changed,
-                                        invalidations.highest_class(),
-                                    );
-                                }
-                                request_redraw_logged(
-                                    window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    "test_text_input",
-                                );
-                            } else {
-                                for ch in text.chars() {
-                                    let key = if ch == ' ' {
-                                        KeyCode::Space
-                                    } else if ch == '\n' {
-                                        KeyCode::Enter
+                                        coalesced_text_rebuild_deadline =
+                                            Some(Instant::now() + Duration::from_millis(100));
                                     } else {
-                                        KeyCode::Char(ch)
-                                    };
-                                    handle_key_down::<S>(
-                                        key,
-                                        0,
-                                        None,
+                                        invalidations.mark_build();
+                                        coalesced_text_input_burst = None;
+                                        coalesced_text_state_build_pending = false;
+                                    }
+                                    mark_text_trace_handled(&mut pending_text_traces, trace_seq);
+                                    let effects_changed = process_pending_effects(
                                         &mut runtime,
-                                        &pipeline,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
                                         &mut active_services,
                                         &mut service_bindings,
                                         &mut next_service_instance_id,
+                                    );
+                                    if effects_changed {
+                                        mark_text_trace_effects(
+                                            &mut pending_text_traces,
+                                            trace_seq,
+                                        );
+                                        if !coalesced_text_patched {
+                                            invalidations.mark_build();
+                                        }
+                                    }
+                                    if build_phase_trace_enabled() {
+                                        eprintln!(
+                                        "[fission-perf] text_input_invalidations before={} patch={} effects_changed={} after={}",
+                                        invalidations_before_input.highest_class(),
+                                        patch_invalidation.highest_class(),
+                                        effects_changed,
+                                        invalidations.highest_class(),
+                                    );
+                                    }
+                                    request_redraw_logged(
                                         window,
                                         elwt,
                                         &mut last_redraw_at,
                                         min_frame,
                                         &mut redraw_pending,
-                                        text_trace_enabled,
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        presented_frames,
-                                        &mut last_blink_toggle,
-                                        app.key_handler.as_ref(),
                                         &mut frame_trace,
-                                        &mut invalidations,
+                                        "test_text_input",
                                     );
+                                } else {
+                                    for ch in text.chars() {
+                                        let key = if ch == ' ' {
+                                            KeyCode::Space
+                                        } else if ch == '\n' {
+                                            KeyCode::Enter
+                                        } else {
+                                            KeyCode::Char(ch)
+                                        };
+                                        handle_key_down::<S>(
+                                            key,
+                                            0,
+                                            None,
+                                            &mut runtime,
+                                            &pipeline,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            text_trace_enabled,
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            presented_frames,
+                                            &mut last_blink_toggle,
+                                            app.key_handler.as_ref(),
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                    }
                                 }
                             }
                         }
-                    }
-                    TestEvent::ImePreedit { text, cursor } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        if let (Some(ir), Some(layout)) =
-                            (&pipeline.prev_ir, &pipeline.last_snapshot)
-                        {
-                            let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                            let trace_seq = start_text_trace(
-                                text_trace_enabled && target.is_some(),
-                                &mut pending_text_traces,
-                                &mut next_text_trace_seq,
-                                format!("test_ime_preedit:{}", text.chars().count()),
-                                target,
-                                presented_frames,
-                            );
-                            let _ = runtime.handle_input(
-                                InputEvent::Ime(fission_core::event::ImeEvent::Preedit {
-                                    text,
-                                    cursor,
-                                }),
-                                ir,
-                                layout,
-                            );
-                            invalidations.mark_build();
-                            mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                            request_redraw_logged(
-                                window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "test_ime_preedit",
-                            );
-                        }
-                    }
-                    TestEvent::ImeCommit { text } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        if let (Some(ir), Some(layout)) =
-                            (&pipeline.prev_ir, &pipeline.last_snapshot)
-                        {
-                            let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                            let trace_seq = start_text_trace(
-                                text_trace_enabled && target.is_some(),
-                                &mut pending_text_traces,
-                                &mut next_text_trace_seq,
-                                format!("test_ime_commit:{}", text.chars().count()),
-                                target,
-                                presented_frames,
-                            );
-                            let _ = runtime.handle_input(
-                                InputEvent::Ime(fission_core::event::ImeEvent::Commit { text }),
-                                ir,
-                                layout,
-                            );
-                            invalidations.mark_build();
-                            mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                            request_redraw_logged(
-                                window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "test_ime_commit",
-                            );
-                        }
-                    }
-                    TestEvent::ImeCancel => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        if let (Some(ir), Some(layout)) =
-                            (&pipeline.prev_ir, &pipeline.last_snapshot)
-                        {
-                            let target = focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                            let trace_seq = start_text_trace(
-                                text_trace_enabled && target.is_some(),
-                                &mut pending_text_traces,
-                                &mut next_text_trace_seq,
-                                "test_ime_cancel".to_string(),
-                                target,
-                                presented_frames,
-                            );
-                            let _ = runtime.handle_input(
-                                InputEvent::Ime(fission_core::event::ImeEvent::Cancel),
-                                ir,
-                                layout,
-                            );
-                            invalidations.mark_build();
-                            mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                            request_redraw_logged(
-                                window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "test_ime_cancel",
-                            );
-                        }
-                    }
-                    TestEvent::Scroll { x, y, dx, dy } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_scroll(
-                            x,
-                            y,
-                            dx,
-                            dy,
-                            ScrollDeltaMode::Pixel,
-                            PointerPhase::Moved,
-                            0,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::PointerScroll {
-                        x,
-                        y,
-                        dx,
-                        dy,
-                        delta_mode,
-                        phase,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_scroll(
-                            x,
-                            y,
-                            dx,
-                            dy,
-                            map_test_scroll_delta_mode(delta_mode),
-                            map_test_pointer_phase(phase),
-                            modifiers,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::Magnify {
-                        x,
-                        y,
-                        scale_factor,
-                        phase,
-                        modifiers,
-                    } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_pointer_signal(
-                            PointerEvent::Magnify {
-                                point: LayoutPoint::new(x, y),
-                                scale_factor,
-                                phase: map_test_pointer_phase(phase),
-                                modifiers,
-                            },
-                            "test_magnify",
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::ExternalFileHover { x, y, paths } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_external_drag(
-                            ExternalDragEvent::Hover {
-                                point: LayoutPoint { x, y },
-                                paths,
-                                modifiers: 0,
-                            },
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::ExternalFileDrop { x, y, paths } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_external_drag(
-                            ExternalDragEvent::Drop {
-                                point: LayoutPoint { x, y },
-                                paths,
-                                modifiers: 0,
-                            },
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::ExternalFileCancel => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        handle_external_drag(
-                            ExternalDragEvent::Cancel,
-                            &mut runtime,
-                            &pipeline,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            &mut invalidations,
-                        );
-                    }
-                    TestEvent::Resize { width, height } => {
-                        let Some(window) = platform_window.active_window() else {
-                            return;
-                        };
-                        if width > 0 && height > 0 {
-                            let requested_logical_size =
-                                LayoutSize::new(width as f32, height as f32);
-                            let current_viewport = pending_resize
-                                .unwrap_or_else(|| WindowViewportState::from_window(window))
-                                .with_logical_size(requested_logical_size);
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        TestEvent::ImePreedit { text, cursor } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            if let (Some(ir), Some(layout)) =
+                                (&pipeline.prev_ir, &pipeline.last_snapshot)
                             {
-                                let _ = window.request_inner_size(
-                                    native_window_size_for_logical_viewport(requested_logical_size),
+                                let target =
+                                    focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                                let trace_seq = start_text_trace(
+                                    text_trace_enabled && target.is_some(),
+                                    &mut pending_text_traces,
+                                    &mut next_text_trace_seq,
+                                    format!("test_ime_preedit:{}", text.chars().count()),
+                                    target,
+                                    presented_frames,
                                 );
-                            }
-                            #[cfg(not(target_os = "android"))]
-                            {
-                                window_viewport = current_viewport;
-                            }
-                            #[cfg(target_os = "android")]
-                            {
-                                window_viewport = Some(current_viewport);
-                            }
-                            apply_authoritative_resize(
-                                window,
-                                elwt,
-                                current_viewport,
-                                &mut pending_resize,
-                                &mut resize_needs_settled_frame,
-                                &mut pending_capture_settle,
-                                pending_screenshot_path.as_deref(),
-                                &mut live_resize,
-                                &mut invalidations,
-                                &mut last_redraw_at,
-                                resize_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "test_resize",
-                            );
-                        }
-                    }
-                    TestEvent::TapText { text, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_tap_text(&text, &mut runtime, &pipeline);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
+                                let _ = runtime.handle_input(
+                                    InputEvent::Ime(fission_core::event::ImeEvent::Preedit {
+                                        text,
+                                        cursor,
+                                    }),
+                                    ir,
+                                    layout,
+                                );
                                 invalidations.mark_build();
-                            }
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_tap_text",
-                        );
-                    }
-                    TestEvent::ResolveSelector { query, response_tx } => {
-                        record_web_test_diagnostic(
-                            100,
-                            pipeline
-                                .prev_ir
-                                .as_ref()
-                                .map_or(0, |ir| ir.nodes.len() as u32),
-                        );
-                        let resp = resolve_selector_response(
-                            &pipeline,
-                            &runtime,
-                            &query,
-                        );
-                        record_web_test_diagnostic(101, 0);
-                        let _ = response_tx.send(resp);
-                        record_web_test_diagnostic(102, 0);
-                    }
-                    TestEvent::ScrollIntoView { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let (resp, needs_scroll) =
-                            handle_scroll_into_view_selector(&query, &mut runtime, &pipeline);
-                        if needs_scroll {
-                            invalidations.mark_build();
-                        }
-                        let _ = response_tx.send(resp);
-                        if needs_scroll {
-                            request_redraw_logged(
-                                window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "test_scroll_into_view",
-                            );
-                        }
-                    }
-                    TestEvent::TapSelector { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_pointer_selector(
-                            &query,
-                            &mut runtime,
-                            &pipeline,
-                            PointerButton::Primary,
-                            true,
-                        );
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_tap_selector",
-                        );
-                    }
-                    TestEvent::HoverSelector { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_pointer_selector(
-                            &query,
-                            &mut runtime,
-                            &pipeline,
-                            PointerButton::Primary,
-                            false,
-                        );
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_hover_selector",
-                        );
-                    }
-                    TestEvent::RightClickSelector { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_pointer_selector(
-                            &query,
-                            &mut runtime,
-                            &pipeline,
-                            PointerButton::Secondary,
-                            true,
-                        );
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_right_click_selector",
-                        );
-                    }
-                    TestEvent::ActivateSelector { query, response_tx }
-                    | TestEvent::SelectOption { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_activate_selector(&query, &mut runtime, &pipeline);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_activate_selector",
-                        );
-                    }
-                    TestEvent::FocusSelector { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_focus_selector(&query, &mut runtime, &pipeline);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_focus_selector",
-                        );
-                    }
-                    TestEvent::FillText {
-                        query,
-                        text,
-                        response_tx,
-                    } => {
-                        record_web_test_diagnostic(460, 0);
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp =
-                            handle_fill_text_selector(&query, &text, &mut runtime, &pipeline);
-                        record_web_test_diagnostic(461, 0);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            record_web_test_diagnostic(462, 0);
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                            record_web_test_diagnostic(463, 0);
-                        }
-                        record_web_test_diagnostic(464, 0);
-                        let _ = response_tx.send(resp);
-                        record_web_test_diagnostic(465, 0);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_fill_text_selector",
-                        );
-                        // 467 brackets the 466 console diagnostic. If 467 appears but 476 does
-                        // not, the callback is stuck while recording 466 rather than in cleanup.
-                        record_web_test_diagnostic(467, 0);
-                        record_web_test_diagnostic(466, 0);
-                        record_web_test_diagnostic(476, 0);
-                        // Keep the final Web LiveTest callback boundary visible. The response
-                        // sender and selector strings normally drop at the end of this arm; make
-                        // those drops explicit so a browser-side stall can be narrowed to a
-                        // specific destructor instead of appearing as a missing event exit.
-                        record_web_test_diagnostic(474, 0);
-                        drop(response_tx);
-                        record_web_test_diagnostic(475, 0);
-                        record_web_test_diagnostic(468, 0);
-                        drop(query);
-                        record_web_test_diagnostic(469, 0);
-                        drop(text);
-                        record_web_test_diagnostic(470, 0);
-                    }
-                    TestEvent::ClearText { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_fill_text_selector(&query, "", &mut runtime, &pipeline);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_clear_text_selector",
-                        );
-                    }
-                    TestEvent::Toggle { query, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        let resp = handle_toggle_selector(&query, &mut runtime, &pipeline);
-                        if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                        }
-                        let _ = response_tx.send(resp);
-                        request_redraw_logged(
-                            window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "test_toggle_selector",
-                        );
-                    }
-                    TestEvent::Screenshot { path, response_tx } => {
-                        record_web_test_diagnostic(346, 0);
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        pending_screenshot_path = Some(path);
-                        pending_screenshot_response_tx = Some(response_tx);
-                        pending_capture_settle = resize_is_unsettled(
-                            pending_resize.is_some(),
-                            resize_needs_settled_frame,
-                            live_resize.is_live(Instant::now()),
-                        );
-                        // A capture reads the complete retained target texture. Force every
-                        // compositor layer to repaint so the image cannot contain only the
-                        // regions damaged by the preceding interaction.
-                        // A capture is a barrier: discard a coalesced web RAF request that may
-                        // have gone stale while browser test commands continued to arrive.
-                        #[cfg(target_arch = "wasm32")]
-                        prepare_capture_redraw(&mut redraw_pending, &mut frame_trace);
-                        invalidations.mark_paint();
-                        let scheduled = request_capture_redraw_once(window, &mut frame_trace);
-                        record_web_test_diagnostic(347, u32::from(scheduled));
-                    }
-                    TestEvent::CaptureScreenshot { response_tx } => {
-                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                        if pending_screenshot_path.is_some()
-                            || pending_screenshot_response_tx.is_some()
-                        {
-                            if let Err(response_tx) =
-                                web_test_control::requeue_pending_capture_request(response_tx)
-                            {
-                                let _ =
-                                    response_tx.send(fission_test_driver::TestResponse::Error {
-                                        message: "too many pending browser screenshot requests"
-                                            .into(),
-                                    });
-                            }
-                            return;
-                        }
-                        record_web_test_diagnostic(481, 1);
-                        record_web_test_diagnostic(346, 1);
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        pending_screenshot_path = Some("__capture__".into());
-                        pending_screenshot_response_tx = Some(response_tx);
-                        pending_capture_settle = resize_is_unsettled(
-                            pending_resize.is_some(),
-                            resize_needs_settled_frame,
-                            live_resize.is_live(Instant::now()),
-                        );
-                        // Keep LiveTest captures from waiting behind an older coalesced RAF.
-                        #[cfg(target_arch = "wasm32")]
-                        prepare_capture_redraw(&mut redraw_pending, &mut frame_trace);
-                        invalidations.mark_paint();
-                        let scheduled = request_capture_redraw_once(window, &mut frame_trace);
-                        record_web_test_diagnostic(347, u32::from(scheduled));
-                    }
-                    TestEvent::PauseAnimations { response_tx } => {
-                        test_animations_paused = true;
-                        let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
-                    }
-                    TestEvent::ResumeAnimations { response_tx } => {
-                        test_animations_paused = false;
-                        last_frame_time = Instant::now();
-                        if let Some(window) = platform_window.active_window() {
-                            request_redraw_once(window, &mut frame_trace);
-                        }
-                        let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
-                    }
-                    TestEvent::AdvanceClock { ms, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        pending_test_clock_advance_ms = Some(
-                            pending_test_clock_advance_ms
-                                .unwrap_or_default()
-                                .saturating_add(ms),
-                        );
-                        let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
-                        request_redraw_once(window, &mut frame_trace);
-                    }
-                    TestEvent::CaptureAt { ms, response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        pending_test_clock_advance_ms = Some(
-                            pending_test_clock_advance_ms
-                                .unwrap_or_default()
-                                .saturating_add(ms),
-                        );
-                        pending_screenshot_path = Some("__capture__".into());
-                        pending_screenshot_response_tx = Some(response_tx);
-                        pending_capture_settle = resize_is_unsettled(
-                            pending_resize.is_some(),
-                            resize_needs_settled_frame,
-                            live_resize.is_live(Instant::now()),
-                        );
-                        invalidations.mark_paint();
-                        request_capture_redraw_once(window, &mut frame_trace);
-                    }
-                    TestEvent::MotionStatus { response_tx } => {
-                        let finite = runtime
-                            .runtime_state
-                            .motion
-                            .active
-                            .values()
-                            .filter(|motion| !motion.repeat)
-                            .count();
-                        let repeating = runtime
-                            .runtime_state
-                            .motion
-                            .active
-                            .values()
-                            .filter(|motion| motion.repeat)
-                            .count();
-                        let ripples = runtime
-                            .runtime_state
-                            .motion
-                            .ripples
-                            .values()
-                            .map(Vec::len)
-                            .sum();
-                        let _ = response_tx.send(fission_test_driver::TestResponse::MotionStatus {
-                            finite,
-                            repeating,
-                            ripples,
-                        });
-                    }
-                    TestEvent::GetText { response_tx } => {
-                        let resp =
-                            build_get_text_response(&pipeline, &runtime.runtime_state.scroll);
-                        let _ = response_tx.send(resp);
-                    }
-                    TestEvent::GetTree { response_tx } => {
-                        let resp = build_get_tree_response(&pipeline, &runtime);
-                        let _ = response_tx.send(resp);
-                    }
-                    TestEvent::Pump { response_tx } => {
-                        let Some(window) = platform_window.active_window() else {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Error {
-                                message: "window not ready".into(),
-                            });
-                            return;
-                        };
-                        if drain_effect_results(
-                            &mut runtime,
-                            &effect_result_rx,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                        ) {
-                            invalidations.mark_build();
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
-                                invalidations.mark_build();
-                            }
-                        }
-                        // Pump is a synchronization point for application work as
-                        // well as rendering. Run the hook now so a no-op hook does
-                        // not force a capture frame merely because one is installed.
-                        let frame_hook_wants_redraw = app
-                            .frame_hook
-                            .as_ref()
-                            .and_then(|hook| {
-                                runtime.get_global_state_mut::<S>().map(|state| hook(state))
-                            })
-                            .unwrap_or(false);
-                        if frame_hook_wants_redraw {
-                            invalidations.mark_build();
-                        }
-                        let renderer_ready = {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                render_state.is_some()
-                            }
-                            #[cfg(target_arch = "wasm32")]
-                            {
-                                web_renderer.is_some()
-                            }
-                        };
-                        let pump_state = TestPumpState {
-                            has_current_frame: pipeline.prev_ir.is_some() && renderer_ready,
-                            invalidations,
-                            resize_unsettled: resize_is_unsettled(
-                                pending_resize.is_some(),
-                                resize_needs_settled_frame,
-                                live_resize.is_live(Instant::now()),
-                            ),
-                            capture_settle_pending: pending_capture_settle,
-                            redraw_pending: redraw_pending || frame_trace.redraw_scheduled,
-                            active_animation: !runtime.runtime_state.motion.active.is_empty(),
-                            playing_video: runtime
-                                .runtime_state
-                                .video
-                                .states
-                                .values()
-                                .any(|state| state.status == VideoStatus::Playing),
-                            has_dynamic_surfaces: !pipeline.video_surfaces.is_empty()
-                                || !pipeline.web_surfaces.is_empty()
-                                || !pipeline.native_surfaces.is_empty(),
-                            pending_effects: !runtime.pending_effects.is_empty(),
-                            pending_screenshot: pending_screenshot_path.is_some(),
-                            pending_image_cache: fission_render_vello::image_cache_has_pending(),
-                        };
-                        if test_pump_can_ack_current_frame(pump_state) {
-                            let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
-                        } else {
-                            pending_pump_response_txs.push(response_tx);
-                            if invalidations.any() {
+                                mark_text_trace_handled(&mut pending_text_traces, trace_seq);
                                 request_redraw_logged(
                                     window,
                                     elwt,
@@ -8438,157 +7669,312 @@ where
                                     min_frame,
                                     &mut redraw_pending,
                                     &mut frame_trace,
-                                    "test_pump",
+                                    "test_ime_preedit",
                                 );
                             }
                         }
-                    }
-                    // Mapped to a redraw before dispatch.
-                    TestEvent::HeadlessFrame => {}
-                    // Mapped to a redraw before dispatch.
-                    TestEvent::WebRedrawFrame => {}
-                    TestEvent::Wake => {
-                        #[cfg(any(target_os = "android", target_os = "ios"))]
-                        {
-                            let incoming_files = incoming_files::drain_pending();
-                            let received_incoming_file = !incoming_files.is_empty();
-                            for received in incoming_files {
-                                if let Err(error) = runtime.dispatch(
-                                    received.into(),
-                                    WidgetId::from_u128(0),
-                                ) {
-                                    eprintln!(
-                                        "fission-shell-winit: incoming file dispatch failed: {error}"
-                                    );
-                                }
-                            }
-                            if received_incoming_file {
-                                invalidations.mark_build();
-                                if process_pending_effects(
-                                    &mut runtime,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                ) {
-                                    invalidations.mark_build();
-                                }
-                            }
-                        }
-                        #[cfg(not(any(
-                            target_arch = "wasm32",
-                            target_os = "android",
-                            target_os = "ios"
-                        )))]
-                        if let Some(window) = platform_window.active_window() {
-                            let outcome = window_controls.apply_pending(window);
-                            if outcome.changed {
-                                invalidations.mark_build();
-                                window.request_redraw();
-                            }
-                            if outcome.close {
-                                #[cfg(feature = "tray")]
-                                let hidden = active_tray
-                                    .lock()
-                                    .ok()
-                                    .is_some_and(|active| {
-                                        window_controls::hide_to_tray(
-                                            window,
-                                            active.as_ref(),
-                                        )
-                                    });
-                                #[cfg(not(feature = "tray"))]
-                                let hidden = window_controls::hide_to_tray(window);
-                                if !hidden {
-                                    #[cfg(all(
-                                        not(target_arch = "wasm32"),
-                                        not(target_os = "android"),
-                                        not(target_os = "ios")
-                                    ))]
-                                    close_signal.store(
-                                        true,
-                                        std::sync::atomic::Ordering::Relaxed,
-                                    );
-                                    #[cfg(any(
-                                        target_arch = "wasm32",
-                                        target_os = "android",
-                                        target_os = "ios"
-                                    ))]
-                                    elwt.exit();
-                                }
-                            }
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            if web_motion_preference_changed.replace(false) {
-                                invalidations.mark_build();
-                            }
-                            let activations = web_link_activation_queue
-                                .borrow_mut()
-                                .drain(..)
-                                .collect::<Vec<_>>();
-                            for target in activations {
-                                let semantics = pipeline.prev_ir.as_ref().and_then(|ir| {
-                                    ir.nodes.get(&target).and_then(|node| match &node.op {
-                                        Op::Semantics(semantics) => Some(semantics.clone()),
-                                        _ => None,
-                                    })
-                                });
-                                if let (Some(ir), Some(semantics)) =
-                                    (pipeline.prev_ir.as_ref(), semantics)
-                                {
-                                    if dispatch_semantics_action(
-                                        ir,
-                                        &mut runtime,
-                                        target,
-                                        &semantics,
-                                        ActionTrigger::Default,
-                                        ActionInput::None,
-                                    ) {
-                                        invalidations.mark_build();
-                                    }
-                                }
-                            }
-                            let mut newest_route = None;
-                            while let Some(location) = browser_route_queue.borrow_mut().pop_front()
+                        TestEvent::ImeCommit { text } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            if let (Some(ir), Some(layout)) =
+                                (&pipeline.prev_ir, &pipeline.last_snapshot)
                             {
-                                newest_route = Some(location);
-                            }
-                            if let Some(location) = newest_route {
-                                if env.current_route != location {
-                                    env.current_route = location.clone();
-                                    if let Err(error) = runtime.dispatch(
-                                        fission_core::ShellRouteChanged { location }.into(),
-                                        WidgetId::from_u128(0),
-                                    ) {
-                                        eprintln!(
-                                            "fission-shell-winit: browser route dispatch failed: {error}"
-                                        );
-                                    }
-                                    invalidations.mark_build();
-                                }
+                                let target =
+                                    focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                                let trace_seq = start_text_trace(
+                                    text_trace_enabled && target.is_some(),
+                                    &mut pending_text_traces,
+                                    &mut next_text_trace_seq,
+                                    format!("test_ime_commit:{}", text.chars().count()),
+                                    target,
+                                    presented_frames,
+                                );
+                                let _ = runtime.handle_input(
+                                    InputEvent::Ime(fission_core::event::ImeEvent::Commit { text }),
+                                    ir,
+                                    layout,
+                                );
+                                invalidations.mark_build();
+                                mark_text_trace_handled(&mut pending_text_traces, trace_seq);
+                                request_redraw_logged(
+                                    window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "test_ime_commit",
+                                );
                             }
                         }
-                        #[cfg(target_os = "macos")]
-                        let handled_notification_response = {
-                            let responses = notification_response_queue
-                                .lock()
-                                .map(|mut queue| queue.drain(..).collect::<Vec<_>>())
-                                .unwrap_or_default();
-                            let handled = !responses.is_empty();
-                            for response in responses {
-                                if let Err(error) = runtime.dispatch(
-                                    NotificationResponseReceived { response }.into(),
-                                    WidgetId::from_u128(0),
-                                ) {
-                                    eprintln!(
-                                        "fission-shell-winit: notification response dispatch failed: {error}"
+                        TestEvent::ImeCancel => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            if let (Some(ir), Some(layout)) =
+                                (&pipeline.prev_ir, &pipeline.last_snapshot)
+                            {
+                                let target =
+                                    focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                                let trace_seq = start_text_trace(
+                                    text_trace_enabled && target.is_some(),
+                                    &mut pending_text_traces,
+                                    &mut next_text_trace_seq,
+                                    "test_ime_cancel".to_string(),
+                                    target,
+                                    presented_frames,
+                                );
+                                let _ = runtime.handle_input(
+                                    InputEvent::Ime(fission_core::event::ImeEvent::Cancel),
+                                    ir,
+                                    layout,
+                                );
+                                invalidations.mark_build();
+                                mark_text_trace_handled(&mut pending_text_traces, trace_seq);
+                                request_redraw_logged(
+                                    window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "test_ime_cancel",
+                                );
+                            }
+                        }
+                        TestEvent::Scroll { x, y, dx, dy } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_scroll(
+                                x,
+                                y,
+                                dx,
+                                dy,
+                                ScrollDeltaMode::Pixel,
+                                PointerPhase::Moved,
+                                0,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::PointerScroll {
+                            x,
+                            y,
+                            dx,
+                            dy,
+                            delta_mode,
+                            phase,
+                            modifiers,
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_scroll(
+                                x,
+                                y,
+                                dx,
+                                dy,
+                                map_test_scroll_delta_mode(delta_mode),
+                                map_test_pointer_phase(phase),
+                                modifiers,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::Magnify {
+                            x,
+                            y,
+                            scale_factor,
+                            phase,
+                            modifiers,
+                        } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_pointer_signal(
+                                PointerEvent::Magnify {
+                                    point: LayoutPoint::new(x, y),
+                                    scale_factor,
+                                    phase: map_test_pointer_phase(phase),
+                                    modifiers,
+                                },
+                                "test_magnify",
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::ExternalFileHover { x, y, paths } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_external_drag(
+                                ExternalDragEvent::Hover {
+                                    point: LayoutPoint { x, y },
+                                    paths,
+                                    modifiers: 0,
+                                },
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::ExternalFileDrop { x, y, paths } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_external_drag(
+                                ExternalDragEvent::Drop {
+                                    point: LayoutPoint { x, y },
+                                    paths,
+                                    modifiers: 0,
+                                },
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::ExternalFileCancel => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            handle_external_drag(
+                                ExternalDragEvent::Cancel,
+                                &mut runtime,
+                                &pipeline,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                &mut invalidations,
+                            );
+                        }
+                        TestEvent::Resize { width, height } => {
+                            let Some(window) = platform_window.active_window() else {
+                                return;
+                            };
+                            if width > 0 && height > 0 {
+                                let requested_logical_size =
+                                    LayoutSize::new(width as f32, height as f32);
+                                let current_viewport = pending_resize
+                                    .unwrap_or_else(|| WindowViewportState::from_window(window))
+                                    .with_logical_size(requested_logical_size);
+                                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                                {
+                                    let _ = window.request_inner_size(
+                                        native_window_size_for_logical_viewport(
+                                            requested_logical_size,
+                                        ),
                                     );
                                 }
+                                #[cfg(not(target_os = "android"))]
+                                {
+                                    window_viewport = current_viewport;
+                                }
+                                #[cfg(target_os = "android")]
+                                {
+                                    window_viewport = Some(current_viewport);
+                                }
+                                apply_authoritative_resize(
+                                    window,
+                                    elwt,
+                                    current_viewport,
+                                    &mut pending_resize,
+                                    &mut resize_needs_settled_frame,
+                                    &mut pending_capture_settle,
+                                    pending_screenshot_path.as_deref(),
+                                    &mut live_resize,
+                                    &mut invalidations,
+                                    &mut last_redraw_at,
+                                    resize_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "test_resize",
+                                );
                             }
-                            if handled {
+                        }
+                        TestEvent::TapText { text, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_tap_text(&text, &mut runtime, &pipeline);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
                                 invalidations.mark_build();
                                 if process_pending_effects(
                                     &mut runtime,
@@ -8602,34 +7988,7 @@ where
                                     invalidations.mark_build();
                                 }
                             }
-                            handled
-                        };
-                        #[cfg(not(target_os = "macos"))]
-                        let handled_notification_response = false;
-                        if let Some(window) = platform_window.active_window() {
-                            if handled_notification_response {
-                                window.set_visible(true);
-                                window.set_minimized(false);
-                                window.focus_window();
-                            }
-                            if accessibility_bridge.drain_events(
-                                &mut runtime,
-                                pipeline.prev_ir.as_ref(),
-                                pipeline.last_snapshot.as_ref(),
-                            ) {
-                                invalidations.mark_build();
-                                if process_pending_effects(
-                                    &mut runtime,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                ) {
-                                    invalidations.mark_build();
-                                }
-                            }
+                            let _ = response_tx.send(resp);
                             request_redraw_logged(
                                 window,
                                 elwt,
@@ -8637,441 +7996,600 @@ where
                                 min_frame,
                                 &mut redraw_pending,
                                 &mut frame_trace,
-                                "wake",
+                                "test_tap_text",
                             );
                         }
-                    }
-                    TestEvent::Wait { ms: _, response_tx } => {
-                        let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
-                    }
-                    TestEvent::Quit => {
-                        elwt.exit();
-                    }
-                }
-                record_web_test_diagnostic(91, diagnostic_kind);
-            };
-
-            #[cfg(target_os = "android")]
-            let mut drain_pending_test_events = || loop {
-                let pending = {
-                    let mut pending = pending_test_events
-                        .lock()
-                        .expect("pending test events lock poisoned");
-                    pending.pop_front()
-                };
-                let Some(test_event) = pending else {
-                    break;
-                };
-                if debug_android_events {
-                    eprintln!("[android-debug] draining_test_queue");
-                }
-                handle_test_event(test_event);
-            };
-
-            match event {
-                #[cfg(feature = "tray")]
-                Event::NewEvents(StartCause::Init) => {
-                    if let Ok(mut active_tray) = active_tray.lock() {
-                        if active_tray.is_none() {
-                            if let Some(config) = tray_config.clone() {
-                                match tray::ActiveTray::build(config) {
-                                    Ok(tray) => {
-                                        *active_tray = Some(tray);
-                                    }
-                                    Err(error) => {
-                                        eprintln!("Fission tray setup error: {error:?}");
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Event::Resumed => {
-                    if debug_android_events {
-                        eprintln!("[android-events] resumed");
-                    }
-                    #[cfg(target_os = "android")]
-                    if platform_window.is_none() {
-                        match build_window(
-                            &window_title,
-                            initial_maximized,
-                            decorations,
-                            background_test_mode,
-                            elwt,
-                            web_mount_selector.as_deref(),
-                            browser_defaults,
-                        ) {
-                            Ok(new_window) => {
-                                ime_handler.set_window(Some(new_window.clone()));
-                                sync_window_cursor(&new_window, &runtime);
-                                platform_window = Some(new_window);
-                            }
-                            Err(err) => {
-                                eprintln!("window build error: {err}");
-                                elwt.exit();
-                                return;
-                            }
-                        }
-                    }
-                    let Some(window) = platform_window.active_window() else {
-                        return;
-                    };
-                    if let Some(host) = native_surface_host(window) {
-                        native_surface_handlers.attach_host(host);
-                    }
-                    accessibility_bridge.ensure_adapter(elwt, window);
-                    if accessibility::window_must_start_hidden() && !background_test_mode {
-                        window.set_visible(true);
-                    }
-                    let current_viewport = WindowViewportState::from_window(window);
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        window_viewport = current_viewport;
-                    }
-                    #[cfg(target_os = "android")]
-                    {
-                        window_viewport = Some(current_viewport);
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if render_state.is_none()
-                        && current_viewport.physical_size.width > 0
-                        && current_viewport.physical_size.height > 0
-                    {
-                        if let Some(render_window) = platform_window.active_window_arc() {
-                            match create_render_state(
-                                &mut render_cx,
-                                render_window,
-                                current_viewport,
-                                is_linux_wayland_event_loop(elwt),
-                            ) {
-                                Ok(mut state) => {
-                                    if should_present_startup_clear_frame(
-                                        is_linux_wayland_event_loop(elwt),
-                                    ) {
-                                        if let Err(err) = present_startup_clear_frame(
-                                            &mut state,
-                                            &render_cx,
-                                            window,
-                                            theme_background_wgpu_color(&env),
-                                        ) {
-                                            eprintln!("startup clear frame failed: {err}");
-                                        }
-                                    }
-                                    render_state = Some(state);
-                                }
-                                Err(err) => {
-                                    eprintln!("render surface not ready on resume: {err}");
-                                }
-                            }
-                        }
-                    }
-                    pending_resize = Some(current_viewport);
-                    resize_needs_settled_frame = true;
-                    if pending_screenshot_path.is_some() {
-                        pending_capture_settle = true;
-                    }
-                    invalidations.mark_composite();
-                    request_redraw_logged(
-                        window,
-                        elwt,
-                        &mut last_redraw_at,
-                        min_frame,
-                        &mut redraw_pending,
-                        &mut frame_trace,
-                        "app_resumed",
-                    );
-                }
-                Event::Suspended => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        render_state = None;
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        webgpu_queue_backpressure.reset();
-                        web_renderer = None;
-                        webgpu_init_in_flight = false;
-                        webgpu_init_started_at = None;
-                        webgpu_init_generation.set(webgpu_init_generation.get().wrapping_add(1));
-                        *pending_webgpu_init.borrow_mut() = None;
-                        web_renderer_reported = false;
-                    }
-                    #[cfg(target_os = "android")]
-                    {
-                        native_surface_handlers.detach_host();
-                        ime_handler.set_window(None);
-                        platform_window = None;
-                        window_viewport = None;
-                        pending_resize = None;
-                        resize_needs_settled_frame = false;
-                        pending_capture_settle = false;
-                        last_built_viewport = None;
-                        last_cursor_position = None;
-                        touch_positions.clear();
-                    }
-                }
-                Event::LoopExiting => {
-                    #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                    web_test_control::fail_pending_capture_requests();
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        // Programmatic exit may leave the document alive. Release
-                        // owned GPU resources instead of assuming browser teardown.
-                        webgpu_init_generation.set(webgpu_init_generation.get().wrapping_add(1));
-                        if let Some(renderer) = web_renderer.take() {
-                            drop(renderer);
-                        }
-                        if let Some(Ok(presenter)) = pending_webgpu_init.borrow_mut().take() {
-                            drop(presenter);
-                        }
-                        webgpu_init_in_flight = false;
-                        webgpu_init_started_at = None;
-                        record_web_test_diagnostic(497, 0);
-                        record_web_test_diagnostic(498, 0);
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    native_surface_handlers.detach_host();
-                }
-                // ═══════════════════════════════════════════════════════
-                // UserEvent — injected by test control server via proxy
-                // ═══════════════════════════════════════════════════════
-                Event::UserEvent(test_event) => {
-                    if matches!(
-                        &test_event,
-                        TestEvent::MouseDown { .. }
-                            | TestEvent::MouseUp { .. }
-                            | TestEvent::PointerDown { .. }
-                            | TestEvent::PointerUp { .. }
-                            | TestEvent::PointerCancel { .. }
-                            | TestEvent::KeyDown { .. }
-                            | TestEvent::KeyUp { .. }
-                            | TestEvent::TextInput { .. }
-                            | TestEvent::ImePreedit { .. }
-                            | TestEvent::ImeCommit { .. }
-                            | TestEvent::ImeCancel
-                            | TestEvent::Scroll { .. }
-                            | TestEvent::PointerScroll { .. }
-                            | TestEvent::Magnify { .. }
-                            | TestEvent::TapText { .. }
-                            | TestEvent::TapSelector { .. }
-                            | TestEvent::ActivateSelector { .. }
-                            | TestEvent::FocusSelector { .. }
-                            | TestEvent::RightClickSelector { .. }
-                            | TestEvent::FillText { .. }
-                            | TestEvent::ClearText { .. }
-                            | TestEvent::Toggle { .. }
-                            | TestEvent::SelectOption { .. }
-                    ) {
-                        pending_input_at.get_or_insert_with(Instant::now);
-                    }
-                    let diagnostic_kind = match &test_event {
-                        TestEvent::Pump { .. } => 30,
-                        TestEvent::Wake => 31,
-                        TestEvent::FillText { .. } => 42,
-                        TestEvent::CaptureScreenshot { .. } => 43,
-                        TestEvent::Screenshot { .. } => 44,
-                        _ => 0,
-                    };
-                    if matches!(diagnostic_kind, 43 | 44) {
-                        record_web_test_diagnostic(436, diagnostic_kind);
-                    }
-                    if matches!(&test_event, TestEvent::Wake) {
-                        record_web_test_diagnostic(428, 1);
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    if matches!(&test_event, TestEvent::Wake) {
-                        web_wake_dispatched_in_cycle = true;
-                    }
-                    #[cfg(target_os = "android")]
-                    if matches!(test_event, TestEvent::Wake) {
-                        if debug_android_events {
-                            eprintln!("[android-debug] wake_received");
-                        }
-                        drain_pending_test_events();
-                        return;
-                    }
-                    handle_test_event(test_event);
-                    if diagnostic_kind == 31 {
-                        record_web_test_diagnostic(429, 1);
-                    }
-                    record_web_test_diagnostic(437, diagnostic_kind);
-                }
-
-                // ═══════════════════════════════════════════════════════
-                // AboutToWait — idle / animation / blink / effects
-                // ═══════════════════════════════════════════════════════
-                Event::AboutToWait => {
-                    record_web_test_diagnostic(360, 0);
-                    // A successful EventLoopProxy send only means Winit accepted
-                    // the channel message; Web dispatches it in a later task.
-                    // Keep capture requests in the bridge until the regular
-                    // LiveTest event-loop pass can hand them to the render path.
-                    #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                    if let Some(response_tx) = web_test_control::take_next_pending_capture_request()
-                    {
-                        handle_test_event(TestEvent::CaptureScreenshot { response_tx });
-                    }
-                    let Some(window) = platform_window.active_window() else {
-                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
-                        #[cfg(target_arch = "wasm32")]
-                        if release_web_wake_gate_after_event_cycle(
-                            &mut web_wake_dispatched_in_cycle,
-                            &WEB_WAKE_EVENT_PENDING,
-                        ) {
+                        TestEvent::ResolveSelector { query, response_tx } => {
                             record_web_test_diagnostic(
-                                557,
-                                presented_frames.try_into().unwrap_or(u32::MAX),
+                                100,
+                                pipeline
+                                    .prev_ir
+                                    .as_ref()
+                                    .map_or(0, |ir| ir.nodes.len() as u32),
                             );
+                            let resp = resolve_selector_response(&pipeline, &runtime, &query);
+                            record_web_test_diagnostic(101, 0);
+                            let _ = response_tx.send(resp);
+                            record_web_test_diagnostic(102, 0);
                         }
-                        return;
-                    };
-                    // Queued test events are drained before the pending screenshot is read: the
-                    // drain holds the test event handler, which owns that screenshot slot.
-                    #[cfg(target_os = "android")]
-                    drain_pending_test_events();
-                    if surface_occluded
-                        && (pending_screenshot_response_tx.is_some()
-                            || !pending_pump_response_txs.is_empty())
-                    {
-                        let _ = event_proxy.send_event(TestEvent::HeadlessFrame);
-                    }
-                    #[cfg(feature = "tray")]
-                    if let Ok(active_tray) = active_tray.lock() {
-                        if let Some(tray) = active_tray.as_ref() {
-                            if tray.minimize_behavior() == tray::WindowMinimizeBehavior::HideToTray
-                                && window.is_visible().unwrap_or(true)
-                                && window.is_minimized() == Some(true)
-                            {
-                                tray::hide_window_to_tray(window, tray.app_switcher_policy());
-                            }
-                        }
-                    }
-                    for command in runtime.take_pending_navigation() {
-                        #[cfg(target_arch = "wasm32")]
-                        match navigation::apply_browser_navigation(
-                            &command,
-                            &web_navigation_config,
-                            active_web_route_strategy.get(),
-                        ) {
-                            Ok(true) => {
-                                match navigation::current_browser_location(&web_navigation_config) {
-                                    Ok((location, resolved)) => {
-                                        active_web_route_strategy.set(resolved);
-                                        if env.current_route != location {
-                                            env.current_route = location.clone();
-                                            if let Err(error) = runtime.dispatch(
-                                                fission_core::ShellRouteChanged { location }.into(),
-                                                WidgetId::from_u128(0),
-                                            ) {
-                                                eprintln!(
-                                                    "fission-shell-winit: navigation dispatch failed: {error}"
-                                                );
-                                            }
-                                            invalidations.mark_build();
-                                        }
-                                    }
-                                    Err(error) => eprintln!(
-                                        "fission-shell-winit: cannot read browser location: {error}"
-                                    ),
-                                }
-                            }
-                            Ok(false) => {}
-                            Err(error) => {
-                                eprintln!("fission-shell-winit: browser navigation failed: {error}")
-                            }
-                        }
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            if let fission_core::NavigationCommand::Open(link) = &command {
-                                if !navigation::is_internal_route(&link.href)
-                                    || !matches!(link.target, fission_core::LinkTarget::Current)
-                                {
-                                    if let Err(error) = open_host_url(&link.href, false) {
-                                        eprintln!(
-                                            "fission-shell-winit: opening navigation target failed: {error}"
-                                        );
-                                    }
-                                    continue;
-                                }
-                            }
-                            if matches!(command, fission_core::NavigationCommand::Reload) {
+                        TestEvent::ScrollIntoView { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let (resp, needs_scroll) =
+                                handle_scroll_into_view_selector(&query, &mut runtime, &pipeline);
+                            if needs_scroll {
                                 invalidations.mark_build();
-                                continue;
                             }
-                            if let Some(location) = navigation_history.apply(&command) {
-                                if env.current_route != location {
-                                    env.current_route = location.clone();
-                                    if let Err(error) = runtime.dispatch(
-                                        fission_core::ShellRouteChanged { location }.into(),
-                                        WidgetId::from_u128(0),
-                                    ) {
-                                        eprintln!(
-                                            "fission-shell-winit: navigation dispatch failed: {error}"
-                                        );
-                                    }
+                            let _ = response_tx.send(resp);
+                            if needs_scroll {
+                                request_redraw_logged(
+                                    window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "test_scroll_into_view",
+                                );
+                            }
+                        }
+                        TestEvent::TapSelector { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_pointer_selector(
+                                &query,
+                                &mut runtime,
+                                &pipeline,
+                                PointerButton::Primary,
+                                true,
+                            );
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
                                     invalidations.mark_build();
                                 }
                             }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_tap_selector",
+                            );
                         }
-                    }
-                    record_web_test_diagnostic(361, 0);
-                    #[cfg(all(
-                        any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
-                        not(target_arch = "wasm32"),
-                        not(target_os = "android"),
-                        not(target_os = "ios")
-                    ))]
-                    let is_active_context = shared_active_window
-                        .lock()
-                        .ok()
-                        .is_some_and(|active| *active == context_window_id);
-                    #[cfg(all(
-                        any(feature = "tray", all(feature = "application-menu", target_os = "macos")),
-                        any(target_arch = "wasm32", target_os = "android", target_os = "ios")
-                    ))]
-                    let is_active_context = true;
-                    #[cfg(any(feature = "tray", all(feature = "application-menu", target_os = "macos")))]
-                    if is_active_context {
-                        if let Ok(receiver) = tray_event_rx.lock() {
-                            if let Some(rx) = receiver.as_ref() {
-                            while let Ok(event) = rx.try_recv() {
-                                let mut redraw = false;
-                                #[cfg(all(feature = "application-menu", target_os = "macos"))]
-                                if let tray::TrayRuntimeEvent::Menu(menu_event) = &event {
-                                    let action = active_application_menu
-                                        .lock()
-                                        .ok()
-                                        .and_then(|menu| {
-                                            menu.as_ref()
-                                                .and_then(|menu| menu.action_for_event(menu_event))
-                                        });
-                                    if let Some(action) = action {
-                                        match runtime.dispatch(action, WidgetId::from_u128(0)) {
-                                            Ok(()) => redraw = true,
-                                            Err(error) => {
-                                                eprintln!("native menu action failed: {error}");
-                                            }
-                                        }
+                        TestEvent::HoverSelector { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_pointer_selector(
+                                &query,
+                                &mut runtime,
+                                &pipeline,
+                                PointerButton::Primary,
+                                false,
+                            );
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_hover_selector",
+                            );
+                        }
+                        TestEvent::RightClickSelector { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_pointer_selector(
+                                &query,
+                                &mut runtime,
+                                &pipeline,
+                                PointerButton::Secondary,
+                                true,
+                            );
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                            }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_right_click_selector",
+                            );
+                        }
+                        TestEvent::ActivateSelector { query, response_tx }
+                        | TestEvent::SelectOption { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_activate_selector(&query, &mut runtime, &pipeline);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                            }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_activate_selector",
+                            );
+                        }
+                        TestEvent::FocusSelector { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_focus_selector(&query, &mut runtime, &pipeline);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                            }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_focus_selector",
+                            );
+                        }
+                        TestEvent::FillText {
+                            query,
+                            text,
+                            response_tx,
+                        } => {
+                            record_web_test_diagnostic(460, 0);
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp =
+                                handle_fill_text_selector(&query, &text, &mut runtime, &pipeline);
+                            record_web_test_diagnostic(461, 0);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                                record_web_test_diagnostic(462, 0);
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                                record_web_test_diagnostic(463, 0);
+                            }
+                            record_web_test_diagnostic(464, 0);
+                            let _ = response_tx.send(resp);
+                            record_web_test_diagnostic(465, 0);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_fill_text_selector",
+                            );
+                            // 467 brackets the 466 console diagnostic. If 467 appears but 476 does
+                            // not, the callback is stuck while recording 466 rather than in cleanup.
+                            record_web_test_diagnostic(467, 0);
+                            record_web_test_diagnostic(466, 0);
+                            record_web_test_diagnostic(476, 0);
+                            // Keep the final Web LiveTest callback boundary visible. The response
+                            // sender and selector strings normally drop at the end of this arm; make
+                            // those drops explicit so a browser-side stall can be narrowed to a
+                            // specific destructor instead of appearing as a missing event exit.
+                            record_web_test_diagnostic(474, 0);
+                            drop(response_tx);
+                            record_web_test_diagnostic(475, 0);
+                            record_web_test_diagnostic(468, 0);
+                            drop(query);
+                            record_web_test_diagnostic(469, 0);
+                            drop(text);
+                            record_web_test_diagnostic(470, 0);
+                        }
+                        TestEvent::ClearText { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp =
+                                handle_fill_text_selector(&query, "", &mut runtime, &pipeline);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                            }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_clear_text_selector",
+                            );
+                        }
+                        TestEvent::Toggle { query, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            let resp = handle_toggle_selector(&query, &mut runtime, &pipeline);
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                            }
+                            let _ = response_tx.send(resp);
+                            request_redraw_logged(
+                                window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "test_toggle_selector",
+                            );
+                        }
+                        TestEvent::Screenshot { path, response_tx } => {
+                            record_web_test_diagnostic(346, 0);
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            pending_screenshot_path = Some(path);
+                            pending_screenshot_response_tx = Some(response_tx);
+                            pending_capture_settle = resize_is_unsettled(
+                                pending_resize.is_some(),
+                                resize_needs_settled_frame,
+                                live_resize.is_live(Instant::now()),
+                            );
+                            // A capture reads the complete retained target texture. Force every
+                            // compositor layer to repaint so the image cannot contain only the
+                            // regions damaged by the preceding interaction.
+                            // A capture is a barrier: discard a coalesced web RAF request that may
+                            // have gone stale while browser test commands continued to arrive.
+                            #[cfg(target_arch = "wasm32")]
+                            prepare_capture_redraw(&mut redraw_pending, &mut frame_trace);
+                            invalidations.mark_paint();
+                            let scheduled = request_capture_redraw_once(window, &mut frame_trace);
+                            record_web_test_diagnostic(347, u32::from(scheduled));
+                        }
+                        TestEvent::CaptureScreenshot { response_tx } => {
+                            #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                            if pending_screenshot_path.is_some()
+                                || pending_screenshot_response_tx.is_some()
+                            {
+                                if let Err(response_tx) =
+                                    web_test_control::requeue_pending_capture_request(response_tx)
+                                {
+                                    let _ = response_tx.send(
+                                        fission_test_driver::TestResponse::Error {
+                                            message: "too many pending browser screenshot requests"
+                                                .into(),
+                                        },
+                                    );
+                                }
+                                return;
+                            }
+                            record_web_test_diagnostic(481, 1);
+                            record_web_test_diagnostic(346, 1);
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            pending_screenshot_path = Some("__capture__".into());
+                            pending_screenshot_response_tx = Some(response_tx);
+                            pending_capture_settle = resize_is_unsettled(
+                                pending_resize.is_some(),
+                                resize_needs_settled_frame,
+                                live_resize.is_live(Instant::now()),
+                            );
+                            // Keep LiveTest captures from waiting behind an older coalesced RAF.
+                            #[cfg(target_arch = "wasm32")]
+                            prepare_capture_redraw(&mut redraw_pending, &mut frame_trace);
+                            invalidations.mark_paint();
+                            let scheduled = request_capture_redraw_once(window, &mut frame_trace);
+                            record_web_test_diagnostic(347, u32::from(scheduled));
+                        }
+                        TestEvent::PauseAnimations { response_tx } => {
+                            test_animations_paused = true;
+                            let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
+                        }
+                        TestEvent::ResumeAnimations { response_tx } => {
+                            test_animations_paused = false;
+                            last_frame_time = Instant::now();
+                            if let Some(window) = platform_window.active_window() {
+                                request_redraw_once(window, &mut frame_trace);
+                            }
+                            let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
+                        }
+                        TestEvent::AdvanceClock { ms, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            pending_test_clock_advance_ms = Some(
+                                pending_test_clock_advance_ms
+                                    .unwrap_or_default()
+                                    .saturating_add(ms),
+                            );
+                            let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
+                            request_redraw_once(window, &mut frame_trace);
+                        }
+                        TestEvent::CaptureAt { ms, response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            pending_test_clock_advance_ms = Some(
+                                pending_test_clock_advance_ms
+                                    .unwrap_or_default()
+                                    .saturating_add(ms),
+                            );
+                            pending_screenshot_path = Some("__capture__".into());
+                            pending_screenshot_response_tx = Some(response_tx);
+                            pending_capture_settle = resize_is_unsettled(
+                                pending_resize.is_some(),
+                                resize_needs_settled_frame,
+                                live_resize.is_live(Instant::now()),
+                            );
+                            invalidations.mark_paint();
+                            request_capture_redraw_once(window, &mut frame_trace);
+                        }
+                        TestEvent::MotionStatus { response_tx } => {
+                            let finite = runtime
+                                .runtime_state
+                                .motion
+                                .active
+                                .values()
+                                .filter(|motion| !motion.repeat)
+                                .count();
+                            let repeating = runtime
+                                .runtime_state
+                                .motion
+                                .active
+                                .values()
+                                .filter(|motion| motion.repeat)
+                                .count();
+                            let ripples = runtime
+                                .runtime_state
+                                .motion
+                                .ripples
+                                .values()
+                                .map(Vec::len)
+                                .sum();
+                            let _ =
+                                response_tx.send(fission_test_driver::TestResponse::MotionStatus {
+                                    finite,
+                                    repeating,
+                                    ripples,
+                                });
+                        }
+                        TestEvent::GetText { response_tx } => {
+                            let resp =
+                                build_get_text_response(&pipeline, &runtime.runtime_state.scroll);
+                            let _ = response_tx.send(resp);
+                        }
+                        TestEvent::GetTree { response_tx } => {
+                            let resp = build_get_tree_response(&pipeline, &runtime);
+                            let _ = response_tx.send(resp);
+                        }
+                        TestEvent::Pump { response_tx } => {
+                            let Some(window) = platform_window.active_window() else {
+                                let _ =
+                                    response_tx.send(fission_test_driver::TestResponse::Error {
+                                        message: "window not ready".into(),
+                                    });
+                                return;
+                            };
+                            if drain_effect_results(
+                                &mut runtime,
+                                &effect_result_rx,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                            ) {
+                                invalidations.mark_build();
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                }
+                            }
+                            // Pump is a synchronization point for application work as
+                            // well as rendering. Run the hook now so a no-op hook does
+                            // not force a capture frame merely because one is installed.
+                            let frame_hook_wants_redraw = app
+                                .frame_hook
+                                .as_ref()
+                                .and_then(|hook| {
+                                    runtime.get_global_state_mut::<S>().map(|state| hook(state))
+                                })
+                                .unwrap_or(false);
+                            if frame_hook_wants_redraw {
+                                invalidations.mark_build();
+                            }
+                            let renderer_ready = {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    render_state.is_some()
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    web_renderer.is_some()
+                                }
+                            };
+                            let pump_state = TestPumpState {
+                                has_current_frame: pipeline.prev_ir.is_some() && renderer_ready,
+                                invalidations,
+                                resize_unsettled: resize_is_unsettled(
+                                    pending_resize.is_some(),
+                                    resize_needs_settled_frame,
+                                    live_resize.is_live(Instant::now()),
+                                ),
+                                capture_settle_pending: pending_capture_settle,
+                                redraw_pending: redraw_pending || frame_trace.redraw_scheduled,
+                                active_animation: !runtime.runtime_state.motion.active.is_empty(),
+                                playing_video: runtime
+                                    .runtime_state
+                                    .video
+                                    .states
+                                    .values()
+                                    .any(|state| state.status == VideoStatus::Playing),
+                                has_dynamic_surfaces: !pipeline.video_surfaces.is_empty()
+                                    || !pipeline.web_surfaces.is_empty()
+                                    || !pipeline.native_surfaces.is_empty(),
+                                pending_effects: !runtime.pending_effects.is_empty(),
+                                pending_screenshot: pending_screenshot_path.is_some(),
+                                pending_image_cache: fission_render_vello::image_cache_has_pending(
+                                ),
+                            };
+                            if test_pump_can_ack_current_frame(pump_state) {
+                                let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
+                            } else {
+                                pending_pump_response_txs.push(response_tx);
+                                if invalidations.any() {
+                                    request_redraw_logged(
+                                        window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        "test_pump",
+                                    );
+                                }
+                            }
+                        }
+                        // Mapped to a redraw before dispatch.
+                        TestEvent::HeadlessFrame => {}
+                        // Mapped to a redraw before dispatch.
+                        TestEvent::WebRedrawFrame => {}
+                        TestEvent::Wake => {
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            {
+                                let incoming_files = incoming_files::drain_pending();
+                                let received_incoming_file = !incoming_files.is_empty();
+                                for received in incoming_files {
+                                    if let Err(error) =
+                                        runtime.dispatch(received.into(), WidgetId::from_u128(0))
+                                    {
+                                        eprintln!(
+                                        "fission-shell-winit: incoming file dispatch failed: {error}"
+                                    );
                                     }
                                 }
-                                #[cfg(feature = "tray")]
-                                if let Ok(mut active_tray) = active_tray.lock() {
-                                    if let Some(active) = active_tray.as_mut() {
-                                        match active.handle_event(event, window, &mut runtime) {
-                                            Ok(outcome) => {
-                                                if outcome.quit {
-                                                    elwt.exit();
-                                                    return;
-                                                }
-                                                redraw |= outcome.redraw;
-                                            }
-                                            Err(error) => {
-                                                eprintln!("native tray event failed: {error:?}");
-                                            }
-                                        }
-                                    }
-                                }
-                                if redraw {
+                                if received_incoming_file {
                                     invalidations.mark_build();
                                     if process_pending_effects(
                                         &mut runtime,
@@ -9084,279 +8602,957 @@ where
                                     ) {
                                         invalidations.mark_build();
                                     }
+                                }
+                            }
+                            #[cfg(not(any(
+                                target_arch = "wasm32",
+                                target_os = "android",
+                                target_os = "ios"
+                            )))]
+                            if let Some(window) = platform_window.active_window() {
+                                let outcome = window_controls.apply_pending(window);
+                                if outcome.changed {
+                                    invalidations.mark_build();
+                                    window.request_redraw();
+                                }
+                                if outcome.close {
+                                    #[cfg(feature = "tray")]
+                                    let hidden = active_tray.lock().ok().is_some_and(|active| {
+                                        window_controls::hide_to_tray(window, active.as_ref())
+                                    });
+                                    #[cfg(not(feature = "tray"))]
+                                    let hidden = window_controls::hide_to_tray(window);
+                                    if !hidden {
+                                        #[cfg(all(
+                                            not(target_arch = "wasm32"),
+                                            not(target_os = "android"),
+                                            not(target_os = "ios")
+                                        ))]
+                                        close_signal
+                                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                                        #[cfg(any(
+                                            target_arch = "wasm32",
+                                            target_os = "android",
+                                            target_os = "ios"
+                                        ))]
+                                        elwt.exit();
+                                    }
+                                }
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                if web_motion_preference_changed.replace(false) {
+                                    invalidations.mark_build();
+                                }
+                                let activations = web_link_activation_queue
+                                    .borrow_mut()
+                                    .drain(..)
+                                    .collect::<Vec<_>>();
+                                for target in activations {
+                                    let semantics = pipeline.prev_ir.as_ref().and_then(|ir| {
+                                        ir.nodes.get(&target).and_then(|node| match &node.op {
+                                            Op::Semantics(semantics) => Some(semantics.clone()),
+                                            _ => None,
+                                        })
+                                    });
+                                    if let (Some(ir), Some(semantics)) =
+                                        (pipeline.prev_ir.as_ref(), semantics)
+                                    {
+                                        if dispatch_semantics_action(
+                                            ir,
+                                            &mut runtime,
+                                            target,
+                                            &semantics,
+                                            ActionTrigger::Default,
+                                            ActionInput::None,
+                                        ) {
+                                            invalidations.mark_build();
+                                        }
+                                    }
+                                }
+                                let mut newest_route = None;
+                                while let Some(location) =
+                                    browser_route_queue.borrow_mut().pop_front()
+                                {
+                                    newest_route = Some(location);
+                                }
+                                if let Some(location) = newest_route {
+                                    if env.current_route != location {
+                                        env.current_route = location.clone();
+                                        if let Err(error) = runtime.dispatch(
+                                            fission_core::ShellRouteChanged { location }.into(),
+                                            WidgetId::from_u128(0),
+                                        ) {
+                                            eprintln!(
+                                            "fission-shell-winit: browser route dispatch failed: {error}"
+                                        );
+                                        }
+                                        invalidations.mark_build();
+                                    }
+                                }
+                            }
+                            #[cfg(target_os = "macos")]
+                            let handled_notification_response = {
+                                let responses = notification_response_queue
+                                    .lock()
+                                    .map(|mut queue| queue.drain(..).collect::<Vec<_>>())
+                                    .unwrap_or_default();
+                                let handled = !responses.is_empty();
+                                for response in responses {
+                                    if let Err(error) = runtime.dispatch(
+                                        NotificationResponseReceived { response }.into(),
+                                        WidgetId::from_u128(0),
+                                    ) {
+                                        eprintln!(
+                                        "fission-shell-winit: notification response dispatch failed: {error}"
+                                    );
+                                    }
+                                }
+                                if handled {
+                                    invalidations.mark_build();
+                                    if process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    ) {
+                                        invalidations.mark_build();
+                                    }
+                                }
+                                handled
+                            };
+                            #[cfg(not(target_os = "macos"))]
+                            let handled_notification_response = false;
+                            if let Some(window) = platform_window.active_window() {
+                                if handled_notification_response {
+                                    window.set_visible(true);
+                                    window.set_minimized(false);
+                                    window.focus_window();
+                                }
+                                if accessibility_bridge.drain_events(
+                                    &mut runtime,
+                                    pipeline.prev_ir.as_ref(),
+                                    pipeline.last_snapshot.as_ref(),
+                                ) {
+                                    invalidations.mark_build();
+                                    if process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    ) {
+                                        invalidations.mark_build();
+                                    }
+                                }
+                                request_redraw_logged(
+                                    window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    "wake",
+                                );
+                            }
+                        }
+                        TestEvent::Wait { ms: _, response_tx } => {
+                            let _ = response_tx.send(fission_test_driver::TestResponse::Ok {});
+                        }
+                        TestEvent::Quit => {
+                            elwt.exit();
+                        }
+                    }
+                    record_web_test_diagnostic(91, diagnostic_kind);
+                };
+
+                #[cfg(target_os = "android")]
+                let mut drain_pending_test_events = || loop {
+                    let pending = {
+                        let mut pending = pending_test_events
+                            .lock()
+                            .expect("pending test events lock poisoned");
+                        pending.pop_front()
+                    };
+                    let Some(test_event) = pending else {
+                        break;
+                    };
+                    if debug_android_events {
+                        eprintln!("[android-debug] draining_test_queue");
+                    }
+                    handle_test_event(test_event);
+                };
+
+                match event {
+                    #[cfg(feature = "tray")]
+                    Event::NewEvents(StartCause::Init) => {
+                        if let Ok(mut active_tray) = active_tray.lock() {
+                            if active_tray.is_none() {
+                                if let Some(config) = tray_config.clone() {
+                                    match tray::ActiveTray::build(config) {
+                                        Ok(tray) => {
+                                            *active_tray = Some(tray);
+                                        }
+                                        Err(error) => {
+                                            eprintln!("Fission tray setup error: {error:?}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Event::Resumed => {
+                        if debug_android_events {
+                            eprintln!("[android-events] resumed");
+                        }
+                        #[cfg(target_os = "android")]
+                        if platform_window.is_none() {
+                            match build_window(
+                                &window_title,
+                                initial_maximized,
+                                decorations,
+                                background_test_mode,
+                                elwt,
+                                web_mount_selector.as_deref(),
+                                browser_defaults,
+                            ) {
+                                Ok(new_window) => {
+                                    ime_handler.set_window(Some(new_window.clone()));
+                                    sync_window_cursor(&new_window, &runtime);
+                                    platform_window = Some(new_window);
+                                }
+                                Err(err) => {
+                                    eprintln!("window build error: {err}");
+                                    elwt.exit();
+                                    return;
+                                }
+                            }
+                        }
+                        let Some(window) = platform_window.active_window() else {
+                            return;
+                        };
+                        if let Some(host) = native_surface_host(window) {
+                            native_surface_handlers.attach_host(host);
+                        }
+                        accessibility_bridge.ensure_adapter(elwt, window);
+                        if accessibility::window_must_start_hidden() && !background_test_mode {
+                            window.set_visible(true);
+                        }
+                        let current_viewport = WindowViewportState::from_window(window);
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            window_viewport = current_viewport;
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                            window_viewport = Some(current_viewport);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if render_state.is_none()
+                            && current_viewport.physical_size.width > 0
+                            && current_viewport.physical_size.height > 0
+                        {
+                            if let Some(render_window) = platform_window.active_window_arc() {
+                                match create_render_state(
+                                    &mut render_cx,
+                                    render_window,
+                                    current_viewport,
+                                    is_linux_wayland_event_loop(elwt),
+                                ) {
+                                    Ok(mut state) => {
+                                        if should_present_startup_clear_frame(
+                                            is_linux_wayland_event_loop(elwt),
+                                        ) {
+                                            if let Err(err) = present_startup_clear_frame(
+                                                &mut state,
+                                                &render_cx,
+                                                window,
+                                                theme_background_wgpu_color(&env),
+                                            ) {
+                                                eprintln!("startup clear frame failed: {err}");
+                                            }
+                                        }
+                                        render_state = Some(state);
+                                    }
+                                    Err(err) => {
+                                        eprintln!("render surface not ready on resume: {err}");
+                                    }
+                                }
+                            }
+                        }
+                        pending_resize = Some(current_viewport);
+                        resize_needs_settled_frame = true;
+                        if pending_screenshot_path.is_some() {
+                            pending_capture_settle = true;
+                        }
+                        invalidations.mark_composite();
+                        request_redraw_logged(
+                            window,
+                            elwt,
+                            &mut last_redraw_at,
+                            min_frame,
+                            &mut redraw_pending,
+                            &mut frame_trace,
+                            "app_resumed",
+                        );
+                    }
+                    Event::Suspended => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            render_state = None;
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            webgpu_queue_backpressure.reset();
+                            web_renderer = None;
+                            webgpu_init_in_flight = false;
+                            webgpu_init_started_at = None;
+                            webgpu_init_generation
+                                .set(webgpu_init_generation.get().wrapping_add(1));
+                            *pending_webgpu_init.borrow_mut() = None;
+                            web_renderer_reported = false;
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                            native_surface_handlers.detach_host();
+                            ime_handler.set_window(None);
+                            platform_window = None;
+                            window_viewport = None;
+                            pending_resize = None;
+                            resize_needs_settled_frame = false;
+                            pending_capture_settle = false;
+                            last_built_viewport = None;
+                            last_cursor_position = None;
+                            touch_positions.clear();
+                        }
+                    }
+                    Event::LoopExiting => {
+                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                        web_test_control::fail_pending_capture_requests();
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            // Programmatic exit may leave the document alive. Release
+                            // owned GPU resources instead of assuming browser teardown.
+                            webgpu_init_generation
+                                .set(webgpu_init_generation.get().wrapping_add(1));
+                            if let Some(renderer) = web_renderer.take() {
+                                drop(renderer);
+                            }
+                            if let Some(Ok(presenter)) = pending_webgpu_init.borrow_mut().take() {
+                                drop(presenter);
+                            }
+                            webgpu_init_in_flight = false;
+                            webgpu_init_started_at = None;
+                            record_web_test_diagnostic(497, 0);
+                            record_web_test_diagnostic(498, 0);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_surface_handlers.detach_host();
+                    }
+                    // ═══════════════════════════════════════════════════════
+                    // UserEvent — injected by test control server via proxy
+                    // ═══════════════════════════════════════════════════════
+                    Event::UserEvent(test_event) => {
+                        if matches!(
+                            &test_event,
+                            TestEvent::MouseDown { .. }
+                                | TestEvent::MouseUp { .. }
+                                | TestEvent::PointerDown { .. }
+                                | TestEvent::PointerUp { .. }
+                                | TestEvent::PointerCancel { .. }
+                                | TestEvent::KeyDown { .. }
+                                | TestEvent::KeyUp { .. }
+                                | TestEvent::TextInput { .. }
+                                | TestEvent::ImePreedit { .. }
+                                | TestEvent::ImeCommit { .. }
+                                | TestEvent::ImeCancel
+                                | TestEvent::Scroll { .. }
+                                | TestEvent::PointerScroll { .. }
+                                | TestEvent::Magnify { .. }
+                                | TestEvent::TapText { .. }
+                                | TestEvent::TapSelector { .. }
+                                | TestEvent::ActivateSelector { .. }
+                                | TestEvent::FocusSelector { .. }
+                                | TestEvent::RightClickSelector { .. }
+                                | TestEvent::FillText { .. }
+                                | TestEvent::ClearText { .. }
+                                | TestEvent::Toggle { .. }
+                                | TestEvent::SelectOption { .. }
+                        ) {
+                            pending_input_at.get_or_insert_with(Instant::now);
+                        }
+                        let diagnostic_kind = match &test_event {
+                            TestEvent::Pump { .. } => 30,
+                            TestEvent::Wake => 31,
+                            TestEvent::FillText { .. } => 42,
+                            TestEvent::CaptureScreenshot { .. } => 43,
+                            TestEvent::Screenshot { .. } => 44,
+                            _ => 0,
+                        };
+                        if matches!(diagnostic_kind, 43 | 44) {
+                            record_web_test_diagnostic(436, diagnostic_kind);
+                        }
+                        if matches!(&test_event, TestEvent::Wake) {
+                            record_web_test_diagnostic(428, 1);
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        if matches!(&test_event, TestEvent::Wake) {
+                            web_wake_dispatched_in_cycle = true;
+                        }
+                        #[cfg(target_os = "android")]
+                        if matches!(test_event, TestEvent::Wake) {
+                            if debug_android_events {
+                                eprintln!("[android-debug] wake_received");
+                            }
+                            drain_pending_test_events();
+                            return;
+                        }
+                        handle_test_event(test_event);
+                        if diagnostic_kind == 31 {
+                            record_web_test_diagnostic(429, 1);
+                        }
+                        record_web_test_diagnostic(437, diagnostic_kind);
+                    }
+
+                    // ═══════════════════════════════════════════════════════
+                    // AboutToWait — idle / animation / blink / effects
+                    // ═══════════════════════════════════════════════════════
+                    Event::AboutToWait => {
+                        record_web_test_diagnostic(360, 0);
+                        // A successful EventLoopProxy send only means Winit accepted
+                        // the channel message; Web dispatches it in a later task.
+                        // Keep capture requests in the bridge until the regular
+                        // LiveTest event-loop pass can hand them to the render path.
+                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                        if let Some(response_tx) =
+                            web_test_control::take_next_pending_capture_request()
+                        {
+                            handle_test_event(TestEvent::CaptureScreenshot { response_tx });
+                        }
+                        let Some(window) = platform_window.active_window() else {
+                            request_event_loop_control_flow(elwt, ControlFlow::Wait);
+                            #[cfg(target_arch = "wasm32")]
+                            if release_web_wake_gate_after_event_cycle(
+                                &mut web_wake_dispatched_in_cycle,
+                                &WEB_WAKE_EVENT_PENDING,
+                            ) {
+                                record_web_test_diagnostic(
+                                    557,
+                                    presented_frames.try_into().unwrap_or(u32::MAX),
+                                );
+                            }
+                            return;
+                        };
+                        // Queued test events are drained before the pending screenshot is read: the
+                        // drain holds the test event handler, which owns that screenshot slot.
+                        #[cfg(target_os = "android")]
+                        drain_pending_test_events();
+                        if surface_occluded
+                            && (pending_screenshot_response_tx.is_some()
+                                || !pending_pump_response_txs.is_empty())
+                        {
+                            let _ = event_proxy.send_event(TestEvent::HeadlessFrame);
+                        }
+                        #[cfg(feature = "tray")]
+                        if let Ok(active_tray) = active_tray.lock() {
+                            if let Some(tray) = active_tray.as_ref() {
+                                if tray.minimize_behavior()
+                                    == tray::WindowMinimizeBehavior::HideToTray
+                                    && window.is_visible().unwrap_or(true)
+                                    && window.is_minimized() == Some(true)
+                                {
+                                    tray::hide_window_to_tray(window, tray.app_switcher_policy());
+                                }
+                            }
+                        }
+                        for command in runtime.take_pending_navigation() {
+                            #[cfg(target_arch = "wasm32")]
+                            match navigation::apply_browser_navigation(
+                                &command,
+                                &web_navigation_config,
+                                active_web_route_strategy.get(),
+                            ) {
+                                Ok(true) => {
+                                    match navigation::current_browser_location(
+                                        &web_navigation_config,
+                                    ) {
+                                        Ok((location, resolved)) => {
+                                            active_web_route_strategy.set(resolved);
+                                            if env.current_route != location {
+                                                env.current_route = location.clone();
+                                                if let Err(error) = runtime.dispatch(
+                                                    fission_core::ShellRouteChanged { location }
+                                                        .into(),
+                                                    WidgetId::from_u128(0),
+                                                ) {
+                                                    eprintln!(
+                                                    "fission-shell-winit: navigation dispatch failed: {error}"
+                                                );
+                                                }
+                                                invalidations.mark_build();
+                                            }
+                                        }
+                                        Err(error) => eprintln!(
+                                        "fission-shell-winit: cannot read browser location: {error}"
+                                    ),
+                                    }
+                                }
+                                Ok(false) => {}
+                                Err(error) => {
+                                    eprintln!(
+                                        "fission-shell-winit: browser navigation failed: {error}"
+                                    )
+                                }
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                if let fission_core::NavigationCommand::Open(link) = &command {
+                                    if !navigation::is_internal_route(&link.href)
+                                        || !matches!(link.target, fission_core::LinkTarget::Current)
+                                    {
+                                        if let Err(error) = open_host_url(&link.href, false) {
+                                            eprintln!(
+                                            "fission-shell-winit: opening navigation target failed: {error}"
+                                        );
+                                        }
+                                        continue;
+                                    }
+                                }
+                                if matches!(command, fission_core::NavigationCommand::Reload) {
+                                    invalidations.mark_build();
+                                    continue;
+                                }
+                                if let Some(location) = navigation_history.apply(&command) {
+                                    if env.current_route != location {
+                                        env.current_route = location.clone();
+                                        if let Err(error) = runtime.dispatch(
+                                            fission_core::ShellRouteChanged { location }.into(),
+                                            WidgetId::from_u128(0),
+                                        ) {
+                                            eprintln!(
+                                            "fission-shell-winit: navigation dispatch failed: {error}"
+                                        );
+                                        }
+                                        invalidations.mark_build();
+                                    }
+                                }
+                            }
+                        }
+                        record_web_test_diagnostic(361, 0);
+                        #[cfg(all(
+                            any(
+                                feature = "tray",
+                                all(feature = "application-menu", target_os = "macos")
+                            ),
+                            not(target_arch = "wasm32"),
+                            not(target_os = "android"),
+                            not(target_os = "ios")
+                        ))]
+                        let is_active_context = shared_active_window
+                            .lock()
+                            .ok()
+                            .is_some_and(|active| *active == context_window_id);
+                        #[cfg(all(
+                            any(
+                                feature = "tray",
+                                all(feature = "application-menu", target_os = "macos")
+                            ),
+                            any(target_arch = "wasm32", target_os = "android", target_os = "ios")
+                        ))]
+                        let is_active_context = true;
+                        #[cfg(any(
+                            feature = "tray",
+                            all(feature = "application-menu", target_os = "macos")
+                        ))]
+                        if is_active_context {
+                            if let Ok(receiver) = tray_event_rx.lock() {
+                                if let Some(rx) = receiver.as_ref() {
+                                    while let Ok(event) = rx.try_recv() {
+                                        let mut redraw = false;
+                                        #[cfg(all(
+                                            feature = "application-menu",
+                                            target_os = "macos"
+                                        ))]
+                                        if let tray::TrayRuntimeEvent::Menu(menu_event) = &event {
+                                            let action = active_application_menu
+                                                .lock()
+                                                .ok()
+                                                .and_then(|menu| {
+                                                    menu.as_ref().and_then(|menu| {
+                                                        menu.action_for_event(menu_event)
+                                                    })
+                                                });
+                                            if let Some(action) = action {
+                                                match runtime
+                                                    .dispatch(action, WidgetId::from_u128(0))
+                                                {
+                                                    Ok(()) => redraw = true,
+                                                    Err(error) => {
+                                                        eprintln!(
+                                                            "native menu action failed: {error}"
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        #[cfg(feature = "tray")]
+                                        if let Ok(mut active_tray) = active_tray.lock() {
+                                            if let Some(active) = active_tray.as_mut() {
+                                                match active.handle_event(
+                                                    event,
+                                                    window,
+                                                    &mut runtime,
+                                                ) {
+                                                    Ok(outcome) => {
+                                                        if outcome.quit {
+                                                            elwt.exit();
+                                                            return;
+                                                        }
+                                                        redraw |= outcome.redraw;
+                                                    }
+                                                    Err(error) => {
+                                                        eprintln!(
+                                                            "native tray event failed: {error:?}"
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if redraw {
+                                            invalidations.mark_build();
+                                            if process_pending_effects(
+                                                &mut runtime,
+                                                &effect_result_tx,
+                                                &event_proxy,
+                                                &async_registry,
+                                                &mut active_services,
+                                                &mut service_bindings,
+                                                &mut next_service_instance_id,
+                                            ) {
+                                                invalidations.mark_build();
+                                            }
+                                            request_redraw_logged(
+                                                window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                &mut frame_trace,
+                                                "application_menu_action",
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let now = Instant::now();
+
+                        // Video Logic
+                        let mut surfaces = pipeline.video_surfaces.clone();
+                        let mut active_nodes = std::collections::HashSet::new();
+
+                        for surface in &mut surfaces {
+                            active_nodes.insert(surface.widget_id);
+
+                            if let Some(state) =
+                                runtime.runtime_state.video.states.get(&surface.widget_id)
+                            {
+                                let source = state.asset_source.clone();
+                                let audio = state.audio.clone();
+                                let needs_player = players
+                                    .get(&surface.widget_id)
+                                    .map(|active| active.source != source || active.audio != audio)
+                                    .unwrap_or(true);
+                                if source.is_empty() {
+                                    players.remove(&surface.widget_id);
+                                } else if needs_player {
+                                    let player = video_backend.create_player(&source, &audio);
+                                    surface.surface_id = player.surface_id();
+                                    if let Some(state) = runtime
+                                        .runtime_state
+                                        .video
+                                        .states
+                                        .get_mut(&surface.widget_id)
+                                    {
+                                        state.surface_id = Some(surface.surface_id);
+                                    }
+                                    players.insert(
+                                        surface.widget_id,
+                                        ActivePlayer {
+                                            player,
+                                            source,
+                                            audio,
+                                            last_status: None,
+                                            last_rate: None,
+                                            last_volume: None,
+                                            last_muted: None,
+                                        },
+                                    );
+                                }
+                            }
+                            if let Some(active_player) = players.get(&surface.widget_id) {
+                                surface.surface_id = active_player.player.surface_id();
+                            }
+                        }
+
+                        // Cleanup inactive players
+                        players.retain(|id, _| active_nodes.contains(id));
+
+                        // Update backend
+                        video_backend.present_surfaces(&surfaces);
+                        let web_surfaces = pipeline.web_surfaces.clone();
+                        web_backend.present_surfaces(&web_surfaces);
+                        native_surface_handlers.present_surfaces(&pipeline.native_surfaces);
+                        record_web_test_diagnostic(362, surfaces.len() as u32);
+
+                        // Video Logic - Process Player Events and Sync State
+                        for (widget_id, active_player) in players.iter_mut() {
+                            if let Some(video_state) =
+                                runtime.runtime_state.video.states.get_mut(widget_id)
+                            {
+                                let player = &mut active_player.player;
+
+                                // Sync player controls from runtime state
+                                if active_player.last_status != Some(video_state.status) {
+                                    match video_state.status {
+                                        VideoStatus::Playing => player.play(),
+                                        VideoStatus::Paused => player.pause(),
+                                        VideoStatus::Stopped => player.stop(),
+                                        _ => {}
+                                    }
+                                    active_player.last_status = Some(video_state.status);
+                                }
+
+                                // Update runtime state from player events
+                                for event in player.poll_events() {
+                                    match event {
+                                        VideoEvent::Ready { duration } => {
+                                            video_state.duration_ms = Some(duration);
+                                            if video_state.status == VideoStatus::Playing {
+                                                player.play();
+                                            }
+                                        }
+                                        VideoEvent::Ended => {
+                                            if video_state.looped {
+                                                player.seek_to(0);
+                                                player.play();
+                                                video_state.status = VideoStatus::Playing;
+                                                video_state.pending_seek = None;
+                                                active_player.last_status = None;
+                                            } else {
+                                                video_state.status = VideoStatus::Ended;
+                                                active_player.last_status =
+                                                    Some(VideoStatus::Ended);
+                                            }
+                                            request_redraw_logged(
+                                                &window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                &mut frame_trace,
+                                                "video_ended",
+                                            );
+                                        }
+                                        VideoEvent::Error(e) => {
+                                            eprintln!(
+                                                "Video playback error for {:?}: {:?}",
+                                                widget_id, e
+                                            );
+                                            video_state.status = VideoStatus::Error;
+                                            active_player.last_status = Some(VideoStatus::Error);
+                                            request_redraw_logged(
+                                                &window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                &mut frame_trace,
+                                                "video_error",
+                                            );
+                                        }
+                                    }
+                                }
+                                // Sync other properties
+                                video_state.position_ms = player.position();
+
+                                if active_player.last_rate != Some(video_state.rate) {
+                                    player.set_rate(video_state.rate);
+                                    active_player.last_rate = Some(video_state.rate);
+                                }
+                                if active_player.last_volume != Some(video_state.volume) {
+                                    player.set_volume(video_state.volume);
+                                    active_player.last_volume = Some(video_state.volume);
+                                }
+                                if active_player.last_muted != Some(video_state.muted) {
+                                    player.set_muted(video_state.muted);
+                                    active_player.last_muted = Some(video_state.muted);
+                                }
+
+                                if let Some(seek_pos) = video_state.pending_seek.take() {
+                                    player.seek_to(seek_pos);
+                                }
+                            }
+                        }
+
+                        let has_finite_animation = !test_animations_paused
+                            && runtime
+                                .runtime_state
+                                .motion
+                                .active
+                                .values()
+                                .any(|anim| !anim.repeat);
+                        let resize_unsettled = resize_is_unsettled(
+                            pending_resize.is_some(),
+                            resize_needs_settled_frame,
+                            live_resize.is_live(now),
+                        );
+                        let repeat_animation_interval =
+                            if test_animations_paused || resize_unsettled || pending_capture_settle
+                            {
+                                None
+                            } else {
+                                repeating_animation_redraw_interval(
+                                    &runtime.runtime_state.motion,
+                                    repeat_animation_frame,
+                                )
+                            };
+                        let has_playing_video = players.iter().any(|(widget_id, _)| {
+                            runtime
+                                .runtime_state
+                                .video
+                                .states
+                                .get(widget_id)
+                                .map(|state| state.status == VideoStatus::Playing)
+                                .unwrap_or(false)
+                        });
+                        let animation_frame = animation_redraw_interval(
+                            has_finite_animation,
+                            repeat_animation_interval,
+                            has_playing_video,
+                            min_frame,
+                        );
+
+                        ime_handler.set_text_input_config(focused_text_input_config(
+                            &runtime,
+                            pipeline.prev_ir.as_ref(),
+                        ));
+                        record_web_test_diagnostic(363, 0);
+                        let focused_text_input =
+                            focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
+                        if focused_text_input != blink_focus_id {
+                            let defer_focus_build = focused_text_input.is_some()
+                                && pending_coalesced_text_focus_build.take() == focused_text_input;
+                            if focused_text_input.is_none() {
+                                pending_coalesced_text_focus_build = None;
+                            }
+                            if let Some(prev) = blink_focus_id {
+                                runtime.runtime_state.caret_visible.remove(&prev);
+                            }
+                            blink_focus_id = focused_text_input;
+                            if let Some(id) = blink_focus_id {
+                                runtime.runtime_state.caret_visible.insert(id, true);
+                                last_blink_toggle = now;
+                                if defer_focus_build {
+                                    invalidations.mark_paint();
+                                } else {
+                                    invalidations.mark_build();
+                                }
+                                request_redraw_logged(
+                                    &window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    if defer_focus_build {
+                                        "caret_focus_changed_coalesced"
+                                    } else {
+                                        "caret_focus_changed"
+                                    },
+                                );
+                            }
+                        }
+
+                        let software_renderer_active = {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                render_state.as_ref().is_some_and(|state| {
+                                    matches!(&state.main_renderer, MainRenderer::Software { .. })
+                                })
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                web_renderer.as_ref().is_some_and(|renderer| {
+                                    matches!(renderer, WebRenderer::Canvas2d(_))
+                                })
+                            }
+                        };
+                        let blink_enabled = text_input_blink_enabled(
+                            blink_override.as_deref(),
+                            software_renderer_active,
+                        );
+
+                        // Keep the caret visible on CPU renderers. Blinking it would invalidate and
+                        // rerasterize the entire retained frame every half-second.
+                        if blink_enabled {
+                            if let Some(id) = blink_focus_id {
+                                if now.duration_since(last_blink_toggle) >= blink_period {
+                                    let visible = runtime
+                                        .runtime_state
+                                        .caret_visible
+                                        .get(&id)
+                                        .copied()
+                                        .unwrap_or(true);
+                                    runtime.runtime_state.caret_visible.insert(id, !visible);
+                                    last_blink_toggle = now;
+                                    invalidations.mark_build();
                                     request_redraw_logged(
-                                        window,
+                                        &window,
                                         elwt,
                                         &mut last_redraw_at,
                                         min_frame,
                                         &mut redraw_pending,
                                         &mut frame_trace,
-                                        "application_menu_action",
+                                        "caret_blink",
                                     );
                                 }
                             }
                         }
-                    }
-                    }
-                    let now = Instant::now();
 
-                    // Video Logic
-                    let mut surfaces = pipeline.video_surfaces.clone();
-                    let mut active_nodes = std::collections::HashSet::new();
-
-                    for surface in &mut surfaces {
-                        active_nodes.insert(surface.widget_id);
-
-                        if let Some(state) =
-                            runtime.runtime_state.video.states.get(&surface.widget_id)
-                        {
-                            let source = state.asset_source.clone();
-                            let audio = state.audio.clone();
-                            let needs_player = players
-                                .get(&surface.widget_id)
-                                .map(|active| active.source != source || active.audio != audio)
-                                .unwrap_or(true);
-                            if source.is_empty() {
-                                players.remove(&surface.widget_id);
-                            } else if needs_player {
-                                let player = video_backend.create_player(&source, &audio);
-                                surface.surface_id = player.surface_id();
-                                if let Some(state) = runtime
-                                    .runtime_state
-                                    .video
-                                    .states
-                                    .get_mut(&surface.widget_id)
-                                {
-                                    state.surface_id = Some(surface.surface_id);
-                                }
-                                players.insert(
-                                    surface.widget_id,
-                                    ActivePlayer {
-                                        player,
-                                        source,
-                                        audio,
-                                        last_status: None,
-                                        last_rate: None,
-                                        last_volume: None,
-                                        last_muted: None,
-                                    },
-                                );
-                            }
-                        }
-                        if let Some(active_player) = players.get(&surface.widget_id) {
-                            surface.surface_id = active_player.player.surface_id();
-                        }
-                    }
-
-                    // Cleanup inactive players
-                    players.retain(|id, _| active_nodes.contains(id));
-
-                    // Update backend
-                    video_backend.present_surfaces(&surfaces);
-                    let web_surfaces = pipeline.web_surfaces.clone();
-                    web_backend.present_surfaces(&web_surfaces);
-                    native_surface_handlers.present_surfaces(&pipeline.native_surfaces);
-                    record_web_test_diagnostic(362, surfaces.len() as u32);
-
-                    // Video Logic - Process Player Events and Sync State
-                    for (widget_id, active_player) in players.iter_mut() {
-                        if let Some(video_state) =
-                            runtime.runtime_state.video.states.get_mut(widget_id)
-                        {
-                            let player = &mut active_player.player;
-
-                            // Sync player controls from runtime state
-                            if active_player.last_status != Some(video_state.status) {
-                                match video_state.status {
-                                    VideoStatus::Playing => player.play(),
-                                    VideoStatus::Paused => player.pause(),
-                                    VideoStatus::Stopped => player.stop(),
-                                    _ => {}
-                                }
-                                active_player.last_status = Some(video_state.status);
-                            }
-
-                            // Update runtime state from player events
-                            for event in player.poll_events() {
-                                match event {
-                                    VideoEvent::Ready { duration } => {
-                                        video_state.duration_ms = Some(duration);
-                                        if video_state.status == VideoStatus::Playing {
-                                            player.play();
-                                        }
-                                    }
-                                    VideoEvent::Ended => {
-                                        if video_state.looped {
-                                            player.seek_to(0);
-                                            player.play();
-                                            video_state.status = VideoStatus::Playing;
-                                            video_state.pending_seek = None;
-                                            active_player.last_status = None;
-                                        } else {
-                                            video_state.status = VideoStatus::Ended;
-                                            active_player.last_status = Some(VideoStatus::Ended);
-                                        }
-                                        request_redraw_logged(
-                                            &window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            &mut frame_trace,
-                                            "video_ended",
-                                        );
-                                    }
-                                    VideoEvent::Error(e) => {
-                                        eprintln!(
-                                            "Video playback error for {:?}: {:?}",
-                                            widget_id, e
-                                        );
-                                        video_state.status = VideoStatus::Error;
-                                        active_player.last_status = Some(VideoStatus::Error);
-                                        request_redraw_logged(
-                                            &window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            &mut frame_trace,
-                                            "video_error",
-                                        );
-                                    }
-                                }
-                            }
-                            // Sync other properties
-                            video_state.position_ms = player.position();
-
-                            if active_player.last_rate != Some(video_state.rate) {
-                                player.set_rate(video_state.rate);
-                                active_player.last_rate = Some(video_state.rate);
-                            }
-                            if active_player.last_volume != Some(video_state.volume) {
-                                player.set_volume(video_state.volume);
-                                active_player.last_volume = Some(video_state.volume);
-                            }
-                            if active_player.last_muted != Some(video_state.muted) {
-                                player.set_muted(video_state.muted);
-                                active_player.last_muted = Some(video_state.muted);
-                            }
-
-                            if let Some(seek_pos) = video_state.pending_seek.take() {
-                                player.seek_to(seek_pos);
-                            }
-                        }
-                    }
-
-                    let has_finite_animation = !test_animations_paused
-                        && runtime
-                            .runtime_state
-                            .motion
-                            .active
-                            .values()
-                            .any(|anim| !anim.repeat);
-                    let resize_unsettled = resize_is_unsettled(
-                        pending_resize.is_some(),
-                        resize_needs_settled_frame,
-                        live_resize.is_live(now),
-                    );
-                    let repeat_animation_interval =
-                        if test_animations_paused || resize_unsettled || pending_capture_settle {
-                            None
+                        let blink_wake_at = if blink_enabled && blink_focus_id.is_some() {
+                            Some(last_blink_toggle + blink_period)
                         } else {
-                            repeating_animation_redraw_interval(
-                                &runtime.runtime_state.motion,
-                                repeat_animation_frame,
-                            )
+                            None
                         };
-                    let has_playing_video = players.iter().any(|(widget_id, _)| {
-                        runtime
-                            .runtime_state
-                            .video
-                            .states
-                            .get(widget_id)
-                            .map(|state| state.status == VideoStatus::Playing)
-                            .unwrap_or(false)
-                    });
-                    let animation_frame = animation_redraw_interval(
-                        has_finite_animation,
-                        repeat_animation_interval,
-                        has_playing_video,
-                        min_frame,
-                    );
 
-                    ime_handler.set_text_input_config(focused_text_input_config(
-                        &runtime,
-                        pipeline.prev_ir.as_ref(),
-                    ));
-                    record_web_test_diagnostic(363, 0);
-                    let focused_text_input =
-                        focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                    if focused_text_input != blink_focus_id {
-                        let defer_focus_build = focused_text_input.is_some()
-                            && pending_coalesced_text_focus_build.take() == focused_text_input;
-                        if focused_text_input.is_none() {
-                            pending_coalesced_text_focus_build = None;
-                        }
-                        if let Some(prev) = blink_focus_id {
-                            runtime.runtime_state.caret_visible.remove(&prev);
-                        }
-                        blink_focus_id = focused_text_input;
-                        if let Some(id) = blink_focus_id {
-                            runtime.runtime_state.caret_visible.insert(id, true);
-                            last_blink_toggle = now;
-                            if defer_focus_build {
-                                invalidations.mark_paint();
-                            } else {
-                                invalidations.mark_build();
-                            }
-                            request_redraw_logged(
-                                &window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                if defer_focus_build {
-                                    "caret_focus_changed_coalesced"
-                                } else {
-                                    "caret_focus_changed"
-                                },
-                            );
-                        }
-                    }
-
-                    let software_renderer_active = {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            render_state.as_ref().is_some_and(|state| {
-                                matches!(&state.main_renderer, MainRenderer::Software { .. })
-                            })
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            web_renderer.as_ref().is_some_and(|renderer| {
-                                matches!(renderer, WebRenderer::Canvas2d(_))
-                            })
-                        }
-                    };
-                    let blink_enabled = text_input_blink_enabled(
-                        blink_override.as_deref(),
-                        software_renderer_active,
-                    );
-
-                    // Keep the caret visible on CPU renderers. Blinking it would invalidate and
-                    // rerasterize the entire retained frame every half-second.
-                    if blink_enabled {
-                        if let Some(id) = blink_focus_id {
-                            if now.duration_since(last_blink_toggle) >= blink_period {
-                                let visible = runtime
-                                    .runtime_state
-                                    .caret_visible
-                                    .get(&id)
-                                    .copied()
-                                    .unwrap_or(true);
-                                runtime.runtime_state.caret_visible.insert(id, !visible);
-                                last_blink_toggle = now;
+                        // Drain completed background effect results and dispatch
+                        // their continuations back into the runtime on the main thread.
+                        let effect_results_dispatched = drain_effect_results(
+                            &mut runtime,
+                            &effect_result_rx,
+                            &async_registry,
+                            &mut active_services,
+                            &mut service_bindings,
+                        );
+                        if effect_results_dispatched {
+                            invalidations.mark_build();
+                            // Background work completed — process any new effects
+                            // the continuation reducers may have emitted.
+                            if process_pending_effects(
+                                &mut runtime,
+                                &effect_result_tx,
+                                &event_proxy,
+                                &async_registry,
+                                &mut active_services,
+                                &mut service_bindings,
+                                &mut next_service_instance_id,
+                            ) {
                                 invalidations.mark_build();
                                 request_redraw_logged(
                                     &window,
@@ -9365,40 +9561,32 @@ where
                                     min_frame,
                                     &mut redraw_pending,
                                     &mut frame_trace,
-                                    "caret_blink",
+                                    "effect_continuation",
                                 );
                             }
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "effect_result",
+                            );
                         }
-                    }
 
-                    let blink_wake_at = if blink_enabled && blink_focus_id.is_some() {
-                        Some(last_blink_toggle + blink_period)
-                    } else {
-                        None
-                    };
-
-                    // Drain completed background effect results and dispatch
-                    // their continuations back into the runtime on the main thread.
-                    let effect_results_dispatched = drain_effect_results(
-                        &mut runtime,
-                        &effect_result_rx,
-                        &async_registry,
-                        &mut active_services,
-                        &mut service_bindings,
-                    );
-                    if effect_results_dispatched {
-                        invalidations.mark_build();
-                        // Background work completed — process any new effects
-                        // the continuation reducers may have emitted.
-                        if process_pending_effects(
-                            &mut runtime,
-                            &effect_result_tx,
-                            &event_proxy,
-                            &async_registry,
-                            &mut active_services,
-                            &mut service_bindings,
-                            &mut next_service_instance_id,
-                        ) {
+                        // Application frame hook (e.g. LSP polling).
+                        let frame_hook_wants_redraw = if let Some(ref hook) = app.frame_hook {
+                            let hook = hook.clone();
+                            if let Some(state) = runtime.get_global_state_mut::<S>() {
+                                hook(state)
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if frame_hook_wants_redraw {
                             invalidations.mark_build();
                             request_redraw_logged(
                                 &window,
@@ -9407,235 +9595,205 @@ where
                                 min_frame,
                                 &mut redraw_pending,
                                 &mut frame_trace,
-                                "effect_continuation",
+                                "frame_hook",
                             );
                         }
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "effect_result",
-                        );
-                    }
 
-                    // Application frame hook (e.g. LSP polling).
-                    let frame_hook_wants_redraw = if let Some(ref hook) = app.frame_hook {
-                        let hook = hook.clone();
-                        if let Some(state) = runtime.get_global_state_mut::<S>() {
-                            hook(state)
+                        let next_vello_image_generation =
+                            fission_render_vello::image_cache_generation();
+                        let image_cache_changed =
+                            next_vello_image_generation != vello_image_cache_generation;
+                        if image_cache_changed {
+                            vello_image_cache_generation = next_vello_image_generation;
+                            invalidations.mark_paint();
+                            let stats = fission_render_vello::image_cache_stats();
+                            diag::emit(
+                                diag::DiagCategory::Raster,
+                                diag::DiagLevel::Debug,
+                                diag::DiagEventKind::ImageCacheSummary {
+                                    renderer: "vello".to_string(),
+                                    entries: stats.entries,
+                                    weighted_bytes: stats.weighted_bytes,
+                                    max_bytes: stats.max_bytes,
+                                    pending: stats.pending,
+                                    hits: stats.hits,
+                                    misses: stats.misses,
+                                    loads_started: stats.loads_started,
+                                    loads_completed: stats.loads_completed,
+                                    loads_failed: stats.loads_failed,
+                                    evictions: stats.evictions,
+                                    offscreen_skips: stats.offscreen_skips,
+                                },
+                            );
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                min_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "image_cache",
+                            );
+                        }
+                        let image_cache_pending = fission_render_vello::image_cache_has_pending();
+
+                        // When a frame_hook is registered, ensure the event loop
+                        // wakes at least every 2 seconds so the hook fires even
+                        // when no user input or animation is happening (e.g. for
+                        // asynchronous LSP diagnostics).
+                        let frame_hook_wake_at = if app.frame_hook.is_some() {
+                            Some(now + Duration::from_secs(2))
                         } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-                    if frame_hook_wants_redraw {
-                        invalidations.mark_build();
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "frame_hook",
-                        );
-                    }
-
-                    let next_vello_image_generation =
-                        fission_render_vello::image_cache_generation();
-                    let image_cache_changed =
-                        next_vello_image_generation != vello_image_cache_generation;
-                    if image_cache_changed {
-                        vello_image_cache_generation = next_vello_image_generation;
-                        invalidations.mark_paint();
-                        let stats = fission_render_vello::image_cache_stats();
-                        diag::emit(
-                            diag::DiagCategory::Raster,
-                            diag::DiagLevel::Debug,
-                            diag::DiagEventKind::ImageCacheSummary {
-                                renderer: "vello".to_string(),
-                                entries: stats.entries,
-                                weighted_bytes: stats.weighted_bytes,
-                                max_bytes: stats.max_bytes,
-                                pending: stats.pending,
-                                hits: stats.hits,
-                                misses: stats.misses,
-                                loads_started: stats.loads_started,
-                                loads_completed: stats.loads_completed,
-                                loads_failed: stats.loads_failed,
-                                evictions: stats.evictions,
-                                offscreen_skips: stats.offscreen_skips,
-                            },
-                        );
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            min_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "image_cache",
-                        );
-                    }
-                    let image_cache_pending = fission_render_vello::image_cache_has_pending();
-
-                    // When a frame_hook is registered, ensure the event loop
-                    // wakes at least every 2 seconds so the hook fires even
-                    // when no user input or animation is happening (e.g. for
-                    // asynchronous LSP diagnostics).
-                    let frame_hook_wake_at = if app.frame_hook.is_some() {
-                        Some(now + Duration::from_secs(2))
-                    } else {
-                        None
-                    };
-
-                    let current_runtime_time = runtime.clock().current_time();
-                    let long_press_wake_at = runtime.next_long_press_deadline().map(|deadline| {
-                        runtime_clock_deadline_wake_at(
-                            last_frame_time,
-                            current_runtime_time,
-                            deadline,
-                        )
-                    });
-                    let long_press_due = long_press_wake_at.is_some_and(|wake_at| wake_at <= now);
-                    if long_press_due {
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            Duration::ZERO,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            "input:long_press",
-                        );
-                    }
-
-                    let next_timer_wake_at = runtime_timer_wake_at(&runtime, last_frame_time);
-                    let resource_timer_due =
-                        next_timer_wake_at.is_some_and(|wake_at| wake_at <= now);
-                    let coalesced_text_rebuild_due =
-                        coalesced_text_rebuild_deadline.is_some_and(|deadline| deadline <= now);
-                    if coalesced_text_rebuild_due {
-                        coalesced_text_rebuild_deadline = None;
-                        coalesced_text_input_burst = None;
-                        coalesced_text_state_build_pending = false;
-                        invalidations.mark_build();
-                        if build_phase_trace_enabled() {
-                            eprintln!("[fission-perf] deferred_build_source=text_rebuild_deadline");
-                        }
-                    }
-                    let timer_due = resource_timer_due || coalesced_text_rebuild_due;
-                    // A due timer has already caused pending work below. Only
-                    // future deadlines participate in the wait calculation;
-                    // using an expired deadline there would spin while a
-                    // redraw is deferred by the frame-rate limit.
-                    let timer_wake_at = [
-                        next_timer_wake_at.filter(|_| !resource_timer_due),
-                        coalesced_text_rebuild_deadline,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .min();
-
-                    let has_pending_work = effect_results_dispatched
-                        || frame_hook_wants_redraw
-                        || image_cache_changed
-                        || long_press_due
-                        || timer_due
-                        || !pending_pump_response_txs.is_empty()
-                        || invalidations.any()
-                        || resize_unsettled
-                        || pending_capture_settle;
-                    let active_keys = active_animation_keys(&runtime);
-                    record_web_test_diagnostic(364, has_pending_work as u32);
-
-                    #[cfg(target_arch = "wasm32")]
-                    if webgpu_queue_backpressure.is_work_in_flight() {
-                        let redraw_expected = has_pending_work
-                            || animation_frame.is_some()
-                            || blink_wake_at.is_some()
-                            || frame_hook_wake_at.is_some()
-                            || long_press_wake_at.is_some()
-                            || timer_wake_at.is_some()
-                            || image_cache_pending
-                            || !pending_pump_response_txs.is_empty()
-                            || pending_screenshot_path.is_some()
-                            || pending_screenshot_response_tx.is_some();
-                        if redraw_expected {
-                            webgpu_queue_backpressure.defer_redraw();
-                            record_web_test_diagnostic(
-                                551,
-                                presented_frames.try_into().unwrap_or(u32::MAX),
-                            );
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        if release_web_wake_gate_after_event_cycle(
-                            &mut web_wake_dispatched_in_cycle,
-                            &WEB_WAKE_EVENT_PENDING,
-                        ) {
-                            record_web_test_diagnostic(
-                                557,
-                                presented_frames.try_into().unwrap_or(u32::MAX),
-                            );
-                        }
-                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
-                        return;
-                    }
-
-                    if has_pending_work {
-                        let pending_frame = pending_work_redraw_interval(
-                            invalidations,
-                            resize_unsettled || pending_capture_settle,
-                            min_frame,
-                            resize_frame,
-                        );
-                        let redraw_reason = if resize_unsettled {
-                            "pending_resize"
-                        } else if pending_capture_settle {
-                            "pending_capture_settle"
-                        } else if invalidations.build {
-                            "pending_work:build"
-                        } else if invalidations.layout {
-                            "pending_work:layout"
-                        } else if invalidations.paint {
-                            "pending_work:paint"
-                        } else if invalidations.composite {
-                            "pending_work:composite"
-                        } else if coalesced_text_rebuild_due {
-                            "text_input:coalesced_rebuild"
-                        } else if resource_timer_due {
-                            "resource:timer"
-                        } else if effect_results_dispatched {
-                            "pending_work:effects"
-                        } else if frame_hook_wants_redraw {
-                            "pending_work:frame_hook"
-                        } else {
-                            "pending_work"
+                            None
                         };
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            pending_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            redraw_reason,
-                        );
-                        // A capture can need more than one frame to settle after a resize.
-                        // Keep the timer fallback armed for those follow-up frames too, so a
-                        // paused browser RAF cannot strand the screenshot response.
-                        #[cfg(target_arch = "wasm32")]
-                        if pending_screenshot_path.is_some()
-                            || pending_screenshot_response_tx.is_some()
-                        {
-                            frame_trace.request_capture_fallback();
+
+                        let current_runtime_time = runtime.clock().current_time();
+                        let long_press_wake_at =
+                            runtime.next_long_press_deadline().map(|deadline| {
+                                runtime_clock_deadline_wake_at(
+                                    last_frame_time,
+                                    current_runtime_time,
+                                    deadline,
+                                )
+                            });
+                        let long_press_due =
+                            long_press_wake_at.is_some_and(|wake_at| wake_at <= now);
+                        if long_press_due {
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                Duration::ZERO,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                "input:long_press",
+                            );
                         }
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+
+                        let next_timer_wake_at = runtime_timer_wake_at(&runtime, last_frame_time);
+                        let resource_timer_due =
+                            next_timer_wake_at.is_some_and(|wake_at| wake_at <= now);
+                        let coalesced_text_rebuild_due =
+                            coalesced_text_rebuild_deadline.is_some_and(|deadline| deadline <= now);
+                        if coalesced_text_rebuild_due {
+                            coalesced_text_rebuild_deadline = None;
+                            coalesced_text_input_burst = None;
+                            coalesced_text_state_build_pending = false;
+                            invalidations.mark_build();
+                            if build_phase_trace_enabled() {
+                                eprintln!(
+                                    "[fission-perf] deferred_build_source=text_rebuild_deadline"
+                                );
+                            }
+                        }
+                        let timer_due = resource_timer_due || coalesced_text_rebuild_due;
+                        // A due timer has already caused pending work below. Only
+                        // future deadlines participate in the wait calculation;
+                        // using an expired deadline there would spin while a
+                        // redraw is deferred by the frame-rate limit.
+                        let timer_wake_at = [
+                            next_timer_wake_at.filter(|_| !resource_timer_due),
+                            coalesced_text_rebuild_deadline,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .min();
+
+                        let has_pending_work = effect_results_dispatched
+                            || frame_hook_wants_redraw
+                            || image_cache_changed
+                            || long_press_due
+                            || timer_due
+                            || !pending_pump_response_txs.is_empty()
+                            || invalidations.any()
+                            || resize_unsettled
+                            || pending_capture_settle;
+                        let active_keys = active_animation_keys(&runtime);
+                        record_web_test_diagnostic(364, has_pending_work as u32);
+
+                        #[cfg(target_arch = "wasm32")]
+                        if webgpu_queue_backpressure.is_work_in_flight() {
+                            let redraw_expected = has_pending_work
+                                || animation_frame.is_some()
+                                || blink_wake_at.is_some()
+                                || frame_hook_wake_at.is_some()
+                                || long_press_wake_at.is_some()
+                                || timer_wake_at.is_some()
+                                || image_cache_pending
+                                || !pending_pump_response_txs.is_empty()
+                                || pending_screenshot_path.is_some()
+                                || pending_screenshot_response_tx.is_some();
+                            if redraw_expected {
+                                webgpu_queue_backpressure.defer_redraw();
+                                record_web_test_diagnostic(
+                                    551,
+                                    presented_frames.try_into().unwrap_or(u32::MAX),
+                                );
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            if release_web_wake_gate_after_event_cycle(
+                                &mut web_wake_dispatched_in_cycle,
+                                &WEB_WAKE_EVENT_PENDING,
+                            ) {
+                                record_web_test_diagnostic(
+                                    557,
+                                    presented_frames.try_into().unwrap_or(u32::MAX),
+                                );
+                            }
+                            request_event_loop_control_flow(elwt, ControlFlow::Wait);
+                            return;
+                        }
+
+                        if has_pending_work {
+                            let pending_frame = pending_work_redraw_interval(
+                                invalidations,
+                                resize_unsettled || pending_capture_settle,
+                                min_frame,
+                                resize_frame,
+                            );
+                            let redraw_reason = if resize_unsettled {
+                                "pending_resize"
+                            } else if pending_capture_settle {
+                                "pending_capture_settle"
+                            } else if invalidations.build {
+                                "pending_work:build"
+                            } else if invalidations.layout {
+                                "pending_work:layout"
+                            } else if invalidations.paint {
+                                "pending_work:paint"
+                            } else if invalidations.composite {
+                                "pending_work:composite"
+                            } else if coalesced_text_rebuild_due {
+                                "text_input:coalesced_rebuild"
+                            } else if resource_timer_due {
+                                "resource:timer"
+                            } else if effect_results_dispatched {
+                                "pending_work:effects"
+                            } else if frame_hook_wants_redraw {
+                                "pending_work:frame_hook"
+                            } else {
+                                "pending_work"
+                            };
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                pending_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                redraw_reason,
+                            );
+                            // A capture can need more than one frame to settle after a resize.
+                            // Keep the timer fallback armed for those follow-up frames too, so a
+                            // paused browser RAF cannot strand the screenshot response.
+                            #[cfg(target_arch = "wasm32")]
+                            if pending_screenshot_path.is_some()
+                                || pending_screenshot_response_tx.is_some()
+                            {
+                                frame_trace.request_capture_fallback();
+                            }
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                                 "about_to_wait",
                                 presented_frames + 1,
                                 &active_keys,
@@ -9649,34 +9807,37 @@ where
                                     invalidations.highest_class(),
                                 ),
                             );
-                        let wake_at = earliest_wake_at(
-                            last_redraw_at + pending_frame,
-                            [
-                                blink_wake_at,
-                                frame_hook_wake_at,
-                                long_press_wake_at,
-                                timer_wake_at,
-                            ],
-                        );
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if let Some(animation_frame) = animation_frame {
-                        request_redraw_logged(
-                            &window,
-                            elwt,
-                            &mut last_redraw_at,
-                            animation_frame,
-                            &mut redraw_pending,
-                            &mut frame_trace,
-                            if has_finite_animation {
-                                "animation:finite"
-                            } else if has_playing_video {
-                                "animation:video"
-                            } else {
-                                "animation:repeat"
-                            },
-                        );
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+                            let wake_at = earliest_wake_at(
+                                last_redraw_at + pending_frame,
+                                [
+                                    blink_wake_at,
+                                    frame_hook_wake_at,
+                                    long_press_wake_at,
+                                    timer_wake_at,
+                                ],
+                            );
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if let Some(animation_frame) = animation_frame {
+                            request_redraw_logged(
+                                &window,
+                                elwt,
+                                &mut last_redraw_at,
+                                animation_frame,
+                                &mut redraw_pending,
+                                &mut frame_trace,
+                                if has_finite_animation {
+                                    "animation:finite"
+                                } else if has_playing_video {
+                                    "animation:video"
+                                } else {
+                                    "animation:repeat"
+                                },
+                            );
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                                 "about_to_wait",
                                 presented_frames + 1,
                                 &active_keys,
@@ -9690,25 +9851,31 @@ where
                                     invalidations.highest_class(),
                                 ),
                             );
-                        let wake_at = earliest_wake_at(
-                            last_redraw_at + animation_frame,
-                            [
-                                blink_wake_at,
-                                frame_hook_wake_at,
-                                long_press_wake_at,
-                                timer_wake_at,
-                            ],
-                        );
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if image_cache_pending {
-                        let wake_at = earliest_wake_at(
-                            now + Duration::from_millis(50),
-                            [long_press_wake_at, timer_wake_at],
-                        );
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if let Some(blink_at) = blink_wake_at {
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+                            let wake_at = earliest_wake_at(
+                                last_redraw_at + animation_frame,
+                                [
+                                    blink_wake_at,
+                                    frame_hook_wake_at,
+                                    long_press_wake_at,
+                                    timer_wake_at,
+                                ],
+                            );
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if image_cache_pending {
+                            let wake_at = earliest_wake_at(
+                                now + Duration::from_millis(50),
+                                [long_press_wake_at, timer_wake_at],
+                            );
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if let Some(blink_at) = blink_wake_at {
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                                 "about_to_wait",
                                 presented_frames + 1,
                                 &active_keys,
@@ -9716,14 +9883,17 @@ where
                                 &reasons,
                                 "schedule=blink_wait pending_resize=false redraw_pending=false highest=none",
                             );
-                        let wake_at = earliest_wake_at(
-                            blink_at,
-                            [frame_hook_wake_at, long_press_wake_at, timer_wake_at],
-                        );
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if let Some(hook_at) = frame_hook_wake_at {
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+                            let wake_at = earliest_wake_at(
+                                blink_at,
+                                [frame_hook_wake_at, long_press_wake_at, timer_wake_at],
+                            );
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if let Some(hook_at) = frame_hook_wake_at {
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                                 "about_to_wait",
                                 presented_frames + 1,
                                 &active_keys,
@@ -9731,15 +9901,21 @@ where
                                 &reasons,
                                 "schedule=hook_wait pending_resize=false redraw_pending=false highest=none",
                             );
-                        let wake_at =
-                            earliest_wake_at(hook_at, [long_press_wake_at, timer_wake_at]);
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if let Some(long_press_at) = long_press_wake_at {
-                        let wake_at = earliest_wake_at(long_press_at, [timer_wake_at]);
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(wake_at));
-                    } else if let Some(timer_at) = timer_wake_at {
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+                            let wake_at =
+                                earliest_wake_at(hook_at, [long_press_wake_at, timer_wake_at]);
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if let Some(long_press_at) = long_press_wake_at {
+                            let wake_at = earliest_wake_at(long_press_at, [timer_wake_at]);
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(wake_at),
+                            );
+                        } else if let Some(timer_at) = timer_wake_at {
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                             "about_to_wait",
                             presented_frames + 1,
                             &active_keys,
@@ -9747,10 +9923,13 @@ where
                             &reasons,
                             "schedule=timer_wait pending_resize=false redraw_pending=false highest=none",
                         );
-                        request_event_loop_control_flow(elwt, frame_trace.wait_for_redraw_or_deadline(timer_at));
-                    } else {
-                        let reasons = frame_trace.take_redraw_reasons();
-                        frame_trace.emit(
+                            request_event_loop_control_flow(
+                                elwt,
+                                frame_trace.wait_for_redraw_or_deadline(timer_at),
+                            );
+                        } else {
+                            let reasons = frame_trace.take_redraw_reasons();
+                            frame_trace.emit(
                             "about_to_wait",
                             presented_frames + 1,
                             &active_keys,
@@ -9758,61 +9937,100 @@ where
                             &reasons,
                             "schedule=idle pending_resize=false redraw_pending=false highest=none",
                         );
-                        #[cfg(target_os = "android")]
-                        if test_control_enabled {
-                            request_event_loop_control_flow(elwt, ControlFlow::Poll);
-                        } else {
-                            request_event_loop_control_flow(elwt, ControlFlow::WaitUntil(
-                                now + Duration::from_millis(16),
-                            ));
+                            #[cfg(target_os = "android")]
+                            if test_control_enabled {
+                                request_event_loop_control_flow(elwt, ControlFlow::Poll);
+                            } else {
+                                request_event_loop_control_flow(
+                                    elwt,
+                                    ControlFlow::WaitUntil(now + Duration::from_millis(16)),
+                                );
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            request_event_loop_control_flow(elwt, ControlFlow::Wait);
                         }
-                        #[cfg(not(target_os = "android"))]
-                        request_event_loop_control_flow(elwt, ControlFlow::Wait);
+                        // LiveTest uses EventLoopProxy from browser tasks. Keep its event loop on a
+                        // timer cadence so queued user events are drained even when requestAnimationFrame
+                        // is throttled or paused by the browser's responsive/headless capture state.
+                        #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
+                        if test_control_enabled {
+                            request_event_loop_control_flow(
+                                elwt,
+                                web_live_test_event_loop_wait_until(now),
+                            );
+                            record_web_test_diagnostic(479, 1);
+                        }
+                        record_web_test_diagnostic(365, redraw_pending as u32);
+                        // Keep the wake gate closed through event handling and the complete
+                        // synchronous AboutToWait pass. Effects may dispatch more synchronous
+                        // state work; clearing here coalesces those reentrant requests while still
+                        // allowing later browser tasks to enqueue a follow-up wake.
+                        #[cfg(target_arch = "wasm32")]
+                        if release_web_wake_gate_after_event_cycle(
+                            &mut web_wake_dispatched_in_cycle,
+                            &WEB_WAKE_EVENT_PENDING,
+                        ) {
+                            record_web_test_diagnostic(
+                                557,
+                                presented_frames.try_into().unwrap_or(u32::MAX),
+                            );
+                        }
                     }
-                    // LiveTest uses EventLoopProxy from browser tasks. Keep its event loop on a
-                    // timer cadence so queued user events are drained even when requestAnimationFrame
-                    // is throttled or paused by the browser's responsive/headless capture state.
-                    #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
-                    if test_control_enabled {
-                        request_event_loop_control_flow(elwt, web_live_test_event_loop_wait_until(now));
-                        record_web_test_diagnostic(479, 1);
-                    }
-                    record_web_test_diagnostic(365, redraw_pending as u32);
-                    // Keep the wake gate closed through event handling and the complete
-                    // synchronous AboutToWait pass. Effects may dispatch more synchronous
-                    // state work; clearing here coalesces those reentrant requests while still
-                    // allowing later browser tasks to enqueue a follow-up wake.
-                    #[cfg(target_arch = "wasm32")]
-                    if release_web_wake_gate_after_event_cycle(
-                        &mut web_wake_dispatched_in_cycle,
-                        &WEB_WAKE_EVENT_PENDING,
-                    ) {
-                        record_web_test_diagnostic(
-                            557,
-                            presented_frames.try_into().unwrap_or(u32::MAX),
-                        );
-                    }
-                }
 
-                // ═══════════════════════════════════════════════════════
-                // WindowEvent — real user interaction
-                // ═══════════════════════════════════════════════════════
-                Event::WindowEvent { window_id, event }
-                    if platform_window.active_window_id() == Some(window_id) =>
-                {
-                    let Some(window) = platform_window.active_window() else {
-                        return;
-                    };
-                    accessibility_bridge.process_window_event(window, &event);
-                    match event {
-                        WindowEvent::Resized(size) => {
-                            if size.width > 0 && size.height > 0 {
+                    // ═══════════════════════════════════════════════════════
+                    // WindowEvent — real user interaction
+                    // ═══════════════════════════════════════════════════════
+                    Event::WindowEvent { window_id, event }
+                        if platform_window.active_window_id() == Some(window_id) =>
+                    {
+                        let Some(window) = platform_window.active_window() else {
+                            return;
+                        };
+                        accessibility_bridge.process_window_event(window, &event);
+                        match event {
+                            WindowEvent::Resized(size) => {
+                                if size.width > 0 && size.height > 0 {
+                                    #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+                                    let next_viewport = WindowViewportState::from_window(window);
+                                    #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+                                    let next_viewport = pending_resize
+                                        .unwrap_or_else(|| WindowViewportState::from_window(window))
+                                        .with_physical_size(size);
+                                    #[cfg(not(target_os = "android"))]
+                                    {
+                                        window_viewport = next_viewport;
+                                    }
+                                    #[cfg(target_os = "android")]
+                                    {
+                                        window_viewport = Some(next_viewport);
+                                    }
+                                    apply_authoritative_resize(
+                                        &window,
+                                        elwt,
+                                        next_viewport,
+                                        &mut pending_resize,
+                                        &mut resize_needs_settled_frame,
+                                        &mut pending_capture_settle,
+                                        pending_screenshot_path.as_deref(),
+                                        &mut live_resize,
+                                        &mut invalidations,
+                                        &mut last_redraw_at,
+                                        resize_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        "window_resized",
+                                    );
+                                }
+                            }
+                            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                                #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+                                let _ = scale_factor;
                                 #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
                                 let next_viewport = WindowViewportState::from_window(window);
                                 #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
                                 let next_viewport = pending_resize
                                     .unwrap_or_else(|| WindowViewportState::from_window(window))
-                                    .with_physical_size(size);
+                                    .with_scale_factor(scale_factor);
                                 #[cfg(not(target_os = "android"))]
                                 {
                                     window_viewport = next_viewport;
@@ -9835,308 +10053,58 @@ where
                                     resize_frame,
                                     &mut redraw_pending,
                                     &mut frame_trace,
-                                    "window_resized",
+                                    "scale_factor_changed",
                                 );
                             }
-                        }
-                        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                            #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
-                            let _ = scale_factor;
-                            #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
-                            let next_viewport = WindowViewportState::from_window(window);
-                            #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
-                            let next_viewport = pending_resize
-                                .unwrap_or_else(|| WindowViewportState::from_window(window))
-                                .with_scale_factor(scale_factor);
-                            #[cfg(not(target_os = "android"))]
-                            {
-                                window_viewport = next_viewport;
-                            }
-                            #[cfg(target_os = "android")]
-                            {
-                                window_viewport = Some(next_viewport);
-                            }
-                            apply_authoritative_resize(
-                                &window,
-                                elwt,
-                                next_viewport,
-                                &mut pending_resize,
-                                &mut resize_needs_settled_frame,
-                                &mut pending_capture_settle,
-                                pending_screenshot_path.as_deref(),
-                                &mut live_resize,
-                                &mut invalidations,
-                                &mut last_redraw_at,
-                                resize_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                "scale_factor_changed",
-                            );
-                        }
-                        WindowEvent::ThemeChanged(theme) => {
-                            env.system_theme_mode = match theme {
-                                WindowTheme::Light => fission_theme::DesignMode::Light,
-                                WindowTheme::Dark => fission_theme::DesignMode::Dark,
-                            };
-                            invalidations.mark_build();
-                            frame_trace.note_redraw_reason("system_theme_changed");
-                            request_redraw_once(window, &mut frame_trace);
-                            redraw_pending = true;
-                        }
-                        WindowEvent::Focused(false) => {
-                            if let Some(ir) = pipeline.prev_ir.as_ref() {
-                                if let Err(error) = runtime.set_focused_widget(
-                                    ir,
-                                    None,
-                                    fission_core::TextEditSource::Programmatic,
-                                ) {
-                                    eprintln!("Failed to clear focus after window blur: {error:?}");
-                                }
-                            }
-                            current_mods = 0;
-                            invalidations.mark_build();
-                            frame_trace.note_redraw_reason("window_focus_lost");
-                            request_redraw_once(window, &mut frame_trace);
-                            redraw_pending = true;
-                        }
-                        WindowEvent::Focused(true) => {}
-                        WindowEvent::Occluded(occluded) => {
-                            surface_occluded = occluded;
-                            if occluded {
-                                let _ = frame_trace.redraw_started();
-                            } else {
-                                invalidations.mark_paint();
-                                frame_trace.note_redraw_reason("window_unoccluded");
+                            WindowEvent::ThemeChanged(theme) => {
+                                env.system_theme_mode = match theme {
+                                    WindowTheme::Light => fission_theme::DesignMode::Light,
+                                    WindowTheme::Dark => fission_theme::DesignMode::Dark,
+                                };
+                                invalidations.mark_build();
+                                frame_trace.note_redraw_reason("system_theme_changed");
                                 request_redraw_once(window, &mut frame_trace);
                                 redraw_pending = true;
                             }
-                        }
-                        WindowEvent::RedrawRequested => {
-                            #[cfg(target_arch = "wasm32")]
-                            if webgpu_queue_backpressure.take_device_lost() {
-                                record_web_test_diagnostic(556, 1);
-                                let request = web_renderer_request();
-                                if request.is_explicit_gpu() {
-                                    panic!("webgpu-vello device was lost after initialization");
-                                }
-                                let viewport = WindowViewportState::from_window(window);
-                                match WebCanvasPresenter::new(window) {
-                                    Ok(mut presenter) => {
-                                        presenter.report = RendererReport::new(
-                                            "canvas2d-software",
-                                            request,
-                                            None,
-                                            None,
-                                            Some("webgpu_vello_device_lost".to_string()),
-                                            viewport.physical_size.width,
-                                            viewport.physical_size.height,
-                                            viewport.scale_factor,
-                                        );
-                                        publish_web_renderer_report(&presenter.report);
-                                        web_renderer = Some(WebRenderer::Canvas2d(presenter));
-                                        web_renderer_reported = true;
-                                    }
-                                    Err(error) => {
+                            WindowEvent::Focused(false) => {
+                                if let Some(ir) = pipeline.prev_ir.as_ref() {
+                                    if let Err(error) = runtime.set_focused_widget(
+                                        ir,
+                                        None,
+                                        fission_core::TextEditSource::Programmatic,
+                                    ) {
                                         eprintln!(
-                                            "WebGPU device was lost and Canvas2D fallback failed: {error}"
+                                            "Failed to clear focus after window blur: {error:?}"
                                         );
-                                        return;
                                     }
                                 }
-                            }
-                            #[cfg(target_arch = "wasm32")]
-                            if should_defer_webgpu_redraw(
-                                web_renderer.as_ref().is_some_and(|renderer| {
-                                    matches!(renderer, WebRenderer::WebGpu(_))
-                                }),
-                                webgpu_queue_backpressure.is_work_in_flight(),
-                            ) {
-                                let _ = frame_trace.redraw_started();
-                                redraw_pending = false;
-                                webgpu_queue_backpressure.defer_redraw();
-                                record_web_test_diagnostic(
-                                    550,
-                                    presented_frames.try_into().unwrap_or(u32::MAX),
-                                );
-                                return;
-                            }
-                            record_web_test_diagnostic(495, 1);
-                            let request_to_redraw = frame_trace.redraw_started();
-                            if let Some(wait) = request_to_redraw {
-                                frame_trace.emit(
-                                    "redraw_start",
-                                    presented_frames + 1,
-                                    &[],
-                                    InvalidationSet::default(),
-                                    &[],
-                                    &format!(
-                                        "request_to_redraw_ms={:.3}",
-                                        wait.as_secs_f64() * 1000.0
-                                    ),
-                                );
-                            }
-                            record_web_test_diagnostic(496, 1);
-                            record_web_test_diagnostic(
-                                300,
-                                pipeline
-                                    .prev_ir
-                                    .as_ref()
-                                    .map_or(0, |ir| ir.nodes.len() as u32),
-                            );
-                            if debug_android_events {
-                                eprintln!("[android-events] redraw_requested");
-                            }
-                            redraw_pending = false;
-                            diag::begin_frame(None);
-                            let now = Instant::now();
-                            let dt = now.duration_since(last_frame_time);
-                            last_frame_time = now;
-                            let dt_ms = pending_test_clock_advance_ms.take().unwrap_or_else(|| {
-                                if test_animations_paused {
-                                    0
-                                } else {
-                                    dt.as_millis() as u64
-                                }
-                            });
-                            let pre_tick_active = active_animation_keys(&runtime);
-                            match runtime.tick(dt_ms) {
-                                Ok(tick_result) => {
-                                    if tick_result.resource_actions_dispatched > 0 {
-                                        if should_defer_timer_action_build(
-                                            coalesced_text_rebuild_deadline,
-                                            Instant::now(),
-                                        ) {
-                                            if build_phase_trace_enabled() {
-                                                eprintln!(
-                                                    "[fission-perf] deferred_build_source=runtime_timer_actions_during_text_coalescing count={}",
-                                                    tick_result.resource_actions_dispatched,
-                                                );
-                                            }
-                                        } else {
-                                            invalidations.mark_build();
-                                            if build_phase_trace_enabled() {
-                                                eprintln!(
-                                                    "[fission-perf] deferred_build_source=runtime_timer_actions count={}",
-                                                    tick_result.resource_actions_dispatched,
-                                                );
-                                            }
-                                        }
-                                    }
-                                    let tick_invalidations = pipeline.classify_animation_updates(
-                                        &tick_result.changed_motions,
-                                        &runtime.runtime_state.motion,
-                                    );
-                                    invalidations.merge(tick_invalidations);
-                                    let reasons = if tick_result.changed_motions.is_empty() {
-                                        Vec::new()
-                                    } else {
-                                        tick_result
-                                            .changed_motions
-                                            .iter()
-                                            .map(|(target, property)| {
-                                                format!(
-                                                    "tick:{}:{:?}:{}",
-                                                    target.as_u128(),
-                                                    property,
-                                                    tick_invalidations.highest_class()
-                                                )
-                                            })
-                                            .collect::<Vec<_>>()
-                                    };
-                                    frame_trace.emit(
-                                        "redraw_requested",
-                                        presented_frames + 1,
-                                        &pre_tick_active,
-                                        tick_invalidations,
-                                        &reasons,
-                                        &format!("dt_ms={}", dt_ms),
-                                    );
-                                }
-                                Err(e) => {
-                                    eprintln!("Runtime tick error: {:?}", e);
-                                }
-                            }
-                            record_web_test_diagnostic(301, 0);
-                            if let (Some(ir), Some(layout)) =
-                                (&pipeline.prev_ir, &pipeline.last_snapshot)
-                            {
-                                match runtime.dispatch_due_long_press(ir, layout) {
-                                    Ok(true) => invalidations.mark_build(),
-                                    Ok(false) => {}
-                                    Err(error) => {
-                                        eprintln!("Long-press dispatch error: {error:?}")
-                                    }
-                                }
-                            }
-                            if process_pending_effects(
-                                &mut runtime,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                            ) {
+                                current_mods = 0;
                                 invalidations.mark_build();
-                                request_redraw_logged(
-                                    &window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    "redraw:effects",
-                                );
+                                frame_trace.note_redraw_reason("window_focus_lost");
+                                request_redraw_once(window, &mut frame_trace);
+                                redraw_pending = true;
                             }
-                            record_web_test_diagnostic(302, 0);
-                            let viewport_state = pending_resize.unwrap_or_else(|| {
-                                #[cfg(not(target_os = "android"))]
-                                {
-                                    window_viewport
+                            WindowEvent::Focused(true) => {}
+                            WindowEvent::Occluded(occluded) => {
+                                surface_occluded = occluded;
+                                if occluded {
+                                    let _ = frame_trace.redraw_started();
+                                } else {
+                                    invalidations.mark_paint();
+                                    frame_trace.note_redraw_reason("window_unoccluded");
+                                    request_redraw_once(window, &mut frame_trace);
+                                    redraw_pending = true;
                                 }
-                                #[cfg(target_os = "android")]
-                                {
-                                    window_viewport
-                                        .unwrap_or_else(|| WindowViewportState::from_window(window))
-                                }
-                            });
-                            #[cfg(not(target_os = "android"))]
-                            {
-                                window_viewport = viewport_state;
                             }
-                            #[cfg(target_os = "android")]
-                            {
-                                window_viewport = Some(viewport_state);
-                            }
-                            let swapchain_size = viewport_state.physical_size;
-                            if swapchain_size.width == 0 || swapchain_size.height == 0 {
-                                diag::end_frame(diag::FrameStats::default());
-                                return;
-                            }
-
-                            let scale_factor = viewport_state.scale_factor;
-                            let pending_layout_viewport = viewport_state.logical_size();
-                            let render_target_size = (swapchain_size.width, swapchain_size.height);
-
-                            #[cfg(target_arch = "wasm32")]
-                            if web_renderer.is_none() {
-                                let request = web_renderer_request();
-                                if webgpu_init_in_flight
-                                    && webgpu_init_started_at.is_some_and(|started| {
-                                        Instant::now().duration_since(started)
-                                            >= WEBGPU_INIT_TIMEOUT
-                                    })
-                                {
-                                    webgpu_init_in_flight = false;
-                                    webgpu_init_started_at = None;
-                                    webgpu_init_generation
-                                        .set(webgpu_init_generation.get().wrapping_add(1));
-                                    *pending_webgpu_init.borrow_mut() = Some(Err(format!(
-                                        "initialization timed out after {} seconds",
-                                        WEBGPU_INIT_TIMEOUT.as_secs()
-                                    )));
-                                }
-                                if matches!(request, RendererRequest::Canvas2dSoftware) {
+                            WindowEvent::RedrawRequested => {
+                                #[cfg(target_arch = "wasm32")]
+                                if webgpu_queue_backpressure.take_device_lost() {
+                                    record_web_test_diagnostic(556, 1);
+                                    let request = web_renderer_request();
+                                    if request.is_explicit_gpu() {
+                                        panic!("webgpu-vello device was lost after initialization");
+                                    }
+                                    let viewport = WindowViewportState::from_window(window);
                                     match WebCanvasPresenter::new(window) {
                                         Ok(mut presenter) => {
                                             presenter.report = RendererReport::new(
@@ -10144,74 +10112,228 @@ where
                                                 request,
                                                 None,
                                                 None,
-                                                Some("forced_by_renderer_request".to_string()),
-                                                render_target_size.0,
-                                                render_target_size.1,
-                                                scale_factor,
+                                                Some("webgpu_vello_device_lost".to_string()),
+                                                viewport.physical_size.width,
+                                                viewport.physical_size.height,
+                                                viewport.scale_factor,
                                             );
+                                            publish_web_renderer_report(&presenter.report);
                                             web_renderer = Some(WebRenderer::Canvas2d(presenter));
+                                            web_renderer_reported = true;
                                         }
-                                        Err(err) => {
-                                            eprintln!("web canvas not ready yet: {err}");
-                                            request_redraw_logged(
-                                                &window,
-                                                elwt,
-                                                &mut last_redraw_at,
-                                                min_frame,
-                                                &mut redraw_pending,
-                                                &mut frame_trace,
-                                                "web_canvas_pending",
-                                            );
-                                            diag::end_frame(diag::FrameStats::default());
+                                        Err(error) => {
+                                            eprintln!(
+                                            "WebGPU device was lost and Canvas2D fallback failed: {error}"
+                                        );
                                             return;
                                         }
                                     }
-                                } else if let Some(result) = pending_webgpu_init.borrow_mut().take()
-                                {
-                                    webgpu_init_in_flight = false;
-                                    webgpu_init_started_at = None;
-                                    match result {
-                                        Ok(presenter) => {
-                                            let device_handle = &presenter.render_cx.devices
-                                                [presenter.render_state.surface.dev_id];
-                                            // Callbacks from an older device must never cancel or
-                                            // release the queue gate for its replacement.
-                                            webgpu_queue_backpressure =
-                                                WebGpuQueueBackpressure::default();
-                                            let queue_backpressure =
-                                                webgpu_queue_backpressure.clone();
-                                            let proxy = event_proxy.clone();
-                                            device_handle.device.set_device_lost_callback(
-                                                move |reason, message| {
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                if should_defer_webgpu_redraw(
+                                    web_renderer.as_ref().is_some_and(|renderer| {
+                                        matches!(renderer, WebRenderer::WebGpu(_))
+                                    }),
+                                    webgpu_queue_backpressure.is_work_in_flight(),
+                                ) {
+                                    let _ = frame_trace.redraw_started();
+                                    redraw_pending = false;
+                                    webgpu_queue_backpressure.defer_redraw();
+                                    record_web_test_diagnostic(
+                                        550,
+                                        presented_frames.try_into().unwrap_or(u32::MAX),
+                                    );
+                                    return;
+                                }
+                                record_web_test_diagnostic(495, 1);
+                                let request_to_redraw = frame_trace.redraw_started();
+                                if let Some(wait) = request_to_redraw {
+                                    frame_trace.emit(
+                                        "redraw_start",
+                                        presented_frames + 1,
+                                        &[],
+                                        InvalidationSet::default(),
+                                        &[],
+                                        &format!(
+                                            "request_to_redraw_ms={:.3}",
+                                            wait.as_secs_f64() * 1000.0
+                                        ),
+                                    );
+                                }
+                                record_web_test_diagnostic(496, 1);
+                                record_web_test_diagnostic(
+                                    300,
+                                    pipeline
+                                        .prev_ir
+                                        .as_ref()
+                                        .map_or(0, |ir| ir.nodes.len() as u32),
+                                );
+                                if debug_android_events {
+                                    eprintln!("[android-events] redraw_requested");
+                                }
+                                redraw_pending = false;
+                                diag::begin_frame(None);
+                                let now = Instant::now();
+                                let dt = now.duration_since(last_frame_time);
+                                last_frame_time = now;
+                                let dt_ms =
+                                    pending_test_clock_advance_ms.take().unwrap_or_else(|| {
+                                        if test_animations_paused {
+                                            0
+                                        } else {
+                                            dt.as_millis() as u64
+                                        }
+                                    });
+                                let pre_tick_active = active_animation_keys(&runtime);
+                                match runtime.tick(dt_ms) {
+                                    Ok(tick_result) => {
+                                        if tick_result.resource_actions_dispatched > 0 {
+                                            if should_defer_timer_action_build(
+                                                coalesced_text_rebuild_deadline,
+                                                Instant::now(),
+                                            ) {
+                                                if build_phase_trace_enabled() {
                                                     eprintln!(
-                                                        "Fission WebGPU device lost ({reason:?}): {message}"
-                                                    );
-                                                    queue_backpressure.mark_device_lost();
-                                                    record_web_test_diagnostic(555, 1);
-                                                    send_wake_event(&proxy);
-                                                },
-                                            );
-                                            web_renderer = Some(WebRenderer::WebGpu(presenter));
+                                                    "[fission-perf] deferred_build_source=runtime_timer_actions_during_text_coalescing count={}",
+                                                    tick_result.resource_actions_dispatched,
+                                                );
+                                                }
+                                            } else {
+                                                invalidations.mark_build();
+                                                if build_phase_trace_enabled() {
+                                                    eprintln!(
+                                                    "[fission-perf] deferred_build_source=runtime_timer_actions count={}",
+                                                    tick_result.resource_actions_dispatched,
+                                                );
+                                                }
+                                            }
                                         }
-                                        Err(error) if request.is_explicit_gpu() => {
-                                            eprintln!(
-                                                "webgpu-vello renderer requested but initialization failed: {error}"
+                                        let tick_invalidations = pipeline
+                                            .classify_animation_updates(
+                                                &tick_result.changed_motions,
+                                                &runtime.runtime_state.motion,
                                             );
-                                            diag::end_frame(diag::FrameStats::default());
-                                            panic!(
-                                                "webgpu-vello renderer requested but initialization failed: {error}"
-                                            );
+                                        invalidations.merge(tick_invalidations);
+                                        let reasons = if tick_result.changed_motions.is_empty() {
+                                            Vec::new()
+                                        } else {
+                                            tick_result
+                                                .changed_motions
+                                                .iter()
+                                                .map(|(target, property)| {
+                                                    format!(
+                                                        "tick:{}:{:?}:{}",
+                                                        target.as_u128(),
+                                                        property,
+                                                        tick_invalidations.highest_class()
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                        };
+                                        frame_trace.emit(
+                                            "redraw_requested",
+                                            presented_frames + 1,
+                                            &pre_tick_active,
+                                            tick_invalidations,
+                                            &reasons,
+                                            &format!("dt_ms={}", dt_ms),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Runtime tick error: {:?}", e);
+                                    }
+                                }
+                                record_web_test_diagnostic(301, 0);
+                                if let (Some(ir), Some(layout)) =
+                                    (&pipeline.prev_ir, &pipeline.last_snapshot)
+                                {
+                                    match runtime.dispatch_due_long_press(ir, layout) {
+                                        Ok(true) => invalidations.mark_build(),
+                                        Ok(false) => {}
+                                        Err(error) => {
+                                            eprintln!("Long-press dispatch error: {error:?}")
                                         }
-                                        Err(error) => match WebCanvasPresenter::new(window) {
+                                    }
+                                }
+                                if process_pending_effects(
+                                    &mut runtime,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                ) {
+                                    invalidations.mark_build();
+                                    request_redraw_logged(
+                                        &window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        "redraw:effects",
+                                    );
+                                }
+                                record_web_test_diagnostic(302, 0);
+                                let viewport_state = pending_resize.unwrap_or_else(|| {
+                                    #[cfg(not(target_os = "android"))]
+                                    {
+                                        window_viewport
+                                    }
+                                    #[cfg(target_os = "android")]
+                                    {
+                                        window_viewport.unwrap_or_else(|| {
+                                            WindowViewportState::from_window(window)
+                                        })
+                                    }
+                                });
+                                #[cfg(not(target_os = "android"))]
+                                {
+                                    window_viewport = viewport_state;
+                                }
+                                #[cfg(target_os = "android")]
+                                {
+                                    window_viewport = Some(viewport_state);
+                                }
+                                let swapchain_size = viewport_state.physical_size;
+                                if swapchain_size.width == 0 || swapchain_size.height == 0 {
+                                    diag::end_frame(diag::FrameStats::default());
+                                    return;
+                                }
+
+                                let scale_factor = viewport_state.scale_factor;
+                                let pending_layout_viewport = viewport_state.logical_size();
+                                let render_target_size =
+                                    (swapchain_size.width, swapchain_size.height);
+
+                                #[cfg(target_arch = "wasm32")]
+                                if web_renderer.is_none() {
+                                    let request = web_renderer_request();
+                                    if webgpu_init_in_flight
+                                        && webgpu_init_started_at.is_some_and(|started| {
+                                            Instant::now().duration_since(started)
+                                                >= WEBGPU_INIT_TIMEOUT
+                                        })
+                                    {
+                                        webgpu_init_in_flight = false;
+                                        webgpu_init_started_at = None;
+                                        webgpu_init_generation
+                                            .set(webgpu_init_generation.get().wrapping_add(1));
+                                        *pending_webgpu_init.borrow_mut() = Some(Err(format!(
+                                            "initialization timed out after {} seconds",
+                                            WEBGPU_INIT_TIMEOUT.as_secs()
+                                        )));
+                                    }
+                                    if matches!(request, RendererRequest::Canvas2dSoftware) {
+                                        match WebCanvasPresenter::new(window) {
                                             Ok(mut presenter) => {
                                                 presenter.report = RendererReport::new(
                                                     "canvas2d-software",
                                                     request,
                                                     None,
                                                     None,
-                                                    Some(format!(
-                                                        "webgpu_vello_init_failed:{error}"
-                                                    )),
+                                                    Some("forced_by_renderer_request".to_string()),
                                                     render_target_size.0,
                                                     render_target_size.1,
                                                     scale_factor,
@@ -10220,9 +10342,7 @@ where
                                                     Some(WebRenderer::Canvas2d(presenter));
                                             }
                                             Err(err) => {
-                                                eprintln!(
-                                                    "web renderer fallback failed; webgpu error: {error}; canvas error: {err}"
-                                                );
+                                                eprintln!("web canvas not ready yet: {err}");
                                                 request_redraw_logged(
                                                     &window,
                                                     elwt,
@@ -10235,278 +10355,290 @@ where
                                                 diag::end_frame(diag::FrameStats::default());
                                                 return;
                                             }
-                                        },
-                                    }
-                                } else {
-                                    if !webgpu_init_in_flight {
-                                        match window.canvas() {
-                                            Some(canvas) => {
-                                                let pending = pending_webgpu_init.clone();
+                                        }
+                                    } else if let Some(result) =
+                                        pending_webgpu_init.borrow_mut().take()
+                                    {
+                                        webgpu_init_in_flight = false;
+                                        webgpu_init_started_at = None;
+                                        match result {
+                                            Ok(presenter) => {
+                                                let device_handle = &presenter.render_cx.devices
+                                                    [presenter.render_state.surface.dev_id];
+                                                // Callbacks from an older device must never cancel or
+                                                // release the queue gate for its replacement.
+                                                webgpu_queue_backpressure =
+                                                    WebGpuQueueBackpressure::default();
+                                                let queue_backpressure =
+                                                    webgpu_queue_backpressure.clone();
                                                 let proxy = event_proxy.clone();
-                                                let init_viewport = viewport_state;
-                                                let generation = webgpu_init_generation.clone();
-                                                let started_generation = generation.get();
-                                                webgpu_init_in_flight = true;
-                                                webgpu_init_started_at = Some(Instant::now());
-                                                wasm_bindgen_futures::spawn_local(async move {
-                                                    let result = create_webgpu_presenter(
-                                                        canvas,
-                                                        init_viewport,
-                                                        request,
-                                                    )
-                                                    .await
-                                                    .map_err(|error| error.to_string());
-                                                    if generation.get() == started_generation {
-                                                        *pending.borrow_mut() = Some(result);
-                                                        send_wake_event(&proxy);
-                                                    }
-                                                    // A stale result is dropped normally: suspension
-                                                    // or app exit does not imply document destruction.
-                                                });
+                                                device_handle.device.set_device_lost_callback(
+                                                move |reason, message| {
+                                                    eprintln!(
+                                                        "Fission WebGPU device lost ({reason:?}): {message}"
+                                                    );
+                                                    queue_backpressure.mark_device_lost();
+                                                    record_web_test_diagnostic(555, 1);
+                                                    send_wake_event(&proxy);
+                                                },
+                                            );
+                                                web_renderer = Some(WebRenderer::WebGpu(presenter));
                                             }
-                                            None => {
-                                                eprintln!("web canvas not ready yet");
+                                            Err(error) if request.is_explicit_gpu() => {
+                                                eprintln!(
+                                                "webgpu-vello renderer requested but initialization failed: {error}"
+                                            );
+                                                diag::end_frame(diag::FrameStats::default());
+                                                panic!(
+                                                "webgpu-vello renderer requested but initialization failed: {error}"
+                                            );
+                                            }
+                                            Err(error) => match WebCanvasPresenter::new(window) {
+                                                Ok(mut presenter) => {
+                                                    presenter.report = RendererReport::new(
+                                                        "canvas2d-software",
+                                                        request,
+                                                        None,
+                                                        None,
+                                                        Some(format!(
+                                                            "webgpu_vello_init_failed:{error}"
+                                                        )),
+                                                        render_target_size.0,
+                                                        render_target_size.1,
+                                                        scale_factor,
+                                                    );
+                                                    web_renderer =
+                                                        Some(WebRenderer::Canvas2d(presenter));
+                                                }
+                                                Err(err) => {
+                                                    eprintln!(
+                                                    "web renderer fallback failed; webgpu error: {error}; canvas error: {err}"
+                                                );
+                                                    request_redraw_logged(
+                                                        &window,
+                                                        elwt,
+                                                        &mut last_redraw_at,
+                                                        min_frame,
+                                                        &mut redraw_pending,
+                                                        &mut frame_trace,
+                                                        "web_canvas_pending",
+                                                    );
+                                                    diag::end_frame(diag::FrameStats::default());
+                                                    return;
+                                                }
+                                            },
+                                        }
+                                    } else {
+                                        if !webgpu_init_in_flight {
+                                            match window.canvas() {
+                                                Some(canvas) => {
+                                                    let pending = pending_webgpu_init.clone();
+                                                    let proxy = event_proxy.clone();
+                                                    let init_viewport = viewport_state;
+                                                    let generation = webgpu_init_generation.clone();
+                                                    let started_generation = generation.get();
+                                                    webgpu_init_in_flight = true;
+                                                    webgpu_init_started_at = Some(Instant::now());
+                                                    wasm_bindgen_futures::spawn_local(async move {
+                                                        let result = create_webgpu_presenter(
+                                                            canvas,
+                                                            init_viewport,
+                                                            request,
+                                                        )
+                                                        .await
+                                                        .map_err(|error| error.to_string());
+                                                        if generation.get() == started_generation {
+                                                            *pending.borrow_mut() = Some(result);
+                                                            send_wake_event(&proxy);
+                                                        }
+                                                        // A stale result is dropped normally: suspension
+                                                        // or app exit does not imply document destruction.
+                                                    });
+                                                }
+                                                None => {
+                                                    eprintln!("web canvas not ready yet");
+                                                }
                                             }
                                         }
-                                    }
-                                    request_redraw_logged(
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        &mut frame_trace,
-                                        "webgpu_renderer_pending",
-                                    );
-                                    diag::end_frame(diag::FrameStats::default());
-                                    return;
-                                }
-
-                                if !web_renderer_reported {
-                                    if let Some(renderer) = web_renderer.as_ref() {
-                                        publish_web_renderer_report(renderer.report());
-                                        web_renderer_reported = true;
-                                    }
-                                }
-                            }
-
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                if render_state.is_none() {
-                                    let Some(render_window) = platform_window.active_window_arc()
-                                    else {
+                                        request_redraw_logged(
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            &mut frame_trace,
+                                            "webgpu_renderer_pending",
+                                        );
                                         diag::end_frame(diag::FrameStats::default());
                                         return;
-                                    };
-                                    match create_render_state(
-                                        &mut render_cx,
-                                        render_window,
-                                        viewport_state,
-                                        is_linux_wayland_event_loop(elwt),
-                                    ) {
-                                        Ok(state) => {
-                                            render_state = Some(state);
-                                        }
-                                        Err(err) => {
-                                            eprintln!("render surface not ready yet: {err}");
-                                            request_redraw_logged(
-                                                &window,
-                                                elwt,
-                                                &mut last_redraw_at,
-                                                min_frame,
-                                                &mut redraw_pending,
-                                                &mut frame_trace,
-                                                "render_surface_pending",
-                                            );
-                                            diag::end_frame(diag::FrameStats::default());
-                                            return;
+                                    }
+
+                                    if !web_renderer_reported {
+                                        if let Some(renderer) = web_renderer.as_ref() {
+                                            publish_web_renderer_report(renderer.report());
+                                            web_renderer_reported = true;
                                         }
                                     }
                                 }
-                                let render_state = render_state.as_mut().expect("render state");
 
-                                let mut surface_target_replaced = false;
-                                if swapchain_size.width != render_state.surface.config.width
-                                    || swapchain_size.height != render_state.surface.config.height
+                                #[cfg(not(target_arch = "wasm32"))]
                                 {
-                                    render_cx.resize_surface(
-                                        &mut render_state.surface,
-                                        swapchain_size.width,
-                                        swapchain_size.height,
-                                    );
-                                    let device_handle =
-                                        &render_cx.devices[render_state.surface.dev_id];
-                                    render_state.surface.surface.configure(
-                                        &device_handle.device,
-                                        &render_state.surface.config,
-                                    );
-                                    sync_tracked_target_texture_size_to_surface(
-                                        &mut render_state.target_texture_size,
-                                        swapchain_size,
-                                    );
-                                    surface_target_replaced = true;
-                                }
-                                if surface_target_replaced
-                                    || render_target_size != render_state.target_texture_size
-                                {
-                                    recreate_target_texture(
-                                        &mut render_state.surface,
-                                        &render_cx,
-                                        render_target_size.0,
-                                        render_target_size.1,
-                                    );
-                                    #[cfg(feature = "scene3d")]
+                                    if render_state.is_none() {
+                                        let Some(render_window) =
+                                            platform_window.active_window_arc()
+                                        else {
+                                            diag::end_frame(diag::FrameStats::default());
+                                            return;
+                                        };
+                                        match create_render_state(
+                                            &mut render_cx,
+                                            render_window,
+                                            viewport_state,
+                                            is_linux_wayland_event_loop(elwt),
+                                        ) {
+                                            Ok(state) => {
+                                                render_state = Some(state);
+                                            }
+                                            Err(err) => {
+                                                eprintln!("render surface not ready yet: {err}");
+                                                request_redraw_logged(
+                                                    &window,
+                                                    elwt,
+                                                    &mut last_redraw_at,
+                                                    min_frame,
+                                                    &mut redraw_pending,
+                                                    &mut frame_trace,
+                                                    "render_surface_pending",
+                                                );
+                                                diag::end_frame(diag::FrameStats::default());
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    let render_state = render_state.as_mut().expect("render state");
+
+                                    let mut surface_target_replaced = false;
+                                    if swapchain_size.width != render_state.surface.config.width
+                                        || swapchain_size.height
+                                            != render_state.surface.config.height
                                     {
+                                        render_cx.resize_surface(
+                                            &mut render_state.surface,
+                                            swapchain_size.width,
+                                            swapchain_size.height,
+                                        );
                                         let device_handle =
                                             &render_cx.devices[render_state.surface.dev_id];
-                                        // Keep the 3D depth target in lockstep with the shared render target.
-                                        render_state.scene3d_renderer.resize(
+                                        render_state.surface.surface.configure(
                                             &device_handle.device,
+                                            &render_state.surface.config,
+                                        );
+                                        sync_tracked_target_texture_size_to_surface(
+                                            &mut render_state.target_texture_size,
+                                            swapchain_size,
+                                        );
+                                        surface_target_replaced = true;
+                                    }
+                                    if surface_target_replaced
+                                        || render_target_size != render_state.target_texture_size
+                                    {
+                                        recreate_target_texture(
+                                            &mut render_state.surface,
+                                            &render_cx,
                                             render_target_size.0,
                                             render_target_size.1,
                                         );
+                                        #[cfg(feature = "scene3d")]
+                                        {
+                                            let device_handle =
+                                                &render_cx.devices[render_state.surface.dev_id];
+                                            // Keep the 3D depth target in lockstep with the shared render target.
+                                            render_state.scene3d_renderer.resize(
+                                                &device_handle.device,
+                                                render_target_size.0,
+                                                render_target_size.1,
+                                            );
+                                        }
+                                        render_state.target_texture_size = render_target_size;
+                                        software_frame_valid = false;
                                     }
-                                    render_state.target_texture_size = render_target_size;
-                                    software_frame_valid = false;
                                 }
-                            }
 
-                            let resize_settled =
-                                resize_needs_settled_frame && !live_resize.is_live(now);
-                            let target_viewport = pending_layout_viewport;
-                            let build_viewport = resolve_build_viewport(
-                                last_built_viewport,
-                                target_viewport,
-                                pipeline.prev_ir.is_some(),
-                                &mut invalidations,
-                            );
-                            env.viewport_size = build_viewport;
-                            env.window_insets =
-                                window_safe_area_insets(window, viewport_state.scale_factor);
-                            env.system_theme_mode = match window.theme() {
-                                Some(WindowTheme::Dark) => fission_theme::DesignMode::Dark,
-                                Some(WindowTheme::Light) | None => fission_theme::DesignMode::Light,
-                            };
-                            #[cfg(target_arch = "wasm32")]
-                            if let Some(preference) = platform_motion_preference::current() {
-                                env.motion_preference = preference;
-                            }
-                            env.text_scaler = platform_text_scale::current(elwt);
+                                let resize_settled =
+                                    resize_needs_settled_frame && !live_resize.is_live(now);
+                                let target_viewport = pending_layout_viewport;
+                                let build_viewport = resolve_build_viewport(
+                                    last_built_viewport,
+                                    target_viewport,
+                                    pipeline.prev_ir.is_some(),
+                                    &mut invalidations,
+                                );
+                                env.viewport_size = build_viewport;
+                                env.window_insets =
+                                    window_safe_area_insets(window, viewport_state.scale_factor);
+                                env.system_theme_mode = match window.theme() {
+                                    Some(WindowTheme::Dark) => fission_theme::DesignMode::Dark,
+                                    Some(WindowTheme::Light) | None => {
+                                        fission_theme::DesignMode::Light
+                                    }
+                                };
+                                #[cfg(target_arch = "wasm32")]
+                                if let Some(preference) = platform_motion_preference::current() {
+                                    env.motion_preference = preference;
+                                }
+                                env.text_scaler = platform_text_scale::current(elwt);
 
-                            if let Some(sync) = &app.sync_env {
-                                let state = runtime.get_global_state::<S>().unwrap();
-                                sync(state, &mut env);
-                            }
-                            runtime.set_hit_target_policy(
-                                fission_core::hit_test::HitTargetPolicy::from_tokens(
-                                    &env.theme.tokens.sizing,
-                                ),
-                            );
-                            #[cfg(not(any(
-                                target_arch = "wasm32",
-                                target_os = "android",
-                                target_os = "ios"
-                            )))]
-                            {
-                                let maximized = Some(window.is_maximized());
-                                if env.window.maximized != maximized {
-                                    invalidations.mark_build();
-                                }
-                                env.window.maximized = maximized;
-                            }
-                            let desired_window_title = env.window.title.plain_text();
-                            if desired_window_title != applied_window_title {
-                                if let Some(window) = platform_window.active_window() {
-                                    window.set_title(desired_window_title);
-                                }
-                                applied_window_title = desired_window_title.to_string();
-                            }
-
-                            record_web_test_diagnostic(303, 0);
-                            let update_ms = now.elapsed().as_secs_f64() * 1000.0;
-                            let build_started = Instant::now();
-                            let rebuilt = invalidations.build || pipeline.prev_ir.is_none();
-                            if invalidations.build {
-                                if coalesced_text_state_build_pending {
-                                    coalesced_text_state_build_pending = false;
-                                } else {
-                                    coalesced_text_rebuild_deadline = None;
-                                    coalesced_text_input_burst = None;
-                                }
-                            }
-                            let trace_build_phases = build_phase_trace_enabled();
-                            let widget_tree_ms;
-                            let identity_resolution_ms;
-                            let ir_lowering_ms;
-                            let ir_diff_ms;
-                            record_web_test_diagnostic(310, u32::from(rebuilt));
-                            if rebuilt {
-                                let (
-                                    node_tree,
-                                    registry,
-                                    resources,
-                                    motion_declarations,
-                                    videos,
-                                    web_views,
-                                    portals,
-                                    route_outcome,
-                                    scroll_build_dependencies,
-                                ) = {
+                                if let Some(sync) = &app.sync_env {
                                     let state = runtime.get_global_state::<S>().unwrap();
-                                    let view = View::new(
-                                        state,
-                                        &runtime.runtime_state,
-                                        &env,
-                                        pipeline.last_snapshot.as_ref(),
-                                    );
-                                    let mut ctx = BuildCtx::new();
-                                    record_web_test_diagnostic(311, 0);
-                                    let widget_tree_started = trace_build_phases.then(Instant::now);
-                                    let node = fission_core::build::enter_with_root(
-                                        &mut ctx,
-                                        &view,
-                                        root_widget_id,
-                                        || root_widget.clone().into(),
-                                    );
-                                    widget_tree_ms = widget_tree_started
-                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
-                                        .unwrap_or_default();
-                                    record_web_test_diagnostic(312, 0);
-                                    let identity_resolution_started =
-                                        trace_build_phases.then(Instant::now);
-                                    let node =
-                                        fission_core::internal::resolve_widget_identities_owned(
-                                            node,
-                                            root_widget_id,
-                                        );
-                                    identity_resolution_ms = identity_resolution_started
-                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
-                                        .unwrap_or_default();
-                                    record_web_test_diagnostic(313, 0);
-                                    let resources = ctx.take_resources();
-                                    let motion_declarations = ctx.take_motion_declarations();
-                                    let videos = ctx.take_video_registrations();
-                                    let web_views = ctx.take_web_registrations();
-                                    let portals_with_ids = ctx.take_portals();
-                                    let route_outcome = ctx.take_route_outcome();
-                                    let scroll_build_dependencies =
-                                        ctx.take_scroll_build_dependencies();
+                                    sync(state, &mut env);
+                                }
+                                runtime.set_hit_target_policy(
+                                    fission_core::hit_test::HitTargetPolicy::from_tokens(
+                                        &env.theme.tokens.sizing,
+                                    ),
+                                );
+                                #[cfg(not(any(
+                                    target_arch = "wasm32",
+                                    target_os = "android",
+                                    target_os = "ios"
+                                )))]
+                                {
+                                    let maximized = Some(window.is_maximized());
+                                    if env.window.maximized != maximized {
+                                        invalidations.mark_build();
+                                    }
+                                    env.window.maximized = maximized;
+                                }
+                                let desired_window_title = env.window.title.plain_text();
+                                if desired_window_title != applied_window_title {
+                                    if let Some(window) = platform_window.active_window() {
+                                        window.set_title(desired_window_title);
+                                    }
+                                    applied_window_title = desired_window_title.to_string();
+                                }
 
-                                    let portals = portals_with_ids
-                                        .into_iter()
-                                        .map(|(id, node)| wrap_portal_for_viewport(id, node, &env))
-                                        .collect::<Vec<_>>();
-
-                                    diag::emit(
-                                        diag::DiagCategory::Layout,
-                                        diag::DiagLevel::Debug,
-                                        diag::DiagEventKind::PortalsComposed {
-                                            portal_count: portals.len() as u32,
-                                        },
-                                    );
-                                    (
-                                        node,
-                                        ctx.registry,
+                                record_web_test_diagnostic(303, 0);
+                                let update_ms = now.elapsed().as_secs_f64() * 1000.0;
+                                let build_started = Instant::now();
+                                let rebuilt = invalidations.build || pipeline.prev_ir.is_none();
+                                if invalidations.build {
+                                    if coalesced_text_state_build_pending {
+                                        coalesced_text_state_build_pending = false;
+                                    } else {
+                                        coalesced_text_rebuild_deadline = None;
+                                        coalesced_text_input_burst = None;
+                                    }
+                                }
+                                let trace_build_phases = build_phase_trace_enabled();
+                                let widget_tree_ms;
+                                let identity_resolution_ms;
+                                let ir_lowering_ms;
+                                let ir_diff_ms;
+                                record_web_test_diagnostic(310, u32::from(rebuilt));
+                                if rebuilt {
+                                    let (
+                                        node_tree,
+                                        registry,
                                         resources,
                                         motion_declarations,
                                         videos,
@@ -10514,1113 +10646,402 @@ where
                                         portals,
                                         route_outcome,
                                         scroll_build_dependencies,
-                                    )
-                                };
+                                    ) = {
+                                        let state = runtime.get_global_state::<S>().unwrap();
+                                        let view = View::new(
+                                            state,
+                                            &runtime.runtime_state,
+                                            &env,
+                                            pipeline.last_snapshot.as_ref(),
+                                        );
+                                        let mut ctx = BuildCtx::new();
+                                        record_web_test_diagnostic(311, 0);
+                                        let widget_tree_started =
+                                            trace_build_phases.then(Instant::now);
+                                        let node = fission_core::build::enter_with_root(
+                                            &mut ctx,
+                                            &view,
+                                            root_widget_id,
+                                            || root_widget.clone().into(),
+                                        );
+                                        widget_tree_ms = widget_tree_started
+                                            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                            .unwrap_or_default();
+                                        record_web_test_diagnostic(312, 0);
+                                        let identity_resolution_started =
+                                            trace_build_phases.then(Instant::now);
+                                        let node =
+                                            fission_core::internal::resolve_widget_identities_owned(
+                                                node,
+                                                root_widget_id,
+                                            );
+                                        identity_resolution_ms = identity_resolution_started
+                                            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                            .unwrap_or_default();
+                                        record_web_test_diagnostic(313, 0);
+                                        let resources = ctx.take_resources();
+                                        let motion_declarations = ctx.take_motion_declarations();
+                                        let videos = ctx.take_video_registrations();
+                                        let web_views = ctx.take_web_registrations();
+                                        let portals_with_ids = ctx.take_portals();
+                                        let route_outcome = ctx.take_route_outcome();
+                                        let scroll_build_dependencies =
+                                            ctx.take_scroll_build_dependencies();
 
-                                #[cfg(feature = "tray")]
-                                let tray_registry = if is_active_context {
-                                    if let Ok(mut active_tray) = active_tray.lock() {
-                                        if let Some(tray) = active_tray.as_mut() {
-                                            match tray.refresh_menu(&runtime, &env, &pipeline) {
-                                                Ok(registry) => Some(registry),
-                                                Err(err) => {
-                                                    eprintln!("Runtime tray menu rebuild error: {:?}", err);
-                                                    None
+                                        let portals = portals_with_ids
+                                            .into_iter()
+                                            .map(|(id, node)| {
+                                                wrap_portal_for_viewport(id, node, &env)
+                                            })
+                                            .collect::<Vec<_>>();
+
+                                        diag::emit(
+                                            diag::DiagCategory::Layout,
+                                            diag::DiagLevel::Debug,
+                                            diag::DiagEventKind::PortalsComposed {
+                                                portal_count: portals.len() as u32,
+                                            },
+                                        );
+                                        (
+                                            node,
+                                            ctx.registry,
+                                            resources,
+                                            motion_declarations,
+                                            videos,
+                                            web_views,
+                                            portals,
+                                            route_outcome,
+                                            scroll_build_dependencies,
+                                        )
+                                    };
+
+                                    #[cfg(feature = "tray")]
+                                    let tray_registry = if is_active_context {
+                                        if let Ok(mut active_tray) = active_tray.lock() {
+                                            if let Some(tray) = active_tray.as_mut() {
+                                                match tray.refresh_menu(&runtime, &env, &pipeline) {
+                                                    Ok(registry) => Some(registry),
+                                                    Err(err) => {
+                                                        eprintln!(
+                                                            "Runtime tray menu rebuild error: {:?}",
+                                                            err
+                                                        );
+                                                        None
+                                                    }
                                                 }
+                                            } else {
+                                                None
                                             }
                                         } else {
                                             None
                                         }
                                     } else {
                                         None
-                                    }
-                                } else {
-                                    None
-                                };
+                                    };
 
-                                runtime.clear_reducers();
-                                runtime.absorb_registry(registry);
-                                #[cfg(feature = "tray")]
-                                if let Some(registry) = tray_registry {
+                                    runtime.clear_reducers();
                                     runtime.absorb_registry(registry);
-                                }
-                                if let Err(err) = runtime.reconcile_resources(resources) {
-                                    eprintln!("Runtime resource reconciliation error: {:?}", err);
-                                }
-                                let mut startup_needs_rebuild = false;
-                                if !startup_dispatched {
-                                    if let Some(action) = startup_action.clone() {
-                                        match runtime.dispatch(action, WidgetId::from_u128(0)) {
-                                            Ok(()) => startup_needs_rebuild = true,
-                                            Err(err) => {
-                                                eprintln!("Startup action error: {:?}", err);
+                                    #[cfg(feature = "tray")]
+                                    if let Some(registry) = tray_registry {
+                                        runtime.absorb_registry(registry);
+                                    }
+                                    if let Err(err) = runtime.reconcile_resources(resources) {
+                                        eprintln!(
+                                            "Runtime resource reconciliation error: {:?}",
+                                            err
+                                        );
+                                    }
+                                    let mut startup_needs_rebuild = false;
+                                    if !startup_dispatched {
+                                        if let Some(action) = startup_action.clone() {
+                                            match runtime.dispatch(action, WidgetId::from_u128(0)) {
+                                                Ok(()) => startup_needs_rebuild = true,
+                                                Err(err) => {
+                                                    eprintln!("Startup action error: {:?}", err);
+                                                }
                                             }
                                         }
+                                        startup_dispatched = true;
                                     }
-                                    startup_dispatched = true;
-                                }
-                                if startup_needs_rebuild {
-                                    invalidations.mark_build();
-                                    request_redraw_logged(
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        &mut frame_trace,
-                                        "startup_action",
+                                    if startup_needs_rebuild {
+                                        invalidations.mark_build();
+                                        request_redraw_logged(
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            &mut frame_trace,
+                                            "startup_action",
+                                        );
+                                        diag::end_frame(diag::FrameStats::default());
+                                        return;
+                                    }
+                                    runtime.sync_motion_declarations(
+                                        &motion_declarations,
+                                        pipeline.last_snapshot.as_ref(),
                                     );
-                                    diag::end_frame(diag::FrameStats::default());
-                                    return;
-                                }
-                                runtime.sync_motion_declarations(
-                                    &motion_declarations,
-                                    pipeline.last_snapshot.as_ref(),
-                                );
-                                runtime.sync_video_nodes(&videos);
-                                runtime.sync_web_nodes(&web_views);
-                                if let Some(fission_core::RouteBuildOutcome::Redirect(redirect)) =
-                                    route_outcome
-                                {
-                                    let destination = fission_core::RouteLocation::from_route(
-                                        &redirect.destination,
-                                    );
-                                    if destination.logical_route()
-                                        == env.current_route.logical_route()
+                                    runtime.sync_video_nodes(&videos);
+                                    runtime.sync_web_nodes(&web_views);
+                                    if let Some(fission_core::RouteBuildOutcome::Redirect(
+                                        redirect,
+                                    )) = route_outcome
                                     {
-                                        log::error!(
+                                        let destination = fission_core::RouteLocation::from_route(
+                                            &redirect.destination,
+                                        );
+                                        if destination.logical_route()
+                                            == env.current_route.logical_route()
+                                        {
+                                            log::error!(
                                             "protected route redirects to its current location `{}`",
                                             redirect.destination
                                         );
-                                    } else {
-                                        runtime.queue_runtime_effect(
-                                            fission_core::RuntimeEffect::Navigate(
-                                                redirect.navigation_command(),
-                                            ),
+                                        } else {
+                                            runtime.queue_runtime_effect(
+                                                fission_core::RuntimeEffect::Navigate(
+                                                    redirect.navigation_command(),
+                                                ),
+                                            );
+                                        }
+                                    }
+
+                                    let final_root: fission_core::Widget =
+                                        fission_core::ui::Overlay {
+                                            id: None,
+                                            content: node_tree,
+                                            overlay: fission_core::ui::ZStack {
+                                                children: portals,
+                                                ..Default::default()
+                                            }
+                                            .into(),
+                                        }
+                                        .into();
+
+                                    let ir_lowering_started = trace_build_phases.then(Instant::now);
+                                    let ir = {
+                                        let mut lower_cx = LoweringContext::new(
+                                            &env,
+                                            &runtime.runtime_state,
+                                            runtime.measurer.as_ref(),
+                                            pipeline.last_snapshot.as_ref(),
                                         );
-                                    }
-                                }
+                                        for scroll_id in scroll_build_dependencies {
+                                            lower_cx.mark_scroll_build_dependency(scroll_id);
+                                        }
+                                        let shell_root_id =
+                                            fission_core::internal::shell_root_id(root_widget_id);
+                                        let root_id =
+                                            fission_core::internal::lower_widget_with_root_owned(
+                                                final_root,
+                                                &mut lower_cx,
+                                                shell_root_id,
+                                            );
+                                        lower_cx.set_root(root_id);
+                                        lower_cx.into_ir()
+                                    };
+                                    ir_lowering_ms = ir_lowering_started
+                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                        .unwrap_or_default();
 
-                                let final_root: fission_core::Widget = fission_core::ui::Overlay {
-                                    id: None,
-                                    content: node_tree,
-                                    overlay: fission_core::ui::ZStack {
-                                        children: portals,
-                                        ..Default::default()
+                                    match runtime.reconcile_focus(&ir) {
+                                        Ok(true) => invalidations.mark_build(),
+                                        Ok(false) => {}
+                                        Err(err) => {
+                                            eprintln!(
+                                                "Runtime focus reconciliation error: {err:?}"
+                                            );
+                                        }
                                     }
-                                    .into(),
-                                }
-                                .into();
 
-                                let ir_lowering_started = trace_build_phases.then(Instant::now);
-                                let ir = {
-                                    let mut lower_cx = LoweringContext::new(
-                                        &env,
-                                        &runtime.runtime_state,
-                                        runtime.measurer.as_ref(),
-                                        pipeline.last_snapshot.as_ref(),
-                                    );
-                                    for scroll_id in scroll_build_dependencies {
-                                        lower_cx.mark_scroll_build_dependency(scroll_id);
-                                    }
-                                    let shell_root_id =
-                                        fission_core::internal::shell_root_id(root_widget_id);
-                                    let root_id =
-                                        fission_core::internal::lower_widget_with_root_owned(
-                                            final_root,
-                                            &mut lower_cx,
-                                            shell_root_id,
-                                        );
-                                    lower_cx.set_root(root_id);
-                                    lower_cx.into_ir()
-                                };
-                                ir_lowering_ms = ir_lowering_started
-                                    .map(|started| started.elapsed().as_secs_f64() * 1000.0)
-                                    .unwrap_or_default();
-
-                                match runtime.reconcile_focus(&ir) {
-                                    Ok(true) => invalidations.mark_build(),
-                                    Ok(false) => {}
-                                    Err(err) => {
-                                        eprintln!("Runtime focus reconciliation error: {err:?}");
-                                    }
-                                }
-
-                                let ir_diff_started = trace_build_phases.then(Instant::now);
-                                let pipeline_invalidations = pipeline.replace_ir(ir, &env);
-                                ir_diff_ms = ir_diff_started
-                                    .map(|started| started.elapsed().as_secs_f64() * 1000.0)
-                                    .unwrap_or_default();
-                                invalidations.merge(pipeline_invalidations);
-                                last_built_viewport = Some(build_viewport);
-                                if trace_build_phases {
-                                    let total_ms = build_started.elapsed().as_secs_f64() * 1000.0;
-                                    let measured_ms = widget_tree_ms
-                                        + identity_resolution_ms
-                                        + ir_lowering_ms
-                                        + ir_diff_ms;
-                                    let node_count =
-                                        pipeline.prev_ir.as_ref().map_or(0, |ir| ir.nodes.len());
-                                    eprintln!(
+                                    let ir_diff_started = trace_build_phases.then(Instant::now);
+                                    let pipeline_invalidations = pipeline.replace_ir(ir, &env);
+                                    ir_diff_ms = ir_diff_started
+                                        .map(|started| started.elapsed().as_secs_f64() * 1000.0)
+                                        .unwrap_or_default();
+                                    invalidations.merge(pipeline_invalidations);
+                                    last_built_viewport = Some(build_viewport);
+                                    if trace_build_phases {
+                                        let total_ms =
+                                            build_started.elapsed().as_secs_f64() * 1000.0;
+                                        let measured_ms = widget_tree_ms
+                                            + identity_resolution_ms
+                                            + ir_lowering_ms
+                                            + ir_diff_ms;
+                                        let node_count = pipeline
+                                            .prev_ir
+                                            .as_ref()
+                                            .map_or(0, |ir| ir.nodes.len());
+                                        eprintln!(
                                         "[fission-perf] build_phases nodes={node_count} widget_tree_ms={widget_tree_ms:.3} identity_ms={identity_resolution_ms:.3} lower_ir_ms={ir_lowering_ms:.3} diff_ir_ms={ir_diff_ms:.3} other_ms={:.3}",
                                         (total_ms - measured_ms).max(0.0),
                                     );
-                                }
-                            }
-                            record_web_test_diagnostic(314, 0);
-                            let build_ms = build_started.elapsed().as_secs_f64() * 1000.0;
-
-                            if let Some(ir) = pipeline.prev_ir.as_ref() {
-                                runtime.reconcile_ir(ir);
-                            }
-
-                            let layout_started = Instant::now();
-                            record_web_test_diagnostic(320, 0);
-                            let layout_updates = match pipeline.ensure_layout(
-                                LayoutRect::new(
-                                    0.0,
-                                    0.0,
-                                    target_viewport.width,
-                                    target_viewport.height,
-                                ),
-                                &mut layout_engine,
-                                &runtime.runtime_state.scroll,
-                            ) {
-                                Ok(updates) => updates,
-                                Err(e) => {
-                                    eprintln!("Layout error: {:?}", e);
-                                    diag::end_frame(diag::FrameStats::default());
-                                    return;
-                                }
-                            };
-                            record_web_test_diagnostic(321, layout_updates as u32);
-                            let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
-
-                            let post_layout_started = Instant::now();
-                            record_web_test_diagnostic(322, 0);
-                            let focus_reconcile_started = Instant::now();
-                            if let (Some(ir), Some(layout)) =
-                                (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
-                            {
-                                match runtime.reconcile_focus_with_layout(ir, layout) {
-                                    Ok(true) => invalidations.mark_build(),
-                                    Ok(false) => {}
-                                    Err(err) => {
-                                        eprintln!(
-                                            "Runtime post-layout focus reconciliation error: {err:?}"
-                                        );
                                     }
                                 }
-                            }
-                            let focus_reconcile_ms =
-                                focus_reconcile_started.elapsed().as_secs_f64() * 1000.0;
-                            let refresh_hover = invalidations.build
-                                || layout_updates > 0
-                                || pipeline.scroll_offsets_changed(&runtime.runtime_state.scroll);
-                            let runtime_post_layout_started = Instant::now();
-                            if let (Some(ir), Some(layout)) =
-                                (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
-                            {
-                                if runtime.post_layout_hook_after_frame(ir, layout, refresh_hover) {
-                                    // Runtime-owned viewport inertia can change the visible
-                                    // world used by authored canvas grid/edge batches.
-                                    invalidations.mark_build();
-                                }
-                            }
-                            let runtime_post_layout_ms =
-                                runtime_post_layout_started.elapsed().as_secs_f64() * 1000.0;
-                            pipeline.set_viewport_state(&runtime.runtime_state.viewport);
-                            // An overlay scrollbar only comes forward for the
-                            // pane the pointer is in, or the thumb being dragged.
-                            let scrollbar_update_started = Instant::now();
-                            let active_bars = pipeline
-                                .prev_ir
-                                .as_ref()
-                                .map(|ir| {
-                                    fission_core::scrollbar::active_scrollbar_nodes(
-                                        ir,
-                                        runtime.runtime_state.interaction.hovered_path(),
-                                        runtime.runtime_state.gesture.scrollbar_drag,
-                                    )
-                                })
-                                .unwrap_or_default();
-                            pipeline.set_active_scrollbars(active_bars);
-                            let scrollbar_update_ms =
-                                scrollbar_update_started.elapsed().as_secs_f64() * 1000.0;
-                            let accessibility_update_started = Instant::now();
-                            if let (Some(ir), Some(layout)) =
-                                (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
-                            {
-                                record_web_test_diagnostic(323, 0);
-                                accessibility_bridge.update_tree(
-                                    ir,
-                                    layout,
-                                    &runtime,
-                                    scale_factor,
-                                );
-                                record_web_test_diagnostic(324, 0);
-                            }
-                            let accessibility_update_ms =
-                                accessibility_update_started.elapsed().as_secs_f64() * 1000.0;
-                            record_web_test_diagnostic(330, 0);
-                            let post_layout_ms =
-                                post_layout_started.elapsed().as_secs_f64() * 1000.0;
+                                record_web_test_diagnostic(314, 0);
+                                let build_ms = build_started.elapsed().as_secs_f64() * 1000.0;
 
-                            let prepare_started = Instant::now();
-                            record_web_test_diagnostic(340, 0);
-                            match pipeline.prepare_current(
-                                target_viewport,
-                                target_viewport,
-                                false,
-                                &runtime.runtime_state.scroll,
-                                &runtime.runtime_state.motion,
-                                &runtime.runtime_state.video,
-                                &runtime.runtime_state.web,
-                            ) {
-                                Ok(stats) => {
-                                    record_web_test_diagnostic(341, 0);
-                                    let prepare_ms =
-                                        prepare_started.elapsed().as_secs_f64() * 1000.0;
-                                    record_web_test_diagnostic(350, 0);
-                                    let render_started = Instant::now();
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let mut software_render_ms = 0.0;
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let mut software_scene_recording_ms = 0.0;
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let mut software_rasterization_ms = 0.0;
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let mut software_output_copy_ms = 0.0;
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let mut software_upload_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    let mut software_render_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    let mut software_scene_recording_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    let mut software_rasterization_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    let mut software_output_copy_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    let mut canvas_upload_ms = 0.0;
-                                    #[cfg(target_arch = "wasm32")]
-                                    {
-                                        let Some(renderer) = web_renderer.as_mut() else {
-                                            eprintln!("web renderer is unavailable");
-                                            diag::end_frame(diag::FrameStats::default());
-                                            return;
-                                        };
-                                        let active_renderer = renderer.active_name().to_string();
-                                        let web_frame_has_content = pipeline
-                                            .retained_scene()
-                                            .is_some_and(|scene| !scene.roots.is_empty());
-                                        match renderer {
-                                            WebRenderer::Canvas2d(presenter) => {
-                                                let retained_scene = pipeline
+                                if let Some(ir) = pipeline.prev_ir.as_ref() {
+                                    runtime.reconcile_ir(ir);
+                                }
+
+                                let layout_started = Instant::now();
+                                record_web_test_diagnostic(320, 0);
+                                let layout_updates = match pipeline.ensure_layout(
+                                    LayoutRect::new(
+                                        0.0,
+                                        0.0,
+                                        target_viewport.width,
+                                        target_viewport.height,
+                                    ),
+                                    &mut layout_engine,
+                                    &runtime.runtime_state.scroll,
+                                ) {
+                                    Ok(updates) => updates,
+                                    Err(e) => {
+                                        eprintln!("Layout error: {:?}", e);
+                                        diag::end_frame(diag::FrameStats::default());
+                                        return;
+                                    }
+                                };
+                                record_web_test_diagnostic(321, layout_updates as u32);
+                                let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
+
+                                let post_layout_started = Instant::now();
+                                record_web_test_diagnostic(322, 0);
+                                let focus_reconcile_started = Instant::now();
+                                if let (Some(ir), Some(layout)) =
+                                    (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
+                                {
+                                    match runtime.reconcile_focus_with_layout(ir, layout) {
+                                        Ok(true) => invalidations.mark_build(),
+                                        Ok(false) => {}
+                                        Err(err) => {
+                                            eprintln!(
+                                            "Runtime post-layout focus reconciliation error: {err:?}"
+                                        );
+                                        }
+                                    }
+                                }
+                                let focus_reconcile_ms =
+                                    focus_reconcile_started.elapsed().as_secs_f64() * 1000.0;
+                                let refresh_hover = invalidations.build
+                                    || layout_updates > 0
+                                    || pipeline
+                                        .scroll_offsets_changed(&runtime.runtime_state.scroll);
+                                let runtime_post_layout_started = Instant::now();
+                                if let (Some(ir), Some(layout)) =
+                                    (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
+                                {
+                                    if runtime.post_layout_hook_after_frame(
+                                        ir,
+                                        layout,
+                                        refresh_hover,
+                                    ) {
+                                        // Runtime-owned viewport inertia can change the visible
+                                        // world used by authored canvas grid/edge batches.
+                                        invalidations.mark_build();
+                                    }
+                                }
+                                let runtime_post_layout_ms =
+                                    runtime_post_layout_started.elapsed().as_secs_f64() * 1000.0;
+                                pipeline.set_viewport_state(&runtime.runtime_state.viewport);
+                                // An overlay scrollbar only comes forward for the
+                                // pane the pointer is in, or the thumb being dragged.
+                                let scrollbar_update_started = Instant::now();
+                                let active_bars = pipeline
+                                    .prev_ir
+                                    .as_ref()
+                                    .map(|ir| {
+                                        fission_core::scrollbar::active_scrollbar_nodes(
+                                            ir,
+                                            runtime.runtime_state.interaction.hovered_path(),
+                                            runtime.runtime_state.gesture.scrollbar_drag,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                pipeline.set_active_scrollbars(active_bars);
+                                let scrollbar_update_ms =
+                                    scrollbar_update_started.elapsed().as_secs_f64() * 1000.0;
+                                let accessibility_update_started = Instant::now();
+                                if let (Some(ir), Some(layout)) =
+                                    (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
+                                {
+                                    record_web_test_diagnostic(323, 0);
+                                    accessibility_bridge.update_tree(
+                                        ir,
+                                        layout,
+                                        &runtime,
+                                        scale_factor,
+                                    );
+                                    record_web_test_diagnostic(324, 0);
+                                }
+                                let accessibility_update_ms =
+                                    accessibility_update_started.elapsed().as_secs_f64() * 1000.0;
+                                record_web_test_diagnostic(330, 0);
+                                let post_layout_ms =
+                                    post_layout_started.elapsed().as_secs_f64() * 1000.0;
+
+                                let prepare_started = Instant::now();
+                                record_web_test_diagnostic(340, 0);
+                                match pipeline.prepare_current(
+                                    target_viewport,
+                                    target_viewport,
+                                    false,
+                                    &runtime.runtime_state.scroll,
+                                    &runtime.runtime_state.motion,
+                                    &runtime.runtime_state.video,
+                                    &runtime.runtime_state.web,
+                                ) {
+                                    Ok(stats) => {
+                                        record_web_test_diagnostic(341, 0);
+                                        let prepare_ms =
+                                            prepare_started.elapsed().as_secs_f64() * 1000.0;
+                                        record_web_test_diagnostic(350, 0);
+                                        let render_started = Instant::now();
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let mut software_render_ms = 0.0;
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let mut software_scene_recording_ms = 0.0;
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let mut software_rasterization_ms = 0.0;
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let mut software_output_copy_ms = 0.0;
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let mut software_upload_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        let mut software_render_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        let mut software_scene_recording_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        let mut software_rasterization_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        let mut software_output_copy_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        let mut canvas_upload_ms = 0.0;
+                                        #[cfg(target_arch = "wasm32")]
+                                        {
+                                            let Some(renderer) = web_renderer.as_mut() else {
+                                                eprintln!("web renderer is unavailable");
+                                                diag::end_frame(diag::FrameStats::default());
+                                                return;
+                                            };
+                                            let active_renderer =
+                                                renderer.active_name().to_string();
+                                            let web_frame_has_content = pipeline
+                                                .retained_scene()
+                                                .is_some_and(|scene| !scene.roots.is_empty());
+                                            match renderer {
+                                                WebRenderer::Canvas2d(presenter) => {
+                                                    let retained_scene = pipeline
                                                     .retained_scene()
                                                     .expect(
                                                     "retained render scene missing before render",
                                                 );
-                                                record_web_test_diagnostic(367, 1);
-                                                let software_render_started = Instant::now();
-                                                let Ok((rgba, timings)) = presenter
-                                                    .cpu_renderer
-                                                    .render_to_rgba8_with_timings(
-                                                        retained_scene,
-                                                        render_target_size.0,
-                                                        render_target_size.1,
-                                                        fission_render::Color {
-                                                            r: env.theme.tokens.colors.background.r,
-                                                            g: env.theme.tokens.colors.background.g,
-                                                            b: env.theme.tokens.colors.background.b,
-                                                            a: env.theme.tokens.colors.background.a,
-                                                        },
-                                                        scale_factor,
-                                                        measurer.clone(),
-                                                    )
-                                                    .inspect_err(|error| {
-                                                        report_frame_failure(
-                                                            "rasterize software web frame",
-                                                            error,
-                                                        )
-                                                    })
-                                                else {
-                                                    diag::end_frame(diag::FrameStats::default());
-                                                    return;
-                                                };
-                                                record_web_test_diagnostic(368, 1);
-                                                software_render_ms =
-                                                    software_render_started.elapsed().as_secs_f64()
-                                                        * 1000.0;
-                                                software_scene_recording_ms =
-                                                    timings.scene_recording.as_secs_f64() * 1000.0;
-                                                software_rasterization_ms =
-                                                    timings.rasterization.as_secs_f64() * 1000.0;
-                                                software_output_copy_ms =
-                                                    timings.output_copy.as_secs_f64() * 1000.0;
-
-                                                let canvas_upload_started = Instant::now();
-                                                if let Err(err) = presenter.present(
-                                                    &rgba,
-                                                    render_target_size.0,
-                                                    render_target_size.1,
-                                                    scale_factor,
-                                                ) {
-                                                    eprintln!(
-                                                        "failed to present web canvas frame: {err}"
-                                                    );
-                                                    diag::end_frame(diag::FrameStats::default());
-                                                    return;
-                                                }
-                                                record_web_test_diagnostic(369, 1);
-                                                canvas_upload_ms =
-                                                    canvas_upload_started.elapsed().as_secs_f64()
-                                                        * 1000.0;
-                                            }
-                                            WebRenderer::WebGpu(presenter) => {
-                                                if test_control_enabled {
-                                                    fission_render_vello::trace_webgpu_frame(
-                                                        presented_frames
-                                                            .saturating_add(1)
-                                                            .try_into()
-                                                            .unwrap_or(u32::MAX),
-                                                    );
-                                                }
-                                                if swapchain_size.width
-                                                    != presenter.render_state.surface.config.width
-                                                    || swapchain_size.height
-                                                        != presenter
-                                                            .render_state
-                                                            .surface
-                                                            .config
-                                                            .height
-                                                {
-                                                    presenter.render_cx.resize_surface(
-                                                        &mut presenter.render_state.surface,
-                                                        swapchain_size.width,
-                                                        swapchain_size.height,
-                                                    );
-                                                    let device_handle =
-                                                        &presenter.render_cx.devices
-                                                            [presenter.render_state.surface.dev_id];
-                                                    presenter
-                                                        .render_state
-                                                        .surface
-                                                        .surface
-                                                        .configure(
-                                                            &device_handle.device,
-                                                            &presenter.render_state.surface.config,
-                                                        );
-                                                    sync_tracked_target_texture_size_to_surface(
-                                                        &mut presenter
-                                                            .render_state
-                                                            .target_texture_size,
-                                                        swapchain_size,
-                                                    );
-                                                }
-                                                if render_target_size
-                                                    != presenter.render_state.target_texture_size
-                                                {
-                                                    recreate_target_texture(
-                                                        &mut presenter.render_state.surface,
-                                                        &presenter.render_cx,
-                                                        render_target_size.0,
-                                                        render_target_size.1,
-                                                    );
-                                                    presenter.render_state.target_texture_size =
-                                                        render_target_size;
-                                                }
-
-                                                let surface_texture = match acquire_surface_texture(
-                                                    &presenter.render_state.surface.surface,
-                                                ) {
-                                                    Ok(texture) => texture,
-                                                    Err(err) => {
-                                                        eprintln!(
-                                                            "failed to get webgpu surface texture: {err}"
-                                                        );
-                                                        diag::end_frame(diag::FrameStats::default());
-                                                        return;
-                                                    }
-                                                };
-                                                record_web_test_diagnostic(367, 2);
-                                                // Create the frame's surface view before Vello
-                                                // submits its render work. Keep this view alive
-                                                // through the later blit/present step instead of
-                                                // synchronously creating it while the GPU queue is
-                                                // busy with the frame submission.
-                                                let surface_view =
-                                                    surface_texture.texture.create_view(
-                                                        &wgpu::TextureViewDescriptor::default(),
-                                                    );
-                                                record_web_test_diagnostic(506, 0);
-                                                let device_handle = &presenter.render_cx.devices
-                                                    [presenter.render_state.surface.dev_id];
-
-                                                let clear_color = wgpu::Color {
-                                                    r: env.theme.tokens.colors.background.r as f64
-                                                        / 255.0,
-                                                    g: env.theme.tokens.colors.background.g as f64
-                                                        / 255.0,
-                                                    b: env.theme.tokens.colors.background.b as f64
-                                                        / 255.0,
-                                                    a: env.theme.tokens.colors.background.a as f64
-                                                        / 255.0,
-                                                };
-                                                match &mut presenter.render_state.main_renderer {
-                                                    MainRenderer::Vello {
-                                                        renderer,
-                                                        texture_compositor,
-                                                    } => {
-                                                        let texture_plans =
-                                                            pipeline.texture_compositor_plans();
-                                                        let texture_plans_fit_limits =
-                                                            texture_plans_fit_device_limits(
-                                                                texture_plans,
-                                                                scale_factor,
-                                                                device_handle
-                                                                    .device
-                                                                    .limits()
-                                                                    .max_texture_dimension_2d,
-                                                            );
-                                                        let has_active_scroll_offsets = runtime
-                                                            .runtime_state
-                                                            .scroll
-                                                            .offsets
-                                                            .values()
-                                                            .any(|offset| offset.abs() > 0.5);
-                                                        let enable_texture_compositor =
-                                                            web_bool_global(
-                                                                "FISSION_ENABLE_TEXTURE_COMPOSITOR",
-                                                            );
-                                                        if !enable_texture_compositor
-                                                            || texture_plans.is_empty()
-                                                            || !texture_plans_fit_limits
-                                                            || has_active_scroll_offsets
-                                                        {
-                                                            let retained_scene = pipeline
-                                                                .retained_scene()
-                                                                .expect(
-                                                                    "retained render scene missing before render",
-                                                                );
-                                                            if web_rendered_frames == 0 {
-                                                                log::info!(
-                                                                    "Fission WebGPU first content frame: roots={}, target={}x{}",
-                                                                    retained_scene.roots.len(),
-                                                                    render_target_size.0,
-                                                                    render_target_size.1,
-                                                                );
-                                                            }
-                                                            renderer
-                                                                .render(
-                                                                    &device_handle.device,
-                                                                    &device_handle.queue,
-                                                                    retained_scene,
-                                                                    measurer.clone(),
-                                                                    scale_factor,
-                                                                    &presenter
-                                                                        .render_state
-                                                                        .surface
-                                                                        .target_view,
-                                                                    render_target_size.0,
-                                                                    render_target_size.1,
-                                                                    Some(theme_background_render_color(&env)),
-                                                                )
-                                                                .inspect_err(|error| report_frame_failure("render webgpu frame", error))
-.ok();
-                                                        } else {
-                                                            let force_full_compositor_redraw =
-                                                                invalidations.build
-                                                                    || invalidations.layout
-                                                                    || invalidations.paint;
-                                                            let _compositor_stats =
-                                                                    texture_compositor
-                                                                        .render_layers(
-                                                                            &device_handle.device,
-                                                                            &device_handle.queue,
-                                                                            renderer,
-                                                                            measurer.clone(),
-                                                                            scale_factor,
-                                                                            render_target_size.0,
-                                                                            render_target_size.1,
-                                                                            pipeline
-                                                                                .texture_compositor_root_transform(),
-                                                                            texture_plans,
-                                                                            force_full_compositor_redraw,
-                                                                            clear_color,
-                                                                            &presenter
-                                                                                .render_state
-                                                                                .surface
-                                                                                .target_view,
-                                                                        )
-                                                                        .inspect_err(|error| report_frame_failure("composite webgpu texture layers", error))
-.ok();
-                                                        }
-                                                    }
-                                                    MainRenderer::Software { .. } => {}
-                                                }
-                                                record_web_test_diagnostic(368, 2);
-                                                record_web_test_diagnostic(499, 0);
-
-                                                let mut encoder =
-                                                    device_handle.device.create_command_encoder(
-                                                        &wgpu::CommandEncoderDescriptor {
-                                                            label: Some("WebGPU Surface Blit"),
-                                                        },
-                                                    );
-                                                record_web_test_diagnostic(507, 0);
-                                                {
-                                                    let _pass = encoder.begin_render_pass(
-                                                        &wgpu::RenderPassDescriptor {
-                                                            label: Some(
-                                                                "Fission WebGPU Surface Clear",
-                                                            ),
-                                                            color_attachments: &[Some(
-                                                                wgpu::RenderPassColorAttachment {
-                                                                    view: &surface_view,
-                                                                    resolve_target: None,
-                                                                    depth_slice: None,
-                                                                    ops: wgpu::Operations {
-                                                                        load: wgpu::LoadOp::Clear(
-                                                                            clear_color,
-                                                                        ),
-                                                                        store: wgpu::StoreOp::Store,
-                                                                    },
-                                                                },
-                                                            )],
-                                                            depth_stencil_attachment: None,
-                                                            timestamp_writes: None,
-                                                            occlusion_query_set: None,
-                                                            multiview_mask: None,
-                                                        },
-                                                    );
-                                                }
-                                                record_web_test_diagnostic(508, 0);
-                                                record_web_test_diagnostic(500, 0);
-                                                presenter
-                                                    .render_state
-                                                    .surface
-                                                    .blitter
-                                                    .copy(&mut encoder, &surface_view);
-                                                record_web_test_diagnostic(501, 0);
-                                                if test_control_enabled {
-                                                    fission_render_vello::trace_webgpu_queue_submission(4);
-                                                }
-                                                device_handle.queue.submit(Some(encoder.finish()));
-                                                record_web_test_diagnostic(502, 0);
-                                                surface_texture.present();
-                                                record_web_test_diagnostic(503, 0);
-                                                drop(surface_view);
-                                                record_web_test_diagnostic(369, 2);
-                                            }
-                                        }
-
-                                        let capture_ready =
-                                            !pending_capture_settle || resize_settled;
-                                        if capture_ready {
-                                            pending_capture_settle = false;
-                                            if let Some(path) = pending_screenshot_path.take() {
-                                                if let Some(response_tx) =
-                                                    pending_screenshot_response_tx.take()
-                                                {
-                                                    if path == "__pump__" {
-                                                        record_web_test_diagnostic(504, 0);
-                                                        let _ = response_tx.send(
-                                                            fission_test_driver::TestResponse::Ok {},
-                                                        );
-                                                        record_web_test_diagnostic(505, 0);
-                                                    } else if let WebRenderer::WebGpu(presenter) =
-                                                        renderer
-                                                    {
-                                                        record_web_test_diagnostic(367, 3);
-                                                        let screenshot_texture = &presenter
-                                                            .render_state
-                                                            .surface
-                                                            .target_texture;
-                                                        // Web captures describe the canvas backing store,
-                                                        // not its CSS-pixel layout size (which differs at DPR > 1).
-                                                        let screenshot_dimensions = (
-                                                            screenshot_texture.width(),
-                                                            screenshot_texture.height(),
-                                                        );
-                                                        let device_handle = &presenter
-                                                            .render_cx
-                                                            .devices
-                                                            [presenter.render_state.surface.dev_id];
-                                                        gpu_screenshot_async(
-                                                            &presenter.render_cx.instance,
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            screenshot_texture,
-                                                            screenshot_dimensions.0,
-                                                            screenshot_dimensions.1,
-                                                            screenshot_dimensions.0,
-                                                            screenshot_dimensions.1,
-                                                            response_tx,
-                                                        );
-                                                        record_web_test_diagnostic(368, 3);
-                                                    } else {
-                                                        let _ = response_tx.send(
-                                                            fission_test_driver::TestResponse::Error {
-                                                                message: "renderer_screenshot_unavailable: use browser-host capture with the Canvas2D renderer".into(),
-                                                            },
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        #[cfg(target_arch = "wasm32")]
-                                        if let WebRenderer::WebGpu(presenter) = renderer {
-                                            let device_handle = &presenter.render_cx.devices
-                                                [presenter.render_state.surface.dev_id];
-                                            let queue = device_handle.queue.clone();
-                                            let queue_backpressure =
-                                                webgpu_queue_backpressure.clone();
-                                            let completion_proxy = event_proxy.clone();
-                                            let submitted_frame = presented_frames
-                                                .saturating_add(1)
-                                                .try_into()
-                                                .unwrap_or(u32::MAX);
-                                            let submitted_at = Instant::now();
-                                            let submission_generation =
-                                                queue_backpressure.mark_submitted();
-                                            if test_control_enabled
-                                                && fission_render_vello::webgpu_queue_diagnostics_enabled()
-                                            {
-                                                arm_webgpu_completion_timeout_diagnostic(
-                                                    queue_backpressure.clone(),
-                                                    submission_generation,
-                                                    submitted_frame,
-                                                );
-                                            }
-                                            record_web_test_diagnostic(552, submitted_frame);
-                                            queue.on_submitted_work_done(move || {
-                                                if !queue_backpressure
-                                                    .is_submission_in_flight(submission_generation)
-                                                {
-                                                    return;
-                                                }
-                                                record_web_test_diagnostic(553, submitted_frame);
-                                                let queue_wait_ms = Instant::now()
-                                                    .duration_since(submitted_at)
-                                                    .as_millis()
-                                                    .try_into()
-                                                    .unwrap_or(u32::MAX);
-                                                record_web_test_diagnostic(558, queue_wait_ms);
-                                                if queue_backpressure.complete_work() {
-                                                    record_web_test_diagnostic(
-                                                        554,
-                                                        submitted_frame,
-                                                    );
-                                                    send_wake_event(&completion_proxy);
-                                                }
-                                            });
-                                        }
-
-                                        pending_resize = None;
-                                        if resize_settled {
-                                            resize_needs_settled_frame = false;
-                                        }
-                                        invalidations = InvalidationSet::default();
-
-                                        record_web_test_diagnostic(351, 0);
-                                        presented_frames = presented_frames.saturating_add(1);
-                                        if !resize_needs_settled_frame
-                                            && !live_resize.is_live(Instant::now())
-                                        {
-                                            for response_tx in pending_pump_response_txs.drain(..) {
-                                                let _ = response_tx
-                                                    .send(fission_test_driver::TestResponse::Ok {});
-                                            }
-                                        }
-                                        if web_frame_has_content {
-                                            web_rendered_frames =
-                                                web_rendered_frames.saturating_add(1);
-                                        }
-                                        flush_text_traces(
-                                            text_trace_enabled,
-                                            &mut pending_text_traces,
-                                            presented_frames,
-                                        );
-
-                                        let total_ms = now.elapsed().as_secs_f64() * 1000.0;
-                                        publish_web_frame_perf(
-                                            &active_renderer,
-                                            total_ms,
-                                            web_rendered_frames,
-                                        );
-                                        // The opt-in test bridge owns the submitted-layout
-                                        // acknowledgement; compositor paint is observed by
-                                        // the Chromium-owning test driver.
-                                        if test_control_enabled {
-                                            web_test_control::publish_frame(
-                                                target_viewport.width,
-                                                target_viewport.height,
-                                                web_rendered_frames,
-                                            );
-                                        }
-                                        publish_web_frame_stage_perf(&WebFrameStagePerf {
-                                            renderer: &active_renderer,
-                                            update_ms,
-                                            build_ms,
-                                            layout_ms,
-                                            post_layout_ms,
-                                            focus_reconcile_ms,
-                                            runtime_post_layout_ms,
-                                            scrollbar_update_ms,
-                                            accessibility_update_ms,
-                                            prepare_ms,
-                                            render_present_ms: render_started
-                                                .elapsed()
-                                                .as_secs_f64()
-                                                * 1000.0,
-                                            surface_acquire_ms: 0.0,
-                                            surface_blit_ms: 0.0,
-                                            surface_submit_ms: 0.0,
-                                            screenshot_ms: 0.0,
-                                            surface_present_ms: 0.0,
-                                            software_render_ms,
-                                            software_scene_recording_ms,
-                                            software_rasterization_ms,
-                                            software_output_copy_ms,
-                                            canvas_upload_ms,
-                                            total_ms,
-                                            rebuilt,
-                                            nodes: pipeline
-                                                .prev_ir
-                                                .as_ref()
-                                                .map_or(0, |ir| ir.nodes.len() as u32),
-                                            layout_updates: layout_updates as u32,
-                                            paint_hits: stats.paint_hits as u32,
-                                            paint_misses: stats.paint_misses as u32,
-                                        });
-                                        if let Some(input_at) = pending_input_at.take() {
-                                            publish_web_input_latency(
-                                                &active_renderer,
-                                                input_at.elapsed().as_secs_f64() * 1000.0,
-                                            );
-                                        }
-
-                                        if let (Some(overlay), Some(ir), Some(layout)) = (
-                                            web_link_overlay.as_mut(),
-                                            pipeline.prev_ir.as_ref(),
-                                            pipeline.last_snapshot.as_ref(),
-                                        ) {
-                                            let records = collect_semantic_records_with_runtime(
-                                                ir, layout, runtime,
-                                            );
-                                            if let Err(error) = overlay.sync(
-                                                &records,
-                                                target_viewport,
-                                                &web_link_activation_queue,
-                                                &event_proxy,
-                                            ) {
-                                                eprintln!(
-                                                    "fission-shell-winit: link DOM projection failed: {error}"
-                                                );
-                                            }
-                                        }
-
-                                        diag::end_frame(diag::FrameStats::default());
-                                    }
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    {
-                                        let render_state =
-                                            render_state.as_mut().expect("render state");
-                                        let surface_acquire_started = Instant::now();
-                                        let (surface_texture, surface_acquire_ms) =
-                                            match acquire_surface_texture(
-                                                &render_state.surface.surface,
-                                            ) {
-                                                Ok(texture) => (
-                                                    texture,
-                                                    surface_acquire_started.elapsed().as_secs_f64()
-                                                        * 1000.0,
-                                                ),
-                                                Err(error) => {
-                                                    match surface_acquire_recovery(&error) {
-                                                        SurfaceAcquireRecovery::Reconfigure => {
-                                                            let device_handle = &render_cx.devices
-                                                                [render_state.surface.dev_id];
-                                                            // A failed frame must discard any synthetic
-                                                            // or otherwise stale pending viewport. If it
-                                                            // remains pending, the next frame immediately
-                                                            // configures the surface back to the rejected
-                                                            // dimensions and enters a retry loop.
-                                                            let recovered_viewport =
-                                                                WindowViewportState::from_window(
-                                                                    window,
-                                                                );
-                                                            #[cfg(not(target_os = "android"))]
-                                                            {
-                                                                window_viewport =
-                                                                    recovered_viewport;
-                                                            }
-                                                            #[cfg(target_os = "android")]
-                                                            {
-                                                                window_viewport =
-                                                                    Some(recovered_viewport);
-                                                            }
-                                                            pending_resize =
-                                                                Some(recovered_viewport);
-                                                            let physical_size =
-                                                                recovered_viewport.physical_size;
-                                                            if physical_size.width > 0
-                                                                && physical_size.height > 0
-                                                            {
-                                                                render_state.surface.config.width =
-                                                                    physical_size.width;
-                                                                render_state
-                                                                    .surface
-                                                                    .config
-                                                                    .height = physical_size.height;
-                                                            }
-                                                            let capabilities = render_state
-                                                                .surface
-                                                                .surface
-                                                                .get_capabilities(
-                                                                    device_handle.adapter(),
-                                                                );
-                                                            render_state
-                                                                .surface
-                                                                .config
-                                                                .alpha_mode =
-                                                                preferred_surface_alpha_mode(
-                                                                    &capabilities.alpha_modes,
-                                                                );
-                                                            render_state.surface.surface.configure(
-                                                                &device_handle.device,
-                                                                &render_state.surface.config,
-                                                            );
-                                                            eprintln!(
-                                                            "render surface became {error}; reconfigured and retrying"
-                                                        );
-                                                        }
-                                                        SurfaceAcquireRecovery::Retry => {
-                                                            if matches!(
-                                                                error,
-                                                                SurfaceAcquireError::Occluded
-                                                            ) {
-                                                                if !surface_occluded {
-                                                                    eprintln!(
-                                                                    "render surface is occluded; pausing redraws until the window is visible"
-                                                                );
-                                                                }
-                                                                surface_occluded = true;
-                                                            } else {
-                                                                eprintln!(
-                                                                "render surface acquisition was {error}; retrying"
-                                                            );
-                                                            }
-                                                        }
-                                                    }
-                                                    if !surface_occluded {
-                                                        request_redraw_logged(
-                                                            &window,
-                                                            elwt,
-                                                            &mut last_redraw_at,
-                                                            min_frame,
-                                                            &mut redraw_pending,
-                                                            &mut frame_trace,
-                                                            "surface_acquire_recovery",
-                                                        );
-                                                    }
-                                                    // A covered window cannot present, but live test commands
-                                                    // waiting on this frame are still answered: a pump once the
-                                                    // frame is built, a screenshot from a software rendering of it.
-                                                    if surface_occluded {
-                                                        if let (Some(path), Some(tx)) = (
-                                                            pending_screenshot_path.take(),
-                                                            pending_screenshot_response_tx.take(),
-                                                        ) {
-                                                            pending_capture_settle = false;
-                                                            let response = if path == "__pump__" {
-                                                                fission_test_driver::TestResponse::Ok {}
-                                                            } else {
-                                                                let background = env
-                                                                    .theme
-                                                                    .tokens
-                                                                    .colors
-                                                                    .background;
-                                                                covered_window_screenshot(
-                                                                pipeline.retained_scene().map(|scene| {
-fission_render_vello::cpu::render_to_rgba8(
-                                                                        scene,
-                                                                        render_target_size.0,
-                                                                        render_target_size.1,
-                                                                        fission_render::Color {
-                                                                            r: background.r,
-                                                                            g: background.g,
-                                                                            b: background.b,
-                                                                            a: background.a,
-                                                                        },
-                                                                        scale_factor,
-                                                                        measurer.clone(),
-                                                                    )
-                                                                }),
-                                                                render_target_size,
-                                                                layout_size_to_image_dimensions(
-                                                                    target_viewport,
-                                                                ),
-                                                                (path != "__capture__")
-                                                                    .then_some(path.as_str()),
-                                                            )
-                                                            };
-                                                            let _ = tx.send(response);
-                                                        }
-                                                    }
-                                                    diag::end_frame(diag::FrameStats::default());
-                                                    return;
-                                                }
-                                            };
-                                        let device_handle =
-                                            &render_cx.devices[render_state.surface.dev_id];
-
-                                        let clear_color = wgpu::Color {
-                                            r: env.theme.tokens.colors.background.r as f64 / 255.0,
-                                            g: env.theme.tokens.colors.background.g as f64 / 255.0,
-                                            b: env.theme.tokens.colors.background.b as f64 / 255.0,
-                                            a: env.theme.tokens.colors.background.a as f64 / 255.0,
-                                        };
-                                        #[cfg(feature = "scene3d")]
-                                        let (scene3d_bindings, scene3d_ready) = if matches!(
-                                            &render_state.main_renderer,
-                                            MainRenderer::Vello { .. }
-                                        ) {
-                                            render_scene3d_external_surfaces(
-                                                render_state,
-                                                &device_handle.device,
-                                                &device_handle.queue,
-                                                &pipeline.native_surfaces,
-                                                scale_factor,
-                                            )
-                                        } else {
-                                            (ExternalTextureBindings::new(), true)
-                                        };
-                                        #[cfg(feature = "scene3d")]
-                                        if !scene3d_ready {
-                                            request_redraw_logged(
-                                                &window,
-                                                elwt,
-                                                &mut last_redraw_at,
-                                                min_frame,
-                                                &mut redraw_pending,
-                                                &mut frame_trace,
-                                                "scene3d_assets_loading",
-                                            );
-                                        }
-                                        #[cfg(not(feature = "scene3d"))]
-                                        let scene3d_bindings = ExternalTextureBindings::new();
-                                        match &mut render_state.main_renderer {
-                                            MainRenderer::Vello {
-                                                renderer,
-                                                texture_compositor,
-                                            } => {
-                                                let texture_plans =
-                                                    pipeline.texture_compositor_plans();
-                                                let texture_plans_fit_limits =
-                                                    texture_plans_fit_device_limits(
-                                                        texture_plans,
-                                                        scale_factor,
-                                                        device_handle
-                                                            .device
-                                                            .limits()
-                                                            .max_texture_dimension_2d,
-                                                    );
-                                                let has_active_scroll_offsets = runtime
-                                                    .runtime_state
-                                                    .scroll
-                                                    .offsets
-                                                    .values()
-                                                    .any(|offset| offset.abs() > 0.5);
-                                                let enable_texture_compositor = std::env::var(
-                                                    "FISSION_ENABLE_TEXTURE_COMPOSITOR",
-                                                )
-                                                .ok()
-                                                .as_deref()
-                                                    == Some("1");
-                                                if !enable_texture_compositor
-                                                    || texture_plans.is_empty()
-                                                    || !texture_plans_fit_limits
-                                                    || has_active_scroll_offsets
-                                                    || !pipeline.native_surfaces.is_empty()
-                                                {
-                                                    let retained_scene = pipeline
-                                                        .retained_scene()
-                                                        .expect(
-                                                            "retained render scene missing before render",
-                                                        );
-                                                    renderer
-                                                        .render_with_external_textures(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            retained_scene,
-                                                            measurer.clone(),
-                                                            scale_factor,
-                                                            &render_state.surface.target_view,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            Some(theme_background_render_color(
-                                                                &env,
-                                                            )),
-                                                            &scene3d_bindings,
-                                                        )
-                                                        .inspect_err(|error| {
-                                                            report_frame_failure(
-                                                                "render frame",
-                                                                error,
-                                                            )
-                                                        })
-                                                        .ok();
-                                                } else {
-                                                    let force_full_compositor_redraw = invalidations
-                                                        .build
-                                                        || invalidations.layout
-                                                        || invalidations.paint;
-                                                    let _compositor_stats = texture_compositor
-                                                        .render_layers(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            renderer,
-                                                            measurer.clone(),
-                                                            scale_factor,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            pipeline
-                                                                .texture_compositor_root_transform(
-                                                                ),
-                                                            texture_plans,
-                                                            force_full_compositor_redraw,
-                                                            clear_color,
-                                                            &render_state.surface.target_view,
-                                                        )
-                                                        .inspect_err(|error| {
-                                                            report_frame_failure(
-                                                                "composite texture layers",
-                                                                error,
-                                                            )
-                                                        })
-                                                        .ok();
-                                                }
-                                            }
-                                            MainRenderer::Software { cpu_renderer } => {
-                                                let has_dynamic_surfaces = stats.video_surfaces > 0
-                                                    || !pipeline.web_surfaces.is_empty()
-                                                    || !pipeline.native_surfaces.is_empty();
-                                                if crate::pipeline::software_frame_needs_raster(
-                                                    software_frame_valid,
-                                                    invalidations,
-                                                    stats.paint_misses,
-                                                    has_dynamic_surfaces,
-                                                ) {
-                                                    let retained_scene = pipeline
-                                                        .retained_scene()
-                                                        .expect(
-                                                            "retained render scene missing before render",
-                                                        );
+                                                    record_web_test_diagnostic(367, 1);
                                                     let software_render_started = Instant::now();
-                                                    let Ok((rgba, timings)) = cpu_renderer
+                                                    let Ok((rgba, timings)) = presenter
+                                                        .cpu_renderer
                                                         .render_to_rgba8_with_timings(
                                                             retained_scene,
                                                             render_target_size.0,
@@ -11656,7 +11077,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         )
                                                         .inspect_err(|error| {
                                                             report_frame_failure(
-                                                                "rasterize software frame",
+                                                                "rasterize software web frame",
                                                                 error,
                                                             )
                                                         })
@@ -11664,6 +11085,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         diag::end_frame(diag::FrameStats::default());
                                                         return;
                                                     };
+                                                    record_web_test_diagnostic(368, 1);
                                                     software_render_ms = software_render_started
                                                         .elapsed()
                                                         .as_secs_f64()
@@ -11676,174 +11098,444 @@ fission_render_vello::cpu::render_to_rgba8(
                                                             * 1000.0;
                                                     software_output_copy_ms =
                                                         timings.output_copy.as_secs_f64() * 1000.0;
-                                                    let software_upload_started = Instant::now();
-                                                    device_handle.queue.write_texture(
-                                                        wgpu::TexelCopyTextureInfo {
-                                                            texture: &render_state
-                                                                .surface
-                                                                .target_texture,
-                                                            mip_level: 0,
-                                                            origin: wgpu::Origin3d::ZERO,
-                                                            aspect: wgpu::TextureAspect::All,
-                                                        },
+
+                                                    let canvas_upload_started = Instant::now();
+                                                    if let Err(err) = presenter.present(
                                                         &rgba,
-                                                        wgpu::TexelCopyBufferLayout {
-                                                            offset: 0,
-                                                            bytes_per_row: Some(
-                                                                render_target_size.0 * 4,
-                                                            ),
-                                                            rows_per_image: Some(
-                                                                render_target_size.1,
-                                                            ),
-                                                        },
-                                                        wgpu::Extent3d {
-                                                            width: render_target_size.0,
-                                                            height: render_target_size.1,
-                                                            depth_or_array_layers: 1,
-                                                        },
+                                                        render_target_size.0,
+                                                        render_target_size.1,
+                                                        scale_factor,
+                                                    ) {
+                                                        eprintln!(
+                                                        "failed to present web canvas frame: {err}"
                                                     );
-                                                    software_upload_ms = software_upload_started
+                                                        diag::end_frame(diag::FrameStats::default());
+                                                        return;
+                                                    }
+                                                    record_web_test_diagnostic(369, 1);
+                                                    canvas_upload_ms = canvas_upload_started
                                                         .elapsed()
                                                         .as_secs_f64()
                                                         * 1000.0;
-                                                    software_frame_valid = true;
+                                                }
+                                                WebRenderer::WebGpu(presenter) => {
+                                                    if test_control_enabled {
+                                                        fission_render_vello::trace_webgpu_frame(
+                                                            presented_frames
+                                                                .saturating_add(1)
+                                                                .try_into()
+                                                                .unwrap_or(u32::MAX),
+                                                        );
+                                                    }
+                                                    if swapchain_size.width
+                                                        != presenter
+                                                            .render_state
+                                                            .surface
+                                                            .config
+                                                            .width
+                                                        || swapchain_size.height
+                                                            != presenter
+                                                                .render_state
+                                                                .surface
+                                                                .config
+                                                                .height
+                                                    {
+                                                        presenter.render_cx.resize_surface(
+                                                            &mut presenter.render_state.surface,
+                                                            swapchain_size.width,
+                                                            swapchain_size.height,
+                                                        );
+                                                        let device_handle = &presenter
+                                                            .render_cx
+                                                            .devices
+                                                            [presenter.render_state.surface.dev_id];
+                                                        presenter
+                                                            .render_state
+                                                            .surface
+                                                            .surface
+                                                            .configure(
+                                                                &device_handle.device,
+                                                                &presenter
+                                                                    .render_state
+                                                                    .surface
+                                                                    .config,
+                                                            );
+                                                        sync_tracked_target_texture_size_to_surface(
+                                                            &mut presenter
+                                                                .render_state
+                                                                .target_texture_size,
+                                                            swapchain_size,
+                                                        );
+                                                    }
+                                                    if render_target_size
+                                                        != presenter
+                                                            .render_state
+                                                            .target_texture_size
+                                                    {
+                                                        recreate_target_texture(
+                                                            &mut presenter.render_state.surface,
+                                                            &presenter.render_cx,
+                                                            render_target_size.0,
+                                                            render_target_size.1,
+                                                        );
+                                                        presenter
+                                                            .render_state
+                                                            .target_texture_size =
+                                                            render_target_size;
+                                                    }
+
+                                                    let surface_texture =
+                                                        match acquire_surface_texture(
+                                                            &presenter.render_state.surface.surface,
+                                                        ) {
+                                                            Ok(texture) => texture,
+                                                            Err(err) => {
+                                                                eprintln!(
+                                                            "failed to get webgpu surface texture: {err}"
+                                                        );
+                                                                diag::end_frame(
+                                                                    diag::FrameStats::default(),
+                                                                );
+                                                                return;
+                                                            }
+                                                        };
+                                                    record_web_test_diagnostic(367, 2);
+                                                    // Create the frame's surface view before Vello
+                                                    // submits its render work. Keep this view alive
+                                                    // through the later blit/present step instead of
+                                                    // synchronously creating it while the GPU queue is
+                                                    // busy with the frame submission.
+                                                    let surface_view =
+                                                        surface_texture.texture.create_view(
+                                                            &wgpu::TextureViewDescriptor::default(),
+                                                        );
+                                                    record_web_test_diagnostic(506, 0);
+                                                    let device_handle =
+                                                        &presenter.render_cx.devices
+                                                            [presenter.render_state.surface.dev_id];
+
+                                                    let clear_color = wgpu::Color {
+                                                        r: env.theme.tokens.colors.background.r
+                                                            as f64
+                                                            / 255.0,
+                                                        g: env.theme.tokens.colors.background.g
+                                                            as f64
+                                                            / 255.0,
+                                                        b: env.theme.tokens.colors.background.b
+                                                            as f64
+                                                            / 255.0,
+                                                        a: env.theme.tokens.colors.background.a
+                                                            as f64
+                                                            / 255.0,
+                                                    };
+                                                    match &mut presenter.render_state.main_renderer
+                                                    {
+                                                        MainRenderer::Vello {
+                                                            renderer,
+                                                            texture_compositor,
+                                                        } => {
+                                                            let texture_plans =
+                                                                pipeline.texture_compositor_plans();
+                                                            let texture_plans_fit_limits =
+                                                                texture_plans_fit_device_limits(
+                                                                    texture_plans,
+                                                                    scale_factor,
+                                                                    device_handle
+                                                                        .device
+                                                                        .limits()
+                                                                        .max_texture_dimension_2d,
+                                                                );
+                                                            let has_active_scroll_offsets = runtime
+                                                                .runtime_state
+                                                                .scroll
+                                                                .offsets
+                                                                .values()
+                                                                .any(|offset| offset.abs() > 0.5);
+                                                            let enable_texture_compositor =
+                                                            web_bool_global(
+                                                                "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                            );
+                                                            if !enable_texture_compositor
+                                                                || texture_plans.is_empty()
+                                                                || !texture_plans_fit_limits
+                                                                || has_active_scroll_offsets
+                                                            {
+                                                                let retained_scene = pipeline
+                                                                .retained_scene()
+                                                                .expect(
+                                                                    "retained render scene missing before render",
+                                                                );
+                                                                if web_rendered_frames == 0 {
+                                                                    log::info!(
+                                                                    "Fission WebGPU first content frame: roots={}, target={}x{}",
+                                                                    retained_scene.roots.len(),
+                                                                    render_target_size.0,
+                                                                    render_target_size.1,
+                                                                );
+                                                                }
+                                                                renderer
+                                                                .render(
+                                                                    &device_handle.device,
+                                                                    &device_handle.queue,
+                                                                    retained_scene,
+                                                                    measurer.clone(),
+                                                                    scale_factor,
+                                                                    &presenter
+                                                                        .render_state
+                                                                        .surface
+                                                                        .target_view,
+                                                                    render_target_size.0,
+                                                                    render_target_size.1,
+                                                                    Some(theme_background_render_color(&env)),
+                                                                )
+                                                                .inspect_err(|error| report_frame_failure("render webgpu frame", error))
+.ok();
+                                                            } else {
+                                                                let force_full_compositor_redraw =
+                                                                    invalidations.build
+                                                                        || invalidations.layout
+                                                                        || invalidations.paint;
+                                                                let _compositor_stats =
+                                                                    texture_compositor
+                                                                        .render_layers(
+                                                                            &device_handle.device,
+                                                                            &device_handle.queue,
+                                                                            renderer,
+                                                                            measurer.clone(),
+                                                                            scale_factor,
+                                                                            render_target_size.0,
+                                                                            render_target_size.1,
+                                                                            pipeline
+                                                                                .texture_compositor_root_transform(),
+                                                                            texture_plans,
+                                                                            force_full_compositor_redraw,
+                                                                            clear_color,
+                                                                            &presenter
+                                                                                .render_state
+                                                                                .surface
+                                                                                .target_view,
+                                                                        )
+                                                                        .inspect_err(|error| report_frame_failure("composite webgpu texture layers", error))
+.ok();
+                                                            }
+                                                        }
+                                                        MainRenderer::Software { .. } => {}
+                                                    }
+                                                    record_web_test_diagnostic(368, 2);
+                                                    record_web_test_diagnostic(499, 0);
+
+                                                    let mut encoder = device_handle
+                                                        .device
+                                                        .create_command_encoder(
+                                                            &wgpu::CommandEncoderDescriptor {
+                                                                label: Some("WebGPU Surface Blit"),
+                                                            },
+                                                        );
+                                                    record_web_test_diagnostic(507, 0);
+                                                    {
+                                                        let _pass = encoder.begin_render_pass(
+                                                        &wgpu::RenderPassDescriptor {
+                                                            label: Some(
+                                                                "Fission WebGPU Surface Clear",
+                                                            ),
+                                                            color_attachments: &[Some(
+                                                                wgpu::RenderPassColorAttachment {
+                                                                    view: &surface_view,
+                                                                    resolve_target: None,
+                                                                    depth_slice: None,
+                                                                    ops: wgpu::Operations {
+                                                                        load: wgpu::LoadOp::Clear(
+                                                                            clear_color,
+                                                                        ),
+                                                                        store: wgpu::StoreOp::Store,
+                                                                    },
+                                                                },
+                                                            )],
+                                                            depth_stencil_attachment: None,
+                                                            timestamp_writes: None,
+                                                            occlusion_query_set: None,
+                                                            multiview_mask: None,
+                                                        },
+                                                    );
+                                                    }
+                                                    record_web_test_diagnostic(508, 0);
+                                                    record_web_test_diagnostic(500, 0);
+                                                    presenter
+                                                        .render_state
+                                                        .surface
+                                                        .blitter
+                                                        .copy(&mut encoder, &surface_view);
+                                                    record_web_test_diagnostic(501, 0);
+                                                    if test_control_enabled {
+                                                        fission_render_vello::trace_webgpu_queue_submission(4);
+                                                    }
+                                                    device_handle
+                                                        .queue
+                                                        .submit(Some(encoder.finish()));
+                                                    record_web_test_diagnostic(502, 0);
+                                                    surface_texture.present();
+                                                    record_web_test_diagnostic(503, 0);
+                                                    drop(surface_view);
+                                                    record_web_test_diagnostic(369, 2);
                                                 }
                                             }
-                                        }
 
-                                        let surface_blit_started = Instant::now();
-                                        let surface_view = surface_texture
-                                            .texture
-                                            .create_view(&wgpu::TextureViewDescriptor::default());
-
-                                        let mut encoder =
-                                            device_handle.device.create_command_encoder(
-                                                &wgpu::CommandEncoderDescriptor {
-                                                    label: Some("Surface Blit"),
-                                                },
-                                            );
-
-                                        render_state
-                                            .surface
-                                            .blitter
-                                            .copy(&mut encoder, &surface_view);
-
-                                        let command_buffer = encoder.finish();
-                                        let surface_blit_ms =
-                                            surface_blit_started.elapsed().as_secs_f64() * 1000.0;
-                                        let surface_submit_started = Instant::now();
-                                        device_handle.queue.submit(Some(command_buffer));
-                                        let surface_submit_ms =
-                                            surface_submit_started.elapsed().as_secs_f64() * 1000.0;
-
-                                        let screenshot_started = Instant::now();
-                                        let capture_ready =
-                                            !pending_capture_settle || resize_settled;
-                                        if capture_ready {
-                                            pending_capture_settle = false;
-                                        }
-                                        if capture_ready {
-                                            if let Some(path) = pending_screenshot_path.take() {
-                                                let screenshot_dimensions =
-                                                    layout_size_to_image_dimensions(
-                                                        target_viewport,
-                                                    );
-                                                if let Some(tx) =
-                                                    pending_screenshot_response_tx.take()
-                                                {
-                                                    if path == "__pump__" {
-                                                        let _ = tx.send(
+                                            let capture_ready =
+                                                !pending_capture_settle || resize_settled;
+                                            if capture_ready {
+                                                pending_capture_settle = false;
+                                                if let Some(path) = pending_screenshot_path.take() {
+                                                    if let Some(response_tx) =
+                                                        pending_screenshot_response_tx.take()
+                                                    {
+                                                        if path == "__pump__" {
+                                                            record_web_test_diagnostic(504, 0);
+                                                            let _ = response_tx.send(
                                                             fission_test_driver::TestResponse::Ok {},
                                                         );
-                                                    } else if path == "__capture__" {
-                                                        let resp = gpu_screenshot(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            &render_state.surface.target_texture,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            screenshot_dimensions.0,
-                                                            screenshot_dimensions.1,
-                                                            None,
+                                                            record_web_test_diagnostic(505, 0);
+                                                        } else if let WebRenderer::WebGpu(
+                                                            presenter,
+                                                        ) = renderer
+                                                        {
+                                                            record_web_test_diagnostic(367, 3);
+                                                            let screenshot_texture = &presenter
+                                                                .render_state
+                                                                .surface
+                                                                .target_texture;
+                                                            // Web captures describe the canvas backing store,
+                                                            // not its CSS-pixel layout size (which differs at DPR > 1).
+                                                            let screenshot_dimensions = (
+                                                                screenshot_texture.width(),
+                                                                screenshot_texture.height(),
+                                                            );
+                                                            let device_handle = &presenter
+                                                                .render_cx
+                                                                .devices[presenter
+                                                                .render_state
+                                                                .surface
+                                                                .dev_id];
+                                                            gpu_screenshot_async(
+                                                                &presenter.render_cx.instance,
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                screenshot_texture,
+                                                                screenshot_dimensions.0,
+                                                                screenshot_dimensions.1,
+                                                                screenshot_dimensions.0,
+                                                                screenshot_dimensions.1,
+                                                                response_tx,
+                                                            );
+                                                            record_web_test_diagnostic(368, 3);
+                                                        } else {
+                                                            let _ = response_tx.send(
+                                                            fission_test_driver::TestResponse::Error {
+                                                                message: "renderer_screenshot_unavailable: use browser-host capture with the Canvas2D renderer".into(),
+                                                            },
                                                         );
-                                                        let _ = tx.send(resp);
-                                                    } else {
-                                                        let resp = gpu_screenshot(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            &render_state.surface.target_texture,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            screenshot_dimensions.0,
-                                                            screenshot_dimensions.1,
-                                                            Some(&path),
-                                                        );
-                                                        let _ = tx.send(resp);
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        let screenshot_ms =
-                                            screenshot_started.elapsed().as_secs_f64() * 1000.0;
-                                        let surface_present_started = Instant::now();
-                                        present_native_surface_frame(
-                                            window,
-                                            surface_texture,
-                                            is_linux_wayland_event_loop(elwt),
-                                        );
-                                        if let Some(hook) = &app.presented_frame_hook {
-                                            hook();
-                                        }
-                                        let surface_present_ms =
-                                            surface_present_started.elapsed().as_secs_f64()
-                                                * 1000.0;
-                                        pending_resize = None;
-                                        if resize_settled {
-                                            resize_needs_settled_frame = false;
-                                        }
-                                        invalidations = InvalidationSet::default();
-
-                                        presented_frames = presented_frames.saturating_add(1);
-                                        if !resize_needs_settled_frame
-                                            && !live_resize.is_live(Instant::now())
-                                        {
-                                            for response_tx in pending_pump_response_txs.drain(..) {
-                                                let _ = response_tx
-                                                    .send(fission_test_driver::TestResponse::Ok {});
+                                            #[cfg(target_arch = "wasm32")]
+                                            if let WebRenderer::WebGpu(presenter) = renderer {
+                                                let device_handle = &presenter.render_cx.devices
+                                                    [presenter.render_state.surface.dev_id];
+                                                let queue = device_handle.queue.clone();
+                                                let queue_backpressure =
+                                                    webgpu_queue_backpressure.clone();
+                                                let completion_proxy = event_proxy.clone();
+                                                let submitted_frame = presented_frames
+                                                    .saturating_add(1)
+                                                    .try_into()
+                                                    .unwrap_or(u32::MAX);
+                                                let submitted_at = Instant::now();
+                                                let submission_generation =
+                                                    queue_backpressure.mark_submitted();
+                                                if test_control_enabled
+                                                && fission_render_vello::webgpu_queue_diagnostics_enabled()
+                                            {
+                                                arm_webgpu_completion_timeout_diagnostic(
+                                                    queue_backpressure.clone(),
+                                                    submission_generation,
+                                                    submitted_frame,
+                                                );
                                             }
-                                        }
-                                        flush_text_traces(
-                                            text_trace_enabled,
-                                            &mut pending_text_traces,
-                                            presented_frames,
-                                        );
-                                        if let Some(input_at) = pending_input_at.take() {
-                                            publish_input_latency(
-                                                &render_state.renderer_report.active,
-                                                input_at.elapsed().as_secs_f64() * 1000.0,
-                                            );
-                                        }
+                                                record_web_test_diagnostic(552, submitted_frame);
+                                                queue.on_submitted_work_done(move || {
+                                                    if !queue_backpressure.is_submission_in_flight(
+                                                        submission_generation,
+                                                    ) {
+                                                        return;
+                                                    }
+                                                    record_web_test_diagnostic(
+                                                        553,
+                                                        submitted_frame,
+                                                    );
+                                                    let queue_wait_ms = Instant::now()
+                                                        .duration_since(submitted_at)
+                                                        .as_millis()
+                                                        .try_into()
+                                                        .unwrap_or(u32::MAX);
+                                                    record_web_test_diagnostic(558, queue_wait_ms);
+                                                    if queue_backpressure.complete_work() {
+                                                        record_web_test_diagnostic(
+                                                            554,
+                                                            submitted_frame,
+                                                        );
+                                                        send_wake_event(&completion_proxy);
+                                                    }
+                                                });
+                                            }
 
-                                        diag::emit(
-                                            diag::DiagCategory::Frame,
-                                            diag::DiagLevel::Debug,
-                                            diag::DiagEventKind::FramePerformance {
-                                                renderer: render_state
-                                                    .renderer_report
-                                                    .active
-                                                    .clone(),
-                                                total_ms: now.elapsed().as_secs_f64() * 1000.0,
-                                            },
-                                        );
-                                        diag::emit(
-                                            diag::DiagCategory::Frame,
-                                            diag::DiagLevel::Debug,
-                                            diag::DiagEventKind::FrameStagePerformance {
-                                                renderer: render_state
-                                                    .renderer_report
-                                                    .active
-                                                    .clone(),
+                                            pending_resize = None;
+                                            if resize_settled {
+                                                resize_needs_settled_frame = false;
+                                            }
+                                            invalidations = InvalidationSet::default();
+
+                                            record_web_test_diagnostic(351, 0);
+                                            presented_frames = presented_frames.saturating_add(1);
+                                            if !resize_needs_settled_frame
+                                                && !live_resize.is_live(Instant::now())
+                                            {
+                                                for response_tx in
+                                                    pending_pump_response_txs.drain(..)
+                                                {
+                                                    let _ = response_tx.send(
+                                                        fission_test_driver::TestResponse::Ok {},
+                                                    );
+                                                }
+                                            }
+                                            if web_frame_has_content {
+                                                web_rendered_frames =
+                                                    web_rendered_frames.saturating_add(1);
+                                            }
+                                            flush_text_traces(
+                                                text_trace_enabled,
+                                                &mut pending_text_traces,
+                                                presented_frames,
+                                            );
+
+                                            let total_ms = now.elapsed().as_secs_f64() * 1000.0;
+                                            publish_web_frame_perf(
+                                                &active_renderer,
+                                                total_ms,
+                                                web_rendered_frames,
+                                            );
+                                            // The opt-in test bridge owns the submitted-layout
+                                            // acknowledgement; compositor paint is observed by
+                                            // the Chromium-owning test driver.
+                                            if test_control_enabled {
+                                                web_test_control::publish_frame(
+                                                    target_viewport.width,
+                                                    target_viewport.height,
+                                                    web_rendered_frames,
+                                                );
+                                            }
+                                            publish_web_frame_stage_perf(&WebFrameStagePerf {
+                                                renderer: &active_renderer,
                                                 update_ms,
                                                 build_ms,
                                                 layout_ms,
@@ -11857,17 +11549,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     .elapsed()
                                                     .as_secs_f64()
                                                     * 1000.0,
-                                                surface_acquire_ms,
-                                                surface_blit_ms,
-                                                surface_submit_ms,
-                                                screenshot_ms,
-                                                surface_present_ms,
+                                                surface_acquire_ms: 0.0,
+                                                surface_blit_ms: 0.0,
+                                                surface_submit_ms: 0.0,
+                                                screenshot_ms: 0.0,
+                                                surface_present_ms: 0.0,
                                                 software_render_ms,
                                                 software_scene_recording_ms,
                                                 software_rasterization_ms,
                                                 software_output_copy_ms,
-                                                software_upload_ms,
-                                                total_ms: now.elapsed().as_secs_f64() * 1000.0,
+                                                canvas_upload_ms,
+                                                total_ms,
                                                 rebuilt,
                                                 nodes: pipeline
                                                     .prev_ir
@@ -11876,208 +11568,720 @@ fission_render_vello::cpu::render_to_rgba8(
                                                 layout_updates: layout_updates as u32,
                                                 paint_hits: stats.paint_hits as u32,
                                                 paint_misses: stats.paint_misses as u32,
-                                            },
-                                        );
-                                        record_web_test_diagnostic(352, 0);
+                                            });
+                                            if let Some(input_at) = pending_input_at.take() {
+                                                publish_web_input_latency(
+                                                    &active_renderer,
+                                                    input_at.elapsed().as_secs_f64() * 1000.0,
+                                                );
+                                            }
+
+                                            if let (Some(overlay), Some(ir), Some(layout)) = (
+                                                web_link_overlay.as_mut(),
+                                                pipeline.prev_ir.as_ref(),
+                                                pipeline.last_snapshot.as_ref(),
+                                            ) {
+                                                let records = collect_semantic_records_with_runtime(
+                                                    ir, layout, runtime,
+                                                );
+                                                if let Err(error) = overlay.sync(
+                                                    &records,
+                                                    target_viewport,
+                                                    &web_link_activation_queue,
+                                                    &event_proxy,
+                                                ) {
+                                                    eprintln!(
+                                                    "fission-shell-winit: link DOM projection failed: {error}"
+                                                );
+                                                }
+                                            }
+
+                                            diag::end_frame(diag::FrameStats::default());
+                                        }
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        {
+                                            let render_state =
+                                                render_state.as_mut().expect("render state");
+                                            let surface_acquire_started = Instant::now();
+                                            let (surface_texture, surface_acquire_ms) =
+                                                match acquire_surface_texture(
+                                                    &render_state.surface.surface,
+                                                ) {
+                                                    Ok(texture) => (
+                                                        texture,
+                                                        surface_acquire_started
+                                                            .elapsed()
+                                                            .as_secs_f64()
+                                                            * 1000.0,
+                                                    ),
+                                                    Err(error) => {
+                                                        match surface_acquire_recovery(&error) {
+                                                            SurfaceAcquireRecovery::Reconfigure => {
+                                                                let device_handle = &render_cx
+                                                                    .devices
+                                                                    [render_state.surface.dev_id];
+                                                                // A failed frame must discard any synthetic
+                                                                // or otherwise stale pending viewport. If it
+                                                                // remains pending, the next frame immediately
+                                                                // configures the surface back to the rejected
+                                                                // dimensions and enters a retry loop.
+                                                                let recovered_viewport =
+                                                                WindowViewportState::from_window(
+                                                                    window,
+                                                                );
+                                                                #[cfg(not(target_os = "android"))]
+                                                                {
+                                                                    window_viewport =
+                                                                        recovered_viewport;
+                                                                }
+                                                                #[cfg(target_os = "android")]
+                                                                {
+                                                                    window_viewport =
+                                                                        Some(recovered_viewport);
+                                                                }
+                                                                pending_resize =
+                                                                    Some(recovered_viewport);
+                                                                let physical_size =
+                                                                    recovered_viewport
+                                                                        .physical_size;
+                                                                if physical_size.width > 0
+                                                                    && physical_size.height > 0
+                                                                {
+                                                                    render_state
+                                                                        .surface
+                                                                        .config
+                                                                        .width =
+                                                                        physical_size.width;
+                                                                    render_state
+                                                                        .surface
+                                                                        .config
+                                                                        .height =
+                                                                        physical_size.height;
+                                                                }
+                                                                let capabilities = render_state
+                                                                    .surface
+                                                                    .surface
+                                                                    .get_capabilities(
+                                                                        device_handle.adapter(),
+                                                                    );
+                                                                render_state
+                                                                    .surface
+                                                                    .config
+                                                                    .alpha_mode =
+                                                                    preferred_surface_alpha_mode(
+                                                                        &capabilities.alpha_modes,
+                                                                    );
+                                                                render_state
+                                                                    .surface
+                                                                    .surface
+                                                                    .configure(
+                                                                        &device_handle.device,
+                                                                        &render_state
+                                                                            .surface
+                                                                            .config,
+                                                                    );
+                                                                eprintln!(
+                                                            "render surface became {error}; reconfigured and retrying"
+                                                        );
+                                                            }
+                                                            SurfaceAcquireRecovery::Retry => {
+                                                                if matches!(
+                                                                    error,
+                                                                    SurfaceAcquireError::Occluded
+                                                                ) {
+                                                                    if !surface_occluded {
+                                                                        eprintln!(
+                                                                    "render surface is occluded; pausing redraws until the window is visible"
+                                                                );
+                                                                    }
+                                                                    surface_occluded = true;
+                                                                } else {
+                                                                    eprintln!(
+                                                                "render surface acquisition was {error}; retrying"
+                                                            );
+                                                                }
+                                                            }
+                                                        }
+                                                        if !surface_occluded {
+                                                            request_redraw_logged(
+                                                                &window,
+                                                                elwt,
+                                                                &mut last_redraw_at,
+                                                                min_frame,
+                                                                &mut redraw_pending,
+                                                                &mut frame_trace,
+                                                                "surface_acquire_recovery",
+                                                            );
+                                                        }
+                                                        // A covered window cannot present, but live test commands
+                                                        // waiting on this frame are still answered: a pump once the
+                                                        // frame is built, a screenshot from a software rendering of it.
+                                                        if surface_occluded {
+                                                            if let (Some(path), Some(tx)) = (
+                                                                pending_screenshot_path.take(),
+                                                                pending_screenshot_response_tx
+                                                                    .take(),
+                                                            ) {
+                                                                pending_capture_settle = false;
+                                                                let response = if path == "__pump__"
+                                                                {
+                                                                    fission_test_driver::TestResponse::Ok {}
+                                                                } else {
+                                                                    let background = env
+                                                                        .theme
+                                                                        .tokens
+                                                                        .colors
+                                                                        .background;
+                                                                    covered_window_screenshot(
+                                                                pipeline.retained_scene().map(|scene| {
+fission_render_vello::cpu::render_to_rgba8(
+                                                                        scene,
+                                                                        render_target_size.0,
+                                                                        render_target_size.1,
+                                                                        fission_render::Color {
+                                                                            r: background.r,
+                                                                            g: background.g,
+                                                                            b: background.b,
+                                                                            a: background.a,
+                                                                        },
+                                                                        scale_factor,
+                                                                        measurer.clone(),
+                                                                    )
+                                                                }),
+                                                                render_target_size,
+                                                                layout_size_to_image_dimensions(
+                                                                    target_viewport,
+                                                                ),
+                                                                (path != "__capture__")
+                                                                    .then_some(path.as_str()),
+                                                            )
+                                                                };
+                                                                let _ = tx.send(response);
+                                                            }
+                                                        }
+                                                        diag::end_frame(diag::FrameStats::default());
+                                                        return;
+                                                    }
+                                                };
+                                            let device_handle =
+                                                &render_cx.devices[render_state.surface.dev_id];
+
+                                            let clear_color = wgpu::Color {
+                                                r: env.theme.tokens.colors.background.r as f64
+                                                    / 255.0,
+                                                g: env.theme.tokens.colors.background.g as f64
+                                                    / 255.0,
+                                                b: env.theme.tokens.colors.background.b as f64
+                                                    / 255.0,
+                                                a: env.theme.tokens.colors.background.a as f64
+                                                    / 255.0,
+                                            };
+                                            #[cfg(feature = "scene3d")]
+                                            let (scene3d_bindings, scene3d_ready) = if matches!(
+                                                &render_state.main_renderer,
+                                                MainRenderer::Vello { .. }
+                                            ) {
+                                                render_scene3d_external_surfaces(
+                                                    render_state,
+                                                    &device_handle.device,
+                                                    &device_handle.queue,
+                                                    &pipeline.native_surfaces,
+                                                    scale_factor,
+                                                )
+                                            } else {
+                                                (ExternalTextureBindings::new(), true)
+                                            };
+                                            #[cfg(feature = "scene3d")]
+                                            if !scene3d_ready {
+                                                request_redraw_logged(
+                                                    &window,
+                                                    elwt,
+                                                    &mut last_redraw_at,
+                                                    min_frame,
+                                                    &mut redraw_pending,
+                                                    &mut frame_trace,
+                                                    "scene3d_assets_loading",
+                                                );
+                                            }
+                                            #[cfg(not(feature = "scene3d"))]
+                                            let scene3d_bindings = ExternalTextureBindings::new();
+                                            match &mut render_state.main_renderer {
+                                                MainRenderer::Vello {
+                                                    renderer,
+                                                    texture_compositor,
+                                                } => {
+                                                    let texture_plans =
+                                                        pipeline.texture_compositor_plans();
+                                                    let texture_plans_fit_limits =
+                                                        texture_plans_fit_device_limits(
+                                                            texture_plans,
+                                                            scale_factor,
+                                                            device_handle
+                                                                .device
+                                                                .limits()
+                                                                .max_texture_dimension_2d,
+                                                        );
+                                                    let has_active_scroll_offsets = runtime
+                                                        .runtime_state
+                                                        .scroll
+                                                        .offsets
+                                                        .values()
+                                                        .any(|offset| offset.abs() > 0.5);
+                                                    let enable_texture_compositor = std::env::var(
+                                                        "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                    )
+                                                    .ok()
+                                                    .as_deref()
+                                                        == Some("1");
+                                                    if !enable_texture_compositor
+                                                        || texture_plans.is_empty()
+                                                        || !texture_plans_fit_limits
+                                                        || has_active_scroll_offsets
+                                                        || !pipeline.native_surfaces.is_empty()
+                                                    {
+                                                        let retained_scene = pipeline
+                                                        .retained_scene()
+                                                        .expect(
+                                                            "retained render scene missing before render",
+                                                        );
+                                                        renderer
+                                                            .render_with_external_textures(
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                retained_scene,
+                                                                measurer.clone(),
+                                                                scale_factor,
+                                                                &render_state.surface.target_view,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                Some(
+                                                                    theme_background_render_color(
+                                                                        &env,
+                                                                    ),
+                                                                ),
+                                                                &scene3d_bindings,
+                                                            )
+                                                            .inspect_err(|error| {
+                                                                report_frame_failure(
+                                                                    "render frame",
+                                                                    error,
+                                                                )
+                                                            })
+                                                            .ok();
+                                                    } else {
+                                                        let force_full_compositor_redraw =
+                                                            invalidations.build
+                                                                || invalidations.layout
+                                                                || invalidations.paint;
+                                                        let _compositor_stats = texture_compositor
+                                                        .render_layers(
+                                                            &device_handle.device,
+                                                            &device_handle.queue,
+                                                            renderer,
+                                                            measurer.clone(),
+                                                            scale_factor,
+                                                            render_target_size.0,
+                                                            render_target_size.1,
+                                                            pipeline
+                                                                .texture_compositor_root_transform(
+                                                                ),
+                                                            texture_plans,
+                                                            force_full_compositor_redraw,
+                                                            clear_color,
+                                                            &render_state.surface.target_view,
+                                                        )
+                                                        .inspect_err(|error| {
+                                                            report_frame_failure(
+                                                                "composite texture layers",
+                                                                error,
+                                                            )
+                                                        })
+                                                        .ok();
+                                                    }
+                                                }
+                                                MainRenderer::Software { cpu_renderer } => {
+                                                    let has_dynamic_surfaces = stats.video_surfaces
+                                                        > 0
+                                                        || !pipeline.web_surfaces.is_empty()
+                                                        || !pipeline.native_surfaces.is_empty();
+                                                    if crate::pipeline::software_frame_needs_raster(
+                                                        software_frame_valid,
+                                                        invalidations,
+                                                        stats.paint_misses,
+                                                        has_dynamic_surfaces,
+                                                    ) {
+                                                        let retained_scene = pipeline
+                                                        .retained_scene()
+                                                        .expect(
+                                                            "retained render scene missing before render",
+                                                        );
+                                                        let software_render_started =
+                                                            Instant::now();
+                                                        let Ok((rgba, timings)) = cpu_renderer
+                                                            .render_to_rgba8_with_timings(
+                                                                retained_scene,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                fission_render::Color {
+                                                                    r: env
+                                                                        .theme
+                                                                        .tokens
+                                                                        .colors
+                                                                        .background
+                                                                        .r,
+                                                                    g: env
+                                                                        .theme
+                                                                        .tokens
+                                                                        .colors
+                                                                        .background
+                                                                        .g,
+                                                                    b: env
+                                                                        .theme
+                                                                        .tokens
+                                                                        .colors
+                                                                        .background
+                                                                        .b,
+                                                                    a: env
+                                                                        .theme
+                                                                        .tokens
+                                                                        .colors
+                                                                        .background
+                                                                        .a,
+                                                                },
+                                                                scale_factor,
+                                                                measurer.clone(),
+                                                            )
+                                                            .inspect_err(|error| {
+                                                                report_frame_failure(
+                                                                    "rasterize software frame",
+                                                                    error,
+                                                                )
+                                                            })
+                                                        else {
+                                                            diag::end_frame(
+                                                                diag::FrameStats::default(),
+                                                            );
+                                                            return;
+                                                        };
+                                                        software_render_ms = software_render_started
+                                                            .elapsed()
+                                                            .as_secs_f64()
+                                                            * 1000.0;
+                                                        software_scene_recording_ms =
+                                                            timings.scene_recording.as_secs_f64()
+                                                                * 1000.0;
+                                                        software_rasterization_ms =
+                                                            timings.rasterization.as_secs_f64()
+                                                                * 1000.0;
+                                                        software_output_copy_ms =
+                                                            timings.output_copy.as_secs_f64()
+                                                                * 1000.0;
+                                                        let software_upload_started =
+                                                            Instant::now();
+                                                        device_handle.queue.write_texture(
+                                                            wgpu::TexelCopyTextureInfo {
+                                                                texture: &render_state
+                                                                    .surface
+                                                                    .target_texture,
+                                                                mip_level: 0,
+                                                                origin: wgpu::Origin3d::ZERO,
+                                                                aspect: wgpu::TextureAspect::All,
+                                                            },
+                                                            &rgba,
+                                                            wgpu::TexelCopyBufferLayout {
+                                                                offset: 0,
+                                                                bytes_per_row: Some(
+                                                                    render_target_size.0 * 4,
+                                                                ),
+                                                                rows_per_image: Some(
+                                                                    render_target_size.1,
+                                                                ),
+                                                            },
+                                                            wgpu::Extent3d {
+                                                                width: render_target_size.0,
+                                                                height: render_target_size.1,
+                                                                depth_or_array_layers: 1,
+                                                            },
+                                                        );
+                                                        software_upload_ms = software_upload_started
+                                                            .elapsed()
+                                                            .as_secs_f64()
+                                                            * 1000.0;
+                                                        software_frame_valid = true;
+                                                    }
+                                                }
+                                            }
+
+                                            let surface_blit_started = Instant::now();
+                                            let surface_view = surface_texture.texture.create_view(
+                                                &wgpu::TextureViewDescriptor::default(),
+                                            );
+
+                                            let mut encoder =
+                                                device_handle.device.create_command_encoder(
+                                                    &wgpu::CommandEncoderDescriptor {
+                                                        label: Some("Surface Blit"),
+                                                    },
+                                                );
+
+                                            render_state
+                                                .surface
+                                                .blitter
+                                                .copy(&mut encoder, &surface_view);
+
+                                            let command_buffer = encoder.finish();
+                                            let surface_blit_ms =
+                                                surface_blit_started.elapsed().as_secs_f64()
+                                                    * 1000.0;
+                                            let surface_submit_started = Instant::now();
+                                            device_handle.queue.submit(Some(command_buffer));
+                                            let surface_submit_ms =
+                                                surface_submit_started.elapsed().as_secs_f64()
+                                                    * 1000.0;
+
+                                            let screenshot_started = Instant::now();
+                                            let capture_ready =
+                                                !pending_capture_settle || resize_settled;
+                                            if capture_ready {
+                                                pending_capture_settle = false;
+                                            }
+                                            if capture_ready {
+                                                if let Some(path) = pending_screenshot_path.take() {
+                                                    let screenshot_dimensions =
+                                                        layout_size_to_image_dimensions(
+                                                            target_viewport,
+                                                        );
+                                                    if let Some(tx) =
+                                                        pending_screenshot_response_tx.take()
+                                                    {
+                                                        if path == "__pump__" {
+                                                            let _ = tx.send(
+                                                            fission_test_driver::TestResponse::Ok {},
+                                                        );
+                                                        } else if path == "__capture__" {
+                                                            let resp = gpu_screenshot(
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                &render_state
+                                                                    .surface
+                                                                    .target_texture,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                screenshot_dimensions.0,
+                                                                screenshot_dimensions.1,
+                                                                None,
+                                                            );
+                                                            let _ = tx.send(resp);
+                                                        } else {
+                                                            let resp = gpu_screenshot(
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                &render_state
+                                                                    .surface
+                                                                    .target_texture,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                screenshot_dimensions.0,
+                                                                screenshot_dimensions.1,
+                                                                Some(&path),
+                                                            );
+                                                            let _ = tx.send(resp);
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            let screenshot_ms =
+                                                screenshot_started.elapsed().as_secs_f64() * 1000.0;
+                                            let surface_present_started = Instant::now();
+                                            present_native_surface_frame(
+                                                window,
+                                                surface_texture,
+                                                is_linux_wayland_event_loop(elwt),
+                                            );
+                                            if let Some(hook) = &app.presented_frame_hook {
+                                                hook();
+                                            }
+                                            let surface_present_ms =
+                                                surface_present_started.elapsed().as_secs_f64()
+                                                    * 1000.0;
+                                            pending_resize = None;
+                                            if resize_settled {
+                                                resize_needs_settled_frame = false;
+                                            }
+                                            invalidations = InvalidationSet::default();
+
+                                            presented_frames = presented_frames.saturating_add(1);
+                                            if !resize_needs_settled_frame
+                                                && !live_resize.is_live(Instant::now())
+                                            {
+                                                for response_tx in
+                                                    pending_pump_response_txs.drain(..)
+                                                {
+                                                    let _ = response_tx.send(
+                                                        fission_test_driver::TestResponse::Ok {},
+                                                    );
+                                                }
+                                            }
+                                            flush_text_traces(
+                                                text_trace_enabled,
+                                                &mut pending_text_traces,
+                                                presented_frames,
+                                            );
+                                            if let Some(input_at) = pending_input_at.take() {
+                                                publish_input_latency(
+                                                    &render_state.renderer_report.active,
+                                                    input_at.elapsed().as_secs_f64() * 1000.0,
+                                                );
+                                            }
+
+                                            diag::emit(
+                                                diag::DiagCategory::Frame,
+                                                diag::DiagLevel::Debug,
+                                                diag::DiagEventKind::FramePerformance {
+                                                    renderer: render_state
+                                                        .renderer_report
+                                                        .active
+                                                        .clone(),
+                                                    total_ms: now.elapsed().as_secs_f64() * 1000.0,
+                                                },
+                                            );
+                                            diag::emit(
+                                                diag::DiagCategory::Frame,
+                                                diag::DiagLevel::Debug,
+                                                diag::DiagEventKind::FrameStagePerformance {
+                                                    renderer: render_state
+                                                        .renderer_report
+                                                        .active
+                                                        .clone(),
+                                                    update_ms,
+                                                    build_ms,
+                                                    layout_ms,
+                                                    post_layout_ms,
+                                                    focus_reconcile_ms,
+                                                    runtime_post_layout_ms,
+                                                    scrollbar_update_ms,
+                                                    accessibility_update_ms,
+                                                    prepare_ms,
+                                                    render_present_ms: render_started
+                                                        .elapsed()
+                                                        .as_secs_f64()
+                                                        * 1000.0,
+                                                    surface_acquire_ms,
+                                                    surface_blit_ms,
+                                                    surface_submit_ms,
+                                                    screenshot_ms,
+                                                    surface_present_ms,
+                                                    software_render_ms,
+                                                    software_scene_recording_ms,
+                                                    software_rasterization_ms,
+                                                    software_output_copy_ms,
+                                                    software_upload_ms,
+                                                    total_ms: now.elapsed().as_secs_f64() * 1000.0,
+                                                    rebuilt,
+                                                    nodes: pipeline
+                                                        .prev_ir
+                                                        .as_ref()
+                                                        .map_or(0, |ir| ir.nodes.len() as u32),
+                                                    layout_updates: layout_updates as u32,
+                                                    paint_hits: stats.paint_hits as u32,
+                                                    paint_misses: stats.paint_misses as u32,
+                                                },
+                                            );
+                                            record_web_test_diagnostic(352, 0);
+                                            diag::end_frame(diag::FrameStats::default());
+                                        }
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Pipeline error: {:?}", e);
                                         diag::end_frame(diag::FrameStats::default());
                                     }
                                 }
-                                Err(e) => {
-                                    eprintln!("Pipeline error: {:?}", e);
-                                    diag::end_frame(diag::FrameStats::default());
-                                }
                             }
-                        }
-                        WindowEvent::CloseRequested => {
-                            #[cfg(feature = "tray")]
-                            let hidden = active_tray
-                                .lock()
-                                .ok()
-                                .is_some_and(|active| {
+                            WindowEvent::CloseRequested => {
+                                #[cfg(feature = "tray")]
+                                let hidden = active_tray.lock().ok().is_some_and(|active| {
                                     window_controls::hide_to_tray(window, active.as_ref())
                                 });
-                            #[cfg(not(feature = "tray"))]
-                            let hidden = window_controls::hide_to_tray(window);
-                            if !hidden {
-                                #[cfg(all(
-                                    not(target_arch = "wasm32"),
-                                    not(target_os = "android"),
-                                    not(target_os = "ios")
-                                ))]
-                                close_signal.store(
-                                    true,
-                                    std::sync::atomic::Ordering::Relaxed,
-                                );
-                                #[cfg(any(
-                                    target_arch = "wasm32",
-                                    target_os = "android",
-                                    target_os = "ios"
-                                ))]
-                                elwt.exit();
-                            }
-                        }
-                        // Input Handling — delegates to the same extracted functions
-                        // that TestEvent handlers use.
-                        WindowEvent::CursorMoved { position, .. } => {
-                            last_cursor_position = Some(position);
-                            let point = window_physical_position_to_layout_point(window, position);
-                            handle_cursor_moved(
-                                point.x,
-                                point.y,
-                                PointerId::MOUSE,
-                                PointerKind::Mouse,
-                                current_mods,
-                                &mut runtime,
-                                &pipeline,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                                &window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                &mut invalidations,
-                            );
-                        }
-                        WindowEvent::CursorLeft { .. } => {
-                            handle_cursor_left(
-                                last_cursor_position,
-                                &mut runtime,
-                                &pipeline,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                                &window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                &mut invalidations,
-                            );
-                            last_cursor_position = None;
-                        }
-                        WindowEvent::HoveredFile(path) => {
-                            if let Some(position) = last_cursor_position {
-                                let point =
-                                    window_physical_position_to_layout_point(window, position);
-                                handle_external_drag(
-                                    ExternalDragEvent::Hover {
-                                        point,
-                                        paths: vec![path.to_string_lossy().into_owned()],
-                                        modifiers: current_mods,
-                                    },
-                                    &mut runtime,
-                                    &pipeline,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                    &window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    &mut invalidations,
-                                );
-                            }
-                        }
-                        WindowEvent::HoveredFileCancelled => {
-                            handle_external_drag(
-                                ExternalDragEvent::Cancel,
-                                &mut runtime,
-                                &pipeline,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                                &window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                &mut invalidations,
-                            );
-                        }
-                        WindowEvent::DroppedFile(path) => {
-                            if let Some(position) = last_cursor_position {
-                                let point =
-                                    window_physical_position_to_layout_point(window, position);
-                                handle_external_drag(
-                                    ExternalDragEvent::Drop {
-                                        point,
-                                        paths: vec![path.to_string_lossy().into_owned()],
-                                        modifiers: current_mods,
-                                    },
-                                    &mut runtime,
-                                    &pipeline,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                    &window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    &mut invalidations,
-                                );
-                            }
-                        }
-                        WindowEvent::MouseInput { state, button, .. } => {
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            if let Some(position) = last_cursor_position {
-                                let point =
-                                    window_physical_position_to_layout_point(window, position);
-                                if let Some(btn) = map_mouse_button(button) {
-                                    let is_pressed = state.is_pressed();
-                                    #[cfg(not(any(
+                                #[cfg(not(feature = "tray"))]
+                                let hidden = window_controls::hide_to_tray(window);
+                                if !hidden {
+                                    #[cfg(all(
+                                        not(target_arch = "wasm32"),
+                                        not(target_os = "android"),
+                                        not(target_os = "ios")
+                                    ))]
+                                    close_signal.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    #[cfg(any(
                                         target_arch = "wasm32",
                                         target_os = "android",
                                         target_os = "ios"
-                                    )))]
-                                    if is_pressed
-                                        && btn == PointerButton::Primary
-                                        && window_drag
-                                            .handle_press(window, &runtime, &pipeline, point)
-                                    {
-                                        invalidations.mark_build();
-                                        window.request_redraw();
-                                        return;
-                                    }
-                                    #[cfg(target_arch = "wasm32")]
-                                    let is_secondary_release =
-                                        !is_pressed && matches!(btn, PointerButton::Secondary);
-                                    handle_mouse_button(
-                                        point.x,
-                                        point.y,
-                                        btn,
-                                        is_pressed,
-                                        PointerId::MOUSE,
-                                        PointerKind::Mouse,
-                                        current_mods,
+                                    ))]
+                                    elwt.exit();
+                                }
+                            }
+                            // Input Handling — delegates to the same extracted functions
+                            // that TestEvent handlers use.
+                            WindowEvent::CursorMoved { position, .. } => {
+                                last_cursor_position = Some(position);
+                                let point =
+                                    window_physical_position_to_layout_point(window, position);
+                                handle_cursor_moved(
+                                    point.x,
+                                    point.y,
+                                    PointerId::MOUSE,
+                                    PointerKind::Mouse,
+                                    current_mods,
+                                    &mut runtime,
+                                    &pipeline,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                    &window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    &mut invalidations,
+                                );
+                            }
+                            WindowEvent::CursorLeft { .. } => {
+                                handle_cursor_left(
+                                    last_cursor_position,
+                                    &mut runtime,
+                                    &pipeline,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                    &window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    &mut invalidations,
+                                );
+                                last_cursor_position = None;
+                            }
+                            WindowEvent::HoveredFile(path) => {
+                                if let Some(position) = last_cursor_position {
+                                    let point =
+                                        window_physical_position_to_layout_point(window, position);
+                                    handle_external_drag(
+                                        ExternalDragEvent::Hover {
+                                            point,
+                                            paths: vec![path.to_string_lossy().into_owned()],
+                                            modifiers: current_mods,
+                                        },
                                         &mut runtime,
-                                        &mut pipeline,
-                                        &env,
-                                        &mut coalesced_text_rebuild_deadline,
-                                        &mut pending_coalesced_text_focus_build,
+                                        &pipeline,
                                         &effect_result_tx,
                                         &event_proxy,
                                         &async_registry,
@@ -12089,47 +12293,186 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut last_redraw_at,
                                         min_frame,
                                         &mut redraw_pending,
-                                        text_trace_enabled,
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        presented_frames,
-                                        &mut last_blink_toggle,
                                         &mut frame_trace,
                                         &mut invalidations,
                                     );
-                                    #[cfg(target_arch = "wasm32")]
-                                    if is_secondary_release {
-                                        last_web_secondary_up = Some((point, Instant::now()));
+                                }
+                            }
+                            WindowEvent::HoveredFileCancelled => {
+                                handle_external_drag(
+                                    ExternalDragEvent::Cancel,
+                                    &mut runtime,
+                                    &pipeline,
+                                    &effect_result_tx,
+                                    &event_proxy,
+                                    &async_registry,
+                                    &mut active_services,
+                                    &mut service_bindings,
+                                    &mut next_service_instance_id,
+                                    &window,
+                                    elwt,
+                                    &mut last_redraw_at,
+                                    min_frame,
+                                    &mut redraw_pending,
+                                    &mut frame_trace,
+                                    &mut invalidations,
+                                );
+                            }
+                            WindowEvent::DroppedFile(path) => {
+                                if let Some(position) = last_cursor_position {
+                                    let point =
+                                        window_physical_position_to_layout_point(window, position);
+                                    handle_external_drag(
+                                        ExternalDragEvent::Drop {
+                                            point,
+                                            paths: vec![path.to_string_lossy().into_owned()],
+                                            modifiers: current_mods,
+                                        },
+                                        &mut runtime,
+                                        &pipeline,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                        &window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        &mut invalidations,
+                                    );
+                                }
+                            }
+                            WindowEvent::MouseInput { state, button, .. } => {
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                if let Some(position) = last_cursor_position {
+                                    let point =
+                                        window_physical_position_to_layout_point(window, position);
+                                    if let Some(btn) = map_mouse_button(button) {
+                                        let is_pressed = state.is_pressed();
+                                        #[cfg(not(any(
+                                            target_arch = "wasm32",
+                                            target_os = "android",
+                                            target_os = "ios"
+                                        )))]
+                                        if is_pressed
+                                            && btn == PointerButton::Primary
+                                            && window_drag
+                                                .handle_press(window, &runtime, &pipeline, point)
+                                        {
+                                            invalidations.mark_build();
+                                            window.request_redraw();
+                                            return;
+                                        }
+                                        #[cfg(target_arch = "wasm32")]
+                                        let is_secondary_release =
+                                            !is_pressed && matches!(btn, PointerButton::Secondary);
+                                        handle_mouse_button(
+                                            point.x,
+                                            point.y,
+                                            btn,
+                                            is_pressed,
+                                            PointerId::MOUSE,
+                                            PointerKind::Mouse,
+                                            current_mods,
+                                            &mut runtime,
+                                            &mut pipeline,
+                                            &env,
+                                            &mut coalesced_text_rebuild_deadline,
+                                            &mut pending_coalesced_text_focus_build,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            text_trace_enabled,
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            presented_frames,
+                                            &mut last_blink_toggle,
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                        #[cfg(target_arch = "wasm32")]
+                                        if is_secondary_release {
+                                            last_web_secondary_up = Some((point, Instant::now()));
+                                        }
                                     }
                                 }
                             }
-                        }
-                        WindowEvent::MouseWheel { delta, phase, .. } => {
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            if let Some(position) = last_cursor_position {
-                                let scale_factor = window.scale_factor();
-                                let point =
-                                    window_physical_position_to_layout_point(window, position);
+                            WindowEvent::MouseWheel { delta, phase, .. } => {
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                if let Some(position) = last_cursor_position {
+                                    let scale_factor = window.scale_factor();
+                                    let point =
+                                        window_physical_position_to_layout_point(window, position);
 
-                                let (dx, dy, delta_mode) =
-                                    normalize_winit_scroll_delta(&delta, scale_factor);
+                                    let (dx, dy, delta_mode) =
+                                        normalize_winit_scroll_delta(&delta, scale_factor);
 
-                                if std::env::var("FISSION_SCROLL_TRACE").ok().as_deref()
-                                    == Some("1")
-                                {
-                                    eprintln!(
+                                    if std::env::var("FISSION_SCROLL_TRACE").ok().as_deref()
+                                        == Some("1")
+                                    {
+                                        eprintln!(
                                         "[scroll-trace] mousewheel raw={:?} point=({:.1},{:.1}) delta=({:.1},{:.1})",
                                         delta, point.x, point.y, dx, dy
                                     );
+                                    }
+                                    handle_scroll(
+                                        point.x,
+                                        point.y,
+                                        dx,
+                                        dy,
+                                        delta_mode,
+                                        map_touch_phase(phase),
+                                        current_mods,
+                                        &mut runtime,
+                                        &pipeline,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                        &window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        &mut invalidations,
+                                    );
                                 }
-                                handle_scroll(
-                                    point.x,
-                                    point.y,
-                                    dx,
-                                    dy,
-                                    delta_mode,
-                                    map_touch_phase(phase),
-                                    current_mods,
+                            }
+                            WindowEvent::PinchGesture { delta, phase, .. } => {
+                                let physical_point = last_cursor_position.unwrap_or_else(|| {
+                                    let size = window.inner_size();
+                                    PhysicalPosition::new(
+                                        f64::from(size.width) * 0.5,
+                                        f64::from(size.height) * 0.5,
+                                    )
+                                });
+                                let point = window_physical_position_to_layout_point(
+                                    window,
+                                    physical_point,
+                                );
+                                handle_pointer_signal(
+                                    PointerEvent::Magnify {
+                                        point,
+                                        scale_factor: magnification_scale_factor(delta),
+                                        phase: map_touch_phase(phase),
+                                        modifiers: current_mods,
+                                    },
+                                    "magnify",
                                     &mut runtime,
                                     &pipeline,
                                     &effect_result_tx,
@@ -12147,601 +12490,429 @@ fission_render_vello::cpu::render_to_rgba8(
                                     &mut invalidations,
                                 );
                             }
-                        }
-                        WindowEvent::PinchGesture { delta, phase, .. } => {
-                            let physical_point = last_cursor_position.unwrap_or_else(|| {
-                                let size = window.inner_size();
-                                PhysicalPosition::new(
-                                    f64::from(size.width) * 0.5,
-                                    f64::from(size.height) * 0.5,
-                                )
-                            });
-                            let point =
-                                window_physical_position_to_layout_point(window, physical_point);
-                            handle_pointer_signal(
-                                PointerEvent::Magnify {
-                                    point,
-                                    scale_factor: magnification_scale_factor(delta),
-                                    phase: map_touch_phase(phase),
-                                    modifiers: current_mods,
-                                },
-                                "magnify",
-                                &mut runtime,
-                                &pipeline,
-                                &effect_result_tx,
-                                &event_proxy,
-                                &async_registry,
-                                &mut active_services,
-                                &mut service_bindings,
-                                &mut next_service_instance_id,
-                                &window,
-                                elwt,
-                                &mut last_redraw_at,
-                                min_frame,
-                                &mut redraw_pending,
-                                &mut frame_trace,
-                                &mut invalidations,
-                            );
-                        }
-                        WindowEvent::Touch(touch) => {
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            let current_position = touch.location;
-                            // Some mobile backends report the end/cancel location after the
-                            // contact has already been cleared. Keep the last active touch
-                            // position so a normal tap releases over the same hit target.
-                            let position = match touch.phase {
-                                TouchPhase::Ended | TouchPhase::Cancelled => touch_positions
-                                    .get(&touch.id)
-                                    .copied()
-                                    .unwrap_or(current_position),
-                                TouchPhase::Started | TouchPhase::Moved => current_position,
-                            };
-                            last_cursor_position = Some(position);
+                            WindowEvent::Touch(touch) => {
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                let current_position = touch.location;
+                                // Some mobile backends report the end/cancel location after the
+                                // contact has already been cleared. Keep the last active touch
+                                // position so a normal tap releases over the same hit target.
+                                let position = match touch.phase {
+                                    TouchPhase::Ended | TouchPhase::Cancelled => touch_positions
+                                        .get(&touch.id)
+                                        .copied()
+                                        .unwrap_or(current_position),
+                                    TouchPhase::Started | TouchPhase::Moved => current_position,
+                                };
+                                last_cursor_position = Some(position);
 
-                            let point = window_physical_position_to_layout_point(window, position);
-                            let pointer_id = PointerId::contact(touch.id);
+                                let point =
+                                    window_physical_position_to_layout_point(window, position);
+                                let pointer_id = PointerId::contact(touch.id);
 
-                            match touch.phase {
-                                TouchPhase::Started => {
-                                    touch_positions.insert(touch.id, position);
-                                    handle_cursor_moved(
-                                        point.x,
-                                        point.y,
-                                        pointer_id,
-                                        PointerKind::Touch,
-                                        current_mods,
-                                        &mut runtime,
-                                        &pipeline,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                    handle_mouse_button(
-                                        point.x,
-                                        point.y,
-                                        PointerButton::Primary,
-                                        true,
-                                        pointer_id,
-                                        PointerKind::Touch,
-                                        current_mods,
-                                        &mut runtime,
-                                        &mut pipeline,
-                                        &env,
-                                        &mut coalesced_text_rebuild_deadline,
-                                        &mut pending_coalesced_text_focus_build,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        text_trace_enabled,
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        presented_frames,
-                                        &mut last_blink_toggle,
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                }
-                                TouchPhase::Moved => {
-                                    touch_positions.insert(touch.id, position);
-                                    handle_cursor_moved(
-                                        point.x,
-                                        point.y,
-                                        pointer_id,
-                                        PointerKind::Touch,
-                                        current_mods,
-                                        &mut runtime,
-                                        &pipeline,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                }
-                                TouchPhase::Ended => {
-                                    handle_mouse_button(
-                                        point.x,
-                                        point.y,
-                                        PointerButton::Primary,
-                                        false,
-                                        pointer_id,
-                                        PointerKind::Touch,
-                                        current_mods,
-                                        &mut runtime,
-                                        &mut pipeline,
-                                        &env,
-                                        &mut coalesced_text_rebuild_deadline,
-                                        &mut pending_coalesced_text_focus_build,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        text_trace_enabled,
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        presented_frames,
-                                        &mut last_blink_toggle,
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                    touch_positions.remove(&touch.id);
-                                }
-                                TouchPhase::Cancelled => {
-                                    handle_pointer_signal(
-                                        PointerEvent::Cancel {
+                                match touch.phase {
+                                    TouchPhase::Started => {
+                                        touch_positions.insert(touch.id, position);
+                                        handle_cursor_moved(
+                                            point.x,
+                                            point.y,
                                             pointer_id,
-                                            kind: PointerKind::Touch,
-                                            point,
-                                            modifiers: current_mods,
-                                        },
-                                        "touch_cancel",
-                                        &mut runtime,
-                                        &pipeline,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                    touch_positions.remove(&touch.id);
-                                }
-                            }
-                        }
-                        WindowEvent::ModifiersChanged(modifiers) => {
-                            current_mods = 0;
-                            if modifiers.state().shift_key() {
-                                current_mods |= 1;
-                            }
-                            if modifiers.state().alt_key() {
-                                current_mods |= 2;
-                            }
-                            if modifiers.state().control_key() {
-                                current_mods |= 4;
-                            }
-                            if modifiers.state().super_key() {
-                                current_mods |= 8;
-                            }
-                        }
-                        WindowEvent::KeyboardInput { event, .. } => {
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            if event.state.is_pressed() {
-                                use winit::keyboard::{Key, NamedKey};
-                                let history_command = match &event.logical_key {
-                                    Key::Named(NamedKey::BrowserBack) => {
-                                        Some(fission_core::NavigationCommand::Back)
-                                    }
-                                    Key::Named(NamedKey::BrowserForward) => {
-                                        Some(fission_core::NavigationCommand::Forward)
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(command) = history_command {
-                                    if let Err(error) = runtime.dispatch(
-                                        fission_core::NavigationRequested::new(command).into(),
-                                        WidgetId::from_u128(0),
-                                    ) {
-                                        eprintln!(
-                                            "fission-shell-winit: history key dispatch failed: {error}"
-                                        );
-                                    }
-                                    invalidations.mark_build();
-                                    request_redraw_once(window, &mut frame_trace);
-                                    redraw_pending = true;
-                                    return;
-                                }
-                                let key_code = winit_key_code(&event);
-
-                                if let Some(code) = key_code {
-                                    #[cfg(target_arch = "wasm32")]
-                                    let browser_clipboard_chord = runtime
-                                        .editing_convention
-                                        .has_primary_shortcut(current_mods)
-                                        && matches!(
-                                            code,
-                                            KeyCode::Char('c' | 'C' | 'x' | 'X' | 'v' | 'V')
-                                        );
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    let browser_clipboard_chord = false;
-                                    if browser_clipboard_chord {
-                                        return;
-                                    }
-                                    handle_key_down::<S>(
-                                        code,
-                                        current_mods,
-                                        event.text.as_deref(),
-                                        &mut runtime,
-                                        &pipeline,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                        &window,
-                                        elwt,
-                                        &mut last_redraw_at,
-                                        min_frame,
-                                        &mut redraw_pending,
-                                        text_trace_enabled,
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        presented_frames,
-                                        &mut last_blink_toggle,
-                                        app.key_handler.as_ref(),
-                                        &mut frame_trace,
-                                        &mut invalidations,
-                                    );
-                                }
-                            } else if let Some(code) = winit_key_code(&event) {
-                                handle_key_up(
-                                    code,
-                                    current_mods,
-                                    &mut runtime,
-                                    &pipeline,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                    &window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    &mut invalidations,
-                                );
-                            }
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        WindowEvent::WebInput(web_input) => {
-                            use fission_core::env::Clipboard as _;
-                            use fission_core::event::EditingCommand;
-                            use fission_core::{
-                                TextAffinity, TextEditCommand, TextEditSource, TextEditingValue,
-                                TextPosition, TextSelection,
-                            };
-                            use winit::event::{
-                                WebClipboardAction, WebInputEvent, WebSelectionDirection,
-                            };
-
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            let input_event = match &web_input {
-                                WebInputEvent::ContextMenuRequested { position, .. } => {
-                                    if browser_defaults.contains(BrowserDefaults::CONTEXT_MENU) {
-                                        return;
-                                    }
-                                    let point = window_physical_position_to_layout_point(
-                                        &window, *position,
-                                    );
-                                    let duplicate =
-                                        last_web_secondary_up.is_some_and(|(last_point, at)| {
-                                            at.elapsed() <= Duration::from_millis(500)
-                                                && (last_point.x - point.x).abs() <= 2.0
-                                                && (last_point.y - point.y).abs() <= 2.0
-                                        });
-                                    if duplicate {
-                                        None
-                                    } else {
-                                        Some(InputEvent::ContextMenuRequested {
-                                            point,
-                                            modifiers: current_mods,
-                                        })
-                                    }
-                                }
-                                WebInputEvent::Clipboard(event) => {
-                                    if browser_defaults.contains(BrowserDefaults::CLIPBOARD) {
-                                        return;
-                                    }
-                                    let command = match event.action {
-                                        WebClipboardAction::Copy => EditingCommand::Copy,
-                                        WebClipboardAction::Cut => EditingCommand::Cut,
-                                        WebClipboardAction::Paste => EditingCommand::Paste(
-                                            event.text.clone().unwrap_or_default(),
-                                        ),
-                                    };
-                                    if !matches!(event.action, WebClipboardAction::Paste) {
-                                        app.clipboard.set_text("");
-                                    }
-                                    Some(InputEvent::Editing(command))
-                                }
-                                WebInputEvent::TextInput(event) => {
-                                    // Composition is represented by winit's portable IME
-                                    // pre-edit events. Reconcile the complete DOM value once
-                                    // the browser reports a non-composing input transaction.
-                                    let composition_active = runtime
-                                        .runtime_state
-                                        .interaction
-                                        .focused
-                                        .and_then(|id| runtime.runtime_state.text_edit.get(id))
-                                        .is_some_and(|state| {
-                                            state.preedit.is_some()
-                                                || state.platform_composing.is_some()
-                                        });
-                                    if composition_active
-                                        || event.is_composing
-                                        || event.input_type == "insertCompositionText"
-                                    {
-                                        None
-                                    } else {
-                                        let start = TextPosition::from_utf16(
-                                            &event.value,
-                                            event.selection_start as usize,
-                                        );
-                                        let end = TextPosition::from_utf16(
-                                            &event.value,
-                                            event.selection_end as usize,
-                                        );
-                                        match (start, end) {
-                                            (Ok(start), Ok(end)) => {
-                                                let (base, extent) = match event.selection_direction
-                                                {
-                                                    WebSelectionDirection::Backward => (end, start),
-                                                    WebSelectionDirection::Forward
-                                                    | WebSelectionDirection::None => (start, end),
-                                                };
-                                                let (source, phase) =
-                                                    classify_web_text_value(&event.input_type);
-                                                Some(InputEvent::TextEdit(
-                                                    TextEditCommand::SetValue {
-                                                        value: TextEditingValue {
-                                                            text: event.value.clone(),
-                                                            selection: TextSelection {
-                                                                base,
-                                                                extent,
-                                                                affinity: TextAffinity::Downstream,
-                                                            },
-                                                            composing: None,
-                                                        },
-                                                        source,
-                                                        phase,
-                                                    },
-                                                ))
-                                            }
-                                            _ => {
-                                                eprintln!(
-                                                    "Fission ignored browser text state with invalid UTF-16 selection offsets"
-                                                );
-                                                None
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-
-                            if let (Some(input_event), Some(ir), Some(layout)) = (
-                                input_event,
-                                pipeline.prev_ir.as_ref(),
-                                pipeline.last_snapshot.as_ref(),
-                            ) {
-                                if let Err(error) = runtime.handle_input(input_event, ir, layout) {
-                                    eprintln!("Web input handling error: {error:?}");
-                                }
-                                if let WebInputEvent::Clipboard(event) = web_input {
-                                    if !matches!(event.action, WebClipboardAction::Paste) {
-                                        event.set_text(
-                                            app.clipboard.get_text().unwrap_or_default(),
-                                        );
-                                    }
-                                }
-                                invalidations.mark_build();
-                                let _ = process_pending_effects(
-                                    &mut runtime,
-                                    &effect_result_tx,
-                                    &event_proxy,
-                                    &async_registry,
-                                    &mut active_services,
-                                    &mut service_bindings,
-                                    &mut next_service_instance_id,
-                                );
-                                reset_text_input_caret(
-                                    &mut runtime,
-                                    pipeline.prev_ir.as_ref(),
-                                    &mut last_blink_toggle,
-                                );
-                                request_redraw_logged(
-                                    &window,
-                                    elwt,
-                                    &mut last_redraw_at,
-                                    min_frame,
-                                    &mut redraw_pending,
-                                    &mut frame_trace,
-                                    "web_input",
-                                );
-                            }
-                        }
-                        WindowEvent::Ime(ime) => {
-                            pending_input_at.get_or_insert_with(Instant::now);
-                            let commit_input = matches!(&ime, Ime::Commit(_));
-                            if let (Some(ir), Some(layout)) =
-                                (&pipeline.prev_ir, &pipeline.last_snapshot)
-                            {
-                                let (input_event, source) = match ime {
-                                    Ime::Commit(text) => (
-                                        Some(InputEvent::Ime(
-                                            fission_core::event::ImeEvent::Commit {
-                                                text: text.clone(),
-                                            },
-                                        )),
-                                        Some(format!("ime_commit:{}", text.chars().count())),
-                                    ),
-                                    Ime::Preedit(text, cursor) => (
-                                        Some(InputEvent::Ime(
-                                            fission_core::event::ImeEvent::Preedit {
-                                                text: text.clone(),
-                                                cursor,
-                                            },
-                                        )),
-                                        Some(format!("ime_preedit:{}", text.chars().count())),
-                                    ),
-                                    Ime::State(state) => {
-                                        let command = match ime::text_edit_command_from_ime_state(
-                                            &state,
-                                        ) {
-                                            Ok(command) => command,
-                                            Err(reason) => {
-                                                eprintln!(
-                                                    "Fission ignored invalid platform text state: {reason}"
-                                                );
-                                                return;
-                                            }
-                                        };
-                                        (
-                                            Some(InputEvent::TextEdit(command)),
-                                            Some(format!(
-                                                "ime_state:{}",
-                                                state.text.chars().count()
-                                            )),
-                                        )
-                                    }
-                                    Ime::Disabled => (
-                                        Some(InputEvent::Ime(
-                                            fission_core::event::ImeEvent::Cancel,
-                                        )),
-                                        Some("ime_cancel".to_string()),
-                                    ),
-                                    _ => (None, None),
-                                };
-
-                                if let Some(e) = input_event {
-                                    let target =
-                                        focused_text_input_id(&runtime, pipeline.prev_ir.as_ref());
-                                    let publish_app_state = commit_input
-                                        && target.is_some_and(|input_id| {
-                                            coalesced_text_input_needs_state_build(
-                                                coalesced_text_input_burst,
-                                                input_id,
-                                            )
-                                        });
-                                    let trace_seq = start_text_trace(
-                                        text_trace_enabled && target.is_some(),
-                                        &mut pending_text_traces,
-                                        &mut next_text_trace_seq,
-                                        source.unwrap_or_else(|| "ime".to_string()),
-                                        target,
-                                        presented_frames,
-                                    );
-                                    let _ = runtime.handle_input(e, ir, layout);
-                                    let patched = if commit_input {
-                                        target.and_then(|input_id| {
-                                            patch_coalesced_text_input_ir(
-                                                &runtime,
-                                                &mut pipeline,
-                                                &env,
-                                                input_id,
-                                            )
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    let coalesced_text_patched = patched.is_some();
-                                    if let Some(patched) = patched {
-                                        invalidations.merge(patched);
-                                        if commit_input {
-                                            if let Some(input_id) = target {
-                                                if publish_app_state {
-                                                    invalidations.mark_build();
-                                                    coalesced_text_state_build_pending = true;
-                                                }
-                                                coalesced_text_input_burst = Some(input_id);
-                                            }
-                                        }
-                                        coalesced_text_rebuild_deadline =
-                                            Some(Instant::now() + Duration::from_millis(100));
-                                    } else {
-                                        invalidations.mark_build();
-                                        coalesced_text_input_burst = None;
-                                        coalesced_text_state_build_pending = false;
-                                    }
-                                    mark_text_trace_handled(&mut pending_text_traces, trace_seq);
-                                    if process_pending_effects(
-                                        &mut runtime,
-                                        &effect_result_tx,
-                                        &event_proxy,
-                                        &async_registry,
-                                        &mut active_services,
-                                        &mut service_bindings,
-                                        &mut next_service_instance_id,
-                                    ) {
-                                        mark_text_trace_effects(
-                                            &mut pending_text_traces,
-                                            trace_seq,
-                                        );
-                                        if !coalesced_text_patched {
-                                            invalidations.mark_build();
-                                        }
-                                        request_redraw_logged(
+                                            PointerKind::Touch,
+                                            current_mods,
+                                            &mut runtime,
+                                            &pipeline,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
                                             &window,
                                             elwt,
                                             &mut last_redraw_at,
                                             min_frame,
                                             &mut redraw_pending,
                                             &mut frame_trace,
-                                            "ime:effects",
+                                            &mut invalidations,
+                                        );
+                                        handle_mouse_button(
+                                            point.x,
+                                            point.y,
+                                            PointerButton::Primary,
+                                            true,
+                                            pointer_id,
+                                            PointerKind::Touch,
+                                            current_mods,
+                                            &mut runtime,
+                                            &mut pipeline,
+                                            &env,
+                                            &mut coalesced_text_rebuild_deadline,
+                                            &mut pending_coalesced_text_focus_build,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            text_trace_enabled,
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            presented_frames,
+                                            &mut last_blink_toggle,
+                                            &mut frame_trace,
+                                            &mut invalidations,
                                         );
                                     }
+                                    TouchPhase::Moved => {
+                                        touch_positions.insert(touch.id, position);
+                                        handle_cursor_moved(
+                                            point.x,
+                                            point.y,
+                                            pointer_id,
+                                            PointerKind::Touch,
+                                            current_mods,
+                                            &mut runtime,
+                                            &pipeline,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                    }
+                                    TouchPhase::Ended => {
+                                        handle_mouse_button(
+                                            point.x,
+                                            point.y,
+                                            PointerButton::Primary,
+                                            false,
+                                            pointer_id,
+                                            PointerKind::Touch,
+                                            current_mods,
+                                            &mut runtime,
+                                            &mut pipeline,
+                                            &env,
+                                            &mut coalesced_text_rebuild_deadline,
+                                            &mut pending_coalesced_text_focus_build,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            text_trace_enabled,
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            presented_frames,
+                                            &mut last_blink_toggle,
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                        touch_positions.remove(&touch.id);
+                                    }
+                                    TouchPhase::Cancelled => {
+                                        handle_pointer_signal(
+                                            PointerEvent::Cancel {
+                                                pointer_id,
+                                                kind: PointerKind::Touch,
+                                                point,
+                                                modifiers: current_mods,
+                                            },
+                                            "touch_cancel",
+                                            &mut runtime,
+                                            &pipeline,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                        touch_positions.remove(&touch.id);
+                                    }
+                                }
+                            }
+                            WindowEvent::ModifiersChanged(modifiers) => {
+                                current_mods = 0;
+                                if modifiers.state().shift_key() {
+                                    current_mods |= 1;
+                                }
+                                if modifiers.state().alt_key() {
+                                    current_mods |= 2;
+                                }
+                                if modifiers.state().control_key() {
+                                    current_mods |= 4;
+                                }
+                                if modifiers.state().super_key() {
+                                    current_mods |= 8;
+                                }
+                            }
+                            WindowEvent::KeyboardInput { event, .. } => {
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                if event.state.is_pressed() {
+                                    use winit::keyboard::{Key, NamedKey};
+                                    let history_command = match &event.logical_key {
+                                        Key::Named(NamedKey::BrowserBack) => {
+                                            Some(fission_core::NavigationCommand::Back)
+                                        }
+                                        Key::Named(NamedKey::BrowserForward) => {
+                                            Some(fission_core::NavigationCommand::Forward)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(command) = history_command {
+                                        if let Err(error) = runtime.dispatch(
+                                            fission_core::NavigationRequested::new(command).into(),
+                                            WidgetId::from_u128(0),
+                                        ) {
+                                            eprintln!(
+                                            "fission-shell-winit: history key dispatch failed: {error}"
+                                        );
+                                        }
+                                        invalidations.mark_build();
+                                        request_redraw_once(window, &mut frame_trace);
+                                        redraw_pending = true;
+                                        return;
+                                    }
+                                    let key_code = winit_key_code(&event);
+
+                                    if let Some(code) = key_code {
+                                        #[cfg(target_arch = "wasm32")]
+                                        let browser_clipboard_chord = runtime
+                                            .editing_convention
+                                            .has_primary_shortcut(current_mods)
+                                            && matches!(
+                                                code,
+                                                KeyCode::Char('c' | 'C' | 'x' | 'X' | 'v' | 'V')
+                                            );
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        let browser_clipboard_chord = false;
+                                        if browser_clipboard_chord {
+                                            return;
+                                        }
+                                        handle_key_down::<S>(
+                                            code,
+                                            current_mods,
+                                            event.text.as_deref(),
+                                            &mut runtime,
+                                            &pipeline,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            text_trace_enabled,
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            presented_frames,
+                                            &mut last_blink_toggle,
+                                            app.key_handler.as_ref(),
+                                            &mut frame_trace,
+                                            &mut invalidations,
+                                        );
+                                    }
+                                } else if let Some(code) = winit_key_code(&event) {
+                                    handle_key_up(
+                                        code,
+                                        current_mods,
+                                        &mut runtime,
+                                        &pipeline,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                        &window,
+                                        elwt,
+                                        &mut last_redraw_at,
+                                        min_frame,
+                                        &mut redraw_pending,
+                                        &mut frame_trace,
+                                        &mut invalidations,
+                                    );
+                                }
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            WindowEvent::WebInput(web_input) => {
+                                use fission_core::env::Clipboard as _;
+                                use fission_core::event::EditingCommand;
+                                use fission_core::{
+                                    TextAffinity, TextEditCommand, TextEditSource,
+                                    TextEditingValue, TextPosition, TextSelection,
+                                };
+                                use winit::event::{
+                                    WebClipboardAction, WebInputEvent, WebSelectionDirection,
+                                };
+
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                let input_event = match &web_input {
+                                    WebInputEvent::ContextMenuRequested { position, .. } => {
+                                        if browser_defaults.contains(BrowserDefaults::CONTEXT_MENU)
+                                        {
+                                            return;
+                                        }
+                                        let point = window_physical_position_to_layout_point(
+                                            &window, *position,
+                                        );
+                                        let duplicate = last_web_secondary_up.is_some_and(
+                                            |(last_point, at)| {
+                                                at.elapsed() <= Duration::from_millis(500)
+                                                    && (last_point.x - point.x).abs() <= 2.0
+                                                    && (last_point.y - point.y).abs() <= 2.0
+                                            },
+                                        );
+                                        if duplicate {
+                                            None
+                                        } else {
+                                            Some(InputEvent::ContextMenuRequested {
+                                                point,
+                                                modifiers: current_mods,
+                                            })
+                                        }
+                                    }
+                                    WebInputEvent::Clipboard(event) => {
+                                        if browser_defaults.contains(BrowserDefaults::CLIPBOARD) {
+                                            return;
+                                        }
+                                        let command = match event.action {
+                                            WebClipboardAction::Copy => EditingCommand::Copy,
+                                            WebClipboardAction::Cut => EditingCommand::Cut,
+                                            WebClipboardAction::Paste => EditingCommand::Paste(
+                                                event.text.clone().unwrap_or_default(),
+                                            ),
+                                        };
+                                        if !matches!(event.action, WebClipboardAction::Paste) {
+                                            app.clipboard.set_text("");
+                                        }
+                                        Some(InputEvent::Editing(command))
+                                    }
+                                    WebInputEvent::TextInput(event) => {
+                                        // Composition is represented by winit's portable IME
+                                        // pre-edit events. Reconcile the complete DOM value once
+                                        // the browser reports a non-composing input transaction.
+                                        let composition_active = runtime
+                                            .runtime_state
+                                            .interaction
+                                            .focused
+                                            .and_then(|id| runtime.runtime_state.text_edit.get(id))
+                                            .is_some_and(|state| {
+                                                state.preedit.is_some()
+                                                    || state.platform_composing.is_some()
+                                            });
+                                        if composition_active
+                                            || event.is_composing
+                                            || event.input_type == "insertCompositionText"
+                                        {
+                                            None
+                                        } else {
+                                            let start = TextPosition::from_utf16(
+                                                &event.value,
+                                                event.selection_start as usize,
+                                            );
+                                            let end = TextPosition::from_utf16(
+                                                &event.value,
+                                                event.selection_end as usize,
+                                            );
+                                            match (start, end) {
+                                                (Ok(start), Ok(end)) => {
+                                                    let (base, extent) =
+                                                        match event.selection_direction {
+                                                            WebSelectionDirection::Backward => {
+                                                                (end, start)
+                                                            }
+                                                            WebSelectionDirection::Forward
+                                                            | WebSelectionDirection::None => {
+                                                                (start, end)
+                                                            }
+                                                        };
+                                                    let (source, phase) =
+                                                        classify_web_text_value(&event.input_type);
+                                                    Some(InputEvent::TextEdit(
+                                                        TextEditCommand::SetValue {
+                                                            value: TextEditingValue {
+                                                                text: event.value.clone(),
+                                                                selection: TextSelection {
+                                                                    base,
+                                                                    extent,
+                                                                    affinity:
+                                                                        TextAffinity::Downstream,
+                                                                },
+                                                                composing: None,
+                                                            },
+                                                            source,
+                                                            phase,
+                                                        },
+                                                    ))
+                                                }
+                                                _ => {
+                                                    eprintln!(
+                                                    "Fission ignored browser text state with invalid UTF-16 selection offsets"
+                                                );
+                                                    None
+                                                }
+                                            }
+                                        }
+                                    }
+                                };
+
+                                if let (Some(input_event), Some(ir), Some(layout)) = (
+                                    input_event,
+                                    pipeline.prev_ir.as_ref(),
+                                    pipeline.last_snapshot.as_ref(),
+                                ) {
+                                    if let Err(error) =
+                                        runtime.handle_input(input_event, ir, layout)
+                                    {
+                                        eprintln!("Web input handling error: {error:?}");
+                                    }
+                                    if let WebInputEvent::Clipboard(event) = web_input {
+                                        if !matches!(event.action, WebClipboardAction::Paste) {
+                                            event.set_text(
+                                                app.clipboard.get_text().unwrap_or_default(),
+                                            );
+                                        }
+                                    }
+                                    invalidations.mark_build();
+                                    let _ = process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    );
                                     reset_text_input_caret(
                                         &mut runtime,
                                         pipeline.prev_ir.as_ref(),
@@ -12754,17 +12925,168 @@ fission_render_vello::cpu::render_to_rgba8(
                                         min_frame,
                                         &mut redraw_pending,
                                         &mut frame_trace,
-                                        "ime",
+                                        "web_input",
                                     );
                                 }
                             }
+                            WindowEvent::Ime(ime) => {
+                                pending_input_at.get_or_insert_with(Instant::now);
+                                let commit_input = matches!(&ime, Ime::Commit(_));
+                                if let (Some(ir), Some(layout)) =
+                                    (&pipeline.prev_ir, &pipeline.last_snapshot)
+                                {
+                                    let (input_event, source) = match ime {
+                                        Ime::Commit(text) => (
+                                            Some(InputEvent::Ime(
+                                                fission_core::event::ImeEvent::Commit {
+                                                    text: text.clone(),
+                                                },
+                                            )),
+                                            Some(format!("ime_commit:{}", text.chars().count())),
+                                        ),
+                                        Ime::Preedit(text, cursor) => (
+                                            Some(InputEvent::Ime(
+                                                fission_core::event::ImeEvent::Preedit {
+                                                    text: text.clone(),
+                                                    cursor,
+                                                },
+                                            )),
+                                            Some(format!("ime_preedit:{}", text.chars().count())),
+                                        ),
+                                        Ime::State(state) => {
+                                            let command =
+                                                match ime::text_edit_command_from_ime_state(&state)
+                                                {
+                                                    Ok(command) => command,
+                                                    Err(reason) => {
+                                                        eprintln!(
+                                                    "Fission ignored invalid platform text state: {reason}"
+                                                );
+                                                        return;
+                                                    }
+                                                };
+                                            (
+                                                Some(InputEvent::TextEdit(command)),
+                                                Some(format!(
+                                                    "ime_state:{}",
+                                                    state.text.chars().count()
+                                                )),
+                                            )
+                                        }
+                                        Ime::Disabled => (
+                                            Some(InputEvent::Ime(
+                                                fission_core::event::ImeEvent::Cancel,
+                                            )),
+                                            Some("ime_cancel".to_string()),
+                                        ),
+                                        _ => (None, None),
+                                    };
+
+                                    if let Some(e) = input_event {
+                                        let target = focused_text_input_id(
+                                            &runtime,
+                                            pipeline.prev_ir.as_ref(),
+                                        );
+                                        let publish_app_state = commit_input
+                                            && target.is_some_and(|input_id| {
+                                                coalesced_text_input_needs_state_build(
+                                                    coalesced_text_input_burst,
+                                                    input_id,
+                                                )
+                                            });
+                                        let trace_seq = start_text_trace(
+                                            text_trace_enabled && target.is_some(),
+                                            &mut pending_text_traces,
+                                            &mut next_text_trace_seq,
+                                            source.unwrap_or_else(|| "ime".to_string()),
+                                            target,
+                                            presented_frames,
+                                        );
+                                        let _ = runtime.handle_input(e, ir, layout);
+                                        let patched = if commit_input {
+                                            target.and_then(|input_id| {
+                                                patch_coalesced_text_input_ir(
+                                                    &runtime,
+                                                    &mut pipeline,
+                                                    &env,
+                                                    input_id,
+                                                )
+                                            })
+                                        } else {
+                                            None
+                                        };
+                                        let coalesced_text_patched = patched.is_some();
+                                        if let Some(patched) = patched {
+                                            invalidations.merge(patched);
+                                            if commit_input {
+                                                if let Some(input_id) = target {
+                                                    if publish_app_state {
+                                                        invalidations.mark_build();
+                                                        coalesced_text_state_build_pending = true;
+                                                    }
+                                                    coalesced_text_input_burst = Some(input_id);
+                                                }
+                                            }
+                                            coalesced_text_rebuild_deadline =
+                                                Some(Instant::now() + Duration::from_millis(100));
+                                        } else {
+                                            invalidations.mark_build();
+                                            coalesced_text_input_burst = None;
+                                            coalesced_text_state_build_pending = false;
+                                        }
+                                        mark_text_trace_handled(
+                                            &mut pending_text_traces,
+                                            trace_seq,
+                                        );
+                                        if process_pending_effects(
+                                            &mut runtime,
+                                            &effect_result_tx,
+                                            &event_proxy,
+                                            &async_registry,
+                                            &mut active_services,
+                                            &mut service_bindings,
+                                            &mut next_service_instance_id,
+                                        ) {
+                                            mark_text_trace_effects(
+                                                &mut pending_text_traces,
+                                                trace_seq,
+                                            );
+                                            if !coalesced_text_patched {
+                                                invalidations.mark_build();
+                                            }
+                                            request_redraw_logged(
+                                                &window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                &mut frame_trace,
+                                                "ime:effects",
+                                            );
+                                        }
+                                        reset_text_input_caret(
+                                            &mut runtime,
+                                            pipeline.prev_ir.as_ref(),
+                                            &mut last_blink_toggle,
+                                        );
+                                        request_redraw_logged(
+                                            &window,
+                                            elwt,
+                                            &mut last_redraw_at,
+                                            min_frame,
+                                            &mut redraw_pending,
+                                            &mut frame_trace,
+                                            "ime",
+                                        );
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
-                _ => {}
-            }
-        };
+            };
 
             Ok((context_window, Box::new(event_handler), close_requested))
         };
@@ -12798,18 +13120,12 @@ fission_render_vello::cpu::render_to_rgba8(
             let root_factory = root_factory;
             let create_window_requests = dispatcher_create_window_requests;
             let shared_active_window = dispatcher_active_window;
-            let mut event_handler = move |event: Event<TestEvent>,
-                                          elwt: &EventLoopWindowTarget| {
-                match event {
-                    Event::WindowEvent {
-                        window_id,
-                        event,
-                    } => {
+            let mut event_handler =
+                move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| match event {
+                    Event::WindowEvent { window_id, event } => {
                         let close_requested = matches!(&event, WindowEvent::CloseRequested);
-                        contexts.dispatch_window_event(
-                            Event::WindowEvent { window_id, event },
-                            elwt,
-                        );
+                        contexts
+                            .dispatch_window_event(Event::WindowEvent { window_id, event }, elwt);
                         if let Ok(mut active_window) = shared_active_window.lock() {
                             *active_window = contexts.active_id();
                         }
@@ -12828,14 +13144,12 @@ fission_render_vello::cpu::render_to_rgba8(
                         if let Ok(mut active_window) = shared_active_window.lock() {
                             *active_window = contexts.active_id();
                         }
-                        let control_flow = Arc::new(Mutex::new(
-                            EventLoopControlFlowAccumulator::default(),
-                        ));
+                        let control_flow =
+                            Arc::new(Mutex::new(EventLoopControlFlowAccumulator::default()));
                         let control_flow_guard =
                             EventLoopControlFlowGuard::install(control_flow.clone());
-                        contexts.with_active_mut(|context| {
-                            (context.handler)(Event::AboutToWait, elwt)
-                        });
+                        contexts
+                            .with_active_mut(|context| (context.handler)(Event::AboutToWait, elwt));
                         contexts.for_each_inactive_mut(|_, context| {
                             (context.handler)(Event::AboutToWait, elwt)
                         });
@@ -12846,7 +13160,8 @@ fission_render_vello::cpu::render_to_rgba8(
                             .unwrap_or_default();
                         for request in requests {
                             let Some(factory) = root_factory.as_ref() else {
-                                request.complete(Err(fission_core::WindowControlError::Unsupported));
+                                request
+                                    .complete(Err(fission_core::WindowControlError::Unsupported));
                                 continue;
                             };
                             let app = factory();
@@ -12863,14 +13178,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                 Ok(window) => window,
                                 Err(error) => {
                                     eprintln!("window creation failed: {error}");
-                                    request.complete(Err(fission_core::WindowControlError::Unavailable));
+                                    request.complete(Err(
+                                        fission_core::WindowControlError::Unavailable,
+                                    ));
                                     continue;
                                 }
                             };
                             let new_window_id = new_window.id();
                             match build_context(app, new_window, false) {
                                 Ok((new_context_window, handler, close_requested)) => {
-                                    let Some(window) = new_context_window.active_window_arc() else {
+                                    let Some(window) = new_context_window.active_window_arc()
+                                    else {
                                         request.complete(Err(
                                             fission_core::WindowControlError::Unavailable,
                                         ));
@@ -12882,10 +13200,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                         close_requested,
                                     };
                                     (context.handler)(Event::Resumed, elwt);
-                                    contexts.insert(
-                                        new_window_id,
-                                        context,
-                                    );
+                                    contexts.insert(new_window_id, context);
                                     if let Ok(mut active_window) = shared_active_window.lock() {
                                         *active_window = contexts.active_id();
                                     }
@@ -12926,36 +13241,29 @@ fission_render_vello::cpu::render_to_rgba8(
                         apply_accumulated_control_flow(elwt, &control_flow);
                     }
                     Event::Resumed => {
-                        let control_flow = Arc::new(Mutex::new(
-                            EventLoopControlFlowAccumulator::default(),
-                        ));
+                        let control_flow =
+                            Arc::new(Mutex::new(EventLoopControlFlowAccumulator::default()));
                         let control_flow_guard =
                             EventLoopControlFlowGuard::install(control_flow.clone());
-                        contexts.for_each_mut(|_, context| {
-                            (context.handler)(Event::Resumed, elwt)
-                        });
+                        contexts.for_each_mut(|_, context| (context.handler)(Event::Resumed, elwt));
                         drop(control_flow_guard);
                         apply_accumulated_control_flow(elwt, &control_flow);
                     }
                     Event::Suspended => {
-                        let control_flow = Arc::new(Mutex::new(
-                            EventLoopControlFlowAccumulator::default(),
-                        ));
+                        let control_flow =
+                            Arc::new(Mutex::new(EventLoopControlFlowAccumulator::default()));
                         let control_flow_guard =
                             EventLoopControlFlowGuard::install(control_flow.clone());
-                        contexts.for_each_mut(|_, context| {
-                            (context.handler)(Event::Suspended, elwt)
-                        });
+                        contexts
+                            .for_each_mut(|_, context| (context.handler)(Event::Suspended, elwt));
                         drop(control_flow_guard);
                         apply_accumulated_control_flow(elwt, &control_flow);
                     }
-                    Event::LoopExiting => contexts.for_each_mut(|_, context| {
-                        (context.handler)(Event::LoopExiting, elwt)
-                    }),
+                    Event::LoopExiting => contexts
+                        .for_each_mut(|_, context| (context.handler)(Event::LoopExiting, elwt)),
                     Event::UserEvent(TestEvent::Wake) => {
-                        let control_flow = Arc::new(Mutex::new(
-                            EventLoopControlFlowAccumulator::default(),
-                        ));
+                        let control_flow =
+                            Arc::new(Mutex::new(EventLoopControlFlowAccumulator::default()));
                         let control_flow_guard =
                             EventLoopControlFlowGuard::install(control_flow.clone());
                         contexts.for_each_mut(|_, context| {
@@ -12970,8 +13278,7 @@ fission_render_vello::cpu::render_to_rgba8(
                     event => {
                         contexts.dispatch_active_event(event, elwt);
                     }
-                }
-            };
+                };
             #[allow(deprecated)]
             event_loop
                 .run(event_handler)

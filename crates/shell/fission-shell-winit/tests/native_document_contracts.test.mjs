@@ -16,7 +16,7 @@ test("iOS save returns a writable moved document rather than an inaccessible exp
 });
 
 test("Android print preserves the original PDF and lets the spooler apply selected pages", () => {
-  assert.match(android, /FISSION_BRIDGE_API_VERSION = 1/);
+  assert.match(android, /FISSION_BRIDGE_API_VERSION = 2/);
   assert.match(android, /public static String printPdf\(Activity activity, String pdfPath/);
   assert.match(android, /onWrite[\s\S]*PRINT_WRITER\.execute[\s\S]*new FileInputStream\(document\)/);
   assert.match(android, /onWriteFinished\(new PageRange\[\] \{ PageRange\.ALL_PAGES \}\)/);

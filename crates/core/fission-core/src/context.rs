@@ -13,6 +13,10 @@ use crate::async_runtime::{
 use crate::capability::{
     CapabilityInvocationPayload, CapabilityType, OperationCapability, OperationCapabilityInvocation,
 };
+use crate::capability::{
+    ForgetPersistentFileRequest, OpenPersistentFileRequest, PickOpenFilesRequest,
+    FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE, PICK_OPEN_FILES,
+};
 use crate::effect::{ActionInput, Effect, EffectEnvelope, RuntimeEffect, ScrollIntoViewRequest};
 use crate::platform::{
     CancelNotificationRequest, NotificationPermissionRequest, NotificationRequest,
@@ -1111,6 +1115,30 @@ pub struct FileSystemEffects<'a, 'b, S: GlobalState> {
 }
 
 impl<'a, 'b, S: GlobalState> FileSystemEffects<'a, 'b, S> {
+    /// Opens a native picker and returns selected files as streams and metadata.
+    /// Set retain_reference when the user expects the selection to be reopenable
+    /// after a later runtime session.
+    pub fn pick_open_files(self, request: PickOpenFilesRequest) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(PICK_OPEN_FILES, request)
+    }
+
+    /// Reopens a previously selected file using its opaque host-issued token.
+    pub fn open_persistent_file(
+        self,
+        request: OpenPersistentFileRequest,
+    ) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(OPEN_PERSISTENT_FILE, request)
+    }
+
+    /// Releases the host's retained permission or mapping for a file reference.
+    /// The caller should also remove its serialized copy of the token.
+    pub fn forget_persistent_file(
+        self,
+        request: ForgetPersistentFileRequest,
+    ) -> EffectBuilder<'a, 'b, S> {
+        self.effects.capability(FORGET_PERSISTENT_FILE, request)
+    }
+
     pub fn pick_directory(self, request: PickDirectoryRequest) -> EffectBuilder<'a, 'b, S> {
         self.effects.capability(PICK_DIRECTORY, request)
     }

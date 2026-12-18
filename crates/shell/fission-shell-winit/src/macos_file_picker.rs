@@ -1,9 +1,12 @@
 use fission_core::{
     Bytes, CapabilityCtx, FileSystemError, FileSystemPermission, FileWriteSource,
-    FissionDataStreamError, FissionDataStreamErrorKind, PickOpenFilesError, PickOpenFilesRequest,
-    PickOpenFilesResult, PickSaveFileRequest, PickSaveFileResult, PickedFile,
-    ReadPickedFileRequest, ReadPickedFileResult, ReleaseWritableFileRequest, SaveFileDestination,
-    WritableFileHandle, WritableFileHandleId, WritePickedFileRequest, WritePickedFileResult,
+    FissionDataStreamError, FissionDataStreamErrorKind, ForgetPersistentFileRequest,
+    OpenPersistentFileRequest, OpenPersistentFileResult, PersistentFileOperationError,
+    PersistentFileReference, PersistentFileReferenceError, PersistentFileReferenceState,
+    PickOpenFilesError, PickOpenFilesRequest, PickOpenFilesResult, PickSaveFileRequest,
+    PickSaveFileResult, PickedFile, ReadPickedFileRequest, ReadPickedFileResult,
+    ReleaseWritableFileRequest, SaveFileDestination, WritableFileHandle, WritableFileHandleId,
+    WritePickedFileRequest, WritePickedFileResult, FORGET_PERSISTENT_FILE, OPEN_PERSISTENT_FILE,
     PICK_OPEN_FILES, PICK_SAVE_FILE, READ_PICKED_FILE, RELEASE_WRITABLE_FILE, WRITE_PICKED_FILE,
 };
 use fission_shell::async_host::AsyncRegistry;
@@ -17,6 +20,7 @@ use std::io::Read;
 use std::os::raw::c_char;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
@@ -45,6 +49,16 @@ pub(crate) fn register_macos_file_picker_capabilities(async_registry: &mut Async
         |request: PickOpenFilesRequest, ctx: CapabilityCtx| async move {
             pick_open_files_with(request, &ctx, show_native_open_dialog)
         },
+    );
+    async_registry.register_operation_capability(
+        OPEN_PERSISTENT_FILE,
+        |request: OpenPersistentFileRequest, ctx: CapabilityCtx| async move {
+            open_persistent_file_with(request, &ctx)
+        },
+    );
+    async_registry.register_operation_capability(
+        FORGET_PERSISTENT_FILE,
+        |request: ForgetPersistentFileRequest, _| async move { forget_persistent_file(request) },
     );
     async_registry.register_operation_capability(
         PICK_SAVE_FILE,
@@ -178,6 +192,26 @@ fn pick_open_files_with(
     let files = inspected_files
         .into_iter()
         .map(|(file, name, content_type, byte_len)| {
+            let persistent_reference = if request.retain_reference {
+                match file
+                    .scope
+                    .as_ref()
+                    .ok_or_else(|| {
+                        PersistentFileOperationError::new(
+                            "permission_denied",
+                            "macOS did not retain the selected security-scoped URL",
+                        )
+                    })
+                    .and_then(MacosSecurityScope::persistent_reference)
+                {
+                    Ok(reference) => PersistentFileReferenceState::Available { reference },
+                    Err(error) => PersistentFileReferenceState::Unavailable {
+                        error: PersistentFileReferenceError::new(error.code, error.message),
+                    },
+                }
+            } else {
+                PersistentFileReferenceState::NotRequested
+            };
             let stream = ctx.register_data_stream(Box::pin(MacosPickedFileDataStream::new(
                 Arc::new(file),
                 chunk_size,
@@ -187,11 +221,79 @@ fn pick_open_files_with(
                 content_type,
                 byte_len: Some(byte_len),
                 stream,
+                persistent_reference,
             }
         })
         .collect();
 
     Ok(PickOpenFilesResult { files })
+}
+
+fn open_persistent_file_with(
+    request: OpenPersistentFileRequest,
+    ctx: &CapabilityCtx,
+) -> Result<OpenPersistentFileResult, PersistentFileOperationError> {
+    let file = resolve_persistent_file(&request.reference)?;
+    let access = file.scope.as_ref().map(|scope| scope.start_accessing());
+    let metadata = std::fs::metadata(&file.path).map_err(|error| {
+        PersistentFileOperationError::new(
+            macos_io_error_code(&error),
+            format!("the referenced file could not be inspected: {error}"),
+        )
+    })?;
+    drop(access);
+    if !metadata.is_file() {
+        return Err(PersistentFileOperationError::new(
+            "stale_reference",
+            "the reference no longer identifies a regular file",
+        ));
+    }
+    let name = file.name.clone();
+    let content_type = crate::file_picker::content_type_for_path(&file.path).map(str::to_string);
+    let chunk_size = request
+        .preferred_chunk_bytes
+        .filter(|bytes| *bytes > 0)
+        .map(|bytes| bytes as usize)
+        .unwrap_or(DEFAULT_FILE_STREAM_CHUNK_SIZE)
+        .min(MAX_FILE_STREAM_CHUNK_SIZE);
+    let stream = ctx.register_data_stream(Box::pin(MacosPickedFileDataStream::new(
+        Arc::new(file),
+        chunk_size,
+    )));
+    Ok(OpenPersistentFileResult {
+        name,
+        content_type,
+        byte_len: Some(metadata.len()),
+        stream,
+    })
+}
+
+fn macos_io_error_code(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "stale_reference",
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        _ => "open_failed",
+    }
+}
+
+fn forget_persistent_file(
+    request: ForgetPersistentFileRequest,
+) -> Result<(), PersistentFileOperationError> {
+    let key = macos_bookmark_key(&request.reference)?;
+    unsafe {
+        let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let key_value = ns_string(&key);
+        let _: () = msg_send![defaults, removeObjectForKey: key_value];
+        let synchronized: bool = msg_send![defaults, synchronize];
+        let _: () = msg_send![key_value, release];
+        if !synchronized {
+            return Err(PersistentFileOperationError::new(
+                "forget_failed",
+                "macOS could not confirm removal of the stored security-scoped bookmark",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn show_native_open_dialog(
@@ -388,6 +490,156 @@ impl MacosSecurityScope {
             started,
         }
     }
+
+    fn persistent_reference(
+        &self,
+    ) -> Result<PersistentFileReference, PersistentFileOperationError> {
+        let access = self.start_accessing();
+        if !access.started {
+            return Err(PersistentFileOperationError::new(
+                "permission_denied",
+                "macOS could not activate the selected file's security scope",
+            ));
+        }
+        unsafe {
+            let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
+            let result = (|| {
+                let mut error: *mut Object = ptr::null_mut();
+                let url = self.url as *mut Object;
+                let data: *mut Object = msg_send![url, bookmarkDataWithOptions: (1usize << 11) includingResourceValuesForKeys: ptr::null::<Object>() relativeToURL: ptr::null::<Object>() error: &mut error];
+                if data.is_null() {
+                    return Err(PersistentFileOperationError::new(
+                        "reference_unavailable",
+                        ns_error_description(error).unwrap_or_else(|| {
+                            "macOS could not create a security-scoped bookmark".into()
+                        }),
+                    ));
+                }
+                let length: usize = msg_send![data, length];
+                let bytes: *const u8 = msg_send![data, bytes];
+                if bytes.is_null() || length == 0 || length > MAX_BOOKMARK_BYTES {
+                    return Err(PersistentFileOperationError::new(
+                        "reference_unavailable",
+                        "macOS returned invalid security-scoped bookmark data",
+                    ));
+                }
+                let uuid: *mut Object = msg_send![class!(NSUUID), UUID];
+                let uuid_string: *mut Object = msg_send![uuid, UUIDString];
+                let uuid = ns_string_to_string(uuid_string).ok_or_else(|| {
+                    PersistentFileOperationError::new(
+                        "reference_unavailable",
+                        "macOS could not create a persistent file reference",
+                    )
+                })?;
+                let reference =
+                    PersistentFileReference::from_host_token(format!("macos-bookmark:v1:{uuid}"));
+                let key_value = ns_string(&macos_bookmark_key(&reference)?);
+                let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+                let _: () = msg_send![defaults, setObject: data forKey: key_value];
+                let synchronized: bool = msg_send![defaults, synchronize];
+                let stored: *mut Object = msg_send![defaults, dataForKey: key_value];
+                let persisted = synchronized && !stored.is_null();
+                if !persisted {
+                    let _: () = msg_send![defaults, removeObjectForKey: key_value];
+                    let _: bool = msg_send![defaults, synchronize];
+                }
+                let _: () = msg_send![key_value, release];
+                if !persisted {
+                    return Err(PersistentFileOperationError::new(
+                        "reference_unavailable",
+                        "macOS could not persist the security-scoped bookmark",
+                    ));
+                }
+                Ok(reference)
+            })();
+            if !pool.is_null() {
+                let _: () = msg_send![pool, drain];
+            }
+            result
+        }
+    }
+}
+
+const MAX_BOOKMARK_BYTES: usize = 4 * 1024 * 1024;
+
+fn macos_bookmark_key(
+    reference: &PersistentFileReference,
+) -> Result<String, PersistentFileOperationError> {
+    let uuid = reference
+        .host_token()
+        .strip_prefix("macos-bookmark:v1:")
+        .ok_or_else(|| invalid_macos_reference())?;
+    let valid_uuid = uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    if !valid_uuid {
+        return Err(invalid_macos_reference());
+    }
+    Ok(format!("fission.open-file.bookmark.macos.{uuid}"))
+}
+
+fn invalid_macos_reference() -> PersistentFileOperationError {
+    PersistentFileOperationError::new(
+        "invalid_reference",
+        "the persistent file reference is malformed or belongs to another host",
+    )
+}
+
+fn resolve_persistent_file(
+    reference: &PersistentFileReference,
+) -> Result<MacosPickedFile, PersistentFileOperationError> {
+    let key = macos_bookmark_key(reference)?;
+    unsafe {
+        let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
+        let key_value = ns_string(&key);
+        let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let data: *mut Object = msg_send![defaults, dataForKey: key_value];
+        let _: () = msg_send![key_value, release];
+        let result = if data.is_null() {
+            Err(PersistentFileOperationError::new(
+                "stale_reference",
+                "macOS no longer has the stored security-scoped bookmark",
+            ))
+        } else {
+            let mut stale = false;
+            let mut error: *mut Object = ptr::null_mut();
+            let url: *mut Object = msg_send![class!(NSURL), URLByResolvingBookmarkData: data options: (1usize << 10) relativeToURL: ptr::null::<Object>() bookmarkDataIsStale: &mut stale error: &mut error];
+            if url.is_null() {
+                Err(PersistentFileOperationError::new(
+                    "stale_reference",
+                    ns_error_description(error).unwrap_or_else(|| {
+                        "macOS could not resolve the security-scoped bookmark".into()
+                    }),
+                ))
+            } else if stale {
+                Err(PersistentFileOperationError::new(
+                    "stale_reference",
+                    "the macOS security-scoped bookmark is stale",
+                ))
+            } else {
+                selected_file(url).map_err(|error| {
+                    PersistentFileOperationError::new("permission_denied", error.message)
+                })
+            }
+        };
+        if !pool.is_null() {
+            let _: () = msg_send![pool, drain];
+        }
+        result
+    }
+}
+
+unsafe fn ns_error_description(error: *mut Object) -> Option<String> {
+    if error.is_null() {
+        return None;
+    }
+    let description: *mut Object = msg_send![error, localizedDescription];
+    ns_string_to_string(description)
 }
 
 struct MacosSecurityAccess {
