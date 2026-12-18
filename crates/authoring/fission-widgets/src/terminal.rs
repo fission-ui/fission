@@ -32,9 +32,11 @@ const DEFAULT_FONT_SIZE: f32 = 13.0;
 const DEFAULT_LINE_HEIGHT: f32 = 18.0;
 const DEFAULT_PADDING_X: f32 = 10.0;
 const DEFAULT_PADDING_Y: f32 = 8.0;
-const MIN_COLS: usize = 20;
-const MIN_ROWS: usize = 4;
 const READ_BUF_SIZE: usize = 4096;
+
+#[path = "terminal/metrics.rs"]
+mod metrics;
+use metrics::{estimated_cell_width, terminal_cell_width, terminal_grid_size, terminal_text_style};
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -181,19 +183,39 @@ impl TerminalView {
         self.autofocus = autofocus;
         self
     }
+
+    /// Returns the terminal grid for this view's dimensions and text style.
+    ///
+    /// Use this when an application needs cell coordinates that must match the
+    /// terminal's rendered and PTY grid (for example, selecting all visible
+    /// cells). The active text measurer resolves the same monospace family used
+    /// to paint terminal rows. If the environment has no text measurer, Fission
+    /// falls back to a conventional monospace-width estimate.
+    pub fn grid_size(&self, env: &fission_core::Env) -> (usize, usize) {
+        let cell_width = terminal_cell_width(env, self.font_size);
+        self.grid_size_with_cell_width(cell_width)
+    }
+
+    fn grid_size_with_cell_width(&self, cell_width: f32) -> (usize, usize) {
+        terminal_grid_size(
+            self.viewport_width,
+            self.viewport_height,
+            self.line_height,
+            self.padding_x,
+            self.padding_y,
+            cell_width,
+        )
+    }
 }
 
 impl From<TerminalView> for Widget {
     fn from(component: TerminalView) -> Self {
         let this = &component;
-
-        this.session.resize_for_viewport(
-            this.viewport_width,
-            this.viewport_height,
-            this.font_size,
-            this.line_height,
-        );
         let (_, view) = fission_core::build::current::<()>();
+        let cell_width = terminal_cell_width(view.env(), this.font_size);
+        let (cols, rows) = this.grid_size_with_cell_width(cell_width);
+        this.session
+            .resize_to_grid(cols, rows, this.viewport_width, this.viewport_height);
         let mut snapshot = this.session.snapshot();
         themed_palette(&mut snapshot.palette, &view.env().theme);
         let render_node = Arc::new(TerminalRenderNode::new(
@@ -203,6 +225,7 @@ impl From<TerminalView> for Widget {
             this.viewport_height,
             this.font_size,
             this.line_height,
+            cell_width,
             this.padding_x,
             this.padding_y,
             this.autofocus,
@@ -509,6 +532,7 @@ impl TerminalRenderNode {
         viewport_height: f32,
         font_size: f32,
         line_height: f32,
+        cell_width: f32,
         padding_x: f32,
         padding_y: f32,
         autofocus: bool,
@@ -520,7 +544,7 @@ impl TerminalRenderNode {
             viewport_height,
             font_size,
             line_height,
-            char_width: font_size * 0.6,
+            char_width: cell_width,
             padding_x,
             padding_y,
             autofocus,
@@ -699,19 +723,11 @@ impl LowerWidget for TerminalRenderNode {
         let text_width = outer_width - self.padding_x * 2.0;
         // The caret and selection advance in cells, including across ANSI
         // colour changes. Use the same monospace family on every run.
-        let base = TextStyle {
-            font_size: self.font_size,
-            font_family: Some(cx.env().theme.tokens.typography.font_family_mono.clone()),
-            color: to_ir_color(self.snapshot.palette.foreground),
-            underline: false,
-            locale: None,
-            font_weight: 400,
-            font_style: fission_ir::op::FontStyle::Normal,
-            line_height: None,
-            letter_spacing: 0.0,
-            background_color: None,
-            typography: Default::default(),
-        };
+        let base = terminal_text_style(
+            self.font_size,
+            cx.env().theme.tokens.typography.font_family_mono.clone(),
+            to_ir_color(self.snapshot.palette.foreground),
+        );
         for (row_idx, line) in self.snapshot.lines.iter().enumerate() {
             let row_paint = IrBuilder::new(
                 cx.next_node_id(),
@@ -1408,6 +1424,10 @@ impl TerminalSession {
         }
     }
 
+    /// Resizes the PTY and terminal model using a conventional monospace cell
+    /// width estimate. Composed [`TerminalView`]s use their environment's actual
+    /// text measurer instead; applications that need matching cell coordinates
+    /// should use [`TerminalView::grid_size`].
     pub fn resize_for_viewport(
         &self,
         viewport_width: f32,
@@ -1415,14 +1435,18 @@ impl TerminalSession {
         font_size: f32,
         line_height: f32,
     ) {
-        let char_width = (font_size * 0.6).max(1.0);
-        let cols = ((viewport_width - DEFAULT_PADDING_X * 2.0) / char_width)
-            .floor()
-            .max(MIN_COLS as f32) as usize;
-        let rows = ((viewport_height - DEFAULT_PADDING_Y * 2.0) / line_height)
-            .floor()
-            .max(MIN_ROWS as f32) as usize;
+        let (cols, rows) = terminal_grid_size(
+            viewport_width,
+            viewport_height,
+            line_height,
+            DEFAULT_PADDING_X,
+            DEFAULT_PADDING_Y,
+            estimated_cell_width(font_size),
+        );
+        self.resize_to_grid(cols, rows, viewport_width, viewport_height);
+    }
 
+    fn resize_to_grid(&self, cols: usize, rows: usize, viewport_width: f32, viewport_height: f32) {
         let prev_cols = self.inner.cols.load(Ordering::Relaxed);
         let prev_rows = self.inner.rows.load(Ordering::Relaxed);
         if prev_cols == cols && prev_rows == rows {
@@ -1710,6 +1734,10 @@ mod keyboard_tests;
 #[cfg(all(test, unix))]
 #[path = "terminal/pointer_tests.rs"]
 mod pointer_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal/metrics_tests.rs"]
+mod metrics_tests;
 
 #[cfg(test)]
 mod tests {

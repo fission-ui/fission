@@ -25,7 +25,16 @@ fn test_render_node(mouse_grabbed: bool) -> TerminalRenderNode {
         alt_screen_active: false,
     };
     TerminalRenderNode::new(
-        session, snapshot, 800.0, 480.0, 13.0, 18.0, 10.0, 8.0, false,
+        session,
+        snapshot,
+        800.0,
+        480.0,
+        13.0,
+        18.0,
+        estimated_cell_width(13.0),
+        10.0,
+        8.0,
+        false,
     )
 }
 

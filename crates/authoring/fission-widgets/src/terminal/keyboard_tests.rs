@@ -165,6 +165,7 @@ fn terminal_with_recorded_input() -> (TerminalRenderNode, Receiver<Vec<u8>>) {
         125.0,
         DEFAULT_FONT_SIZE,
         DEFAULT_LINE_HEIGHT,
+        estimated_cell_width(DEFAULT_FONT_SIZE),
         DEFAULT_PADDING_X,
         DEFAULT_PADDING_Y,
         false,
