@@ -2,8 +2,8 @@ mod nested_scroll;
 
 use super::*;
 use crate::semantic_records::{
-    SemanticRecord, WebTextSemanticChild, collect_semantic_records_with_runtime,
-    web_text_semantic_children, web_text_semantic_role,
+    collect_semantic_records_with_runtime, web_text_semantic_children, web_text_semantic_role,
+    SemanticRecord, WebTextSemanticChild,
 };
 
 #[derive(Debug, Default)]
@@ -229,7 +229,7 @@ fn get_tree_keeps_button_selection_independent_of_scroll_clipping() {
     use crate::live_test_interaction::{build_get_tree_response, clipped_visible_rect_for_node};
     use crate::semantic_records::bounds_from_rect;
     use fission_core::ui::{Button, Column, Container, Scroll};
-    use fission_core::{Env, internal};
+    use fission_core::{internal, Env};
     use fission_test_driver::VisibilityState::{FullyVisible, Hidden, PartiallyVisible};
 
     let scroll = WidgetId::explicit("choices");
@@ -602,7 +602,7 @@ fn web_accessibility_projection_keeps_grid_structure_and_active_cell() {
 #[test]
 fn web_canvas_owns_rows_from_only_the_first_grid_with_a_valid_active_cell() {
     use crate::semantic_records::{
-        WebCanvasAccessibilityAttributes, WebGridSemanticNode, web_grid_canvas_semantics,
+        web_grid_canvas_semantics, WebCanvasAccessibilityAttributes, WebGridSemanticNode,
     };
 
     let node = |dom_id: &str,
@@ -1515,13 +1515,11 @@ fn live_test_fill_text_rejects_noneditable_combobox() {
         focused_text_input_id(&runtime, pipeline.prev_ir.as_ref()),
         None
     );
-    assert!(
-        runtime
-            .get_global_state::<LiveTextState>()
-            .expect("live text state")
-            .edit
-            .is_none()
-    );
+    assert!(runtime
+        .get_global_state::<LiveTextState>()
+        .expect("live text state")
+        .edit
+        .is_none());
 }
 
 #[test]
@@ -1542,13 +1540,11 @@ fn live_test_fill_text_fails_when_text_input_has_no_input_action() {
         }
         other => panic!("expected selector error, got {other:?}"),
     }
-    assert!(
-        runtime
-            .get_global_state::<LiveTextState>()
-            .expect("live text state")
-            .edit
-            .is_none()
-    );
+    assert!(runtime
+        .get_global_state::<LiveTextState>()
+        .expect("live text state")
+        .edit
+        .is_none());
     assert!(runtime.runtime_state.text_edit.get(target).is_none());
 }
 
@@ -1572,13 +1568,11 @@ fn live_test_fill_text_fails_and_restores_editor_state_on_dispatch_error() {
         response,
         fission_test_driver::TestResponse::SelectorError { .. }
     ));
-    assert!(
-        runtime
-            .get_global_state::<LiveTextState>()
-            .expect("live text state")
-            .edit
-            .is_none()
-    );
+    assert!(runtime
+        .get_global_state::<LiveTextState>()
+        .expect("live text state")
+        .edit
+        .is_none());
     let editor = runtime
         .runtime_state
         .text_edit
