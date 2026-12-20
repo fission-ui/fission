@@ -157,6 +157,7 @@ fn release_web_wake_gate_after_event_cycle(
 use pollster::block_on;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+mod frame_hook;
 mod gpu_context;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod incoming_files;
@@ -3645,6 +3646,7 @@ where
     key_handler: Option<KeyHandler<S>>,
     macos_option_shortcuts: bool,
     frame_hook: Option<FrameHook<S>>,
+    frame_hook_interval: Duration,
     presented_frame_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     native_surface_handlers: NativeSurfaceRegistry,
     title: String,
@@ -3745,6 +3747,7 @@ where
             key_handler: None,
             macos_option_shortcuts: false,
             frame_hook: None,
+            frame_hook_interval: frame_hook::DEFAULT_INTERVAL,
             presented_frame_hook: None,
             native_surface_handlers: NativeSurfaceRegistry::default(),
             title: "Fission".into(),
@@ -3958,6 +3961,17 @@ where
         F: Fn(&mut S) -> bool + Send + Sync + 'static,
     {
         self.frame_hook = Some(Arc::new(f));
+        self
+    }
+
+    /// Sets the maximum idle time between calls to [`Self::with_frame_hook`].
+    ///
+    /// The default is two seconds. Shorter intervals make background updates
+    /// more responsive but wake the native event loop more often. Values below
+    /// one millisecond are clamped to one millisecond to avoid a busy loop.
+    /// An interval too large for the platform clock uses the default instead.
+    pub fn with_frame_hook_poll_interval(mut self, interval: Duration) -> Self {
+        self.frame_hook_interval = interval;
         self
     }
 
@@ -7742,14 +7756,12 @@ where
                         let image_cache_pending = fission_render_vello::image_cache_has_pending();
 
                         // When a frame_hook is registered, ensure the event loop
-                        // wakes at least every 2 seconds so the hook fires even
-                        // when no user input or animation is happening (e.g. for
-                        // asynchronous LSP diagnostics).
-                        let frame_hook_wake_at = if app.frame_hook.is_some() {
-                            Some(now + Duration::from_secs(2))
-                        } else {
-                            None
-                        };
+                        // wakes at its configured poll interval so the hook fires
+                        // even when no user input or animation is happening.
+                        let frame_hook_wake_at = frame_hook::wake_at(
+                            now,
+                            app.frame_hook.as_ref().map(|_| app.frame_hook_interval),
+                        );
 
                         let current_runtime_time = runtime.clock().current_time();
                         let long_press_wake_at =
@@ -7969,9 +7981,11 @@ where
                                 frame_trace.wait_for_redraw_or_deadline(wake_at),
                             );
                         } else if image_cache_pending {
-                            let wake_at = earliest_wake_at(
-                                now + Duration::from_millis(50),
-                                [long_press_wake_at, timer_wake_at],
+                            let wake_at = frame_hook::image_poll_wake_at(
+                                now,
+                                frame_hook_wake_at,
+                                long_press_wake_at,
+                                timer_wake_at,
                             );
                             request_event_loop_control_flow(
                                 elwt,
