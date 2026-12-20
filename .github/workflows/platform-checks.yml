@@ -180,6 +180,30 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check both SQLite fixtures use the same wasm-bindgen schema
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import tomllib
+          from pathlib import Path
+
+          def bindgen_version(lock):
+              packages = tomllib.loads(lock.read_text())["package"]
+              versions = [p["version"] for p in packages if p["name"] == "wasm-bindgen"]
+              if len(versions) != 1:
+                  raise SystemExit(f"{lock}: expected one wasm-bindgen version, found {versions}")
+              return versions[0]
+
+          fixture = Path("crates/core/fission-store-sqlite/tests/fixtures/duplicate-source-link")
+          workspace = bindgen_version(Path("Cargo.lock"))
+          standalone = bindgen_version(fixture / "Cargo.lock")
+          if standalone != workspace:
+              raise SystemExit(
+                  f"wasm-bindgen mismatch: workspace {workspace}, fixture {standalone}. "
+                  f"Refresh the fixture lock as described in {fixture}/README.md"
+              )
+          print(f"SQLITE_BINDGEN_VERSION={workspace}")
+          PY
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -242,8 +266,7 @@ jobs:
 
       - name: Package Rust Web SQLite cancellation fixture
         run: |
-          bindgen_version=$(python3 -c 'import tomllib; data=tomllib.load(open("Cargo.lock", "rb")); print(next(p["version"] for p in data["package"] if p["name"] == "wasm-bindgen"))')
-          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked
+          cargo install wasm-bindgen-cli --version "$SQLITE_BINDGEN_VERSION" --locked
           cargo build --locked -p fission-store-sqlite --features web --example web_transaction_cancellation --target wasm32-unknown-unknown
           wasm-bindgen "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/examples/web_transaction_cancellation.wasm" \
             --target web --out-dir crates/core/fission-store-sqlite/tests/web/pkg
