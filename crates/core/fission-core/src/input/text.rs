@@ -343,11 +343,6 @@ impl TextInputController {
                                     if let Some(scroll_geom) =
                                         ctx.layout.get_node_geometry(scroll_id)
                                     {
-                                        if matches!(button, crate::event::PointerButton::Primary) {
-                                            ctx.interaction.pressed.clear();
-                                            ctx.interaction.set_pressed(focused_id, true);
-                                            ctx.interaction.last_down_point = Some(*point);
-                                        }
                                         let value = sem.value.as_deref().unwrap_or("");
                                         let display_value =
                                             Self::display_value_for_metrics(ctx, focused_id, value);
@@ -356,15 +351,45 @@ impl TextInputController {
                                         } else {
                                             display_value.clone()
                                         };
+                                        let local_point = Self::text_local_point_from_screen(
+                                            ctx,
+                                            scroll_id,
+                                            scroll_direction,
+                                            scroll_geom,
+                                            *point,
+                                        );
+                                        let source_value = ctx
+                                            .text_edit
+                                            .get(focused_id)
+                                            .map(|state| state.committed_text())
+                                            .unwrap_or_else(|| value.to_owned());
+                                        if matches!(button, crate::event::PointerButton::Primary)
+                                            && !sem.masked
+                                            && Self::runtime_config(ctx, focused_id)
+                                                .is_some_and(|config| config.editor.is_some())
+                                        {
+                                            if let Some(fold) = Self::folded_placeholder_at_point(
+                                                ctx,
+                                                focused_id,
+                                                &source_value,
+                                                local_point,
+                                            ) {
+                                                self.expand_editor_fold_from_pointer(
+                                                    ctx,
+                                                    focused_id,
+                                                    sem,
+                                                    &fold.identifier,
+                                                );
+                                                return true;
+                                            }
+                                        }
+                                        if matches!(button, crate::event::PointerButton::Primary) {
+                                            ctx.interaction.pressed.clear();
+                                            ctx.interaction.set_pressed(focused_id, true);
+                                            ctx.interaction.last_down_point = Some(*point);
+                                        }
 
                                         let caret = if let Some(measurer) = ctx.measurer {
-                                            let local_point = Self::text_local_point_from_screen(
-                                                ctx,
-                                                scroll_id,
-                                                scroll_direction,
-                                                scroll_geom,
-                                                *point,
-                                            );
                                             if trace_pointer {
                                                 eprintln!(
                                                     "[fission-layout] text_input_pointer_local node={} scroll_origin=({:.1},{:.1}) scroll_offset={:.1} local=({:.1},{:.1})",
@@ -377,7 +402,7 @@ impl TextInputController {
                                                 );
                                             }
 
-                                            let masked_caret = Self::hit_test_text(
+                                            let display_caret = Self::hit_test_text(
                                                 measurer,
                                                 ctx.layout,
                                                 ctx.ir,
@@ -389,50 +414,91 @@ impl TextInputController {
                                                 local_point.x,
                                                 local_point.y,
                                             );
-                                            if sem.masked {
+                                            let display_caret = if sem.masked {
                                                 Self::source_byte_offset_from_masked(
                                                     &display_value,
                                                     &metric_text,
-                                                    masked_caret,
+                                                    display_caret,
                                                 )
                                             } else {
-                                                masked_caret
+                                                display_caret
+                                            };
+                                            if sem.masked {
+                                                display_caret
+                                            } else {
+                                                Self::display_offset_to_source(
+                                                    ctx,
+                                                    focused_id,
+                                                    &source_value,
+                                                    display_caret,
+                                                    crate::TextAffinity::Downstream,
+                                                )
                                             }
                                         } else {
                                             let font_size =
                                                 Self::extract_font_size(ctx.ir, focused_id)
                                                     .unwrap_or(13.0);
-                                            Self::caret_from_point_in_text_fallback(
-                                                &display_value,
-                                                font_size,
-                                                scroll_geom.rect.origin.x,
-                                                scroll_geom.rect.size.width,
-                                                scroll_geom.content_size.width,
-                                                ctx.scroll.get_offset(scroll_id),
-                                                point.x,
-                                            )
+                                            let display_caret =
+                                                Self::caret_from_point_in_text_fallback(
+                                                    &display_value,
+                                                    font_size,
+                                                    scroll_geom.rect.origin.x,
+                                                    scroll_geom.rect.size.width,
+                                                    scroll_geom.content_size.width,
+                                                    ctx.scroll.get_offset(scroll_id),
+                                                    point.x,
+                                                );
+                                            if sem.masked {
+                                                Self::source_byte_offset_from_masked(
+                                                    &display_value,
+                                                    &metric_text,
+                                                    display_caret,
+                                                )
+                                            } else {
+                                                Self::display_offset_to_source(
+                                                    ctx,
+                                                    focused_id,
+                                                    &source_value,
+                                                    display_caret,
+                                                    crate::TextAffinity::Downstream,
+                                                )
+                                            }
                                         };
                                         if trace_pointer && ctx.measurer.is_none() {
                                             eprintln!(
                                                 "[fission-layout] text_input_pointer_caret path=no_measurer_fallback caret={caret} point=({:.1},{:.1})",
-                                                point.x,
-                                                point.y,
+                                                point.x, point.y,
                                             );
                                         }
-                                        let anchor = {
-                                            let st = ctx.text_edit.get_mut_or_default(focused_id);
-                                            st.caret = caret;
-                                            if !Self::has_shift(*modifiers) {
-                                                st.anchor = caret;
-                                            }
-                                            st.anchor
-                                        };
-                                        Self::dispatch_cursor_change(
-                                            ctx, sem, focused_id, caret, anchor,
-                                        );
-                                        Self::sync_text_input_affordances(
-                                            ctx, focused_id, sem, value, false, None,
-                                        );
+                                        let editor_enabled = Self::runtime_config(ctx, focused_id)
+                                            .is_some_and(|config| config.editor.is_some());
+                                        if editor_enabled {
+                                            let _ = self.set_editor_pointer_selection(
+                                                ctx,
+                                                focused_id,
+                                                sem,
+                                                caret,
+                                                Self::has_shift(*modifiers),
+                                                !Self::has_shift(*modifiers)
+                                                    && Self::has_alt(*modifiers),
+                                            );
+                                        } else {
+                                            let anchor = {
+                                                let st =
+                                                    ctx.text_edit.get_mut_or_default(focused_id);
+                                                st.caret = caret;
+                                                if !Self::has_shift(*modifiers) {
+                                                    st.anchor = caret;
+                                                }
+                                                st.anchor
+                                            };
+                                            Self::dispatch_cursor_change(
+                                                ctx, sem, focused_id, caret, anchor,
+                                            );
+                                            Self::sync_text_input_affordances(
+                                                ctx, focused_id, sem, value, false, None,
+                                            );
+                                        }
                                         if matches!(kind, crate::event::PointerKind::Mouse)
                                             && matches!(
                                                 button,
@@ -473,6 +539,11 @@ impl TextInputController {
                                             let display_value = Self::display_value_for_metrics(
                                                 ctx, focused_id, value,
                                             );
+                                            let source_value = ctx
+                                                .text_edit
+                                                .get(focused_id)
+                                                .map(|state| state.committed_text())
+                                                .unwrap_or_else(|| value.to_owned());
                                             let metric_text = if sem.masked {
                                                 Self::mask_text_for_metrics(&display_value)
                                             } else {
@@ -487,7 +558,7 @@ impl TextInputController {
                                                         scroll_geom,
                                                         *point,
                                                     );
-                                                let masked_caret = Self::hit_test_text(
+                                                let display_caret = Self::hit_test_text(
                                                     measurer,
                                                     ctx.layout,
                                                     ctx.ir,
@@ -499,19 +570,72 @@ impl TextInputController {
                                                     local_point.x,
                                                     local_point.y,
                                                 );
+                                                let display_caret = if sem.masked {
+                                                    Self::source_byte_offset_from_masked(
+                                                        &display_value,
+                                                        &metric_text,
+                                                        display_caret,
+                                                    )
+                                                } else {
+                                                    display_caret
+                                                };
+                                                if sem.masked {
+                                                    display_caret
+                                                } else {
+                                                    Self::display_offset_to_source(
+                                                        ctx,
+                                                        focused_id,
+                                                        &source_value,
+                                                        display_caret,
+                                                        crate::TextAffinity::Downstream,
+                                                    )
+                                                }
+                                            } else {
+                                                let font_size =
+                                                    Self::extract_font_size(ctx.ir, focused_id)
+                                                        .unwrap_or(13.0);
+                                                let display_caret =
+                                                    Self::caret_from_point_in_text_fallback(
+                                                        &display_value,
+                                                        font_size,
+                                                        scroll_geom.rect.origin.x,
+                                                        scroll_geom.rect.size.width,
+                                                        scroll_geom.content_size.width,
+                                                        ctx.scroll.get_offset(scroll_id),
+                                                        point.x,
+                                                    );
                                                 if sem.masked {
                                                     Self::source_byte_offset_from_masked(
                                                         &display_value,
                                                         &metric_text,
-                                                        masked_caret,
+                                                        display_caret,
                                                     )
                                                 } else {
-                                                    masked_caret
+                                                    Self::display_offset_to_source(
+                                                        ctx,
+                                                        focused_id,
+                                                        &source_value,
+                                                        display_caret,
+                                                        crate::TextAffinity::Downstream,
+                                                    )
                                                 }
-                                            } else {
-                                                0
                                             };
-                                            let (caret, anchor) = {
+                                            let editor_enabled =
+                                                Self::runtime_config(ctx, focused_id)
+                                                    .is_some_and(|config| config.editor.is_some());
+                                            let (caret, anchor) = if editor_enabled {
+                                                let _ = self.set_editor_handle_selection(
+                                                    ctx,
+                                                    focused_id,
+                                                    sem,
+                                                    active_handle,
+                                                    new_caret,
+                                                );
+                                                ctx.text_edit
+                                                    .get(focused_id)
+                                                    .map(|state| (state.caret, state.anchor))
+                                                    .unwrap_or((new_caret, new_caret))
+                                            } else {
                                                 let st =
                                                     ctx.text_edit.get_mut_or_default(focused_id);
                                                 match active_handle {
@@ -580,6 +704,11 @@ impl TextInputController {
                                                 let display_value = Self::display_value_for_metrics(
                                                     ctx, focused_id, value,
                                                 );
+                                                let source_value = ctx
+                                                    .text_edit
+                                                    .get(focused_id)
+                                                    .map(|state| state.committed_text())
+                                                    .unwrap_or_else(|| value.to_owned());
                                                 let metric_text = if sem.masked {
                                                     Self::mask_text_for_metrics(&display_value)
                                                 } else {
@@ -596,7 +725,7 @@ impl TextInputController {
                                                             *point,
                                                         );
 
-                                                    let masked_caret = Self::hit_test_text(
+                                                    let display_caret = Self::hit_test_text(
                                                         measurer,
                                                         ctx.layout,
                                                         ctx.ir,
@@ -608,33 +737,77 @@ impl TextInputController {
                                                         local_point.x,
                                                         local_point.y,
                                                     );
-                                                    if sem.masked {
+                                                    let display_caret = if sem.masked {
                                                         Self::source_byte_offset_from_masked(
                                                             &display_value,
                                                             &metric_text,
-                                                            masked_caret,
+                                                            display_caret,
                                                         )
                                                     } else {
-                                                        masked_caret
+                                                        display_caret
+                                                    };
+                                                    if sem.masked {
+                                                        display_caret
+                                                    } else {
+                                                        Self::display_offset_to_source(
+                                                            ctx,
+                                                            focused_id,
+                                                            &source_value,
+                                                            display_caret,
+                                                            crate::TextAffinity::Downstream,
+                                                        )
                                                     }
                                                 } else {
                                                     let font_size =
                                                         Self::extract_font_size(ctx.ir, focused_id)
                                                             .unwrap_or(13.0);
-                                                    Self::caret_from_point_in_text_fallback(
-                                                        &display_value,
-                                                        font_size,
-                                                        scroll_geom.rect.origin.x,
-                                                        scroll_geom.rect.size.width,
-                                                        scroll_geom.content_size.width,
-                                                        ctx.scroll.get_offset(scroll_id),
-                                                        point.x,
-                                                    )
+                                                    let display_caret =
+                                                        Self::caret_from_point_in_text_fallback(
+                                                            &display_value,
+                                                            font_size,
+                                                            scroll_geom.rect.origin.x,
+                                                            scroll_geom.rect.size.width,
+                                                            scroll_geom.content_size.width,
+                                                            ctx.scroll.get_offset(scroll_id),
+                                                            point.x,
+                                                        );
+                                                    if sem.masked {
+                                                        Self::source_byte_offset_from_masked(
+                                                            &display_value,
+                                                            &metric_text,
+                                                            display_caret,
+                                                        )
+                                                    } else {
+                                                        Self::display_offset_to_source(
+                                                            ctx,
+                                                            focused_id,
+                                                            &source_value,
+                                                            display_caret,
+                                                            crate::TextAffinity::Downstream,
+                                                        )
+                                                    }
                                                 };
-                                                let st =
-                                                    ctx.text_edit.get_mut_or_default(focused_id);
-                                                st.caret = new_caret;
-                                                let current_anchor = st.anchor;
+                                                let editor_enabled =
+                                                    Self::runtime_config(ctx, focused_id)
+                                                        .is_some_and(|config| {
+                                                            config.editor.is_some()
+                                                        });
+                                                let current_anchor = if editor_enabled {
+                                                    let _ = self.set_editor_pointer_selection(
+                                                        ctx, focused_id, sem, new_caret, true,
+                                                        false,
+                                                    );
+                                                    ctx.text_edit
+                                                        .get(focused_id)
+                                                        .map(|state| state.anchor)
+                                                        .unwrap_or(new_caret)
+                                                } else {
+                                                    let st = ctx
+                                                        .text_edit
+                                                        .get_mut_or_default(focused_id);
+                                                    st.caret = new_caret;
+                                                    st.anchor
+                                                };
                                                 Self::auto_scroll_textinput(ctx, focused_id);
                                                 Self::dispatch_cursor_change(
                                                     ctx,
@@ -767,6 +940,11 @@ impl TextInputController {
             focused_id,
             semantics.value.as_deref().unwrap_or_default(),
         );
+        if let Some(handled) =
+            self.handle_editor_text_edit_command(ctx, focused_id, &semantics, &command)
+        {
+            return handled;
+        }
         let runtime = Self::runtime_config(ctx, focused_id);
         let old_value = ctx.text_edit.get_mut_or_default(focused_id).editing_value();
         let mut formatters = semantics.input_formatters.clone();
@@ -873,9 +1051,28 @@ impl TextInputController {
                     self.dispatch_edit_result(ctx, &semantics, focused_id, result);
             }
             _ => {
+                let previous_folds = ctx
+                    .text_edit
+                    .get(focused_id)
+                    .filter(|state| !state.editor.folds.is_empty())
+                    .map(|state| state.editor.folds.clone());
+                let previous_editor_selections = ctx
+                    .text_edit
+                    .get(focused_id)
+                    .and_then(|state| state.editor.selection_set.clone());
                 ctx.text_edit
                     .get_mut_or_default(focused_id)
                     .apply_editing_value(result.new_value.clone());
+                if let Some(previous) = previous_folds {
+                    Self::dispatch_fold_changes(ctx, focused_id, &previous);
+                }
+                let next_editor_selections = ctx
+                    .text_edit
+                    .get(focused_id)
+                    .and_then(|state| state.editor.selection_set.clone());
+                if previous_editor_selections != next_editor_selections {
+                    Self::dispatch_editor_selection_change(ctx, focused_id, result.source);
+                }
                 if text_changed || result.phase == crate::TextEditPhase::CompositionCommitted {
                     auto_scroll_was_run =
                         self.dispatch_edit_result(ctx, &semantics, focused_id, result);
@@ -902,6 +1099,19 @@ impl TextInputController {
         };
         if semantics.disabled {
             return false;
+        }
+
+        if Self::runtime_config(ctx, focused_id).is_some_and(|config| config.editor.is_some()) {
+            Self::sync_runtime_state(
+                ctx,
+                focused_id,
+                semantics.value.as_deref().unwrap_or_default(),
+            );
+        }
+        if let Some(handled) =
+            self.handle_editor_editing_command(ctx, focused_id, &semantics, command)
+        {
+            return handled;
         }
 
         let (value, caret, anchor) =
@@ -1139,6 +1349,15 @@ impl TextInputController {
 
     fn sync_runtime_state(ctx: &mut ControllerContext, focused_id: WidgetId, semantic_value: &str) {
         let runtime = Self::runtime_config(ctx, focused_id);
+        let previous_buffer = runtime
+            .as_ref()
+            .and_then(|config| config.editor.as_ref())
+            .and_then(|_| ctx.text_edit.get(focused_id))
+            .map(|state| state.committed_text());
+        let previous_pending_sync = ctx
+            .text_edit
+            .get(focused_id)
+            .is_some_and(|state| state.pending_model_sync);
         let masked =
             Self::text_input_semantics(ctx, focused_id).is_some_and(|semantics| semantics.masked);
         if let Some((_, render_object)) = Self::custom_text_input_render_object(ctx.ir, focused_id)
@@ -1156,6 +1375,15 @@ impl TextInputController {
                     masked,
                 );
                 ctx.text_edit.sync_from_editing_value(focused_id, &value);
+                if let Some(editor) = runtime.as_ref().and_then(|config| config.editor.as_ref()) {
+                    let state = ctx.text_edit.get_mut_or_default(focused_id);
+                    let external_replacement = !previous_pending_sync
+                        && previous_buffer
+                            .as_deref()
+                            .is_some_and(|previous| previous != value.text)
+                        && state.committed_text() == value.text;
+                    state.sync_editor_config(editor, external_replacement);
+                }
                 return;
             }
         }
@@ -1170,6 +1398,15 @@ impl TextInputController {
                 .and_then(|cfg| cfg.undo_controller.as_ref().map(|undo| undo.capacity)),
             masked,
         );
+        if let Some(editor) = runtime.as_ref().and_then(|config| config.editor.as_ref()) {
+            let state = ctx.text_edit.get_mut_or_default(focused_id);
+            let external_replacement = !previous_pending_sync
+                && previous_buffer
+                    .as_deref()
+                    .is_some_and(|previous| previous != semantic_value)
+                && state.committed_text() == semantic_value;
+            state.sync_editor_config(editor, external_replacement);
+        }
     }
 
     fn persist_runtime_state(ctx: &mut ControllerContext, focused_id: WidgetId) {
@@ -1686,6 +1923,7 @@ impl TextInputController {
     }
 }
 
+mod editor;
 mod geometry;
 mod ime;
 mod keyboard;
@@ -1693,153 +1931,4 @@ mod pointer_hover;
 pub use geometry::caret_from_point_in_text;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::env::{
-        ContextMenuState, GestureState, InteractionStateMap, ScrollStateMap,
-        SelectableTextStateMap, TextEditStateMap,
-    };
-    use crate::input::{viewport::ViewportStateMap, TextEditingConvention};
-    use crate::ActionInput;
-    use crate::{TextEditCommand, TextEditingValue, TextPosition, TextRange, TextSelection};
-    use fission_ir::{ActionEntry, ActionSet, ActionTrigger, CoreIR, Op, Role, Semantics};
-    use fission_layout::{LayoutSize, LayoutSnapshot};
-
-    fn run_composition_command(
-        model_text: &str,
-        initial_value: TextEditingValue,
-        command: TextEditCommand,
-    ) -> (TextEditingValue, Vec<ActionInput>) {
-        let input_id = WidgetId::explicit("composition-cancel.input");
-        let mut ir = CoreIR::default();
-        ir.add_node(
-            input_id,
-            Op::Semantics(Semantics {
-                role: Role::TextInput,
-                value: Some(model_text.into()),
-                actions: ActionSet {
-                    entries: vec![
-                        ActionEntry {
-                            trigger: ActionTrigger::TextChanged,
-                            action_id: 1,
-                            payload_data: Some(Vec::new()),
-                        },
-                        ActionEntry {
-                            trigger: ActionTrigger::CursorChange,
-                            action_id: 2,
-                            payload_data: Some(Vec::new()),
-                        },
-                    ],
-                },
-                ..Semantics::default()
-            }),
-            Vec::new(),
-        );
-        ir.set_root(input_id);
-
-        let mut text_edit = TextEditStateMap::default();
-        let initial_caret = initial_value.selection.extent.utf8_offset();
-        let initial_anchor = initial_value.selection.base.utf8_offset();
-        let state = text_edit.get_mut_or_default(input_id);
-        state.sync_from_model(model_text);
-        state.caret = initial_caret;
-        state.anchor = initial_anchor;
-        state.sync_composing_value(initial_value);
-        state.last_dispatched_cursor = Some((initial_caret, initial_anchor));
-
-        let layout = LayoutSnapshot::new(LayoutSize::new(100.0, 40.0));
-        let mut selectable_text = SelectableTextStateMap::default();
-        let mut context_menu = ContextMenuState::default();
-        let mut interaction = InteractionStateMap::default();
-        interaction.set_focused(Some(input_id));
-        let mut scroll = ScrollStateMap::default();
-        let viewport = ViewportStateMap::default();
-        let mut gesture = GestureState::default();
-        let mut ctx = ControllerContext {
-            ir: &ir,
-            layout: &layout,
-            text_edit: &mut text_edit,
-            selectable_text: &mut selectable_text,
-            context_menu: &mut context_menu,
-            interaction: &mut interaction,
-            scroll: &mut scroll,
-            viewport: &viewport,
-            gesture: &mut gesture,
-            editing_convention: TextEditingConvention::Standard,
-            current_time: 0,
-            clipboard: None,
-            measurer: None,
-            dispatched_actions: Vec::new(),
-        };
-
-        assert!(TextInputController.handle_text_edit_command_for(&mut ctx, input_id, command));
-        let value = ctx.text_edit.get(input_id).unwrap().editing_value();
-        let actions = ctx
-            .dispatched_actions
-            .into_iter()
-            .map(|(_, _, input)| input)
-            .collect();
-        (value, actions)
-    }
-
-    fn composition_value(text: &str, start: usize, end: usize, caret: usize) -> TextEditingValue {
-        TextEditingValue::new(
-            text,
-            TextSelection::collapsed(TextPosition::from_utf8(text, caret).unwrap()),
-            Some(TextRange::new(text, start, end).unwrap()),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn composition_cancel_restores_the_model_value_without_on_input() {
-        let provisional = composition_value("aXb", 1, 2, 2);
-        let expected_selection = provisional.selection;
-        let (restored, actions) =
-            run_composition_command("ab", provisional, TextEditCommand::CancelComposition);
-        assert!(actions.is_empty());
-        assert_eq!(restored.selection, expected_selection);
-        assert!(restored.composing.is_none());
-        assert_eq!(restored.text, "ab");
-    }
-
-    #[test]
-    fn composition_commit_dispatches_when_text_and_cursor_are_unchanged() {
-        let (committed, actions) = run_composition_command(
-            "ab",
-            composition_value("ab", 2, 2, 2),
-            TextEditCommand::CommitComposition {
-                text: String::new(),
-                source: crate::TextEditSource::Ime,
-            },
-        );
-        let [ActionInput::TextChanged(update)] = actions.as_slice() else {
-            panic!("expected one committed edit, got {actions:?}");
-        };
-        assert_eq!(update.phase, crate::TextEditPhase::CompositionCommitted);
-        assert_eq!(update.old_value.text, update.new_value.text);
-        assert_eq!(update.old_value.selection, update.new_value.selection);
-        assert!(update.old_value.composing.is_some());
-        assert!(update.new_value.composing.is_none());
-        assert_eq!(update.new_value, committed);
-    }
-
-    #[test]
-    fn composition_range_updates_remain_in_the_editing_session() {
-        let text = "aXb";
-        let provisional = composition_value(text, 1, 2, 2);
-        let expected_selection = provisional.selection;
-        let expected_range = TextRange::new(text, 0, 1).unwrap();
-        let (updated, actions) = run_composition_command(
-            "ab",
-            provisional,
-            TextEditCommand::SetComposing {
-                range: expected_range,
-            },
-        );
-        assert!(actions.is_empty());
-        assert_eq!(updated.text, text);
-        assert_eq!(updated.selection, expected_selection);
-        assert_eq!(updated.composing, Some(expected_range));
-    }
-}
+mod tests;

@@ -304,7 +304,7 @@ fn merge_adjacent_runs(runs: &mut Vec<TextRun>) {
     *runs = merged;
 }
 
-fn refresh_hashes_to_root(ir: &mut CoreIR, start: WidgetId) {
+pub(super) fn refresh_hashes_to_root(ir: &mut CoreIR, start: WidgetId) {
     let mut current = Some(start);
     while let Some(id) = current {
         let Some(node) = ir.nodes.get(&id) else {

@@ -169,6 +169,11 @@ impl TextInputController {
             focused_id,
             semantics.value.as_deref().unwrap_or(value),
         );
+        let source_value = ctx
+            .text_edit
+            .get(focused_id)
+            .map(|state| state.committed_text())
+            .unwrap_or_else(|| semantics.value.as_deref().unwrap_or(value).to_owned());
         let metric_text = if semantics.masked {
             Self::mask_text_for_metrics(&display_value)
         } else {
@@ -180,10 +185,21 @@ impl TextInputController {
         };
 
         let map_metric_index = |index: usize| {
-            if semantics.masked {
-                Self::masked_byte_offset_from_source(&display_value, &metric_text, index)
+            let display_index = if semantics.masked {
+                index.min(display_value.len())
             } else {
-                index.min(metric_text.len())
+                Self::source_offset_to_display(
+                    ctx,
+                    focused_id,
+                    &source_value,
+                    index,
+                    crate::TextAffinity::Downstream,
+                )
+            };
+            if semantics.masked {
+                Self::masked_byte_offset_from_source(&display_value, &metric_text, display_index)
+            } else {
+                display_index.min(metric_text.len())
             }
         };
 
@@ -279,53 +295,107 @@ impl TextInputController {
         caret: usize,
     ) -> (usize, usize) {
         let caret = caret.min(value.len());
+        let projection = Self::editor_fold_projection(ctx, focused_id, value);
+        let display_value = projection
+            .as_ref()
+            .map(crate::TextFoldProjection::display_text)
+            .unwrap_or(value);
+        let display_caret = projection
+            .as_ref()
+            .and_then(|projection| {
+                projection
+                    .source_to_display(value, caret, crate::TextAffinity::Downstream)
+                    .ok()
+            })
+            .map(|offset| match offset {
+                crate::TextFoldDisplayOffset::Display(position)
+                | crate::TextFoldDisplayOffset::Source(position) => position.utf8_offset(),
+                crate::TextFoldDisplayOffset::Placeholder {
+                    source_position, ..
+                } => source_position.utf8_offset(),
+            })
+            .unwrap_or(caret);
+        let to_source_bounds = |start: usize, end: usize| {
+            if projection.is_some() {
+                (
+                    Self::display_offset_to_source(
+                        ctx,
+                        focused_id,
+                        value,
+                        start,
+                        crate::TextAffinity::Upstream,
+                    ),
+                    Self::display_offset_to_source(
+                        ctx,
+                        focused_id,
+                        value,
+                        end,
+                        crate::TextAffinity::Downstream,
+                    ),
+                )
+            } else {
+                (start, end)
+            }
+        };
         if semantics.multiline {
             if let Some(measurer) = ctx.measurer {
                 if let Some((scroll_id, text_op_node_id, _scroll_direction)) =
                     Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
                 {
                     if let Some(scroll_geom) = ctx.layout.get_node_geometry(scroll_id) {
-                        if let Some(paragraph) =
-                            Self::resolved_paragraph_for_text(ctx.layout, text_op_node_id, value)
-                        {
+                        if let Some(paragraph) = Self::resolved_paragraph_for_text(
+                            ctx.layout,
+                            text_op_node_id,
+                            display_value,
+                        ) {
                             if let Some(line) = paragraph
                                 .lines
                                 .iter()
-                                .find(|line| caret >= line.start_index && caret <= line.end_index)
+                                .find(|line| {
+                                    display_caret >= line.start_index
+                                        && display_caret <= line.end_index
+                                })
                                 .or_else(|| paragraph.lines.last())
                             {
-                                let start = line.start_index.min(value.len());
-                                let end = Self::trim_line_end(value, line.end_index);
+                                let start = line.start_index.min(display_value.len());
+                                let end = Self::trim_line_end(display_value, line.end_index);
+                                let (start, end) = to_source_bounds(start.min(end), end);
                                 return (start.min(end), end);
                             }
                         }
                         let font_size = Self::extract_font_size(ctx.ir, focused_id).unwrap_or(16.0);
                         let line_metrics = measurer.get_line_metrics(
-                            value,
+                            display_value,
                             font_size,
                             Some(scroll_geom.rect.size.width),
                         );
                         if let Some(line) = line_metrics
                             .iter()
-                            .find(|line| caret >= line.start_index && caret <= line.end_index)
+                            .find(|line| {
+                                display_caret >= line.start_index && display_caret <= line.end_index
+                            })
                             .or_else(|| line_metrics.last())
                         {
-                            let start = line.start_index.min(value.len());
-                            let end = Self::trim_line_end(value, line.end_index);
+                            let start = line.start_index.min(display_value.len());
+                            let end = Self::trim_line_end(display_value, line.end_index);
+                            let (start, end) = to_source_bounds(start.min(end), end);
                             return (start.min(end), end);
                         }
                     }
                 }
             }
 
-            let start = value[..caret].rfind('\n').map(|pos| pos + 1).unwrap_or(0);
-            let end = value[caret..]
+            let start = display_value[..display_caret]
+                .rfind('\n')
+                .map(|pos| pos + 1)
+                .unwrap_or(0);
+            let end = display_value[display_caret..]
                 .find('\n')
-                .map(|offset| caret + offset)
-                .unwrap_or(value.len());
-            (start.min(end), end)
+                .map(|offset| display_caret + offset)
+                .unwrap_or(display_value.len());
+            to_source_bounds(start.min(end), end)
         } else {
-            (0, value.len())
+            to_source_bounds(0, display_value.len())
         }
     }
 
@@ -346,8 +416,121 @@ impl TextInputController {
         semantic_value: &str,
     ) -> String {
         Self::sync_runtime_state(ctx, focused_id, semantic_value);
-        let state = ctx.text_edit.get_mut_or_default(focused_id);
-        state.display_text().0
+        let Some(state) = ctx.text_edit.get(focused_id) else {
+            return semantic_value.to_owned();
+        };
+        let (display_text, _) = state.display_text();
+        if state.preedit.is_some()
+            || state.platform_composing.is_some()
+            || !state.editor.folds.iter().any(|fold| fold.collapsed)
+        {
+            // IME offsets are defined against the unprojected composing value.
+            // Keep folds out of the paragraph until composition commits.
+            return display_text;
+        }
+
+        crate::TextFoldProjection::new(&display_text, &state.editor.folds)
+            .map(|projection| projection.display_text().to_owned())
+            .unwrap_or(display_text)
+    }
+
+    pub(super) fn editor_fold_projection(
+        ctx: &ControllerContext<'_>,
+        focused_id: WidgetId,
+        source: &str,
+    ) -> Option<crate::TextFoldProjection> {
+        if ctx
+            .ir
+            .nodes
+            .get(&focused_id)
+            .is_some_and(|node| matches!(&node.op, Op::Semantics(semantics) if semantics.masked))
+        {
+            return None;
+        }
+        let state = ctx.text_edit.get(focused_id)?;
+        if state.preedit.is_some() || state.platform_composing.is_some() {
+            return None;
+        }
+        if !state.editor.folds.iter().any(|fold| fold.collapsed) {
+            return None;
+        }
+        crate::TextFoldProjection::new(source, &state.editor.folds).ok()
+    }
+
+    pub(super) fn source_offset_to_display(
+        ctx: &ControllerContext<'_>,
+        focused_id: WidgetId,
+        source: &str,
+        offset: usize,
+        affinity: crate::TextAffinity,
+    ) -> usize {
+        Self::editor_fold_projection(ctx, focused_id, source)
+            .and_then(|projection| projection.source_to_display(source, offset, affinity).ok())
+            .and_then(|mapped| match mapped {
+                crate::TextFoldDisplayOffset::Display(position)
+                | crate::TextFoldDisplayOffset::Source(position) => Some(position.utf8_offset()),
+                crate::TextFoldDisplayOffset::Placeholder {
+                    source_position, ..
+                } => Some(source_position.utf8_offset()),
+            })
+            .unwrap_or(offset.min(source.len()))
+    }
+
+    pub(super) fn display_offset_to_source(
+        ctx: &ControllerContext<'_>,
+        focused_id: WidgetId,
+        source: &str,
+        offset: usize,
+        affinity: crate::TextAffinity,
+    ) -> usize {
+        Self::editor_fold_projection(ctx, focused_id, source)
+            .and_then(|projection| projection.display_to_source(source, offset, affinity).ok())
+            .and_then(|mapped| match mapped {
+                crate::TextFoldDisplayOffset::Display(position)
+                | crate::TextFoldDisplayOffset::Source(position) => Some(position.utf8_offset()),
+                crate::TextFoldDisplayOffset::Placeholder {
+                    source_position, ..
+                } => Some(source_position.utf8_offset()),
+            })
+            .unwrap_or(offset.min(source.len()))
+    }
+
+    /// Returns a collapsed fold when the pointer lies over one of its shaped
+    /// placeholder clusters. This uses glyph geometry rather than the nearest
+    /// caret boundary, because a one-grapheme placeholder has only its two
+    /// source-side caret stops.
+    pub(super) fn folded_placeholder_at_point(
+        ctx: &ControllerContext<'_>,
+        focused_id: WidgetId,
+        source: &str,
+        point: fission_layout::LayoutPoint,
+    ) -> Option<crate::TextFoldRange> {
+        let state = ctx.text_edit.get(focused_id)?;
+        let projection = Self::editor_fold_projection(ctx, focused_id, source)?;
+        let (_, text_node_id, _) = Self::find_scroll_container_and_text_op(ctx.ir, focused_id)?;
+        let paragraph =
+            Self::resolved_paragraph_for_text(ctx.layout, text_node_id, projection.display_text())?;
+
+        state
+            .editor
+            .folds
+            .iter()
+            .enumerate()
+            .find_map(|(fold_index, fold)| {
+                if !fold.collapsed {
+                    return None;
+                }
+                let display_range = projection.placeholder_display_range(fold_index)?;
+                paragraph
+                    .clusters
+                    .iter()
+                    .any(|cluster| {
+                        cluster.start_index < display_range.end
+                            && cluster.end_index > display_range.start
+                            && cluster.rect.contains(point)
+                    })
+                    .then(|| fold.clone())
+            })
     }
 
     pub(super) fn mask_text_for_metrics(text: &str) -> String {
@@ -637,6 +820,11 @@ impl TextInputController {
             text_root,
             semantics.value.as_deref().unwrap_or(""),
         );
+        let source_value = ctx
+            .text_edit
+            .get(text_root)
+            .map(|state| state.committed_text())
+            .unwrap_or_else(|| semantics.value.as_deref().unwrap_or("").to_owned());
         let metric_text = if semantics.masked {
             Self::mask_text_for_metrics(&display_value)
         } else {
@@ -667,10 +855,27 @@ impl TextInputController {
                     .unwrap_or(state.caret)
             })
             .unwrap_or(0);
-        let metric_caret_idx = if semantics.masked {
-            Self::masked_byte_offset_from_source(&display_value, &metric_text, caret_idx)
-        } else {
+        let display_caret_idx = if ctx
+            .text_edit
+            .get(text_root)
+            .is_some_and(|state| state.preedit.is_some())
+        {
+            // Legacy preedit cursor indices are already relative to the
+            // display string, which includes the temporary composition text.
             caret_idx
+        } else {
+            Self::source_offset_to_display(
+                ctx,
+                text_root,
+                &source_value,
+                caret_idx,
+                crate::TextAffinity::Downstream,
+            )
+        };
+        let metric_caret_idx = if semantics.masked {
+            Self::masked_byte_offset_from_source(&display_value, &metric_text, display_caret_idx)
+        } else {
+            display_caret_idx
         };
 
         let paragraph = Self::extract_paragraph_style(ctx.ir, text_root).unwrap_or_default();
@@ -824,6 +1029,15 @@ impl TextInputController {
                         } else {
                             (String::new(), String::new(), false, [2.0, 3.0, 2.0, 3.0])
                         };
+                    let source_text_value = ctx
+                        .text_edit
+                        .get(text_root)
+                        .map(|state| state.committed_text())
+                        .unwrap_or_else(|| current_text_value.clone());
+                    let has_local_preedit = ctx
+                        .text_edit
+                        .get(text_root)
+                        .is_some_and(|state| state.preedit.is_some());
 
                     // Seed a fresh session from the lowered selection before
                     // measuring scroll. This keeps the runtime caret aligned
@@ -838,8 +1052,8 @@ impl TextInputController {
                         });
                         if let Some((anchor, caret)) = selection {
                             if let Some(state) = ctx.text_edit.states.get_mut(&text_root) {
-                                state.caret = caret.min(current_text_value.len());
-                                state.anchor = anchor.min(current_text_value.len());
+                                state.caret = caret.min(source_text_value.len());
+                                state.anchor = anchor.min(source_text_value.len());
                             }
                         }
                     }
@@ -861,15 +1075,23 @@ impl TextInputController {
                                 }
                             })
                         })
-                        .unwrap_or(current_text_value.len());
+                        .unwrap_or(source_text_value.len());
                     let metric_caret_idx = if masked {
                         Self::masked_byte_offset_from_source(
                             &current_text_value,
                             &metric_text,
                             current_caret_idx,
                         )
-                    } else {
+                    } else if has_local_preedit {
                         current_caret_idx
+                    } else {
+                        Self::source_offset_to_display(
+                            ctx,
+                            text_root,
+                            &source_text_value,
+                            current_caret_idx,
+                            crate::TextAffinity::Downstream,
+                        )
                     };
                     let paragraph =
                         Self::extract_paragraph_style(ctx.ir, text_root).unwrap_or_default();
@@ -1047,6 +1269,125 @@ impl TextInputController {
             }
         }
         changed
+    }
+
+    /// Computes a vertical caret target in the visible text projection and
+    /// maps it back to the authoritative source offset when folds are active.
+    pub(super) fn vertical_navigation_target(
+        ctx: &ControllerContext,
+        focused_id: WidgetId,
+        value: &str,
+        caret: usize,
+        is_up: bool,
+        by_page: bool,
+    ) -> Option<usize> {
+        let measurer = ctx.measurer?;
+        let (text_node_id, viewport) = Self::find_scroll_container_and_text_op(ctx.ir, focused_id)
+            .and_then(|(scroll_id, text_node_id, _)| {
+                ctx.layout
+                    .get_node_geometry(scroll_id)
+                    .map(|geometry| (text_node_id, geometry.rect.size))
+            })
+            .unwrap_or((focused_id, ctx.layout.viewport_size));
+        let viewport_width = viewport.width;
+        let projection = Self::editor_fold_projection(ctx, focused_id, value);
+        let display_value = projection
+            .as_ref()
+            .map(crate::TextFoldProjection::display_text)
+            .unwrap_or(value);
+        let display_caret = projection
+            .as_ref()
+            .and_then(|projection| {
+                projection
+                    .source_to_display(value, caret, crate::TextAffinity::Downstream)
+                    .ok()
+            })
+            .map(|position| match position {
+                crate::TextFoldDisplayOffset::Display(position)
+                | crate::TextFoldDisplayOffset::Source(position) => position.utf8_offset(),
+                crate::TextFoldDisplayOffset::Placeholder {
+                    source_position, ..
+                } => source_position.utf8_offset(),
+            })
+            .unwrap_or(caret.min(display_value.len()));
+        let font_size = Self::extract_font_size(ctx.ir, focused_id).unwrap_or(16.0);
+        let resolved = Self::resolved_paragraph_for_text(ctx.layout, text_node_id, display_value);
+        let current_caret_x = resolved
+            .and_then(|paragraph| paragraph.caret(display_caret, false))
+            .map(|caret| caret.position.x)
+            .unwrap_or_else(|| {
+                measurer
+                    .get_caret_position(
+                        display_value,
+                        font_size,
+                        Some(viewport_width),
+                        display_caret,
+                    )
+                    .0
+            });
+        let fallback_lines;
+        let line_metrics = if let Some(paragraph) = resolved {
+            paragraph.lines.as_slice()
+        } else {
+            fallback_lines =
+                measurer.get_line_metrics(display_value, font_size, Some(viewport_width));
+            fallback_lines.as_slice()
+        };
+        if line_metrics.is_empty() {
+            return None;
+        }
+
+        let mut current_line_index = 0;
+        for (index, line) in line_metrics.iter().enumerate() {
+            if display_caret >= line.start_index && display_caret <= line.end_index {
+                current_line_index = index;
+            }
+        }
+        let distance = if by_page {
+            let line_height = line_metrics[current_line_index].height.max(1.0);
+            (viewport.height / line_height).floor().max(1.0) as usize
+        } else {
+            1
+        };
+        let target_line_index = if is_up {
+            current_line_index.saturating_sub(distance)
+        } else {
+            current_line_index
+                .saturating_add(distance)
+                .min(line_metrics.len() - 1)
+        };
+        let target_line = line_metrics.get(target_line_index)?;
+        let target_y = target_line.baseline;
+        let mut display_target = resolved
+            .map(|paragraph| {
+                paragraph.hit_test(fission_layout::LayoutPoint::new(current_caret_x, target_y))
+            })
+            .unwrap_or_else(|| {
+                measurer.hit_test(
+                    display_value,
+                    font_size,
+                    Some(viewport_width),
+                    current_caret_x,
+                    target_y,
+                )
+            });
+        let target_end = Self::trim_line_end(display_value, target_line.end_index);
+        display_target = display_target.clamp(
+            target_line.start_index,
+            target_end.max(target_line.start_index),
+        );
+
+        Some(if projection.is_some() {
+            Self::display_offset_to_source(
+                ctx,
+                focused_id,
+                value,
+                display_target,
+                crate::TextAffinity::Downstream,
+            )
+        } else {
+            display_target
+        })
     }
 
     pub(super) fn handle_vertical_navigation(

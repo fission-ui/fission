@@ -1328,6 +1328,7 @@ impl Lower for TextInput {
                 scroll_physics: self.scroll_physics,
                 form_id: self.form_id.clone(),
                 validator: self.validator.clone(),
+                editor: None,
             }),
         );
         semantics_id

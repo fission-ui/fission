@@ -145,6 +145,7 @@ pub struct TextInputRuntimeConfig {
     pub scroll_physics: TextScrollPhysics,
     pub form_id: Option<String>,
     pub validator: Option<SharedTextInputValidator>,
+    pub editor: Option<super::editor::TextInputEditorRuntimeConfig>,
 }
 
 #[doc(hidden)]

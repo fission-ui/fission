@@ -87,6 +87,7 @@ pub mod state;
 pub mod storage;
 pub mod text_control;
 pub mod text_editing;
+pub mod text_editing_features;
 pub mod time;
 pub mod ui;
 mod window_control;
@@ -482,7 +483,12 @@ pub mod public {
     pub use crate::text_editing::{
         CompleteTextInputFormatter, SharedTextInputFormatter, TextAffinity, TextEditBoundary,
         TextEditCommand, TextEditDirection, TextEditPhase, TextEditPipeline, TextEditResult,
-        TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection, TextValuePhase,
+        TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection,
+        TextSelectionSetEditResult, TextValuePhase,
+    };
+    pub use crate::text_editing_features::{
+        TextEditingFeatureError, TextFoldDisplayOffset, TextFoldProjection, TextFoldRange,
+        TextSelectionSet,
     };
     pub use crate::window_control::{
         WindowCloseRequestDecision, WindowCloseRequestSource, WindowCloseRequested, WindowCommand,
@@ -726,7 +732,12 @@ pub use text_control::{
 pub use text_editing::{
     CompleteTextInputFormatter, SharedTextInputFormatter, TextAffinity, TextEditBoundary,
     TextEditCommand, TextEditDirection, TextEditPhase, TextEditPipeline, TextEditResult,
-    TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection, TextValuePhase,
+    TextEditSource, TextEditingValue, TextPosition, TextRange, TextSelection,
+    TextSelectionSetEditResult, TextValuePhase,
+};
+pub use text_editing_features::{
+    TextEditingFeatureError, TextFoldDisplayOffset, TextFoldProjection, TextFoldRange,
+    TextSelectionSet,
 };
 pub use window_control::{
     WindowCloseRequestDecision, WindowCloseRequestSource, WindowCloseRequested, WindowCommand,

@@ -26,11 +26,13 @@ use unicode_segmentation::UnicodeSegmentation;
 mod config;
 mod decoration;
 mod display_breaks;
+mod editor;
 mod live_update;
 mod lowering;
 mod text_runs;
 pub use config::*;
 use display_breaks::{map_display_breaks_through_preedit, map_paragraph_styles_through_preedit};
+pub use editor::{TextInputEditor, TextInputEditorRuntimeConfig};
 pub(crate) use live_update::patch_live_text_input;
 use text_runs::{clamp_text_offset, split_runs_for_range};
 

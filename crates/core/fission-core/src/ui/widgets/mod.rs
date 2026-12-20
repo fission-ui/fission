@@ -92,7 +92,7 @@ pub use text::{
     TextLeadingDistribution, TextLineBreakPolicy, TextRunStyle, TextScaler, TextShadow,
     TextTypography,
 };
-pub use text_input::TextInput;
+pub use text_input::{TextInput, TextInputEditor};
 pub use transform::Transform;
 pub use video::{
     IosAudioSessionCategory, IosAudioSessionCategoryOption, IosAudioSessionMode,

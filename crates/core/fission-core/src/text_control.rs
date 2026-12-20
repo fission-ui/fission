@@ -79,7 +79,7 @@ impl TextScrollController {
     ) -> Result<bool, TextControlError> {
         let (scroll_id, text_id, direction) =
             text_scroll_nodes(ir, self.id).ok_or(TextControlError::MissingTextInput(self.id))?;
-        let index = match command {
+        let source_index = match command {
             TextScrollCommand::Caret => state
                 .text_edit
                 .get(self.id)
@@ -87,6 +87,7 @@ impl TextScrollController {
                 .unwrap_or(0),
             TextScrollCommand::Range(range) => range.end.utf8_offset(),
         };
+        let index = scroll_display_index(state, ir, self.id, source_index)?;
         let paragraph = layout
             .get_resolved_paragraph(text_id)
             .ok_or(TextControlError::ParagraphNotResolved(self.id))?;
@@ -186,6 +187,52 @@ pub(crate) fn update_text_input_scroll_snapshots(
         .text_input_scroll
         .retain(|input_id| active_inputs.contains(&input_id));
     changed
+}
+
+/// Programmatic commands use source byte offsets. Layout only knows about
+/// visible glyphs, which can be much shorter than the source after folding.
+fn scroll_display_index(
+    state: &RuntimeState,
+    ir: &CoreIR,
+    input: WidgetId,
+    offset: usize,
+) -> Result<usize, TextControlError> {
+    let Some(Op::Semantics(semantics)) = ir.nodes.get(&input).map(|node| &node.op) else {
+        return Ok(offset);
+    };
+    let session = state.text_edit.get(input);
+    if semantics.masked
+        || semantics.ime_preedit_range.is_some()
+        || session.is_some_and(|s| s.preedit.is_some() || s.platform_composing.is_some())
+    {
+        return Ok(offset);
+    }
+    let configured = ir
+        .custom_render_objects
+        .get(&input)
+        .and_then(crate::ui::widgets::text_input::downcast_text_input_runtime_config)
+        .and_then(|config| config.editor.as_ref());
+    let folds = match (session, configured) {
+        (Some(state), Some(config))
+            if state.editor.config_initialized && state.editor.configured_folds == config.folds =>
+        {
+            &state.editor.folds
+        }
+        (_, Some(config)) => &config.folds,
+        _ => return Ok(offset),
+    };
+    if !folds.iter().any(|fold| fold.collapsed) {
+        return Ok(offset);
+    }
+    let source = semantics.value.as_deref().unwrap_or_default();
+    let Ok(projection) = crate::TextFoldProjection::new(source, folds) else {
+        // Invalid fold sets are not projected by the widget either.
+        return Ok(offset);
+    };
+    match projection.source_to_display(source, offset, crate::TextAffinity::Downstream) {
+        Ok(crate::TextFoldDisplayOffset::Display(position)) => Ok(position.utf8_offset()),
+        _ => Err(TextControlError::InvalidRange(input)),
+    }
 }
 
 pub(crate) fn text_scroll_nodes(
@@ -489,6 +536,27 @@ mod tests {
             scroll_ancestors(&ir, input, FlexDirection::Row).next(),
             Some(inner),
         );
+    }
+
+    #[test]
+    fn programmatic_reveal_uses_projected_offsets_except_during_composition() {
+        use crate::ui::widgets::{TextInput, TextInputEditor};
+        let id = WidgetId::explicit("folded-scroll");
+        let source = "a hidden text b";
+        let fold = crate::TextFoldRange::new("body", TextRange::new(source, 2, 13).unwrap(), "…");
+        let editor = TextInputEditor::new(id, TextInput::default().value(source)).folds(vec![fold]);
+        let env = crate::Env::default();
+        let mut state = RuntimeState::default();
+        let mut lowering = crate::internal::LoweringContext::new(&env, &state, None, None);
+        let root = crate::internal::lower_widget(&editor.into(), &mut lowering);
+        lowering.set_root(root);
+        let ir = lowering.into_ir();
+        assert_eq!(scroll_display_index(&state, &ir, id, 13).unwrap(), 5);
+        assert_eq!(scroll_display_index(&state, &ir, id, 14).unwrap(), 6);
+        let session = state.text_edit.get_mut_or_default(id);
+        session.sync_from_model(source);
+        session.set_preedit("x".into(), None);
+        assert_eq!(scroll_display_index(&state, &ir, id, 14).unwrap(), 14);
     }
 
     #[test]

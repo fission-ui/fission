@@ -40,8 +40,8 @@ pub use fission_core::ui::{
     IosAudioSessionCategory, IosAudioSessionCategoryOption, IosAudioSessionMode,
     IosVideoAudioOptions, LazyColumn, Overlay, Positioned, Radio, Row, SafeArea, Scroll,
     SelectionPlatformStyle, SelectionRegion, SelectionRegionControls, Slider, Spacer, Switch, Text,
-    TextContent, TextInput, Video, VideoAudioActivation, VideoAudioOptions, VideoAudioPolicy,
-    Widget, ZStack,
+    TextContent, TextInput, TextInputEditor, Video, VideoAudioActivation, VideoAudioOptions,
+    VideoAudioPolicy, Widget, ZStack,
 };
 pub use fission_core::{BuildCtxHandle, Selector, ViewHandle};
 pub use fission_ir::{FlyoutAlignment, FlyoutOptions, FlyoutPlacement, FlyoutWidth};

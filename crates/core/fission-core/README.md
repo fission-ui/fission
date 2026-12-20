@@ -58,6 +58,39 @@ The scoped context handle available during authoring conversion. Use it to:
 - **Request animations**
 - **Declare scroll dependencies** when a custom composed widget reads an offset to virtualize children:
   `ctx.mark_scroll_build_dependency(scroll_id)` before reading `view.runtime().scroll.get_offset(scroll_id)`.
+- **Observe an editable viewport** with `ctx.mark_text_input_scroll_dependency(input_id)`.
+  Read `view.runtime().text_input_scroll.get(input_id)` using the input's public ID.
+  The first build can return `None` because layout hasn't run yet. Subsequent
+  snapshots give the offset, viewport extent and content extent. Omit the
+  dependency when scrolling doesn't change the widgets you build.
+
+### Multiple selections and folded text
+
+Use an ordinary `TextInput` for one selection. If you need to edit several
+places at once or collapse a range of text, wrap that same input in a
+`TextInputEditor`. For example, to show a summary instead of the body of a
+function, give the editor the full source and fold just the body:
+
+```rust
+use fission::prelude::*;
+
+let source = "fn answer() { 40 + 2 }";
+let body = "40 + 2";
+let start = source.find(body).unwrap();
+let range = TextRange::new(source, start, start + body.len()).unwrap();
+let input = TextInput { multiline: true, ..TextInput::default().value(source) };
+let editor = TextInputEditor::new(WidgetId::explicit("source"), input)
+    .folds([TextFoldRange::new("answer.body", range, "…")]);
+let widget: Widget = editor.into();
+```
+
+The user sees `fn answer() { … }`. The value, accessibility selection and
+edit offsets still refer to the full source. Keep the ID stable across
+rebuilds. Supply a `TextSelectionSet` when you need to control the carets;
+the primary selection owns IME composition. A grouped edit is one undo step.
+Use `ActionInput::text_selection_set_change` and `ActionInput::text_fold_toggle`
+in your registered reducers to read those changes. Ranges use UTF-8 byte
+offsets at grapheme boundaries, not indices into the displayed placeholder.
 
 ### ViewHandle
 

@@ -589,11 +589,172 @@ pub struct TextEditStateMap {
     pub restoration: HashMap<String, TextRestorationSnapshot>,
 }
 
+/// Retained runtime state owned by the TextInputEditor wrapper.
+///
+/// Configured values are remembered separately from runtime values so that an
+/// ordinary rebuild does not reset a user-toggled fold or moved selection.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct TextInputEditorState {
+    pub(crate) selection_set: Option<crate::TextSelectionSet>,
+    pub(crate) folds: Vec<crate::TextFoldRange>,
+    pub(crate) composition_selection_set: Option<crate::TextSelectionSet>,
+    pub(crate) configured_selections: Option<crate::TextSelectionSet>,
+    pub(crate) configured_folds: Vec<crate::TextFoldRange>,
+    pub(crate) config_initialized: bool,
+}
+
+impl TextInputEditorState {
+    /// Apply source-coordinate edits in the same order as the buffer. Edits
+    /// exactly on either edge are outside the fold; interior edits reveal it.
+    fn map_folds(&mut self, transaction: &EditTransaction, text: &str) {
+        self.folds.retain_mut(|fold| {
+            let mut start = fold.range.start.utf8_offset();
+            let mut end = fold.range.end.utf8_offset();
+            for edit in &transaction.edits {
+                if edit.range.start >= end {
+                    continue;
+                }
+                if edit.range.end <= start {
+                    start = start - edit.range.len() + edit.new_text.len();
+                    end = end - edit.range.len() + edit.new_text.len();
+                    continue;
+                }
+                fold.collapsed = false;
+                if edit.range.start <= start && edit.range.end >= end {
+                    return false;
+                }
+                if edit.range.start <= start {
+                    start = edit.range.start + edit.new_text.len();
+                }
+                if edit.range.end >= end {
+                    end = edit.range.start;
+                } else {
+                    end = end - edit.range.len() + edit.new_text.len();
+                }
+            }
+            let Ok(range) = crate::TextRange::new(text, start, end) else {
+                return false;
+            };
+            fold.range = range;
+            fold.validate(text).is_ok()
+        });
+    }
+
+    fn restore_composition_selection_set(
+        &mut self,
+        text: &str,
+        base_selection: Option<crate::TextSelection>,
+    ) {
+        let saved = self.composition_selection_set.take();
+        self.selection_set = match saved {
+            Some(selections) if selections.validate(text).is_ok() => Some(selections),
+            Some(_) | None if self.config_initialized => Some(
+                base_selection
+                    .and_then(|selection| {
+                        crate::TextSelectionSet::new(text, vec![selection], 0).ok()
+                    })
+                    .unwrap_or_else(|| crate::TextSelectionSet::caret_at_end(text)),
+            ),
+            Some(_) => None,
+            None => self.selection_set.clone(),
+        };
+    }
+
+    fn reset_for_text(&mut self, text: &str) {
+        self.selection_set = self
+            .config_initialized
+            .then(|| crate::TextSelectionSet::caret_at_end(text));
+        self.folds.clear();
+        self.composition_selection_set = None;
+    }
+
+    pub(crate) fn sync_config(
+        &mut self,
+        config: &crate::ui::widgets::text_input::TextInputEditorRuntimeConfig,
+        text: &str,
+        external_text_replaced: bool,
+    ) -> bool {
+        let previous_selection_set = self.selection_set.clone();
+        let previous_folds = self.folds.clone();
+        let selections_changed =
+            !self.config_initialized || self.configured_selections != config.selections;
+        let folds_changed = !self.config_initialized || self.configured_folds != config.folds;
+
+        if external_text_replaced {
+            self.selection_set = Some(configured_selection_set(config, text));
+            self.folds = configured_folds(config, text);
+        } else {
+            if selections_changed {
+                if let Some(selections) = &config.selections {
+                    self.selection_set = Some(
+                        selections
+                            .validate(text)
+                            .map(|()| selections.clone())
+                            .unwrap_or_else(|_| crate::TextSelectionSet::caret_at_end(text)),
+                    );
+                } else if !self.config_initialized || self.selection_set.is_none() {
+                    self.selection_set = Some(configured_selection_set(config, text));
+                }
+            }
+            if folds_changed {
+                self.folds = configured_folds(config, text);
+            }
+        }
+
+        if self
+            .selection_set
+            .as_ref()
+            .is_some_and(|selections| selections.validate(text).is_err())
+        {
+            self.selection_set = Some(crate::TextSelectionSet::caret_at_end(text));
+        }
+        if !self.folds.is_empty() && crate::TextFoldProjection::new(text, &self.folds).is_err() {
+            self.folds.clear();
+        }
+
+        self.configured_selections = config.selections.clone();
+        self.configured_folds = config.folds.clone();
+        self.config_initialized = true;
+        previous_selection_set != self.selection_set || previous_folds != self.folds
+    }
+}
+
+fn configured_selection_set(
+    config: &crate::ui::widgets::text_input::TextInputEditorRuntimeConfig,
+    text: &str,
+) -> crate::TextSelectionSet {
+    config
+        .selections
+        .as_ref()
+        .filter(|selections| selections.validate(text).is_ok())
+        .cloned()
+        .or_else(|| {
+            config
+                .initial_selection
+                .and_then(|selection| crate::TextSelectionSet::new(text, vec![selection], 0).ok())
+        })
+        .unwrap_or_else(|| crate::TextSelectionSet::caret_at_end(text))
+}
+
+fn configured_folds(
+    config: &crate::ui::widgets::text_input::TextInputEditorRuntimeConfig,
+    text: &str,
+) -> Vec<crate::TextFoldRange> {
+    if crate::TextFoldProjection::new(text, &config.folds).is_ok() {
+        config.folds.clone()
+    } else {
+        Vec::new()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TextEditState {
     pub buffer: TextBuffer,
     pub caret: usize,  // byte index into value
     pub anchor: usize, // selection anchor; if equal to caret then no selection
+    #[doc(hidden)]
+    pub editor: TextInputEditorState,
     pub history: TextEditHistory,
     pub preedit: Option<TextPreeditState>,
     /// Composing range when a platform adapter synchronizes a complete value
@@ -620,6 +781,7 @@ impl Default for TextEditState {
             buffer: TextBuffer::new(),
             caret: 0,
             anchor: 0,
+            editor: TextInputEditorState::default(),
             history: TextEditHistory::default(),
             preedit: None,
             platform_composing: None,
@@ -669,6 +831,14 @@ pub struct TextHistoryEntry {
     pub before_anchor: usize,
     pub after_caret: usize,
     pub after_anchor: usize,
+    /// Full directional editor selections. Ordinary TextInput histories use
+    /// only the caret/anchor fields and leave both sets absent.
+    pub before_selection_set: Option<crate::TextSelectionSet>,
+    pub after_selection_set: Option<crate::TextSelectionSet>,
+    /// Source ranges and visibility on each side of the edit, including
+    /// folds which disappear when their source text is removed.
+    pub before_folds: Vec<crate::TextFoldRange>,
+    pub after_folds: Vec<crate::TextFoldRange>,
 }
 
 #[derive(Clone, Debug)]
@@ -708,19 +878,17 @@ impl TextEditHistory {
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Option<(usize, usize)> {
         let entry = self.undo_stack.pop()?;
         apply_transaction(buffer, &entry.transaction.inverse());
-        let caret = entry.before_caret;
-        let anchor = entry.before_anchor;
+        let positions = (entry.before_caret, entry.before_anchor);
         self.redo_stack.push(entry);
-        Some((caret, anchor))
+        Some(positions)
     }
 
     pub fn redo(&mut self, buffer: &mut TextBuffer) -> Option<(usize, usize)> {
         let entry = self.redo_stack.pop()?;
         apply_transaction(buffer, &entry.transaction);
-        let caret = entry.after_caret;
-        let anchor = entry.after_anchor;
+        let positions = (entry.after_caret, entry.after_anchor);
         self.undo_stack.push(entry);
-        Some((caret, anchor))
+        Some(positions)
     }
 }
 
@@ -780,6 +948,7 @@ impl TextEditStateMap {
         let state = self.states.entry(id).or_default();
         if state.buffer.to_string() != value.text {
             state.buffer = TextBuffer::from_str(&value.text);
+            state.editor.reset_for_text(&value.text);
             state.history = TextEditHistory::default();
             state.composition_base = None;
         }
@@ -810,10 +979,12 @@ impl TextEditStateMap {
     ) -> bool {
         let state = self.states.entry(id).or_default();
         let previous_selection = (state.anchor, state.caret);
+        let previous_selection_set = state.editor.selection_set.clone();
         state.sync_from_model(semantic_value);
         state.anchor = crate::TextPosition::floor(semantic_value, anchor).utf8_offset();
         state.caret = crate::TextPosition::floor(semantic_value, caret).utf8_offset();
         previous_selection != (state.anchor, state.caret)
+            || previous_selection_set != state.editor.selection_set
     }
 
     pub fn persist_restoration(
@@ -837,11 +1008,34 @@ impl TextEditStateMap {
         let st = self.states.entry(id).or_default();
         st.caret = caret;
         st.anchor = anchor.unwrap_or(caret);
+        st.editor.selection_set = None;
         st.pending_model_sync = false;
     }
 }
 
 impl TextEditState {
+    pub(crate) fn sync_editor_config(
+        &mut self,
+        config: &crate::ui::widgets::text_input::TextInputEditorRuntimeConfig,
+        external_text_replaced: bool,
+    ) -> bool {
+        if self.preedit.is_some() || self.platform_composing.is_some() {
+            // Secondary ranges still belong to the composition base, not the
+            // provisional value the host is presenting to the IME.
+            return false;
+        }
+        let text = self.buffer.to_string();
+        let previous_selection = (self.anchor, self.caret);
+        let changed = self
+            .editor
+            .sync_config(config, &text, external_text_replaced);
+        if let Some(primary) = self.editor.selection_set.as_ref().map(|set| set.primary()) {
+            self.anchor = primary.base.utf8_offset();
+            self.caret = primary.extent.utf8_offset();
+        }
+        changed || previous_selection != (self.anchor, self.caret)
+    }
+
     /// Returns the complete authoritative value for this editing session.
     pub fn editing_value(&self) -> crate::TextEditingValue {
         let (text, legacy_preedit_range) = self.display_text();
@@ -873,21 +1067,36 @@ impl TextEditState {
 
     /// Atomically commits a complete value while recording one undo entry.
     pub fn apply_editing_value(&mut self, value: crate::TextEditingValue) -> String {
-        if value.composing.is_none() {
-            if let Some(base) = self.composition_base.take() {
-                self.buffer = TextBuffer::from_str(&base.text);
-                self.caret = base.selection.extent.utf8_offset();
-                self.anchor = base.selection.base.utf8_offset();
-                self.platform_composing = None;
-            }
+        if value.composing.is_some() {
+            self.sync_composing_value(value);
+            return self.buffer.to_string();
         }
-        let old_len = self.buffer.len_bytes();
+        if let Some(base) = self.composition_base.take() {
+            self.buffer = TextBuffer::from_str(&base.text);
+            self.caret = base.selection.extent.utf8_offset();
+            self.anchor = base.selection.base.utf8_offset();
+            self.platform_composing = None;
+            self.editor
+                .restore_composition_selection_set(&base.text, Some(base.selection));
+        }
         let caret = value.selection.extent.utf8_offset();
         let anchor = value.selection.base.utf8_offset();
-        let composing = value.composing;
-        let text = self.apply_edit(0..old_len, &value.text, caret, anchor);
-        self.platform_composing = composing;
-        text
+        if self.editor.config_initialized {
+            let before = self.buffer.to_string();
+            let mapped = self.editor.selection_set.as_ref().and_then(|set| {
+                crate::text_editing::map_selection_set_after_text_change(
+                    &before,
+                    &value.text,
+                    set,
+                    value.selection,
+                )
+                .ok()
+            });
+            let mut transaction = EditTransaction::new();
+            transaction.push(crate::text_editing::changed_text_edit(&before, &value.text));
+            return self.commit_transaction(transaction, caret, anchor, mapped);
+        }
+        self.apply_edit(0..self.buffer.len_bytes(), &value.text, caret, anchor)
     }
 
     /// Synchronizes an in-progress platform composition without creating an
@@ -895,6 +1104,7 @@ impl TextEditState {
     pub fn sync_composing_value(&mut self, value: crate::TextEditingValue) {
         if self.composition_base.is_none() {
             self.composition_base = Some(self.editing_value());
+            self.editor.composition_selection_set = self.editor.selection_set.clone();
         }
         self.buffer = TextBuffer::from_str(&value.text);
         self.caret = value.selection.extent.utf8_offset();
@@ -914,6 +1124,7 @@ impl TextEditState {
 
     pub fn restore_snapshot(&mut self, snapshot: &TextRestorationSnapshot) {
         self.buffer = TextBuffer::from_str(&snapshot.value);
+        self.editor.reset_for_text(&snapshot.value);
         self.caret = snapshot.caret.min(snapshot.value.len());
         self.anchor = snapshot.anchor.min(snapshot.value.len());
         self.preedit = None;
@@ -956,6 +1167,7 @@ impl TextEditState {
 
             let selection_was_collapsed = self.caret == self.anchor;
             self.buffer = TextBuffer::from_str(semantic_value);
+            self.editor.reset_for_text(semantic_value);
             if selection_was_collapsed {
                 self.caret = semantic_value.len();
                 self.anchor = semantic_value.len();
@@ -974,6 +1186,7 @@ impl TextEditState {
 
         if buffer_text != semantic_value {
             self.buffer = TextBuffer::from_str(semantic_value);
+            self.editor.reset_for_text(semantic_value);
             self.caret = self.caret.min(semantic_value.len());
             self.anchor = self.anchor.min(semantic_value.len());
             self.preedit = None;
@@ -993,13 +1206,19 @@ impl TextEditState {
     }
 
     pub fn clear_preedit(&mut self) {
+        let mut base_selection = None;
         if let Some(base) = self.composition_base.take() {
             self.buffer = TextBuffer::from_str(&base.text);
             self.caret = base.selection.extent.utf8_offset();
             self.anchor = base.selection.base.utf8_offset();
+            base_selection = Some(base.selection);
         }
         self.preedit = None;
         self.platform_composing = None;
+        if self.editor.composition_selection_set.is_some() || base_selection.is_some() {
+            self.editor
+                .restore_composition_selection_set(&self.buffer.to_string(), base_selection);
+        }
     }
 
     pub fn set_preedit(&mut self, text: String, cursor: Option<(usize, usize)>) {
@@ -1008,6 +1227,9 @@ impl TextEditState {
         if text.is_empty() {
             self.preedit = None;
             return;
+        }
+        if self.preedit.is_none() {
+            self.editor.composition_selection_set = self.editor.selection_set.clone();
         }
         let cursor = normalize_preedit_cursor(&text, cursor);
 
@@ -1063,42 +1285,116 @@ impl TextEditState {
         let old_text = self.buffer.slice(range.clone()).to_string();
         let mut txn = EditTransaction::new();
         txn.push(TextEdit::new(range, new_text, old_text));
-        apply_transaction(&mut self.buffer, &txn);
+        self.commit_transaction(txn, next_caret, next_anchor, None)
+    }
+
+    fn commit_transaction(
+        &mut self,
+        transaction: EditTransaction,
+        next_caret: usize,
+        next_anchor: usize,
+        next_selections: Option<crate::TextSelectionSet>,
+    ) -> String {
+        let before_folds = self.editor.folds.clone();
+        apply_transaction(&mut self.buffer, &transaction);
+        let text = self.buffer.to_string();
+        self.editor.map_folds(&transaction, &text);
         self.history.record(TextHistoryEntry {
-            transaction: txn,
+            transaction,
             before_caret: self.caret,
             before_anchor: self.anchor,
             after_caret: next_caret,
             after_anchor: next_anchor,
+            before_selection_set: self.editor.selection_set.take(),
+            after_selection_set: next_selections.clone(),
+            before_folds,
+            after_folds: self.editor.folds.clone(),
         });
         self.caret = next_caret;
         self.anchor = next_anchor;
+        self.editor.selection_set = next_selections;
+        self.editor.composition_selection_set = None;
         self.preedit = None;
         self.platform_composing = None;
         self.composition_base = None;
         self.pending_model_sync = true;
-        self.buffer.to_string()
+        text
+    }
+
+    /// Commits a complete editor value and its full canonical selection set as
+    /// one undoable edit. The selection set's primary range is mirrored into
+    /// the legacy single-caret fields used by ordinary TextInput behavior.
+    pub fn apply_editor_value(
+        &mut self,
+        mut new_value: crate::TextEditingValue,
+        selections: crate::TextSelectionSet,
+    ) -> Result<String, crate::TextEditingFeatureError> {
+        new_value.validate()?;
+        selections.validate(&new_value.text)?;
+        new_value.selection = selections.primary();
+
+        if new_value.composing.is_none() {
+            if let Some(base) = self.composition_base.take() {
+                self.buffer = TextBuffer::from_str(&base.text);
+                self.caret = base.selection.extent.utf8_offset();
+                self.anchor = base.selection.base.utf8_offset();
+                self.platform_composing = None;
+                self.editor
+                    .restore_composition_selection_set(&base.text, Some(base.selection));
+            }
+        }
+
+        let mut transaction = EditTransaction::new();
+        transaction.push(crate::text_editing::changed_text_edit(
+            &self.buffer.to_string(),
+            &new_value.text,
+        ));
+        let text = self.commit_editor_transaction(transaction, selections);
+        self.platform_composing = new_value.composing;
+        Ok(text)
+    }
+
+    /// The pipeline has already validated the result and all source spans.
+    pub(crate) fn commit_editor_transaction(
+        &mut self,
+        transaction: EditTransaction,
+        selections: crate::TextSelectionSet,
+    ) -> String {
+        let primary = selections.primary();
+        self.commit_transaction(
+            transaction,
+            primary.extent.utf8_offset(),
+            primary.base.utf8_offset(),
+            Some(selections),
+        )
     }
 
     pub fn undo(&mut self) -> Option<(String, usize, usize)> {
         let (caret, anchor) = self.history.undo(&mut self.buffer)?;
+        let entry = self.history.redo_stack.last()?;
         self.caret = caret;
         self.anchor = anchor;
+        self.editor.selection_set = entry.before_selection_set.clone();
+        self.editor.folds.clone_from(&entry.before_folds);
         self.preedit = None;
         self.platform_composing = None;
         self.composition_base = None;
+        self.editor.composition_selection_set = None;
         self.pending_model_sync = true;
         Some((self.buffer.to_string(), caret, anchor))
     }
 
     pub fn redo(&mut self) -> Option<(String, usize, usize)> {
         let (caret, anchor) = self.history.redo(&mut self.buffer)?;
+        let entry = self.history.undo_stack.last()?;
         self.caret = caret;
         self.anchor = anchor;
+        self.editor.selection_set = entry.after_selection_set.clone();
+        self.editor.folds.clone_from(&entry.after_folds);
         self.preedit = None;
         self.platform_composing = None;
         self.composition_base = None;
-        self.platform_composing = None;
+        self.editor.composition_selection_set = None;
         self.pending_model_sync = true;
         Some((self.buffer.to_string(), caret, anchor))
     }
@@ -1322,6 +1618,9 @@ pub enum VideoStatus {
     Ended,
     Error,
 }
+
+#[cfg(test)]
+mod editor_tests;
 
 #[cfg(test)]
 mod tests {
