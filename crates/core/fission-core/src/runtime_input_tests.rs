@@ -730,7 +730,7 @@ fn pointer_click_dispatches_through_nested_lazy_columns() {
                 id: action_id,
                 payload: Vec::new(),
             }),
-            child: Some(Text::new("alpha/src").into()),
+            child: Some(Text::new("group/one").into()),
             width: Some(204.0),
             height: Some(36.0),
             ..Default::default()

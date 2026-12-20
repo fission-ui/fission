@@ -64,11 +64,11 @@ fn frame(
     let mut ctx = BuildCtx::<Tree>::new();
     let state = runtime.get_global_state::<Tree>().unwrap();
     let view = View::new(state, &runtime.runtime_state, env, previous);
-    let mut folders = vec![("00_deep".to_owned(), 0)];
-    if state.opened.iter().any(|name| name == "00_deep") {
-        folders.push(("one".to_owned(), 1));
-        if state.opened.iter().any(|name| name == "one") {
-            folders.push(("two".to_owned(), 2));
+    let mut folders = vec![("section".to_owned(), 0)];
+    if state.opened.iter().any(|name| name == "section") {
+        folders.push(("sub".to_owned(), 1));
+        if state.opened.iter().any(|name| name == "sub") {
+            folders.push(("end".to_owned(), 2));
         }
     }
     folders.extend((0..96).map(|i| (format!("sibling-{i}"), 0)));
@@ -196,7 +196,7 @@ fn exercise_new_row(button: PointerButton, widget_motion: WidgetMotion) {
     };
     let mut runtime = Runtime::default().with_global_state(Tree::default());
     let (ir, layout) = frame(&mut runtime, &env, None);
-    let parent = row_center(&ir, &layout, "00_deep", false);
+    let parent = row_center(&ir, &layout, "section", false);
     assert!(tap(
         &mut runtime,
         &ir,
@@ -206,18 +206,18 @@ fn exercise_new_row(button: PointerButton, widget_motion: WidgetMotion) {
     ));
     assert_eq!(
         runtime.get_global_state::<Tree>().unwrap().opened,
-        ["00_deep"]
+        ["section"]
     );
 
     let (ir, layout) = frame(&mut runtime, &env, Some(&layout));
-    let child = row_center(&ir, &layout, "one", false);
+    let child = row_center(&ir, &layout, "sub", false);
     let (tooltip_id, tooltip) = ir
         .nodes
         .iter()
         .find_map(|(&id, node)| match &node.op {
             Op::Semantics(s)
                 if s.role == Role::Tooltip
-                    && s.label.as_deref() == Some("Toggle folder 00_deep") =>
+                    && s.label.as_deref() == Some("Toggle folder section") =>
             {
                 Some((id, layout.get_node_rect(id)?))
             }
@@ -246,14 +246,14 @@ fn exercise_new_row(button: PointerButton, widget_motion: WidgetMotion) {
     assert!(dispatched, "no action dispatched for the {button:?} tap");
     let state = runtime.get_global_state::<Tree>().unwrap();
     if button == PointerButton::Primary {
-        assert_eq!(state.opened, ["00_deep", "one"]);
+        assert_eq!(state.opened, ["section", "sub"]);
         assert!(state.menus.is_empty());
         let (ir, layout) = frame(&mut runtime, &env, Some(&layout));
-        row_center(&ir, &layout, "one", true);
-        row_center(&ir, &layout, "two", false);
+        row_center(&ir, &layout, "sub", true);
+        row_center(&ir, &layout, "end", false);
     } else {
-        assert_eq!(state.menus, ["one"]);
-        assert_eq!(state.opened, ["00_deep"]);
+        assert_eq!(state.menus, ["sub"]);
+        assert_eq!(state.opened, ["section"]);
     }
 }
 

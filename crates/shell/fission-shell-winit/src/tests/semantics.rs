@@ -27,7 +27,7 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
     ir.add_node(
         label,
         Op::Paint(fission_ir::PaintOp::DrawText {
-            text: "alpha/src".into(),
+            text: "group/one".into(),
             size: 14.0,
             color: fission_ir::op::Color::BLACK,
             underline: false,
@@ -46,7 +46,7 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
         row,
         Op::Semantics(Semantics {
             role: Role::TreeItem,
-            identifier: Some("editor.file-tree.alpha/src".into()),
+            identifier: Some("tree.row.group/one".into()),
             actions: ActionSet {
                 entries: vec![ActionEntry {
                     trigger: ActionTrigger::Default,
@@ -110,7 +110,7 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
     pipeline.last_snapshot = Some(snapshot);
 
     let response = crate::live_test_interaction::handle_pointer_selector(
-        &fission_test_driver::SelectorQuery::semantic_identifier("editor.file-tree.alpha/src"),
+        &fission_test_driver::SelectorQuery::semantic_identifier("tree.row.group/one"),
         &mut runtime,
         &pipeline,
         PointerButton::Primary,
@@ -121,12 +121,12 @@ fn pointer_selector_dispatches_row_action_through_nested_scroll_views() {
     assert_eq!(runtime.get_global_state::<NestedTapState>().unwrap().0, 1);
 
     let response =
-        crate::live_test_interaction::handle_tap_text("alpha/src", &mut runtime, &pipeline);
+        crate::live_test_interaction::handle_tap_text("group/one", &mut runtime, &pipeline);
     assert!(matches!(response, TestResponse::Ok {}), "{response:?}");
     assert_eq!(runtime.get_global_state::<NestedTapState>().unwrap().0, 2);
 
     let response = crate::live_test_interaction::handle_pointer_selector(
-        &fission_test_driver::SelectorQuery::semantic_identifier("editor.file-tree.alpha/src"),
+        &fission_test_driver::SelectorQuery::semantic_identifier("tree.row.group/one"),
         &mut runtime,
         &pipeline,
         PointerButton::Primary,

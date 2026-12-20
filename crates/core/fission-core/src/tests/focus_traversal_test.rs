@@ -516,18 +516,18 @@ fn newly_mounted_non_sequential_autofocus_takes_focus_without_entering_tab_order
         let env = Env::default();
         let runtime_state = RuntimeState::default();
         let mut children = vec![fission_core::authoring::custom_widget(
-            "editor-toggle",
+            "focus-toggle",
             FocusTarget {
-                identifier: "editor.file.toggle",
+                identifier: "focus.toggle",
                 autofocus: false,
                 sequential_focusable: true,
             },
         )];
         if include_region {
             children.push(fission_core::authoring::custom_widget(
-                "editor-ribbon-region",
+                "focus-panel",
                 FocusTarget {
-                    identifier: "editor.focus_region.ribbon",
+                    identifier: "focus.panel",
                     autofocus: true,
                     sequential_focusable: false,
                 },
@@ -549,36 +549,34 @@ fn newly_mounted_non_sequential_autofocus_takes_focus_without_entering_tab_order
                 _ => None,
             })
         };
-        let editor = id_for("editor.file.toggle").expect("editor toggle");
-        let region = id_for("editor.focus_region.ribbon");
-        (cx.ir, editor, region)
+        let toggle = id_for("focus.toggle").expect("focus toggle");
+        let region = id_for("focus.panel");
+        (cx.ir, toggle, region)
     }
 
     let mut runtime = Runtime::default();
-    let (editor_ir, editor_toggle, _) = tree(false);
+    let (initial_ir, initial_toggle, _) = tree(false);
     runtime
         .set_focused_widget(
-            &editor_ir,
-            Some(editor_toggle),
+            &initial_ir,
+            Some(initial_toggle),
             fission_core::TextEditSource::Programmatic,
         )
         .unwrap();
 
-    let (ribbon_ir, _, ribbon_region) = tree(true);
-    let ribbon_region = ribbon_region.expect("autofocus region");
+    let (panel_ir, _, panel_region) = tree(true);
+    let panel_region = panel_region.expect("autofocus region");
     assert_eq!(
-        crate::hit_test::get_all_focusable_nodes(&ribbon_ir),
-        vec![editor_toggle],
+        crate::hit_test::get_all_focusable_nodes(&panel_ir),
+        vec![initial_toggle],
         "the region must stay out of sequential Tab traversal"
     );
-    assert!(
-        crate::hit_test::get_all_focusable_semantics_nodes(&ribbon_ir).contains(&ribbon_region)
-    );
+    assert!(crate::hit_test::get_all_focusable_semantics_nodes(&panel_ir).contains(&panel_region));
 
-    runtime.reconcile_focus(&ribbon_ir).unwrap();
+    runtime.reconcile_focus(&panel_ir).unwrap();
     assert_eq!(
         runtime.runtime_state.interaction.focused,
-        Some(ribbon_region),
+        Some(panel_region),
         "a newly mounted autofocus region should receive focus even when it is not tabbable"
     );
 }
