@@ -919,14 +919,14 @@ struct DisplayOpTiming {
 
 #[cfg(target_arch = "wasm32")]
 struct WebRenderTiming {
-    ops: [DisplayOpTiming; 17],
+    ops: [DisplayOpTiming; 18],
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Default for WebRenderTiming {
     fn default() -> Self {
         Self {
-            ops: [DisplayOpTiming::default(); 17],
+            ops: [DisplayOpTiming::default(); 18],
         }
     }
 }
@@ -951,6 +951,7 @@ fn display_op_timing_slot(op: &DisplayOp) -> usize {
         DisplayOp::DrawPath { .. } => 14,
         DisplayOp::DrawSvg { .. } => 15,
         DisplayOp::DrawSurface { .. } => 16,
+        DisplayOp::DrawCaretSet { .. } => 17,
     }
 }
 
@@ -974,6 +975,7 @@ fn display_op_timing_name(slot: usize) -> &'static str {
         14 => "DrawPath",
         15 => "DrawSvg",
         16 => "DrawSurface",
+        17 => "DrawCaretSet",
         _ => "Unknown",
     }
 }
@@ -3299,6 +3301,34 @@ impl<'a> VelloRenderer<'a> {
                     #[cfg(target_arch = "wasm32")]
                     if let Some(started) = render_started {
                         trace_web_test_stage(389, started.elapsed().as_millis() as u32);
+                    }
+                }
+                DisplayOp::DrawCaretSet {
+                    carets,
+                    position,
+                    bounds,
+                    resolved_layout,
+                    ..
+                } => {
+                    if !self.local_rect_visible(Self::layout_rect_to_rect(*bounds)) {
+                        continue;
+                    }
+                    let color = RenderColor {
+                        r: carets.color.r,
+                        g: carets.color.g,
+                        b: carets.color.b,
+                        a: carets.color.a,
+                    };
+                    for index in &carets.indices {
+                        self.draw_resolved_caret(
+                            resolved_layout.as_ref(),
+                            *index,
+                            *position,
+                            color,
+                            carets.width,
+                            carets.height,
+                            carets.radius,
+                        );
                     }
                 }
                 DisplayOp::DrawImage {

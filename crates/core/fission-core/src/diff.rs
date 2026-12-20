@@ -38,7 +38,13 @@ pub fn diff_ir(prev: &CoreIR, next: &CoreIR) -> FrameDiff {
                     diff.dirty_composite.insert(*id);
                 }
 
-                if node_requires_paint(prev_node, next_node) {
+                // Secondary carets are runtime metadata, not part of the text
+                // operation. A retained scene still needs a paint patch when
+                // the set changes, including when its last caret disappears.
+                if node_requires_paint(prev_node, next_node)
+                    || (matches!(next_node.op, Op::Paint(PaintOp::DrawRichText { .. }))
+                        && prev.rich_text_caret_sets.get(id) != next.rich_text_caret_sets.get(id))
+                {
                     diff.dirty_paint.insert(*id);
                 }
             }
@@ -163,7 +169,7 @@ fn paint_change_requires_layout(prev: &PaintOp, next: &PaintOp) -> bool {
 #[cfg(test)]
 mod tests {
     use super::diff_ir;
-    use fission_ir::op::Fill;
+    use fission_ir::op::{Color, Fill, RichTextCaretSet};
     use fission_ir::{
         CompositeScalar, CompositeStyle, CoreIR, LayoutDirection, LayoutOp, Op, PaintOp,
         TextDisplayBreak, WidgetId,
@@ -236,6 +242,37 @@ mod tests {
             paragraph_style: None,
         });
         ir
+    }
+
+    #[test]
+    fn secondary_carets_invalidate_only_their_own_paint() {
+        let id = WidgetId::derived(1, &[1]);
+        let plain = rich_text_ir(1, Vec::new());
+        let mut with_carets = plain.clone();
+        with_carets.rich_text_caret_sets.insert(
+            id,
+            RichTextCaretSet {
+                indices: vec![0],
+                color: Color::BLACK,
+                width: 1.0,
+                height: None,
+                radius: None,
+            },
+        );
+        let mut recolored = with_carets.clone();
+        recolored.rich_text_caret_sets.get_mut(&id).unwrap().color = Color::RED;
+
+        for (prev, next) in [
+            (&plain, &with_carets),
+            (&with_carets, &recolored),
+            (&recolored, &plain),
+        ] {
+            let diff = diff_ir(prev, next);
+            assert!(diff.dirty_layout.is_empty());
+            assert!(diff.dirty_composite.is_empty());
+            assert_eq!(diff.dirty_paint, std::collections::HashSet::from([id]));
+        }
+        assert!(diff_ir(&with_carets, &with_carets).dirty_paint.is_empty());
     }
 
     #[test]

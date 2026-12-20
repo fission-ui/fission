@@ -9,7 +9,7 @@ use fission_ir::op::{
     TextOverflow, TextParagraphStyle, TextWidthBasis,
 };
 use fission_ir::{semantics::ActionTrigger, ActionEntry};
-use fission_layout::{ResolvedParagraphDisplayBreak, TextMeasurer};
+use fission_layout::{ParagraphCaretStop, ResolvedParagraphDisplayBreak, TextMeasurer};
 use fission_render::{
     Color as RenderColor, DisplayList, DisplayOp, Fill as RenderFill, LayoutPoint, LayoutRect,
     RenderScene, Renderer, TextStyle as RenderTextStyle,
@@ -526,6 +526,49 @@ fn rich_text_display_break_paints_the_next_segment_after_its_gap() {
         "one baseline should be painted for each segment"
     );
     assert!(rows[1] - rows[0] > gap);
+}
+
+#[test]
+fn rich_text_caret_set_paints_each_secondary_caret_at_resolved_positions() {
+    let mut resolved = fission_render::ResolvedParagraphLayout::empty(None);
+    resolved.caret_stops = vec![
+        ParagraphCaretStop {
+            index: 1,
+            upstream: false,
+            position: LayoutPoint::new(12.0, 3.0),
+            height: 18.0,
+        },
+        ParagraphCaretStop {
+            index: 4,
+            upstream: false,
+            position: LayoutPoint::new(42.0, 3.0),
+            height: 18.0,
+        },
+    ];
+    let painter = render_ops(vec![DisplayOp::DrawCaretSet {
+        carets: fission_ir::RichTextCaretSet {
+            indices: vec![1, 4],
+            color: fission_ir::op::Color {
+                r: 12,
+                g: 34,
+                b: 56,
+                a: 255,
+            },
+            width: 2.0,
+            height: Some(12.0),
+            radius: Some(1.0),
+        },
+        position: LayoutPoint::new(20.0, 10.0),
+        bounds: LayoutRect::new(20.0, 10.0, 100.0, 30.0),
+        node_id: None,
+        resolved_layout: Some(resolved),
+    }]);
+
+    assert_eq!(painter.path_bounds.len(), 2);
+    assert!((painter.path_bounds[0].x0 - 32.0).abs() < 0.01);
+    assert!((painter.path_bounds[1].x0 - 62.0).abs() < 0.01);
+    assert!((painter.path_bounds[0].width() - 2.0).abs() < 0.01);
+    assert!((painter.path_bounds[0].height() - 12.0).abs() < 0.01);
 }
 
 #[test]
