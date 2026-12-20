@@ -103,6 +103,50 @@ fn renders_common_markdown_blocks_to_fission_nodes() {
 }
 
 #[test]
+fn renders_gfm_strikethrough_as_a_line_through_text_decoration() {
+    let node = build_markdown_content("Keep ~~remove this~~ keep this too.\n");
+    let column = fission_core::internal::widget_as_column(&node)
+        .expect("expected MarkdownContent to render a Column");
+    let paragraph = fission_core::internal::widget_as_rich_text(&column.children[0])
+        .expect("expected Markdown paragraph to render as RichText");
+
+    let struck = paragraph
+        .runs
+        .iter()
+        .find(|run| run.text == "remove this")
+        .expect("strikethrough text should remain visible");
+    assert!(struck
+        .style
+        .typography
+        .as_ref()
+        .is_some_and(|typography| typography.decoration.lines.line_through));
+
+    let plain = paragraph
+        .runs
+        .iter()
+        .find(|run| run.text == "Keep ")
+        .expect("plain text before strikethrough");
+    assert!(!plain
+        .style
+        .typography
+        .as_ref()
+        .is_some_and(|typography| typography.decoration.lines.line_through));
+
+    let ir = fission_core::internal::lower_widget_to_ir(&node);
+    let ir_struck = ir
+        .nodes
+        .values()
+        .find_map(|node| match &node.op {
+            Op::Paint(PaintOp::DrawRichText { runs, .. }) => {
+                runs.iter().find(|run| run.text == "remove this")
+            }
+            _ => None,
+        })
+        .expect("line-through Markdown run should reach renderer-facing IR");
+    assert!(ir_struck.style.typography.decoration.lines.line_through);
+}
+
+#[test]
 fn disables_unsafe_link_schemes_without_hiding_link_text() {
     let node = build_markdown_content(
         "[safe](https://example.com) [relative](./details) [unsafe](javascript:alert(1))\n",

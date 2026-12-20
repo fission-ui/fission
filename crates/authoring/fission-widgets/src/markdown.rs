@@ -1,6 +1,8 @@
 use crate::stack::VStack;
 use fission_core::op::Color;
-use fission_core::ui::widgets::text::RichTextSpan;
+use fission_core::ui::widgets::text::{
+    RichTextSpan, TextDecoration, TextDecorationLines, TextTypography,
+};
 use fission_core::ui::{
     Column, Container, Image, RichText, Row, Scroll, SemanticsRegion, Text, TextFontStyle, Widget,
 };
@@ -196,6 +198,7 @@ struct InlineStyle {
     font_size: f32,
     color: Color,
     underline: bool,
+    line_through: bool,
     font_family: Option<String>,
     font_weight: Option<u16>,
     font_style: TextFontStyle,
@@ -703,6 +706,7 @@ impl<'a> MarkdownRenderer<'a> {
             font_size,
             color: self.palette.text_primary,
             underline: false,
+            line_through: false,
             font_family: None,
             font_weight: None,
             font_style: TextFontStyle::Normal,
@@ -764,7 +768,11 @@ impl<'a> MarkdownRenderer<'a> {
             KindData::RawHtml(raw_html) => {
                 self.push_run(raw_html.str(self.source).into_owned(), style, runs)
             }
-            KindData::Strikethrough(_) => self.push_children_inline(node_ref, style, runs),
+            KindData::Strikethrough(_) => {
+                let mut nested = style.clone();
+                nested.line_through = true;
+                self.push_children_inline(node_ref, &nested, runs);
+            }
             _ => {
                 let text = self.plain_text(node_ref);
                 if !text.is_empty() {
@@ -874,6 +882,18 @@ impl<'a> MarkdownRenderer<'a> {
         }
         if let Some(background) = style.background_color {
             run = run.background_color(background);
+        }
+        if style.line_through {
+            run = run.typography(TextTypography {
+                decoration: TextDecoration {
+                    lines: TextDecorationLines {
+                        line_through: true,
+                        ..TextDecorationLines::default()
+                    },
+                    ..Default::default()
+                },
+                ..TextTypography::default()
+            });
         }
         runs.push(run);
     }
