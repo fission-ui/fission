@@ -3661,7 +3661,7 @@ dependencies = [
 [[package]]
 name = "fission-winit"
 version = "0.30.13-fission.8"
-source = "git+https://github.com/fission-ui/winit.git?branch=fission-integration#14c471b3280e9288aba2a15677e6ec184369c1d7"
+source = "git+https://github.com/fission-ui/winit.git?branch=fission-integration#96cbb187d169b80d109203eecd885035f584b844"
 dependencies = [
  "ahash",
  "android-activity",

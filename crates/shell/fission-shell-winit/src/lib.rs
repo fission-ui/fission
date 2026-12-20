@@ -330,6 +330,8 @@ mod ios_file_system;
 mod ios_incoming_files;
 #[cfg(target_os = "ios")]
 mod ios_print;
+#[cfg(any(target_os = "ios", test))]
+mod ios_redraw;
 #[cfg(target_os = "macos")]
 mod macos_capabilities;
 #[cfg(target_os = "macos")]
@@ -2200,9 +2202,15 @@ fn request_redraw_once(window: &Window, frame_schedule: &mut FrameScheduleState)
         }
     }
 
-    // Native platforms use winit's redraw dispatch. Web schedules a single
-    // owned animation frame so redraws yield to browser tasks and LiveTest CDP
-    // commands instead of chaining microtask user events.
+    // UIKit can discard setNeedsDisplay issued from the view's own drawRect:.
+    // Keep the existing outstanding-frame gate until the new draw actually starts.
+    #[cfg(target_os = "ios")]
+    if frame_schedule.ios_redraw.defer_if_drawing() {
+        return true;
+    }
+
+    // Also cover the fallback when the Web animation-frame request failed
+    // and cleared the outstanding frame above.
     window.request_redraw();
     frame_schedule.redraw_scheduled = true;
     true
@@ -2271,6 +2279,8 @@ struct FrameScheduleState {
     redraw_reasons: Vec<String>,
     redraw_scheduled: bool,
     redraw_requested_at: Option<Instant>,
+    #[cfg(any(target_os = "ios", test))]
+    ios_redraw: ios_redraw::Redraw<Window>,
     #[cfg(target_arch = "wasm32")]
     web_redraw: Option<WebRedrawScheduler>,
 }
@@ -2401,11 +2411,7 @@ impl FrameScheduleState {
     fn new(enabled: bool) -> Self {
         Self {
             enabled,
-            redraw_reasons: Vec::new(),
-            redraw_scheduled: false,
-            redraw_requested_at: None,
-            #[cfg(target_arch = "wasm32")]
-            web_redraw: None,
+            ..Self::default()
         }
     }
 
@@ -2446,6 +2452,8 @@ impl FrameScheduleState {
         if let Some(web_redraw) = self.web_redraw.as_ref() {
             web_redraw.cancel();
         }
+        #[cfg(any(target_os = "ios", test))]
+        self.ios_redraw.cancel();
         self.redraw_scheduled = false;
         request_to_redraw
     }
@@ -5118,6 +5126,8 @@ where
                     }
                     other => other,
                 };
+                #[cfg(target_os = "ios")]
+                frame_trace.ios_redraw.begin_event(&platform_window, &event);
                 let debug_android_events = cfg!(target_os = "android")
                     && std::env::var_os("FISSION_DEBUG_ANDROID_EVENTS").is_some();
 
@@ -6962,6 +6972,8 @@ where
                         );
                     }
                     Event::Suspended => {
+                        #[cfg(target_os = "ios")]
+                        let _ = frame_trace.redraw_started();
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             render_state = None;
@@ -6992,6 +7004,8 @@ where
                         }
                     }
                     Event::LoopExiting => {
+                        #[cfg(target_os = "ios")]
+                        frame_trace.ios_redraw.cancel();
                         #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
                         web_test_control::fail_pending_capture_requests();
                         #[cfg(target_arch = "wasm32")]
