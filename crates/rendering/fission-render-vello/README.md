@@ -62,6 +62,8 @@ The following changes affect direct backend consumers, not Fission widgets:
 - `DrawRect` with fill, stroke, rounded corners, and box shadow
 - `DrawText` with font size, color, underline, and optional caret rendering
 - `DrawRichText` with per-run font size, color, underline, and background highlight
+- `DrawCaretSet` for secondary carets, using the preceding rich text's resolved
+  paragraph and UTF-8 byte offsets. The primary caret stays on `DrawRichText`.
 - `DrawImage` with Fill, Contain, Cover, and None fit modes (image cache)
 - `DrawPath` from SVG path data
 - `DrawSvg` with viewBox-aware scaling and fill/stroke (SVG parse cache)
