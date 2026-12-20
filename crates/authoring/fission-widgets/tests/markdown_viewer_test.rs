@@ -115,22 +115,14 @@ fn renders_gfm_strikethrough_as_a_line_through_text_decoration() {
         .iter()
         .find(|run| run.text == "remove this")
         .expect("strikethrough text should remain visible");
-    assert!(struck
-        .style
-        .typography
-        .as_ref()
-        .is_some_and(|typography| typography.decoration.lines.line_through));
+    assert!(struck.style.typography.decoration.lines.line_through);
 
     let plain = paragraph
         .runs
         .iter()
         .find(|run| run.text == "Keep ")
         .expect("plain text before strikethrough");
-    assert!(!plain
-        .style
-        .typography
-        .as_ref()
-        .is_some_and(|typography| typography.decoration.lines.line_through));
+    assert!(!plain.style.typography.decoration.lines.line_through);
 
     let ir = fission_core::internal::lower_widget_to_ir(&node);
     let ir_struck = ir
