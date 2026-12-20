@@ -16,7 +16,7 @@ use image_decode::decode_dynamic_image;
 #[cfg(test)]
 use image_decode::MAX_DECODED_IMAGE_DIMENSION;
 use paint_mapping::*;
-pub use painter::{CpuPainter, GpuImageCache, GpuPainter, GpuUploader, Painter};
+pub use painter::{CpuPainter, GpuPainter, Painter};
 pub use parley;
 pub use text::VelloTextMeasurer;
 
@@ -132,7 +132,7 @@ use vello_cpu::kurbo::{
     Affine, BezPath, Circle, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2,
 };
 use vello_cpu::peniko::{BlendMode, Color, ImageQuality, ImageSampler};
-use vello_cpu::{Glyph, Image, PaintType, Pixmap, Tint, TintMode};
+use vello_cpu::{Glyph, Image, Paint, Pixmap, Tint, TintMode};
 
 fn text_style_requires_rich_layout(style: &RenderTextStyle) -> bool {
     text::text_style_requires_rich_layout(style)
@@ -919,14 +919,14 @@ struct DisplayOpTiming {
 
 #[cfg(target_arch = "wasm32")]
 struct WebRenderTiming {
-    ops: [DisplayOpTiming; 17],
+    ops: [DisplayOpTiming; 18],
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Default for WebRenderTiming {
     fn default() -> Self {
         Self {
-            ops: [DisplayOpTiming::default(); 17],
+            ops: [DisplayOpTiming::default(); 18],
         }
     }
 }
@@ -951,6 +951,7 @@ fn display_op_timing_slot(op: &DisplayOp) -> usize {
         DisplayOp::DrawPath { .. } => 14,
         DisplayOp::DrawSvg { .. } => 15,
         DisplayOp::DrawSurface { .. } => 16,
+        DisplayOp::DrawCaretSet { .. } => 17,
     }
 }
 
@@ -974,6 +975,7 @@ fn display_op_timing_name(slot: usize) -> &'static str {
         14 => "DrawPath",
         15 => "DrawSvg",
         16 => "DrawSurface",
+        17 => "DrawCaretSet",
         _ => "Unknown",
     }
 }
@@ -1420,12 +1422,8 @@ impl<'a> VelloRenderer<'a> {
             paragraph.text_height_behavior,
             visible_lines == 1,
         );
-        let idx = crate::text::VelloTextMeasurer::hit_test_layout_index_at_point(
-            &prepared.text,
-            &layout,
-            x,
-            local_y,
-        )?;
+        let idx =
+            crate::text::VelloTextMeasurer::hit_test_layout_index_at_point(&layout, x, local_y)?;
         let raw_idx = idx
             .saturating_sub(prepared.text_byte_offset)
             .min(text.len());
@@ -1446,14 +1444,14 @@ impl<'a> VelloRenderer<'a> {
                 text_effects::DecorationPrimitive::Rect { x0, y0, x1, y1 } => {
                     self.painter.fill_rect(
                         self.current_transform,
-                        PaintType::from(color),
+                        Paint::from(color),
                         &Rect::new(x0, y0, x1, y1),
                     )
                 }
                 text_effects::DecorationPrimitive::Circle { x, y, radius } => {
                     self.painter.fill_path(
                         self.current_transform,
-                        PaintType::from(color),
+                        Paint::from(color),
                         &Circle::new((x, y), radius).to_path(0.1),
                     )
                 }
@@ -1467,7 +1465,7 @@ impl<'a> VelloRenderer<'a> {
                         self.painter.stroke_path(
                             self.current_transform,
                             &Stroke::new(width),
-                            PaintType::from(color),
+                            Paint::from(color),
                             &path,
                         );
                     }
@@ -1523,7 +1521,7 @@ impl<'a> VelloRenderer<'a> {
         let image_width = f64::from(image.width());
         let image_height = f64::from(image.height());
         let image_source = self.painter.image_source(&image);
-        let paint = PaintType::from(Image {
+        let paint = Paint::from(Image {
             image: image_source,
             sampler: ImageSampler::default(),
         });
@@ -1731,7 +1729,7 @@ impl<'a> VelloRenderer<'a> {
                                             position.x as f64 + dx,
                                             position.y as f64 + dy,
                                         )),
-                                    PaintType::from(Color::from_rgba8(
+                                    Paint::from(Color::from_rgba8(
                                         color.r, color.g, color.b, color.a,
                                     )),
                                     font,
@@ -1743,7 +1741,7 @@ impl<'a> VelloRenderer<'a> {
                         }
                     }
 
-                    let paint = foreground.unwrap_or_else(|| PaintType::from(color));
+                    let paint = foreground.unwrap_or_else(|| Paint::from(color));
                     self.painter.fill_variable_glyphs(
                         self.current_transform
                             * Affine::translate((position.x as f64, position.y as f64)),
@@ -1886,7 +1884,7 @@ impl<'a> VelloRenderer<'a> {
                         .map(|fill| map_text_fill_to_brush(fill, bg_rect))
                         .unwrap_or_else(|| {
                             let bg = style.background_color.expect("background checked above");
-                            PaintType::from(Color::from_rgba8(bg.r, bg.g, bg.b, bg.a))
+                            Paint::from(Color::from_rgba8(bg.r, bg.g, bg.b, bg.a))
                         });
                     self.painter
                         .fill_rect(self.current_transform, brush, &bg_rect);
@@ -2448,7 +2446,7 @@ impl<'a> VelloRenderer<'a> {
                             self.painter.fill_variable_glyphs(
                                 self.current_transform
                                     * Affine::translate((position.x as f64, position.y as f64)),
-                                PaintType::from(color),
+                                Paint::from(color),
                                 font,
                                 font_size,
                                 run.normalized_coords(),
@@ -2476,7 +2474,7 @@ impl<'a> VelloRenderer<'a> {
                             let rect = Rect::new(x0, y0, x1, y0 + size as f64);
                             self.painter.fill_rect(
                                 self.current_transform,
-                                PaintType::from(color),
+                                Paint::from(color),
                                 &rect,
                             );
                         }
@@ -2641,7 +2639,7 @@ impl<'a> VelloRenderer<'a> {
         );
         self.painter.fill_path(
             self.current_transform,
-            PaintType::from(Color::from_rgba8(color.r, color.g, color.b, color.a)),
+            Paint::from(Color::from_rgba8(color.r, color.g, color.b, color.a)),
             &shape.to_path(0.1),
         );
         true
@@ -2745,7 +2743,7 @@ impl<'a> VelloRenderer<'a> {
 
                 self.painter.fill_path(
                     self.current_transform,
-                    PaintType::from(Color::from_rgba8(
+                    Paint::from(Color::from_rgba8(
                         caret_color.r,
                         caret_color.g,
                         caret_color.b,
@@ -2788,7 +2786,7 @@ impl<'a> VelloRenderer<'a> {
             );
             self.painter.fill_path(
                 self.current_transform,
-                PaintType::from(Color::from_rgba8(
+                Paint::from(Color::from_rgba8(
                     caret_color.r,
                     caret_color.g,
                     caret_color.b,
@@ -3305,6 +3303,34 @@ impl<'a> VelloRenderer<'a> {
                         trace_web_test_stage(389, started.elapsed().as_millis() as u32);
                     }
                 }
+                DisplayOp::DrawCaretSet {
+                    carets,
+                    position,
+                    bounds,
+                    resolved_layout,
+                    ..
+                } => {
+                    if !self.local_rect_visible(Self::layout_rect_to_rect(*bounds)) {
+                        continue;
+                    }
+                    let color = RenderColor {
+                        r: carets.color.r,
+                        g: carets.color.g,
+                        b: carets.color.b,
+                        a: carets.color.a,
+                    };
+                    for index in &carets.indices {
+                        self.draw_resolved_caret(
+                            resolved_layout.as_ref(),
+                            *index,
+                            *position,
+                            color,
+                            carets.width,
+                            carets.height,
+                            carets.radius,
+                        );
+                    }
+                }
                 DisplayOp::DrawImage {
                     request,
                     rect,
@@ -3372,7 +3398,7 @@ impl<'a> VelloRenderer<'a> {
                         * Affine::translate((dx, dy))
                         * Affine::scale_non_uniform(scale_x, scale_y);
                     let source = self.painter.image_source(&image);
-                    let paint = PaintType::from(Image {
+                    let paint = Paint::from(Image {
                         image: source,
                         sampler: ImageSampler::default(),
                     });
@@ -3491,7 +3517,7 @@ impl<'a> VelloRenderer<'a> {
                                 ),
                                 mode: TintMode::Multiply,
                             };
-                            let paint = PaintType::from(Image {
+                            let paint = Paint::from(Image {
                                 image: source_image.clone(),
                                 sampler,
                             });
@@ -3608,7 +3634,7 @@ impl<'a> VelloRenderer<'a> {
                         physical_width,
                         physical_height,
                     ) {
-                        let paint = PaintType::from(Image {
+                        let paint = Paint::from(Image {
                             image: source,
                             sampler: ImageSampler::default(),
                         });
@@ -3633,7 +3659,7 @@ impl<'a> VelloRenderer<'a> {
                     let color = surface_placeholder_color(*surface_id, *position);
                     self.painter.fill_rect(
                         self.current_transform,
-                        PaintType::from(Color::from_rgba8(color.r, color.g, color.b, color.a)),
+                        Paint::from(Color::from_rgba8(color.r, color.g, color.b, color.a)),
                         &Self::layout_rect_to_rect(*rect),
                     );
                 }

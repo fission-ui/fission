@@ -468,14 +468,19 @@ pub(super) fn handle_mouse_button(
             None
         };
 
-        let (input_handled, input_outcome) =
-            match runtime.handle_input_with_outcome(input_event, ir, layout) {
-                Ok(outcome) => (true, outcome),
-                Err(error) => {
-                    eprintln!("Input handling error: {error:?}");
-                    (false, Default::default())
-                }
-            };
+        let (input_handled, input_outcome) = match dispatch_input_with_trace(
+            runtime,
+            input_event,
+            ir,
+            layout,
+            (text_trace_enabled && is_pressed && is_primary_button).then_some("pointer_down"),
+        ) {
+            Ok(outcome) => (true, outcome),
+            Err(error) => {
+                eprintln!("Input handling error: {error:?}");
+                (false, Default::default())
+            }
+        };
         sync_window_cursor(window, runtime);
 
         let focused_widget_after = runtime.runtime_state.interaction.focused;
@@ -1091,6 +1096,51 @@ pub(super) fn live_test_keyboard_text<'a>(
         .then_some(logical_name)
 }
 
+// Never format a KeyCode for diagnostics: Char contains what the user typed.
+fn key_trace_source(key: Option<&KeyCode>) -> &'static str {
+    match key {
+        Some(KeyCode::Char(_) | KeyCode::Space) => "keyboard:character",
+        Some(KeyCode::Enter) => "keyboard:enter",
+        Some(_) => "keyboard:other",
+        None => "keyboard:unmapped",
+    }
+}
+
+fn trace_input_route(source: &str, before: Option<WidgetId>, runtime: &Runtime, route: &str) {
+    let before = before.map(|id| id.as_u128());
+    let after = runtime
+        .runtime_state
+        .interaction
+        .focused
+        .map(|id| id.as_u128());
+    eprintln!(
+        "[text-trace] source={source} focus_before={before:?} focus_after={after:?} route={route}"
+    );
+}
+
+// Report the dispatch result immediately, even when there is no editable focus
+// or no subsequent frame to flush a latency trace.
+pub(super) fn dispatch_input_with_trace(
+    runtime: &mut Runtime,
+    event: InputEvent,
+    ir: &CoreIR,
+    layout: &fission_layout::LayoutSnapshot,
+    trace_source: Option<&str>,
+) -> anyhow::Result<fission_core::runtime::InputOutcome> {
+    let before = runtime.runtime_state.interaction.focused;
+    let outcome = runtime.handle_input_with_outcome(event, ir, layout);
+    if let Some(source) = trace_source {
+        let route = match &outcome {
+            Ok(result) if result.custom_render_object_handled => "custom",
+            Ok(result) if result.dispatched_actions => "action",
+            Ok(_) => "runtime",
+            Err(_) => "error",
+        };
+        trace_input_route(source, before, runtime, route);
+    }
+    outcome
+}
+
 /// Handle a key press from a native window, LiveTest key down or LiveTest text
 /// input. Returns whether the app key handler consumed the event.
 pub(super) fn handle_key_down<S: GlobalState>(
@@ -1124,11 +1174,20 @@ pub(super) fn handle_key_down<S: GlobalState>(
         _ => None,
     };
 
+    let source = key_trace_source(identity.logical.as_ref());
     // App-level key handler intercepts before widget routing, at most once.
     if let (Some(handler), Some(handler_key)) = (key_handler, identity.handler_key()) {
         let handler = handler.clone();
         if let Some(state) = runtime.get_global_state_mut::<S>() {
             if handler(state, handler_key, modifiers) {
+                if text_trace_enabled {
+                    trace_input_route(
+                        source,
+                        runtime.runtime_state.interaction.focused,
+                        runtime,
+                        "app",
+                    );
+                }
                 if process_pending_effects(
                     runtime,
                     effect_result_tx,
@@ -1170,12 +1229,18 @@ pub(super) fn handle_key_down<S: GlobalState>(
             text_trace_enabled && target.is_some(),
             pending_text_traces,
             next_text_trace_seq,
-            format!("keyboard:{:?}", code),
+            source,
             target,
             presented_frames,
         );
         let input_event = fission_key_down_event(code, modifiers, produced_text);
-        let _ = runtime.handle_input(input_event, ir, layout);
+        let _ = dispatch_input_with_trace(
+            runtime,
+            input_event,
+            ir,
+            layout,
+            text_trace_enabled.then_some(source),
+        );
         invalidations.mark_build();
         mark_text_trace_handled(pending_text_traces, trace_seq);
         if process_pending_effects(
@@ -1208,6 +1273,18 @@ pub(super) fn handle_key_down<S: GlobalState>(
             redraw_pending,
             frame_trace,
             "keyboard",
+        );
+    } else if text_trace_enabled {
+        let route = if ir_and_snap.is_none() {
+            "no-layout"
+        } else {
+            "unmapped"
+        };
+        trace_input_route(
+            source,
+            runtime.runtime_state.interaction.focused,
+            runtime,
+            route,
         );
     }
 
@@ -1295,6 +1372,15 @@ mod tests {
     use super::*;
     use fission_core::event::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER};
     use winit::keyboard::{Key, NamedKey};
+
+    #[test]
+    fn key_trace_does_not_log_typed_characters() {
+        for key in [KeyCode::Char('x'), KeyCode::Char('絵'), KeyCode::Space] {
+            assert_eq!(key_trace_source(Some(&key)), "keyboard:character");
+        }
+        assert_eq!(key_trace_source(Some(&KeyCode::Enter)), "keyboard:enter");
+        assert_eq!(key_trace_source(None), "keyboard:unmapped");
+    }
 
     #[test]
     fn macos_option_shortcuts_use_the_keyboard_layout() {

@@ -182,6 +182,111 @@ fn mapped_access_node(built: &BuiltTreeUpdate, widget_id: WidgetId) -> &Node {
         .expect("accessibility node in update")
 }
 
+fn build_keyed_viewport(
+    runtime: &Runtime,
+    viewport: WidgetId,
+    previous: Option<&LayoutSnapshot>,
+) -> (CoreIR, LayoutSnapshot, BuiltTreeUpdate) {
+    use fission_core::ui::{Container, LazyColumn, Text};
+    use fission_core::{build, internal, Env, View};
+
+    let mut env = Env::default();
+    env.viewport_size = LayoutSize::new(300.0, 100.0);
+    let state = &runtime.runtime_state;
+    let view = View::new(&(), state, &env, previous);
+    let widget = build::enter(&mut internal::BuildCtx::new(), &view, || {
+        LazyColumn::with_keyed_item_builder(
+            26_000,
+            20.0,
+            |index| WidgetId::derived(42, &[index as u32]),
+            |index| {
+                Container::new(Text::new(format!("Target {index}")))
+                    .height(20.0)
+                    .into()
+            },
+        )
+        .id(viewport)
+        .semantic_label("Runnable targets")
+        .semantics_identifier("run.targets")
+        .into()
+    });
+    let mut cx = internal::LoweringContext::new(&env, state, None, previous);
+    let root = internal::lower_widget(&widget, &mut cx);
+    cx.set_root(root);
+    let ir = cx.into_ir();
+    let input = internal::build_layout_tree(&ir, &env);
+    let mut engine = fission_layout::LayoutEngine::new();
+    engine.rebuild(&input).unwrap();
+    let layout = engine
+        .compute_layout(&input, root, env.viewport_size, &|id| {
+            state.scroll.get_offset(id)
+        })
+        .unwrap();
+    let built = build_tree_update(&ir, &layout, runtime, 1.0);
+    (ir, layout, built)
+}
+
+#[test]
+fn accesskit_scroll_moves_the_original_keyed_lazy_viewport() {
+    let viewport = WidgetId::explicit("targets");
+    let mut runtime = Runtime::default();
+    let (ir, layout, built) = build_keyed_viewport(&runtime, viewport, None);
+    let region = ir.root.unwrap();
+    let access_id = mapped_access_id(&built, region);
+    let node = mapped_access_node(&built, region);
+    assert_eq!(node.label(), Some("Runnable targets"));
+    assert_eq!(node.author_id(), Some("run.targets"));
+    assert!(node.supports_action(Action::ScrollDown));
+    assert!(node.supports_action(Action::ScrollUp));
+    assert!(!node.supports_action(Action::ScrollRight));
+    assert!(!node.supports_action(Action::ScrollLeft));
+    assert_eq!(node.scroll_y(), Some(0.0));
+    assert_eq!(node.scroll_y_max(), Some(26_000.0 * 20.0 - 100.0));
+
+    let row_id = |tree: &BuiltTreeUpdate, text: &str| {
+        tree.update
+            .nodes
+            .iter()
+            .find_map(|(id, node)| (node.value() == Some(text)).then_some(*id))
+    };
+    let retained = row_id(&built, "Target 4").expect("visible row");
+    assert!(row_id(&built, "Target 0").is_some());
+    assert!(row_id(&built, "Target 6").is_none());
+    let request = |action| ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: access_id,
+        data: None,
+    };
+    assert!(dispatch_mapped_accessibility_action(
+        request(Action::ScrollDown),
+        &mut runtime,
+        &ir,
+        &layout,
+        &built.node_map,
+        &built.text_run_map,
+    ));
+    // A page is 80% of the 100-point viewport: four rows, plus one row of overscan.
+    assert_eq!(runtime.runtime_state.scroll.get_offset(viewport), 80.0);
+    assert_eq!(runtime.runtime_state.scroll.get_offset(region), 0.0);
+    let (ir, layout, built) = build_keyed_viewport(&runtime, viewport, Some(&layout));
+    assert_eq!(mapped_access_id(&built, region), access_id);
+    assert_eq!(mapped_access_node(&built, region).scroll_y(), Some(80.0));
+    assert_eq!(row_id(&built, "Target 4"), Some(retained));
+    assert!(row_id(&built, "Target 0").is_none());
+    assert!(row_id(&built, "Target 8").is_some());
+    assert!(row_id(&built, "Target 10").is_none());
+    assert!(dispatch_mapped_accessibility_action(
+        request(Action::ScrollUp),
+        &mut runtime,
+        &ir,
+        &layout,
+        &built.node_map,
+        &built.text_run_map,
+    ));
+    assert_eq!(runtime.runtime_state.scroll.get_offset(viewport), 0.0);
+}
+
 #[test]
 fn current_item_semantics_map_to_aria_current_without_marking_selection() {
     let root = WidgetId::explicit("current-item-root");

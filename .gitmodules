@@ -1,8 +1,8 @@
 [submodule "third_party/android-activity"]
 	path = third_party/android-activity
-	url = https://github.com/worka-ai/android-activity.git
+	url = https://github.com/fission-ui/android-activity.git
 	branch = worka
 [submodule "third_party/vello"]
 	path = third_party/vello
 	url = https://github.com/fission-ui/vello.git
-	branch = fission-integration
+	branch = fission-integration-0.5

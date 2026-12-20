@@ -24,6 +24,12 @@ impl TextMeasurer for LinkTextMeasurer {
         (text.chars().count() as f32 * 10.0, 20.0)
     }
 
+    fn hit_test(&self, text: &str, _: f32, _: Option<f32>, x: f32, _: f32) -> usize {
+        text.char_indices()
+            .nth((x / 10.0) as usize)
+            .map_or(text.len(), |(index, _)| index)
+    }
+
     fn resolve_rich_text(
         &self,
         runs: &[fission_ir::op::TextRun],
@@ -98,7 +104,9 @@ impl TextMeasurer for LinkTextMeasurer {
     }
 }
 
-fn linked_text_frame() -> (
+fn linked_text_frame(
+    selectable: bool,
+) -> (
     CoreIR,
     fission_layout::LayoutSnapshot,
     Arc<dyn TextMeasurer>,
@@ -114,6 +122,7 @@ fn linked_text_frame() -> (
                 .semantics_identifier("rich-text-guide")
                 .hyperlink(fission_ir::Hyperlink::new(LINK_URL)),
         ])
+        .selectable(selectable)
         .width(200.0)
         .into(),
         &mut cx,
@@ -211,7 +220,7 @@ fn linked_text_overlay_frame_with_text_input() -> (
     WidgetId,
     WidgetId,
 ) {
-    let (mut ir, mut layout, measurer) = linked_text_frame();
+    let (mut ir, mut layout, measurer) = linked_text_frame(false);
     let root = ir.root.expect("rich text root");
     let input = WidgetId::explicit("underlying-text-input");
     let overlay_children = ir
@@ -368,10 +377,12 @@ fn rich_text_overlay_passes_non_link_and_blank_taps_to_underlying_text_input() {
     );
 }
 
-#[test]
-fn pointer_activation_opens_link_from_rich_text_annotation() {
-    let (ir, layout, measurer) = linked_text_frame();
-    let mut runtime = Runtime::default().with_measurer(measurer);
+fn press_link(
+    runtime: &mut Runtime,
+    ir: &CoreIR,
+    layout: &fission_layout::LayoutSnapshot,
+    drag_to: Option<LayoutPoint>,
+) {
     let point = LayoutPoint::new(75.0, 10.0);
 
     runtime
@@ -383,35 +394,77 @@ fn pointer_activation_opens_link_from_rich_text_annotation() {
                 button: PointerButton::Primary,
                 modifiers: 0,
             }),
-            &ir,
-            &layout,
+            ir,
+            layout,
         )
         .expect("pointer down");
+    if let Some(point) = drag_to {
+        runtime
+            .handle_input(
+                InputEvent::Pointer(PointerEvent::Move {
+                    pointer_id: Default::default(),
+                    kind: Default::default(),
+                    point,
+                    modifiers: 0,
+                }),
+                ir,
+                layout,
+            )
+            .expect("pointer move");
+    }
     runtime
         .handle_input(
             InputEvent::Pointer(PointerEvent::Up {
                 pointer_id: Default::default(),
                 kind: Default::default(),
-                point,
+                point: drag_to.unwrap_or(point),
                 button: PointerButton::Primary,
                 modifiers: 0,
             }),
-            &ir,
-            &layout,
+            ir,
+            layout,
         )
         .expect("pointer up");
+}
 
+#[test]
+fn pointer_activation_opens_link_from_rich_text_annotation() {
+    for selectable in [false, true] {
+        let (ir, layout, measurer) = linked_text_frame(selectable);
+        let mut runtime = Runtime::default().with_measurer(measurer);
+        press_link(&mut runtime, &ir, &layout, None);
+        assert_eq!(
+            runtime.take_pending_navigation(),
+            vec![NavigationCommand::Open(fission_ir::Hyperlink::new(
+                LINK_URL
+            ))]
+        );
+    }
+}
+
+#[test]
+fn dragging_from_a_selectable_link_selects_instead_of_opening_it() {
+    let (ir, layout, measurer) = linked_text_frame(true);
+    let mut runtime = Runtime::default().with_measurer(measurer);
+    press_link(
+        &mut runtime,
+        &ir,
+        &layout,
+        Some(LayoutPoint::new(5.0, 10.0)),
+    );
+    assert!(runtime.take_pending_navigation().is_empty());
     assert_eq!(
-        runtime.take_pending_navigation(),
-        vec![NavigationCommand::Open(fission_ir::Hyperlink::new(
-            LINK_URL
-        ))]
+        runtime
+            .runtime_state
+            .selectable_text
+            .selection_range(ir.root.unwrap()),
+        Some((0, 7)),
     );
 }
 
 #[test]
 fn keyboard_focus_and_enter_activate_rich_text_link() {
-    let (ir, layout, measurer) = linked_text_frame();
+    let (ir, layout, measurer) = linked_text_frame(false);
     let link = link_semantics_id(&ir);
     assert!(
         fission_core::ui::widgets::text::rich_text_link_rects(&ir, &layout, link).is_some(),

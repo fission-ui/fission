@@ -5,9 +5,10 @@
 //! offset units at their boundaries.
 
 use fission_ir::semantics::{InputFormatter, MaxLengthEnforcement};
+use fission_text_engine::{EditTransaction, TextEdit};
 use serde::{Deserialize, Serialize};
-use std::{error::Error, fmt, sync::Arc};
-use unicode_segmentation::UnicodeSegmentation;
+use std::{borrow::Cow, error::Error, fmt, sync::Arc};
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// A validated UTF-8 byte position in a particular text value.
 #[derive(
@@ -105,8 +106,10 @@ impl TextPosition {
     }
 
     pub fn is_grapheme_boundary(self, text: &str) -> bool {
-        Self::from_utf8(text, self.0).is_ok()
-            && (self.0 == text.len() || text.grapheme_indices(true).any(|(i, _)| i == self.0))
+        // Validate locally rather than scanning the document prefix for
+        // every caret, selection endpoint and fold in a grouped edit.
+        text.is_char_boundary(self.0)
+            && GraphemeCursor::new(self.0, text.len(), true).is_boundary(text, 0) == Ok(true)
     }
 
     pub fn floor(text: &str, offset: usize) -> Self {
@@ -456,6 +459,19 @@ pub struct TextEditResult {
     pub phase: TextEditPhase,
 }
 
+/// A simultaneous replacement across every range in a directional selection
+/// set. The edit is one logical operation: the primary selection is retained
+/// at its resulting caret and every secondary selection is collapsed at its
+/// own resulting caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextSelectionSetEditResult {
+    pub old_value: TextEditingValue,
+    pub new_value: TextEditingValue,
+    pub old_selections: crate::TextSelectionSet,
+    pub new_selections: crate::TextSelectionSet,
+    pub source: TextEditSource,
+}
+
 /// Application formatter extension point. Formatters receive complete values,
 /// including selection and composing state, and must return another valid value.
 pub trait CompleteTextInputFormatter: Send + Sync + fmt::Debug {
@@ -526,6 +542,357 @@ impl TextEditPipeline {
             phase,
         })
     }
+
+    /// Applies `replacement` simultaneously to every selected range/caret.
+    /// The selection set remains document ordered, uses UTF-8 byte offsets,
+    /// and is mapped through the same formatters and length policy as an
+    /// ordinary single-caret edit. Custom formatters map non-primary offsets
+    /// through the smallest changed text span; the primary follows the
+    /// formatter-provided `TextEditingValue` selection.
+    pub fn apply_selection_set(
+        &self,
+        old: &TextEditingValue,
+        selections: &crate::TextSelectionSet,
+        replacement: &str,
+        source: TextEditSource,
+    ) -> Result<TextSelectionSetEditResult, crate::TextEditingFeatureError> {
+        self.apply_selection_set_with(old, selections, |_| Cow::Borrowed(replacement), source)
+            .map(|(result, _)| result)
+    }
+
+    /// Keep disjoint source edits separate: a single prefix/suffix diff would
+    /// incorrectly treat every fold between two edited lines as deleted.
+    pub(crate) fn apply_selection_set_with<'a>(
+        &self,
+        old: &TextEditingValue,
+        selections: &crate::TextSelectionSet,
+        mut replacement: impl FnMut(&TextSelection) -> Cow<'a, str>,
+        source: TextEditSource,
+    ) -> Result<(TextSelectionSetEditResult, EditTransaction), crate::TextEditingFeatureError> {
+        old.validate()?;
+        selections.validate(&old.text)?;
+
+        let mut transaction = EditTransaction::new();
+        let mut proposed_text = String::with_capacity(old.text.len());
+        let mut next_carets = Vec::with_capacity(selections.selections().len());
+        let mut source_cursor = 0;
+        for selection in selections.selections() {
+            let range = selection.range();
+            let start = range.start.utf8_offset();
+            let end = range.end.utf8_offset();
+            let inserted = replacement(selection);
+            proposed_text.push_str(&old.text[source_cursor..start]);
+            proposed_text.push_str(&inserted);
+            if old.text[start..end] != *inserted {
+                transaction.push(TextEdit::new(
+                    start..end,
+                    inserted.into_owned(),
+                    &old.text[start..end],
+                ));
+            }
+            next_carets.push(proposed_text.len());
+            source_cursor = end;
+        }
+        proposed_text.push_str(&old.text[source_cursor..]);
+        // Applying later source edits first keeps earlier coordinates valid.
+        transaction.edits.reverse();
+
+        let mut next_selections = selection_set_from_carets(
+            &proposed_text,
+            &next_carets,
+            selections.primary_index(),
+            selections.primary().affinity,
+        )?;
+        let primary = next_selections.primary();
+        let mut proposed = TextEditingValue {
+            text: proposed_text,
+            selection: primary,
+            composing: None,
+        };
+
+        for formatter in &self.formatters {
+            let before = proposed.text.clone();
+            proposed = apply_builtin_formatter(formatter, proposed);
+            if before != proposed.text {
+                transaction.push(changed_text_edit(&before, &proposed.text));
+            }
+            next_selections = map_selection_set_through_builtin(
+                formatter,
+                &before,
+                &proposed.text,
+                &next_selections,
+                next_selections.primary_index(),
+            )?;
+            // Built-in formatting is deterministic for each prefix. Use the
+            // single-value pipeline as the authority for the primary.
+            next_selections =
+                replace_primary_selection(&proposed.text, next_selections, proposed.selection)?;
+        }
+
+        for formatter in &self.custom_formatters {
+            let before = proposed.text.clone();
+            proposed = formatter.format(old, proposed);
+            proposed.validate()?;
+            if before != proposed.text {
+                transaction.push(changed_text_edit(&before, &proposed.text));
+            }
+            next_selections = map_selection_set_through_diff(
+                &before,
+                &proposed.text,
+                &next_selections,
+                next_selections.primary_index(),
+            )?;
+            next_selections =
+                replace_primary_selection(&proposed.text, next_selections, proposed.selection)?;
+        }
+
+        let enforce_length = match self.max_length_enforcement {
+            MaxLengthEnforcement::None => false,
+            MaxLengthEnforcement::Enforced => true,
+            MaxLengthEnforcement::AfterComposition => true,
+        };
+        if enforce_length {
+            if let Some(max) = self.max_length {
+                let before = proposed.text.clone();
+                proposed = enforce_grapheme_limit(proposed, max);
+                if proposed.text.len() != before.len() {
+                    transaction.push(changed_text_edit(&before, &proposed.text));
+                    next_selections = clamp_selection_set(&proposed.text, next_selections)?;
+                    next_selections = replace_primary_selection(
+                        &proposed.text,
+                        next_selections,
+                        proposed.selection,
+                    )?;
+                }
+            }
+        }
+        proposed.validate()?;
+        next_selections.validate(&proposed.text)?;
+
+        Ok((
+            TextSelectionSetEditResult {
+                old_value: old.clone(),
+                new_value: proposed,
+                old_selections: selections.clone(),
+                new_selections: next_selections,
+                source,
+            },
+            transaction,
+        ))
+    }
+}
+
+/// A complete platform or formatter value has no individual edit spans.
+/// Retain only its changed graphemes in history.
+pub(crate) fn changed_text_edit(before: &str, after: &str) -> TextEdit {
+    let prefix = common_grapheme_prefix_len(before, after);
+    let suffix = common_grapheme_suffix_len(before, after, prefix);
+    let range = prefix..before.len() - suffix;
+    TextEdit::new(
+        range.clone(),
+        &after[prefix..after.len() - suffix],
+        &before[range],
+    )
+}
+
+fn selection_set_from_carets(
+    text: &str,
+    carets: &[usize],
+    primary: usize,
+    affinity: TextAffinity,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let selections = carets
+        .iter()
+        .map(|offset| {
+            let position = TextPosition::from_utf8(text, *offset)?;
+            Ok(TextSelection {
+                base: position,
+                extent: position,
+                affinity,
+            })
+        })
+        .collect::<Result<Vec<_>, TextOffsetError>>()?;
+    Ok(crate::TextSelectionSet::new(text, selections, primary)?)
+}
+
+fn replace_primary_selection(
+    text: &str,
+    selections: crate::TextSelectionSet,
+    primary: TextSelection,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let mut values = selections.selections().to_vec();
+    values[selections.primary_index()] = primary;
+    Ok(crate::TextSelectionSet::new(
+        text,
+        values,
+        selections.primary_index(),
+    )?)
+}
+
+fn clamp_selection_set(
+    text: &str,
+    selections: crate::TextSelectionSet,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let mapped = selections
+        .selections()
+        .iter()
+        .map(|selection| {
+            let base = floor_grapheme_boundary(text, selection.base.utf8_offset());
+            let extent = floor_grapheme_boundary(text, selection.extent.utf8_offset());
+            TextSelection::new(text, base, extent, selection.affinity)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::TextSelectionSet::new(
+        text,
+        mapped,
+        selections.primary_index(),
+    )?)
+}
+
+fn map_selection_set_through_builtin(
+    formatter: &InputFormatter,
+    before: &str,
+    after: &str,
+    selections: &crate::TextSelectionSet,
+    primary_index: usize,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let transform = |input: &str| -> String {
+        match formatter {
+            InputFormatter::DigitsOnly => input.chars().filter(|ch| ch.is_ascii_digit()).collect(),
+            InputFormatter::AsciiOnly => input.chars().filter(|ch| ch.is_ascii()).collect(),
+            InputFormatter::InternalLowercase => input.to_lowercase(),
+            InputFormatter::Uppercase => input.to_uppercase(),
+            InputFormatter::TrimWhitespace => input.trim().to_string(),
+            InputFormatter::SingleLine => input.replace(['\r', '\n'], ""),
+        }
+    };
+    let map = |position: TextPosition| {
+        let offset = position.utf8_offset().min(before.len());
+        transform(&before[..floor_char_boundary(before, offset)]).len()
+    };
+    let mapped = selections
+        .selections()
+        .iter()
+        .map(|selection| {
+            TextSelection::new(
+                after,
+                floor_grapheme_boundary(after, map(selection.base)),
+                floor_grapheme_boundary(after, map(selection.extent)),
+                selection.affinity,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::TextSelectionSet::new(after, mapped, primary_index)?)
+}
+
+fn map_selection_set_through_diff(
+    before: &str,
+    after: &str,
+    selections: &crate::TextSelectionSet,
+    primary_index: usize,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let mapped = selections
+        .selections()
+        .iter()
+        .map(|selection| {
+            TextSelection::new(
+                after,
+                map_text_offset_after_change(
+                    before,
+                    after,
+                    selection.base.utf8_offset(),
+                    selection.affinity,
+                ),
+                map_text_offset_after_change(
+                    before,
+                    after,
+                    selection.extent.utf8_offset(),
+                    selection.affinity,
+                ),
+                selection.affinity,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::TextSelectionSet::new(after, mapped, primary_index)?)
+}
+
+/// Maps one source boundary through a single contiguous text change.
+///
+/// Endpoints inside the changed span collapse to the nearest surviving edge
+/// selected by affinity. Grapheme boundaries are preserved in the new text.
+pub(crate) fn map_text_offset_after_change(
+    before: &str,
+    after: &str,
+    offset: usize,
+    affinity: TextAffinity,
+) -> usize {
+    let prefix = common_grapheme_prefix_len(before, after);
+    let suffix = common_grapheme_suffix_len(before, after, prefix);
+    let old_suffix_start = before.len() - suffix;
+    let new_suffix_start = after.len() - suffix;
+    let offset = offset.min(before.len());
+    let mapped = if offset <= prefix {
+        offset
+    } else if offset >= old_suffix_start {
+        new_suffix_start + offset - old_suffix_start
+    } else if affinity == TextAffinity::Upstream {
+        prefix
+    } else {
+        new_suffix_start
+    };
+    floor_grapheme_boundary(after, mapped)
+}
+
+/// Maps secondary selections through a single-primary edit or IME commit and
+/// installs the committed primary selection. Endpoints inside the changed
+/// span move to the nearest changed-span boundary according to affinity.
+pub(crate) fn map_selection_set_after_text_change(
+    before: &str,
+    after: &str,
+    selections: &crate::TextSelectionSet,
+    primary_selection: TextSelection,
+) -> Result<crate::TextSelectionSet, crate::TextEditingFeatureError> {
+    let mapped =
+        map_selection_set_through_diff(before, after, selections, selections.primary_index())?;
+    replace_primary_selection(after, mapped, primary_selection)
+}
+
+fn common_grapheme_prefix_len(left: &str, right: &str) -> usize {
+    let mut prefix = 0;
+    for (left_cluster, right_cluster) in left.graphemes(true).zip(right.graphemes(true)) {
+        if left_cluster != right_cluster {
+            break;
+        }
+        prefix += left_cluster.len();
+    }
+    prefix
+}
+
+fn common_grapheme_suffix_len(left: &str, right: &str, prefix: usize) -> usize {
+    left[prefix..]
+        .graphemes(true)
+        .rev()
+        .zip(right[prefix..].graphemes(true).rev())
+        .take_while(|(left_cluster, right_cluster)| left_cluster == right_cluster)
+        .map(|(cluster, _)| cluster.len())
+        .sum()
+}
+
+fn floor_grapheme_boundary(text: &str, offset: usize) -> usize {
+    let offset = floor_char_boundary(text, offset.min(text.len()));
+    text.grapheme_indices(true)
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .take_while(|index| *index <= offset)
+        .last()
+        .unwrap_or(0)
+}
+
+fn floor_char_boundary(text: &str, mut offset: usize) -> usize {
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
 
 fn apply_command(
@@ -765,6 +1132,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn random_access_boundaries_match_full_unicode_segmentation() {
+        for text in ["", "a\r\nb", "a😀e\u{301}", "🇬🇧🇨🇦🇫", "👩🏿‍🚀日本語", "क्ष"]
+        {
+            for byte in 0..=text.len() + 1 {
+                let expected = byte == text.len()
+                    || text.grapheme_indices(true).any(|(index, _)| index == byte);
+                assert_eq!(
+                    TextPosition(byte).is_grapheme_boundary(text),
+                    expected,
+                    "{text:?} at byte {byte}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn utf16_conversion_rejects_surrogate_interior_and_round_trips() {
         let text = "a😀e\u{301}";
         assert!(TextPosition::from_utf16(text, 2).is_err());
@@ -860,6 +1243,109 @@ mod tests {
             .unwrap();
         assert_eq!(result.new_value.text, "12");
         assert_eq!(result.new_value.selection.extent.utf8_offset(), 2);
+    }
+
+    #[test]
+    fn selection_set_edit_replaces_all_ranges_as_one_logical_value() {
+        let text = "one two";
+        let old = TextEditingValue::from_text(text);
+        let selections = crate::TextSelectionSet::new(
+            text,
+            vec![
+                TextSelection::new(text, 0, 3, TextAffinity::Downstream).unwrap(),
+                TextSelection::new(text, 4, 7, TextAffinity::Upstream).unwrap(),
+            ],
+            1,
+        )
+        .unwrap();
+        let result = TextEditPipeline::default()
+            .apply_selection_set(&old, &selections, "x", TextEditSource::Keyboard)
+            .unwrap();
+
+        assert_eq!(result.new_value.text, "x x");
+        assert_eq!(result.new_value.selection.extent.utf8_offset(), 3);
+        assert_eq!(result.new_selections.primary_index(), 1);
+        assert_eq!(
+            result
+                .new_selections
+                .selections()
+                .iter()
+                .map(|selection| selection.extent.utf8_offset())
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+    }
+
+    #[test]
+    fn selection_set_edit_uses_utf8_offsets_and_maps_builtin_formatters() {
+        let text = "a 🦀 b";
+        let old = TextEditingValue::from_text(text);
+        let selections = crate::TextSelectionSet::new(
+            text,
+            vec![
+                TextSelection::collapsed(TextPosition::from_utf8(text, 1).unwrap()),
+                TextSelection::collapsed(TextPosition::from_utf8(text, 8).unwrap()),
+            ],
+            0,
+        )
+        .unwrap();
+        let pipeline = TextEditPipeline {
+            formatters: vec![InputFormatter::Uppercase],
+            ..Default::default()
+        };
+        let result = pipeline
+            .apply_selection_set(&old, &selections, "é", TextEditSource::Keyboard)
+            .unwrap();
+
+        assert_eq!(result.new_value.text, "AÉ 🦀 BÉ");
+        assert_eq!(
+            result
+                .new_selections
+                .selections()
+                .iter()
+                .map(|selection| selection.extent.utf8_offset())
+                .collect::<Vec<_>>(),
+            [3, 12]
+        );
+        assert_eq!(result.new_value.selection, result.new_selections.primary());
+    }
+
+    #[test]
+    fn selection_set_edit_maps_secondary_carets_through_custom_formatting() {
+        let text = "ab cd";
+        let old = TextEditingValue::from_text(text);
+        let selections = crate::TextSelectionSet::new(
+            text,
+            vec![
+                TextSelection::collapsed(TextPosition::from_utf8(text, 1).unwrap()),
+                TextSelection::collapsed(TextPosition::from_utf8(text, 4).unwrap()),
+            ],
+            0,
+        )
+        .unwrap();
+        let pipeline = TextEditPipeline {
+            custom_formatters: vec![Arc::new(PrefixFormatter)],
+            ..Default::default()
+        };
+        let result = pipeline
+            .apply_selection_set(&old, &selections, "x", TextEditSource::Keyboard)
+            .unwrap();
+
+        assert_eq!(result.new_value.text, "#axb cxd");
+        assert_eq!(
+            result.new_selections.primary().extent,
+            TextPosition::at_end(&result.new_value.text)
+        );
+        assert_eq!(
+            result
+                .new_selections
+                .selections()
+                .iter()
+                .map(|selection| selection.extent.utf8_offset())
+                .collect::<Vec<_>>(),
+            [7, 8]
+        );
+        assert_eq!(result.new_selections.primary_index(), 1);
     }
 
     #[derive(Debug)]

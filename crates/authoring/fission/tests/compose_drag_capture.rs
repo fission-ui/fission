@@ -1,4 +1,4 @@
-//! Render an Editr-style divider to exercise scoped Compose drag registration.
+//! Exercise scoped Compose drag registration with two independent dividers.
 
 use fission::prelude::*;
 use fission_core::authoring::{BuildCtx, LoweringContext};
@@ -17,18 +17,18 @@ const VIEW_WIDTH: f32 = 720.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Split {
     Panes,
-    Console,
+    Footer,
 }
 
 #[derive(Clone, Debug, Default)]
-struct EditorState {
+struct SplitState {
     extra_width: f32,
     events: Vec<(Split, f32, f32)>,
 }
-impl GlobalState for EditorState {}
+impl GlobalState for SplitState {}
 
 fission_component! {
-    Divider<EditorState> {
+    Divider<SplitState> {
         split: Split,
         extent: f32,
         identifier: String,
@@ -37,10 +37,11 @@ fission_component! {
         let width = if horizontal { HANDLE_WIDTH } else { VIEW_WIDTH };
         let height = if horizontal { PANE_HEIGHT } else { HANDLE_WIDTH };
     } =>
-        Container(
-            SemanticsRegion(
-                child: Some(
+        SemanticsRegion(
+            child: Some(
+                Container(
                     GestureDetector(
+                        id: Some(WidgetId::explicit(&format!("{}.gesture", divider.identifier))),
                         on_drag_update: |handle, state, cx| {
                             if let Some((_, _, dx, dy)) = cx.input.as_pointer() {
                                 let delta = if handle.split == Split::Panes { dx } else { dy };
@@ -61,18 +62,24 @@ fission_component! {
                             .bg(Color::TRANSPARENT),
                     )
                     .semantics_identifier(format!("{}.drag", divider.identifier)),
-                ),
-            )
-            .identifier(divider.identifier.clone())
-            .role(Role::Separator),
+                )
+                .width(width)
+                .height(height)
+                .flex_shrink(0.0),
+            ),
         )
-        .width(width)
-        .height(height)
-        .flex_shrink(0.0)
+        .identifier(divider.identifier.clone())
+        .role(Role::Separator)
+        .orientation(if horizontal {
+            SemanticOrientation::Vertical
+        } else {
+            SemanticOrientation::Horizontal
+        })
+        .range(0.2, 0.8, 0.5)
 }
 
 fission_component! {
-    Editor<EditorState> |_editor, state, _cx| =>
+    SplitView<SplitState> |_split, state, _cx| =>
         Column(
             children: [
                 Row(
@@ -81,20 +88,20 @@ fission_component! {
                             .width(FIRST_WIDTH + state.extra_width)
                             .height(PANE_HEIGHT)
                             .bg(Color::WHITE),
-                        Divider(Split::Panes, VIEW_WIDTH, "editor.panes".into(), key: "size-panes"),
+                        Divider(Split::Panes, VIEW_WIDTH, "split.panes".into(), key: "size-panes"),
                         Container(Spacer())
                             .height(PANE_HEIGHT)
                             .flex_grow(1.0)
                             .bg(Color::WHITE),
                     ],
                 ),
-                Divider(Split::Console, PANE_HEIGHT, "editor.console".into(), key: "size-console"),
+                Divider(Split::Footer, PANE_HEIGHT, "split.footer".into(), key: "size-footer"),
             ],
         )
 }
 
 fn first_pane() -> WidgetId {
-    WidgetId::explicit("editr.regression.first-pane")
+    WidgetId::explicit("split.first-pane")
 }
 
 fn rebuild(
@@ -103,13 +110,11 @@ fn rebuild(
     previous_layout: Option<&LayoutSnapshot>,
 ) -> (CoreIR, LayoutSnapshot) {
     let env = Env::default();
-    let mut context = BuildCtx::<EditorState>::new();
+    let mut context = BuildCtx::<SplitState>::new();
     let widget: Widget = {
-        let state = runtime
-            .get_app_state::<EditorState>()
-            .expect("editor state");
+        let state = runtime.get_app_state::<SplitState>().expect("split state");
         let view = View::new(state, &runtime.runtime_state, &env, previous_layout);
-        build::enter(&mut context, &view, || Editor.into())
+        build::enter(&mut context, &view, || SplitView.into())
     };
     runtime.clear_reducers();
     runtime.absorb_registry(context.registry);
@@ -156,16 +161,16 @@ fn drag_action(ir: &CoreIR, name: &str) -> (WidgetId, ActionEnvelope) {
 
 #[test]
 fn scoped_drag_envelope_reaches_the_correct_legacy_compose_handler_after_rebuild() {
-    let mut runtime = Runtime::default().with_global_state(EditorState::default());
+    let mut runtime = Runtime::default().with_global_state(SplitState::default());
     let mut engine = LayoutEngine::new();
     let (ir, layout) = rebuild(&mut runtime, &mut engine, None);
-    let (pane, action) = drag_action(&ir, "editor.panes.drag");
-    let (console, console_action) = drag_action(&ir, "editor.console.drag");
-    assert_ne!(pane, console);
-    assert_ne!(action.id, console_action.id);
+    let (pane, action) = drag_action(&ir, "split.panes.drag");
+    let (footer, footer_action) = drag_action(&ir, "split.footer.drag");
+    assert_ne!(pane, footer);
+    assert_ne!(action.id, footer_action.id);
 
     let (rebuilt, _) = rebuild(&mut runtime, &mut engine, Some(&layout));
-    let (current_pane, current_action) = drag_action(&rebuilt, "editor.panes.drag");
+    let (current_pane, current_action) = drag_action(&rebuilt, "split.panes.drag");
     assert_eq!(current_pane, pane);
     assert_eq!(current_action.id, action.id);
     // The previously emitted action is still live; only retiring the control
@@ -183,20 +188,20 @@ fn scoped_drag_envelope_reaches_the_correct_legacy_compose_handler_after_rebuild
         )
         .expect("dispatch scoped drag envelope");
 
-    let state = runtime.get_app_state::<EditorState>().unwrap();
+    let state = runtime.get_app_state::<SplitState>().unwrap();
     assert_eq!(state.events, [(Split::Panes, VIEW_WIDTH, 7.0)]);
     assert_eq!(state.extra_width, 7.0);
 }
 
 #[test]
 fn legacy_compose_divider_keeps_its_drag_through_twelve_rebuilds() {
-    let mut runtime = Runtime::default().with_global_state(EditorState::default());
+    let mut runtime = Runtime::default().with_global_state(SplitState::default());
     let mut engine = LayoutEngine::new();
     let (mut ir, mut layout) = rebuild(&mut runtime, &mut engine, None);
-    let (pane, action) = drag_action(&ir, "editor.panes.drag");
-    let (console, console_action) = drag_action(&ir, "editor.console.drag");
-    assert_ne!(pane, console);
-    assert_ne!(action.id, console_action.id);
+    let (pane, action) = drag_action(&ir, "split.panes.drag");
+    let (footer, footer_action) = drag_action(&ir, "split.footer.drag");
+    assert_ne!(pane, footer);
+    assert_ne!(action.id, footer_action.id);
     let bounds = layout.get_node_rect(pane).expect("drag target bounds");
     assert_eq!(bounds.width(), HANDLE_WIDTH);
     let start = LayoutPoint::new(
@@ -234,7 +239,7 @@ fn legacy_compose_divider_keeps_its_drag_through_twelve_rebuilds() {
             )
             .expect("divider pointer move");
 
-        let state = runtime.get_app_state::<EditorState>().unwrap();
+        let state = runtime.get_app_state::<SplitState>().unwrap();
         assert_eq!(state.events.len(), step, "step {step} should dispatch once");
         assert_eq!(
             state.events[step - 1],
@@ -243,7 +248,7 @@ fn legacy_compose_divider_keeps_its_drag_through_twelve_rebuilds() {
         previous_x = point.x;
 
         (ir, layout) = rebuild(&mut runtime, &mut engine, Some(&layout));
-        let (current_id, current_action) = drag_action(&ir, "editor.panes.drag");
+        let (current_id, current_action) = drag_action(&ir, "split.panes.drag");
         assert_eq!(
             current_id, pane,
             "frame {step} replaced the captured divider"
@@ -273,7 +278,7 @@ fn legacy_compose_divider_keeps_its_drag_through_twelve_rebuilds() {
         )
         .expect("divider pointer up");
     assert_eq!(
-        runtime.get_app_state::<EditorState>().unwrap().events.len(),
+        runtime.get_app_state::<SplitState>().unwrap().events.len(),
         12
     );
     assert!((layout.get_node_rect(first_pane()).unwrap().width() - 411.5).abs() < 0.01);

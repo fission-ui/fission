@@ -1,6 +1,6 @@
 use fission_ir::op::{
     EmbedKind, ImageAlignment, ImageBatchInstance, ImageRequest, ImageSampling, RichTextAnnotation,
-    TextDisplayBreak, TextParagraphStyle, TextParagraphStyleSpan,
+    RichTextCaretSet, TextDisplayBreak, TextParagraphStyle, TextParagraphStyleSpan,
 };
 use fission_ir::WidgetId;
 pub use fission_layout::{
@@ -294,6 +294,18 @@ pub enum DisplayOp {
         position: u64,
         bounds: LayoutRect,
         node_id: Option<WidgetId>,
+    },
+    /// Paint secondary carets over an already-painted rich-text node.
+    ///
+    /// This op is appended immediately after its corresponding `DrawRichText`
+    /// and reuses that node's exact resolved paragraph geometry.
+    DrawCaretSet {
+        carets: RichTextCaretSet,
+        position: LayoutPoint,
+        bounds: LayoutRect,
+        node_id: Option<WidgetId>,
+        #[serde(default)]
+        resolved_layout: Option<ResolvedParagraphLayout>,
     },
 }
 

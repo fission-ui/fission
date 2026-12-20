@@ -1482,11 +1482,8 @@ mod imp {
                 .is_ok();
         }
 
-        let navigation_already_bound = entry.is_some_and(|entry| {
-            ActionId::from_u128(entry.action_id)
-                == <fission_core::NavigationRequested as fission_core::Action>::static_id()
-        });
-        if trigger == ActionTrigger::Default && !navigation_already_bound {
+        let activation_action_bound = entry.is_some();
+        if trigger == ActionTrigger::Default && !activation_action_bound {
             if let Some(hyperlink) = semantics.hyperlink.clone() {
                 handled |= runtime
                     .dispatch_with_input(

@@ -8,6 +8,41 @@ fn measurer() -> VelloTextMeasurer {
 }
 
 #[test]
+fn styled_links_hit_their_own_painted_clusters() {
+    let measurer = measurer();
+    let mut runs =
+        ["See ", "struct Widget", " or ", "View", "."].map(|part| text_run(part, 14.0, 20.0));
+    runs[1].style.color = Color::RED;
+    runs[3].style.color = Color::RED;
+    let annotations = [4..17, 21..25].map(|range| RichTextAnnotation {
+        semantics_identifier: Some(format!("link-{}", range.start)),
+        hyperlink: Some(fission_ir::Hyperlink::new(format!("/docs/{}", range.start))),
+        range,
+        semantics_label: None,
+        spell_out: None,
+        mouse_cursor: None,
+        actions: vec![],
+    });
+    let paragraph = measurer.resolve_rich_text(&runs, None);
+    for (range, expected) in [
+        (4..17, Some(&annotations[0])),
+        (21..25, Some(&annotations[1])),
+        (25..26, None),
+    ] {
+        let rect = paragraph.selection_rects(range.start, range.end)[0];
+        let actual = measurer.resolve_rich_text_annotation_at_point(
+            &runs,
+            None,
+            rect.x() + rect.width() * 0.5,
+            rect.y() + rect.height() * 0.5,
+            TextParagraphStyle::default(),
+            &annotations,
+        );
+        assert_eq!(actual.as_ref(), expected, "painted bytes {range:?}");
+    }
+}
+
+#[test]
 fn packaged_axis_defaults_follow_the_actual_fallback_face() {
     use fission_ir::op::FontVariation as IrVariation;
 

@@ -531,14 +531,6 @@ fn create_rich_text_input_tree(
     ir
 }
 
-fn attach_text_input_runtime_config(
-    ir: &mut CoreIR,
-    input_id: WidgetId,
-    config: TextInputRuntimeConfig,
-) {
-    ir.custom_render_objects.insert(input_id, Arc::new(config));
-}
-
 fn attach_focusable_overlay_node(
     ir: &mut CoreIR,
     layout: &mut LayoutSnapshot,
@@ -2341,6 +2333,7 @@ fn test_drag_start_behavior_down_skips_pointer_slop() {
             scroll_physics: Default::default(),
             form_id: None,
             validator: None,
+            editor: None,
         },
     );
 
@@ -2540,6 +2533,7 @@ fn test_undo_controller_capacity_limits_history_depth() {
             scroll_physics: Default::default(),
             form_id: None,
             validator: None,
+            editor: None,
         },
     );
 

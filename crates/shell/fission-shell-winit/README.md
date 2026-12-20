@@ -118,7 +118,7 @@ The render pipeline (`Pipeline`) manages incremental updates:
 | `FISSION_TEXTINPUT_BLINK` | Renderer-dependent | Enable/disable cursor blinking in text inputs. Blinking defaults on for GPU renderers and off for CPU software renderers; set to `1` to opt into blinking on a software renderer. |
 | `FISSION_TEXTINPUT_BLINK_MS` | `530` | Cursor blink period in milliseconds. |
 | `FISSION_USE_SYSTEM_FONTS` | `false` | Include system fonts in the font collection. |
-| `FISSION_TEXT_TRACE` | `false` | Enable text input latency tracing to stderr. |
+| `FISSION_TEXT_TRACE` | `false` | Trace text input latency, focus IDs and event routing to stderr without logging typed characters. |
 | `FISSION_SCROLL_TRACE` | `false` | Enable scroll event tracing to stderr. |
 | `FISSION_TEST_CONTROL_PORT` | (none) | Start an HTTP test control server on this port. |
 | `FISSION_WEB_TEST_CONTROL` | (none) | Web only: include the test bridge when present at WASM compile time. Use `1`; setting it after compilation has no effect. |

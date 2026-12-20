@@ -16,6 +16,7 @@ mod android_bridge;
 mod android_scripts;
 mod desktop_features;
 mod icons;
+mod ios_plist;
 mod linux_native;
 mod macos_native;
 mod macos_signing;
@@ -1574,6 +1575,9 @@ fi
 "#;
 
 fn apply_platform_capability_config(root: &Path, project: &FissionProject) -> Result<()> {
+    if project.targets.contains(&Target::Ios) {
+        ios_plist::sync(root, project)?;
+    }
     if project.targets.contains(&Target::Android) {
         prepare_android_capability_helper(root)?;
     }
@@ -1588,9 +1592,6 @@ fn apply_platform_capability_config(root: &Path, project: &FissionProject) -> Re
             ensure_android_file_system_helper(root)?;
         }
         apply_android_capability_config(root, project)?;
-    }
-    if project.targets.contains(&Target::Ios) {
-        apply_ios_capability_config(root, project)?;
     }
     Ok(())
 }
@@ -1688,164 +1689,6 @@ fn apply_android_capability_config(root: &Path, project: &FissionProject) -> Res
         existing.replacen("<uses-sdk", &format!("{capabilities}\n    <uses-sdk"), 1)
     };
     fs::write(&path, updated).with_context(|| format!("failed to write {}", path.display()))
-}
-
-fn apply_ios_capability_config(root: &Path, project: &FissionProject) -> Result<()> {
-    let info_path = root.join("platforms/ios/Info.plist");
-    if info_path.exists() {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if project.capabilities.contains(&PlatformCapability::Nfc)
-            && !existing.contains("NFCReaderUsageDescription")
-        {
-            let entry = "  <key>NFCReaderUsageDescription</key>\n  <string>This app uses NFC to scan nearby tags when you request it.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-
-    if project.capabilities.contains(&PlatformCapability::Nfc) {
-        let entitlements_path = root.join("platforms/ios/Entitlements.plist");
-        if entitlements_path.exists() {
-            let existing = fs::read_to_string(&entitlements_path)
-                .with_context(|| format!("failed to read {}", entitlements_path.display()))?;
-            if !existing.contains("com.apple.developer.nfc.readersession.formats") {
-                let entry = "  <key>com.apple.developer.nfc.readersession.formats</key>\n  <array>\n    <string>NDEF</string>\n  </array>\n";
-                let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-                fs::write(&entitlements_path, updated)
-                    .with_context(|| format!("failed to write {}", entitlements_path.display()))?;
-            }
-        } else {
-            write_file_with_policy(
-                &entitlements_path,
-                IOS_NFC_ENTITLEMENTS_PLIST,
-                WritePolicy::PreserveExisting,
-            )?;
-        }
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Biometric)
-        && info_path.exists()
-    {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSFaceIDUsageDescription") {
-            let entry = "  <key>NSFaceIDUsageDescription</key>\n  <string>This app uses biometrics to authenticate you when you request it.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Bluetooth)
-        && info_path.exists()
-    {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSBluetoothAlwaysUsageDescription") {
-            let entry = "  <key>NSBluetoothAlwaysUsageDescription</key>\n  <string>This app uses Bluetooth when you request nearby-device features.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::BarcodeScanner)
-        && info_path.exists()
-    {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSCameraUsageDescription") {
-            let entry = "  <key>NSCameraUsageDescription</key>\n  <string>This app uses the camera to scan barcodes when you request it.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project.capabilities.contains(&PlatformCapability::Camera) && info_path.exists() {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSCameraUsageDescription") {
-            let entry = "  <key>NSCameraUsageDescription</key>\n  <string>This app uses the camera when you request camera features.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Geolocation)
-        && info_path.exists()
-    {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSLocationWhenInUseUsageDescription") {
-            let entry = "  <key>NSLocationWhenInUseUsageDescription</key>\n  <string>This app uses your location when you request location-aware features.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Microphone)
-        && info_path.exists()
-    {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSMicrophoneUsageDescription") {
-            let entry = "  <key>NSMicrophoneUsageDescription</key>\n  <string>This app uses the microphone when you request audio capture.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project.capabilities.contains(&PlatformCapability::Wifi) && info_path.exists() {
-        let existing = fs::read_to_string(&info_path)
-            .with_context(|| format!("failed to read {}", info_path.display()))?;
-        if !existing.contains("NSLocationWhenInUseUsageDescription") {
-            let entry = "  <key>NSLocationWhenInUseUsageDescription</key>\n  <string>This app uses location permission where the platform requires it for Wi-Fi information.</string>\n";
-            let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-            fs::write(&info_path, updated)
-                .with_context(|| format!("failed to write {}", info_path.display()))?;
-        }
-    }
-    if project.capabilities.contains(&PlatformCapability::Wifi) {
-        let entitlements_path = root.join("platforms/ios/Entitlements.plist");
-        apply_ios_wifi_entitlements(&entitlements_path)?;
-    }
-    Ok(())
-}
-
-fn apply_ios_wifi_entitlements(path: &Path) -> Result<()> {
-    if path.exists() {
-        let existing = fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        let mut entry = String::new();
-        if !existing.contains("com.apple.developer.networking.wifi-info") {
-            entry.push_str("  <key>com.apple.developer.networking.wifi-info</key>\n  <true/>\n");
-        }
-        if !existing.contains("com.apple.developer.networking.HotspotConfiguration") {
-            entry.push_str(
-                "  <key>com.apple.developer.networking.HotspotConfiguration</key>\n  <true/>\n",
-            );
-        }
-        if entry.is_empty() {
-            return Ok(());
-        }
-        let updated = existing.replacen("</dict>", &format!("{entry}</dict>"), 1);
-        fs::write(path, updated).with_context(|| format!("failed to write {}", path.display()))?;
-        return Ok(());
-    }
-    write_file_with_policy(
-        path,
-        IOS_WIFI_ENTITLEMENTS_PLIST,
-        WritePolicy::PreserveExisting,
-    )
 }
 
 fn target_scaffold_dir_exists(project_dir: &Path, target: Target) -> bool {
@@ -2658,7 +2501,7 @@ fn scaffold_ios_bundle(
     {
         write_file_with_policy(
             &root.join("platforms/ios/Entitlements.plist"),
-            &render_ios_entitlements_plist(project),
+            &ios_plist::render_entitlements(project),
             write_policy,
         )?;
     }
@@ -4738,7 +4581,7 @@ logic to Fission itself.
 "#;
 
 fn render_ios_plist(project: &FissionProject, executable: &str) -> String {
-    let capability_entries = render_ios_info_plist_capability_entries(project);
+    let defaults = ios_plist::info_defaults(project);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -4770,8 +4613,7 @@ fn render_ios_plist(project: &FissionProject, executable: &str) -> String {
   <true/>
   <key>MinimumOSVersion</key>
   <string>18.0</string>
-{capability_entries}
-  <key>UIDeviceFamily</key>
+{defaults}  <key>UIDeviceFamily</key>
   <array>
     <integer>1</integer>
     <integer>2</integer>
@@ -4779,71 +4621,10 @@ fn render_ios_plist(project: &FissionProject, executable: &str) -> String {
 </dict>
 </plist>
 "#,
-        display_name = ios_bundle_name(project),
-        executable = executable,
-        bundle_id = project.app.app_id,
-        capability_entries = capability_entries,
+        display_name = escape_xml_attribute(&ios_bundle_name(project)),
+        executable = escape_xml_attribute(executable),
+        bundle_id = escape_xml_attribute(&project.app.app_id),
     )
-}
-
-fn render_ios_info_plist_capability_entries(project: &FissionProject) -> String {
-    let mut out = String::new();
-    if project
-        .capabilities
-        .contains(&PlatformCapability::IncomingFiles)
-    {
-        out.push_str(
-            "  <key>CFBundleDocumentTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleTypeName</key>\n      <string>PDF Document</string>\n      <key>CFBundleTypeRole</key>\n      <string>Viewer</string>\n      <key>LSHandlerRank</key>\n      <string>Alternate</string>\n      <key>LSItemContentTypes</key>\n      <array>\n        <string>com.adobe.pdf</string>\n      </array>\n    </dict>\n  </array>\n",
-        );
-    }
-    if project.capabilities.contains(&PlatformCapability::Nfc) {
-        out.push_str("  <key>NFCReaderUsageDescription</key>\n  <string>This app uses NFC to scan nearby tags when you request it.</string>\n");
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Biometric)
-    {
-        out.push_str("  <key>NSFaceIDUsageDescription</key>\n  <string>This app uses biometrics to authenticate you when you request it.</string>\n");
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Bluetooth)
-    {
-        out.push_str("  <key>NSBluetoothAlwaysUsageDescription</key>\n  <string>This app uses Bluetooth when you request nearby-device features.</string>\n");
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::BarcodeScanner)
-    {
-        out.push_str("  <key>NSCameraUsageDescription</key>\n  <string>This app uses the camera to scan barcodes when you request it.</string>\n");
-    }
-    if project.capabilities.contains(&PlatformCapability::Camera)
-        && !project
-            .capabilities
-            .contains(&PlatformCapability::BarcodeScanner)
-    {
-        out.push_str("  <key>NSCameraUsageDescription</key>\n  <string>This app uses the camera when you request camera features.</string>\n");
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Geolocation)
-    {
-        out.push_str("  <key>NSLocationWhenInUseUsageDescription</key>\n  <string>This app uses your location when you request location-aware features.</string>\n");
-    }
-    if project
-        .capabilities
-        .contains(&PlatformCapability::Microphone)
-    {
-        out.push_str("  <key>NSMicrophoneUsageDescription</key>\n  <string>This app uses the microphone when you request audio capture.</string>\n");
-    }
-    if project.capabilities.contains(&PlatformCapability::Wifi)
-        && !project
-            .capabilities
-            .contains(&PlatformCapability::Geolocation)
-    {
-        out.push_str("  <key>NSLocationWhenInUseUsageDescription</key>\n  <string>This app uses location permission where the platform requires it for Wi-Fi information.</string>\n");
-    }
-    out
 }
 
 fn render_ios_package_script(
@@ -5455,46 +5236,6 @@ fn render_missing_android_wifi_manifest_entries(existing: &str) -> String {
     }
     out
 }
-
-fn render_ios_entitlements_plist(project: &FissionProject) -> String {
-    let mut entries = String::new();
-    if project.capabilities.contains(&PlatformCapability::Nfc) {
-        entries.push_str("  <key>com.apple.developer.nfc.readersession.formats</key>\n  <array>\n    <string>NDEF</string>\n  </array>\n");
-    }
-    if project.capabilities.contains(&PlatformCapability::Wifi) {
-        entries.push_str("  <key>com.apple.developer.networking.wifi-info</key>\n  <true/>\n");
-        entries.push_str(
-            "  <key>com.apple.developer.networking.HotspotConfiguration</key>\n  <true/>\n",
-        );
-    }
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n{entries}</dict>\n</plist>\n"
-    )
-}
-
-const IOS_NFC_ENTITLEMENTS_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.developer.nfc.readersession.formats</key>
-  <array>
-    <string>NDEF</string>
-  </array>
-</dict>
-</plist>
-"#;
-
-const IOS_WIFI_ENTITLEMENTS_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.developer.networking.wifi-info</key>
-  <true/>
-  <key>com.apple.developer.networking.HotspotConfiguration</key>
-  <true/>
-</dict>
-</plist>
-"#;
 
 fn render_android_capabilities_java() -> &'static str {
     include_str!("../assets/android/rs/fission/runtime/FissionAndroidCapabilities.java")

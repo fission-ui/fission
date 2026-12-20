@@ -157,6 +157,7 @@ fn release_web_wake_gate_after_event_cycle(
 use pollster::block_on;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+mod frame_hook;
 mod gpu_context;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod incoming_files;
@@ -1062,21 +1063,8 @@ fn present_startup_clear_frame(
     device_handle.queue.submit(Some(encoder.finish()));
     // The startup clear is deliberately skipped on Linux Wayland, so the
     // normal winit presentation coordination remains required here.
-    present_native_surface_frame(window, surface_texture, false);
+    device_handle.present_native_surface_frame(window, surface_texture, false);
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn present_native_surface_frame(
-    window: &Window,
-    surface_texture: wgpu::SurfaceTexture,
-    linux_wayland: bool,
-) {
-    present_frame_with_winit_coordination(
-        linux_wayland,
-        || window.pre_present_notify(),
-        || surface_texture.present(),
-    );
 }
 
 fn present_frame_with_winit_coordination(
@@ -1289,7 +1277,11 @@ fn create_vello_main_renderer(device_handle: &DeviceHandle) -> anyhow::Result<Ma
     // creation runs inside a validation scope to let a broken adapter fall back to the CPU.
     let device = &device_handle.device;
     let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let renderer = GpuSceneRenderer::new(device, wgpu::TextureFormat::Rgba8Unorm);
+    let renderer = GpuSceneRenderer::new(
+        device,
+        &device_handle.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
     let texture_compositor = TextureLayerCompositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
     if let Some(error) = block_on(validation_scope.pop()) {
         return Err(anyhow::anyhow!(
@@ -1553,7 +1545,11 @@ fn create_webgpu_main_renderer(
             "webgpu renderer disabled by renderer request"
         ));
     }
-    let renderer = GpuSceneRenderer::new(&device_handle.device, wgpu::TextureFormat::Rgba8Unorm);
+    let renderer = GpuSceneRenderer::new(
+        &device_handle.device,
+        &device_handle.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
     let texture_compositor =
         TextureLayerCompositor::new(&device_handle.device, wgpu::TextureFormat::Rgba8Unorm);
     Ok(MainRenderer::Vello {
@@ -1732,7 +1728,9 @@ async fn preflight_webgpu_main_renderer(
         .await
         .map_err(|error| anyhow::anyhow!("webgpu Vello preflight readback failed: {error:?}"))?;
 
-    let mapped = readback.slice(..).get_mapped_range();
+    let mapped = readback
+        .get_mapped_range(..)
+        .map_err(|error| anyhow::anyhow!("webgpu Vello preflight buffer view failed: {error}"))?;
     let mut non_black = 0_u32;
     let mut non_transparent = 0_u32;
     for row in mapped
@@ -3472,7 +3470,7 @@ fn start_text_trace(
     enabled: bool,
     traces: &mut VecDeque<PendingTextTrace>,
     next_seq: &mut u64,
-    source: String,
+    source: impl Into<String>,
     target: Option<WidgetId>,
     presented_frames: u64,
 ) -> Option<u64> {
@@ -3483,7 +3481,7 @@ fn start_text_trace(
     let seq = *next_seq;
     traces.push_back(PendingTextTrace {
         seq,
-        source,
+        source: source.into(),
         target,
         started_at: Instant::now(),
         handled_at: None,
@@ -3648,6 +3646,7 @@ where
     key_handler: Option<KeyHandler<S>>,
     macos_option_shortcuts: bool,
     frame_hook: Option<FrameHook<S>>,
+    frame_hook_interval: Duration,
     presented_frame_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     native_surface_handlers: NativeSurfaceRegistry,
     title: String,
@@ -3748,6 +3747,7 @@ where
             key_handler: None,
             macos_option_shortcuts: false,
             frame_hook: None,
+            frame_hook_interval: frame_hook::DEFAULT_INTERVAL,
             presented_frame_hook: None,
             native_surface_handlers: NativeSurfaceRegistry::default(),
             title: "Fission".into(),
@@ -3961,6 +3961,17 @@ where
         F: Fn(&mut S) -> bool + Send + Sync + 'static,
     {
         self.frame_hook = Some(Arc::new(f));
+        self
+    }
+
+    /// Sets the maximum idle time between calls to [`Self::with_frame_hook`].
+    ///
+    /// The default is two seconds. Shorter intervals make background updates
+    /// more responsive but wake the native event loop more often. Values below
+    /// one millisecond are clamped to one millisecond to avoid a busy loop.
+    /// An interval too large for the platform clock uses the default instead.
+    pub fn with_frame_hook_poll_interval(mut self, interval: Duration) -> Self {
+        self.frame_hook_interval = interval;
         self
     }
 
@@ -7745,14 +7756,12 @@ where
                         let image_cache_pending = fission_render_vello::image_cache_has_pending();
 
                         // When a frame_hook is registered, ensure the event loop
-                        // wakes at least every 2 seconds so the hook fires even
-                        // when no user input or animation is happening (e.g. for
-                        // asynchronous LSP diagnostics).
-                        let frame_hook_wake_at = if app.frame_hook.is_some() {
-                            Some(now + Duration::from_secs(2))
-                        } else {
-                            None
-                        };
+                        // wakes at its configured poll interval so the hook fires
+                        // even when no user input or animation is happening.
+                        let frame_hook_wake_at = frame_hook::wake_at(
+                            now,
+                            app.frame_hook.as_ref().map(|_| app.frame_hook_interval),
+                        );
 
                         let current_runtime_time = runtime.clock().current_time();
                         let long_press_wake_at =
@@ -7972,9 +7981,11 @@ where
                                 frame_trace.wait_for_redraw_or_deadline(wake_at),
                             );
                         } else if image_cache_pending {
-                            let wake_at = earliest_wake_at(
-                                now + Duration::from_millis(50),
-                                [long_press_wake_at, timer_wake_at],
+                            let wake_at = frame_hook::image_poll_wake_at(
+                                now,
+                                frame_hook_wake_at,
+                                long_press_wake_at,
+                                timer_wake_at,
                             );
                             request_event_loop_control_flow(
                                 elwt,
@@ -8746,6 +8757,7 @@ where
                                         portals,
                                         route_outcome,
                                         scroll_build_dependencies,
+                                        text_input_scroll_dependencies,
                                     ) = {
                                         let state = runtime.get_global_state::<S>().unwrap();
                                         let view = View::new(
@@ -8787,6 +8799,8 @@ where
                                         let route_outcome = ctx.take_route_outcome();
                                         let scroll_build_dependencies =
                                             ctx.take_scroll_build_dependencies();
+                                        let text_input_scroll_dependencies =
+                                            ctx.take_text_input_scroll_dependencies();
 
                                         let portals = portals_with_ids
                                             .into_iter()
@@ -8812,6 +8826,7 @@ where
                                             portals,
                                             route_outcome,
                                             scroll_build_dependencies,
+                                            text_input_scroll_dependencies,
                                         )
                                     };
 
@@ -8928,6 +8943,9 @@ where
                                         );
                                         for scroll_id in scroll_build_dependencies {
                                             lower_cx.mark_scroll_build_dependency(scroll_id);
+                                        }
+                                        for input_id in text_input_scroll_dependencies {
+                                            lower_cx.mark_text_input_scroll_dependency(input_id);
                                         }
                                         let shell_root_id =
                                             fission_core::internal::shell_root_id(root_widget_id);
@@ -9473,7 +9491,7 @@ where
                                                         .queue
                                                         .submit(Some(encoder.finish()));
                                                     record_web_test_diagnostic(502, 0);
-                                                    surface_texture.present();
+                                                    device_handle.queue.present(surface_texture);
                                                     record_web_test_diagnostic(503, 0);
                                                     drop(surface_view);
                                                     record_web_test_diagnostic(369, 2);
@@ -10199,7 +10217,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                             let screenshot_ms =
                                                 screenshot_started.elapsed().as_secs_f64() * 1000.0;
                                             let surface_present_started = Instant::now();
-                                            present_native_surface_frame(
+                                            device_handle.present_native_surface_frame(
                                                 window,
                                                 surface_texture,
                                                 is_linux_wayland_event_loop(elwt),
@@ -11108,15 +11126,22 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     input_id,
                                                 )
                                             });
+                                        let source = source.as_deref().unwrap_or("ime");
                                         let trace_seq = start_text_trace(
                                             text_trace_enabled && target.is_some(),
                                             &mut pending_text_traces,
                                             &mut next_text_trace_seq,
-                                            source.unwrap_or_else(|| "ime".to_string()),
+                                            source,
                                             target,
                                             presented_frames,
                                         );
-                                        let _ = runtime.handle_input(e, ir, layout);
+                                        let _ = dispatch_input_with_trace(
+                                            &mut runtime,
+                                            e,
+                                            ir,
+                                            layout,
+                                            text_trace_enabled.then_some(source),
+                                        );
                                         let patched = if commit_input {
                                             target.and_then(|input_id| {
                                                 patch_coalesced_text_input_ir(

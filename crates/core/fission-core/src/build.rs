@@ -693,7 +693,8 @@ impl<S: GlobalState> BuildCtxHandle<S> {
                   _callback_registry,
                   next_req_id|
                   -> anyhow::Result<()> {
-                let action: A = serde_json::from_slice(&envelope.payload)
+                let action: A = envelope
+                    .decode_for_handler(_input)
                     .map_err(crate::registry::ActionDeserializationError::new)?;
                 let Some(store) = app_states
                     .get_mut(&TypeId::of::<crate::state::LocalStateStore>())
@@ -761,6 +762,17 @@ impl<S: GlobalState> BuildCtxHandle<S> {
     /// scroll views continue using compositor-only translation.
     pub fn mark_scroll_build_dependency(&self, scroll_id: crate::WidgetId) {
         self.with_exact_ctx(|ctx| ctx.mark_scroll_build_dependency(scroll_id));
+    }
+
+    /// Opts a TextInput into an observable scroll snapshot keyed by its public ID.
+    ///
+    /// Call this while composing the widget tree when a component reads
+    /// `view.runtime().text_input_scroll` to update content as the input scrolls.
+    /// The shell resolves the input ID to its internal scroll node and rebuilds
+    /// the authored tree only when that scroll offset changes. Inputs that are
+    /// not opted in retain compositor-only scrolling.
+    pub fn mark_text_input_scroll_dependency(&self, input_id: crate::WidgetId) {
+        self.with_exact_ctx(|ctx| ctx.mark_text_input_scroll_dependency(input_id));
     }
 
     pub fn register_video(&self, registration: crate::registry::VideoRegistration) {

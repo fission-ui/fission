@@ -408,6 +408,13 @@ pub enum ActionInput {
     /// `byte_offset` is a UTF-8 byte offset into the committed text value;
     /// `x` and `y` are pointer coordinates in the current viewport.
     TextPointerMoved { byte_offset: usize, x: f32, y: f32 },
+    /// Full directional selection set from a `TextInputEditor`. Native text
+    /// accessibility still exposes the primary selection through the existing
+    /// `TextSelectionChanged` contract.
+    TextSelectionSetChanged(crate::TextSelectionSet),
+    /// A collapsed source fold was activated by clicking its visible
+    /// placeholder. The app owns the updated fold configuration.
+    TextFoldToggled { identifier: String, collapsed: bool },
 }
 
 impl ActionInput {
@@ -536,6 +543,25 @@ impl ActionInput {
     pub fn text_selection_change(&self) -> Option<&crate::action::UpdateTextSelection> {
         match self.unscoped() {
             ActionInput::TextSelectionChanged(change) => Some(change),
+            _ => None,
+        }
+    }
+
+    /// Returns the full directional selection set from an editor widget.
+    pub fn text_selection_set_change(&self) -> Option<&crate::TextSelectionSet> {
+        match self.unscoped() {
+            ActionInput::TextSelectionSetChanged(change) => Some(change),
+            _ => None,
+        }
+    }
+
+    /// Returns the fold placeholder activation, if this action came from one.
+    pub fn text_fold_toggle(&self) -> Option<(&str, bool)> {
+        match self.unscoped() {
+            ActionInput::TextFoldToggled {
+                identifier,
+                collapsed,
+            } => Some((identifier, *collapsed)),
             _ => None,
         }
     }

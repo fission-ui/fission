@@ -45,6 +45,12 @@ fn oversized_images_are_scaled_to_fit_the_gpu_atlas_while_decoding() {
     let pixmap = decode_image_from_bytes(&bytes.into_inner(), None, None).expect("decode wide png");
 
     assert_eq!(u32::from(pixmap.width()), MAX_DECODED_IMAGE_DIMENSION);
+    let (page_width, _) = vello_gpu::AtlasConfig::default().atlas_size;
+    assert_eq!(
+        pixmap.width() + 2,
+        page_width,
+        "room for both atlas borders"
+    );
     assert!(
         pixmap.height() >= 1 && pixmap.height() <= 4,
         "aspect ratio kept"

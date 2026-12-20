@@ -10,6 +10,7 @@ use anyhow::Result;
 use fission_core::{Action, ActionId, Env, GlobalState, Widget, WidgetId};
 use fission_shell::{async_host::AsyncRegistry, NativeSurfaceHandler};
 use fission_shell_winit::WinitApp;
+use std::time::Duration;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
@@ -201,6 +202,15 @@ where
         F: Fn(&mut S) -> bool + Send + Sync + 'static,
     {
         self.inner = self.inner.with_frame_hook(f);
+        self
+    }
+
+    /// Sets the maximum idle time between frame-hook calls. The default is
+    /// two seconds; shorter intervals wake the native event loop more often.
+    /// The minimum is one millisecond. An interval too large for the platform
+    /// clock falls back to the default.
+    pub fn with_frame_hook_poll_interval(mut self, interval: Duration) -> Self {
+        self.inner = self.inner.with_frame_hook_poll_interval(interval);
         self
     }
 

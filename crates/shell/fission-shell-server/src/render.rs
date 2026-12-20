@@ -2242,6 +2242,7 @@ mod tests {
             MarkdownViewer {
                 markdown: "```rust\nlet answer = 42;\n```".to_string(),
                 show_scrollbar: false,
+                on_link: None,
             }
             .into()
         }

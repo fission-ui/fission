@@ -1,10 +1,15 @@
 use crate::stack::VStack;
 use fission_core::op::Color;
-use fission_core::ui::{
-    Column, Container, Image, RichText, RichTextRun, Row, Scroll, SemanticsRegion, Text,
-    TextFontStyle, Widget,
+use fission_core::ui::widgets::text::{
+    RichTextSpan, TextDecoration, TextDecorationLines, TextTypography,
 };
-use fission_core::{build::ViewHandle, FlexDirection};
+use fission_core::ui::{
+    Column, Container, Image, RichText, Row, Scroll, SemanticsRegion, Text, TextFontStyle, Widget,
+};
+use fission_core::{
+    build::ViewHandle, Action, ActionEnvelope, ActionId, ActionInput, FlexDirection, Hyperlink,
+    WidgetId,
+};
 use fission_ir::op::{AlignItems, FlexWrap, ImageFit};
 use fission_ir::{Role, Semantics};
 use rushdown::ast::{
@@ -26,6 +31,9 @@ pub struct MarkdownViewer {
     pub markdown: String,
     /// Whether the widget-owned vertical viewport displays a scrollbar.
     pub show_scrollbar: bool,
+    /// Optional activation handler. See [`MarkdownLinkActivated`] for Compose usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_link: Option<ActionEnvelope>,
 }
 
 /// Parses Markdown into ordinary Fission content without creating a scroll
@@ -38,6 +46,58 @@ pub struct MarkdownViewer {
 pub struct MarkdownContent {
     /// Source Markdown parsed into native Fission nodes without a viewport.
     pub markdown: String,
+    /// Optional activation handler. See [`MarkdownLinkActivated`] for Compose usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_link: Option<ActionEnvelope>,
+}
+
+/// Payload dispatched by [`MarkdownContent`] and [`MarkdownViewer`] link
+/// activation callbacks.
+///
+/// In Compose, a single reducer handles all the links in the document. Read
+/// the chosen link from the event input, not from a captured render local:
+///
+/// ```rust,ignore
+/// MarkdownContent(hover.markdown.clone(), on_link: reduce {
+///     if let Some((_, event)) = MarkdownLinkActivated::from_action_input(cx.input) {
+///         state.open_documentation(hover.editor, event.hyperlink.href);
+///     }
+/// })
+/// ```
+///
+/// The link stays focusable and retains its destination. The handler is
+/// responsible for navigation; the shell does not also open the link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkdownLinkActivated {
+    /// The destination and browsing-context metadata from the Markdown link.
+    pub hyperlink: Hyperlink,
+}
+
+impl MarkdownLinkActivated {
+    /// Schema name for the event accompanying a component-bound action.
+    pub const EVENT_TYPE: &'static str = "fission.markdown.link.v1";
+
+    /// Returns the activating node and destination for an `on_link` reducer.
+    pub fn from_action_input(input: &ActionInput) -> Option<(WidgetId, Self)> {
+        input.decode_component_interaction(Self::EVENT_TYPE)
+    }
+
+    pub fn new(hyperlink: impl Into<Hyperlink>) -> Self {
+        Self {
+            hyperlink: hyperlink.into(),
+        }
+    }
+}
+
+impl Action for MarkdownLinkActivated {
+    const COMPONENT_EVENT_TYPE: Option<&'static str> = Some(Self::EVENT_TYPE);
+
+    fn static_id() -> ActionId {
+        lazy_static::lazy_static! {
+            static ref ID: ActionId = ActionId::from_name("fission_widgets::MarkdownLinkActivated");
+        }
+        *ID
+    }
 }
 
 impl MarkdownContent {
@@ -45,7 +105,21 @@ impl MarkdownContent {
     pub fn new(markdown: impl Into<String>) -> Self {
         Self {
             markdown: markdown.into(),
+            on_link: None,
         }
+    }
+
+    /// Handles link activation instead of default shell navigation. Bind a
+    /// [`MarkdownLinkActivated`] action or read the destination from
+    /// [`MarkdownLinkActivated::from_action_input`] with an application action.
+    pub fn on_link(mut self, action: impl Into<ActionEnvelope>) -> Self {
+        self.on_link = Some(action.into());
+        self
+    }
+
+    fn with_link_action(mut self, action: Option<ActionEnvelope>) -> Self {
+        self.on_link = action;
+        self
     }
 }
 
@@ -58,7 +132,8 @@ impl From<MarkdownContent> for Widget {
         );
         let mut reader = BasicReader::new(&component.markdown);
         let (arena, document_ref) = parser.parse(&mut reader);
-        MarkdownRenderer::new(&component.markdown, &arena, view).document(document_ref)
+        MarkdownRenderer::new(&component.markdown, &arena, view, component.on_link)
+            .document(document_ref)
     }
 }
 
@@ -67,6 +142,7 @@ impl Default for MarkdownViewer {
         Self {
             markdown: String::new(),
             show_scrollbar: true,
+            on_link: None,
         }
     }
 }
@@ -79,6 +155,12 @@ impl MarkdownViewer {
             ..Default::default()
         }
     }
+
+    /// Same link handling as [`MarkdownContent::on_link`] inside a viewport.
+    pub fn on_link(mut self, action: impl Into<ActionEnvelope>) -> Self {
+        self.on_link = Some(action.into());
+        self
+    }
 }
 
 impl From<MarkdownViewer> for Widget {
@@ -86,7 +168,11 @@ impl From<MarkdownViewer> for Widget {
         let this = &component;
 
         Scroll {
-            child: Some(MarkdownContent::new(this.markdown.clone()).into()),
+            child: Some(
+                MarkdownContent::new(this.markdown.clone())
+                    .with_link_action(this.on_link.clone())
+                    .into(),
+            ),
             direction: FlexDirection::Column,
             show_scrollbar: this.show_scrollbar,
             flex_grow: 1.0,
@@ -112,11 +198,11 @@ struct InlineStyle {
     font_size: f32,
     color: Color,
     underline: bool,
+    line_through: bool,
     font_family: Option<String>,
     font_weight: Option<u16>,
     font_style: TextFontStyle,
     background_color: Option<Color>,
-    link_destination: Option<String>,
 }
 
 struct MarkdownRenderer<'a> {
@@ -131,6 +217,7 @@ struct MarkdownRenderer<'a> {
     image_width: f32,
     image_height: f32,
     code_family: String,
+    on_link: Option<ActionEnvelope>,
 }
 
 struct MarkdownImageBlock<'a> {
@@ -140,7 +227,12 @@ struct MarkdownImageBlock<'a> {
 }
 
 impl<'a> MarkdownRenderer<'a> {
-    fn new(source: &'a str, arena: &'a Arena, view: ViewHandle<()>) -> Self {
+    fn new(
+        source: &'a str,
+        arena: &'a Arena,
+        view: ViewHandle<()>,
+        on_link: Option<ActionEnvelope>,
+    ) -> Self {
         let tokens = &view.env().theme.tokens;
         Self {
             source,
@@ -169,6 +261,7 @@ impl<'a> MarkdownRenderer<'a> {
             image_width: tokens.spacing.xxxxl * 8.0,
             image_height: tokens.spacing.xxxxl * 6.0,
             code_family: tokens.typography.font_family_mono.clone(),
+            on_link,
         }
     }
 
@@ -222,7 +315,7 @@ impl<'a> MarkdownRenderer<'a> {
         style.font_weight = Some(700);
         style.font_family = Some(self.heading_family.clone());
 
-        RichText::new(self.inline_runs(node_ref, style))
+        RichText::from_spans(self.inline_spans(node_ref, style))
             .strut_line_height(size * self.heading_line_height)
             .semantics_identifier(format!(
                 "markdown-heading-{level}:{}",
@@ -235,15 +328,15 @@ impl<'a> MarkdownRenderer<'a> {
         if let Some(images) = self.image_blocks(node_ref) {
             return self.image_group(images);
         }
-        let runs = self.inline_runs(node_ref, self.inline_style(font_size));
-        if runs.is_empty() {
+        let spans = self.inline_spans(node_ref, self.inline_style(font_size));
+        if spans.is_empty() {
             self.text_node(
                 self.plain_text(node_ref),
                 font_size,
                 self.palette.text_primary,
             )
         } else {
-            RichText::new(runs).into()
+            RichText::from_spans(spans).into()
         }
     }
 
@@ -287,6 +380,7 @@ impl<'a> MarkdownRenderer<'a> {
                         image,
                         link_destination: safe_link_destination(
                             link.destination_str(self.source).as_ref(),
+                            self.on_link.is_some(),
                         ),
                     });
                 }
@@ -345,14 +439,19 @@ impl<'a> MarkdownRenderer<'a> {
             .semantic_label(alt.clone())
             .into();
         if let Some(destination) = &block.link_destination {
-            widget = SemanticsRegion::new(widget)
+            let hyperlink = Hyperlink::new(destination.clone());
+            let mut link = SemanticsRegion::new(widget)
                 .identifier(format!("markdown-link:{destination}"))
                 .label(if alt.trim().is_empty() {
                     "Open image".to_string()
                 } else {
                     alt
                 })
-                .into();
+                .hyperlink(hyperlink.clone());
+            if let Some(action) = self.link_action(&hyperlink) {
+                link = link.default_action(action);
+            }
+            widget = link.into();
         }
         widget
     }
@@ -542,7 +641,7 @@ impl<'a> MarkdownRenderer<'a> {
             style.font_weight = Some(700);
         }
 
-        let mut cell = Container::new(RichText::new(self.inline_runs(cell_ref, style)))
+        let mut cell = Container::new(RichText::from_spans(self.inline_spans(cell_ref, style)))
             .padding_all(8.0)
             .border(self.palette.border.with_alpha(120), 1.0)
             .flex_grow(1.0);
@@ -607,27 +706,49 @@ impl<'a> MarkdownRenderer<'a> {
             font_size,
             color: self.palette.text_primary,
             underline: false,
+            line_through: false,
             font_family: None,
             font_weight: None,
             font_style: TextFontStyle::Normal,
             background_color: None,
-            link_destination: None,
         }
     }
 
-    fn inline_runs(&self, node_ref: NodeRef, style: InlineStyle) -> Vec<RichTextRun> {
-        let mut runs = Vec::new();
-        for child_ref in self.arena[node_ref].children(self.arena) {
-            self.push_inline_runs(child_ref, &style, &mut runs);
+    fn inline_spans(&self, node_ref: NodeRef, style: InlineStyle) -> Vec<RichTextSpan> {
+        let mut spans = Vec::new();
+        self.push_children_inline(node_ref, &style, &mut spans);
+        // Link geometry and accessibility pair a paragraph's annotations with
+        // their focus nodes by identifier. A URL may occur more than once.
+        let mut occurrences = std::collections::HashMap::new();
+        for span in &mut spans {
+            if let Some(link) = &span.hyperlink {
+                let count = occurrences.entry(link.href.as_str()).or_insert(0usize);
+                *count += 1;
+                span.semantics_identifier = Some(if *count == 1 {
+                    format!("markdown-link:{}", link.href)
+                } else {
+                    format!("markdown-link:{count}:{}", link.href)
+                });
+            }
         }
-        runs
+        spans
     }
 
-    fn push_inline_runs(
+    fn link_action(&self, hyperlink: &Hyperlink) -> Option<ActionEnvelope> {
+        let action = self.on_link.as_ref()?;
+        let event = MarkdownLinkActivated::new(hyperlink.clone());
+        Some(if action.id == MarkdownLinkActivated::static_id() {
+            action.with_action(&event)
+        } else {
+            action.with_component_input(MarkdownLinkActivated::EVENT_TYPE, event.encode())
+        })
+    }
+
+    fn push_inline_span(
         &self,
         node_ref: NodeRef,
         style: &InlineStyle,
-        runs: &mut Vec<RichTextRun>,
+        runs: &mut Vec<RichTextSpan>,
     ) {
         match self.arena[node_ref].kind_data() {
             KindData::Text(text) => self.push_text_run(text, style, runs),
@@ -647,7 +768,11 @@ impl<'a> MarkdownRenderer<'a> {
             KindData::RawHtml(raw_html) => {
                 self.push_run(raw_html.str(self.source).into_owned(), style, runs)
             }
-            KindData::Strikethrough(_) => self.push_children_inline(node_ref, style, runs),
+            KindData::Strikethrough(_) => {
+                let mut nested = style.clone();
+                nested.line_through = true;
+                self.push_children_inline(node_ref, &nested, runs);
+            }
             _ => {
                 let text = self.plain_text(node_ref);
                 if !text.is_empty() {
@@ -661,14 +786,19 @@ impl<'a> MarkdownRenderer<'a> {
         &self,
         node_ref: NodeRef,
         style: &InlineStyle,
-        runs: &mut Vec<RichTextRun>,
+        runs: &mut Vec<RichTextSpan>,
     ) {
         for child_ref in self.arena[node_ref].children(self.arena) {
-            self.push_inline_runs(child_ref, style, runs);
+            self.push_inline_span(child_ref, style, runs);
         }
     }
 
-    fn push_text_run(&self, text: &MarkdownText, style: &InlineStyle, runs: &mut Vec<RichTextRun>) {
+    fn push_text_run(
+        &self,
+        text: &MarkdownText,
+        style: &InlineStyle,
+        runs: &mut Vec<RichTextSpan>,
+    ) {
         let mut value = text.str(self.source).to_string();
         if text.has_qualifiers(TextQualifier::SOFT_LINE_BREAK)
             || text.has_qualifiers(TextQualifier::HARD_LINE_BREAK)
@@ -678,7 +808,7 @@ impl<'a> MarkdownRenderer<'a> {
         self.push_run(value, style, runs);
     }
 
-    fn push_code_span(&self, code: &CodeSpan, style: &InlineStyle, runs: &mut Vec<RichTextRun>) {
+    fn push_code_span(&self, code: &CodeSpan, style: &InlineStyle, runs: &mut Vec<RichTextSpan>) {
         let mut code_style = style.clone();
         code_style.font_family = Some(self.code_family.clone());
         code_style.background_color = Some(self.palette.surface_raised);
@@ -691,18 +821,28 @@ impl<'a> MarkdownRenderer<'a> {
         node_ref: NodeRef,
         link: &Link,
         style: &InlineStyle,
-        runs: &mut Vec<RichTextRun>,
+        runs: &mut Vec<RichTextSpan>,
     ) {
-        let Some(destination) = safe_link_destination(link.destination_str(self.source).as_ref())
-        else {
+        let Some(destination) = safe_link_destination(
+            link.destination_str(self.source).as_ref(),
+            self.on_link.is_some(),
+        ) else {
             self.push_children_inline(node_ref, style, runs);
             return;
         };
         let mut link_style = style.clone();
         link_style.color = self.palette.text_link;
         link_style.underline = true;
-        link_style.link_destination = Some(destination);
-        self.push_children_inline(node_ref, &link_style, runs);
+        // A single Markdown link can contain several differently styled runs.
+        // Only the parent owns the semantic range, focus stop and action.
+        let hyperlink = Hyperlink::new(destination);
+        let mut span = RichTextSpan::new("")
+            .hyperlink(hyperlink.clone())
+            .children(self.inline_spans(node_ref, link_style));
+        if let Some(action) = self.link_action(&hyperlink) {
+            span = span.on_tap(action);
+        }
+        runs.push(span);
     }
 
     fn push_image(
@@ -710,7 +850,7 @@ impl<'a> MarkdownRenderer<'a> {
         node_ref: NodeRef,
         image: &MarkdownImage,
         style: &InlineStyle,
-        runs: &mut Vec<RichTextRun>,
+        runs: &mut Vec<RichTextSpan>,
     ) {
         let alt = self.plain_text(node_ref);
         let label = if alt.trim().is_empty() {
@@ -721,12 +861,12 @@ impl<'a> MarkdownRenderer<'a> {
         self.push_run(label, style, runs);
     }
 
-    fn push_run(&self, text: String, style: &InlineStyle, runs: &mut Vec<RichTextRun>) {
+    fn push_run(&self, text: String, style: &InlineStyle, runs: &mut Vec<RichTextSpan>) {
         if text.is_empty() {
             return;
         }
 
-        let mut run = RichTextRun::new(text)
+        let mut run = RichTextSpan::new(text)
             .size(style.font_size)
             .color(style.color)
             .underline(style.underline)
@@ -743,8 +883,17 @@ impl<'a> MarkdownRenderer<'a> {
         if let Some(background) = style.background_color {
             run = run.background_color(background);
         }
-        if let Some(destination) = &style.link_destination {
-            run = run.semantics_identifier(format!("markdown-link:{destination}"));
+        if style.line_through {
+            run = run.typography(TextTypography {
+                decoration: TextDecoration {
+                    lines: TextDecorationLines {
+                        line_through: true,
+                        ..TextDecorationLines::default()
+                    },
+                    ..Default::default()
+                },
+                ..TextTypography::default()
+            });
         }
         runs.push(run);
     }
@@ -806,7 +955,7 @@ impl<'a> MarkdownRenderer<'a> {
     }
 }
 
-fn safe_link_destination(destination: &str) -> Option<String> {
+fn safe_link_destination(destination: &str, allow_fission_route: bool) -> Option<String> {
     let destination = destination.trim();
     if destination.is_empty() || destination.chars().any(char::is_control) {
         return None;
@@ -817,6 +966,7 @@ fn safe_link_destination(destination: &str) -> Option<String> {
         .map(|(scheme, _)| scheme.to_ascii_lowercase());
     match scheme.as_deref() {
         None | Some("http" | "https" | "mailto") => Some(destination.to_string()),
+        Some("fission") if allow_fission_route => Some(destination.to_string()),
         Some(_) => None,
     }
 }
@@ -863,4 +1013,105 @@ fn markdown_anchor(value: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fission_core::authoring::{BuildCtx, LoweringContext};
+    use fission_core::{build, Env, RuntimeState, View};
+    use fission_ir::Op;
+
+    #[test]
+    fn markdown_link_callback_is_available_to_pointer_and_keyboard_activation() {
+        let env = Env::default();
+        let runtime = RuntimeState::default();
+        let state = ();
+        let view = View::new(&state, &runtime, &env, None);
+        let mut build_ctx = BuildCtx::<()>::new();
+        let widget = build::enter(&mut build_ctx, &view, || {
+            MarkdownContent::new("[Open symbol](fission://symbol/fission::Widget)")
+                .on_link(MarkdownLinkActivated::new(Hyperlink::new("/placeholder")))
+                .into()
+        });
+        let mut lowering = LoweringContext::new(&env, &runtime, None, None);
+        fission_core::internal::lower_widget(&widget, &mut lowering);
+
+        let link_semantics = lowering
+            .ir()
+            .nodes
+            .values()
+            .find_map(|node| match &node.op {
+                Op::Semantics(semantics) if semantics.role == Role::Link => Some(semantics),
+                _ => None,
+            })
+            .expect("Markdown links should lower to semantic link nodes");
+        assert_eq!(
+            link_semantics
+                .hyperlink
+                .as_ref()
+                .map(|link| link.href.as_str()),
+            Some("fission://symbol/fission::Widget")
+        );
+        let keyboard_action = link_semantics
+            .actions
+            .entries
+            .iter()
+            .find(|entry| entry.trigger == fission_ir::ActionTrigger::Default)
+            .expect("keyboard activation should carry the opt-in link action");
+        assert_eq!(
+            ActionId::from_u128(keyboard_action.action_id),
+            MarkdownLinkActivated::static_id()
+        );
+        assert_eq!(
+            serde_json::from_slice::<MarkdownLinkActivated>(
+                keyboard_action.payload_data.as_deref().unwrap()
+            )
+            .unwrap()
+            .hyperlink
+            .href,
+            "fission://symbol/fission::Widget"
+        );
+
+        let pointer_action = lowering
+            .ir()
+            .custom_render_objects
+            .values()
+            .filter_map(|object| object.downcast_ref::<Vec<fission_ir::op::RichTextAnnotation>>())
+            .flat_map(|annotations| annotations.iter())
+            .find(|annotation| annotation.hyperlink.is_some())
+            .and_then(|annotation| {
+                annotation
+                    .actions
+                    .iter()
+                    .find(|entry| entry.trigger == fission_ir::ActionTrigger::Default)
+            })
+            .expect("pointer activation should carry the opt-in link action");
+        assert_eq!(
+            ActionId::from_u128(pointer_action.action_id),
+            MarkdownLinkActivated::static_id()
+        );
+        assert_eq!(
+            serde_json::from_slice::<MarkdownLinkActivated>(
+                pointer_action.payload_data.as_deref().unwrap()
+            )
+            .unwrap()
+            .hyperlink
+            .href,
+            "fission://symbol/fission::Widget"
+        );
+    }
+
+    #[test]
+    fn custom_markdown_schemes_require_an_explicit_link_handler() {
+        assert_eq!(
+            safe_link_destination("fission://symbol/fission::Widget", false),
+            None
+        );
+        assert_eq!(
+            safe_link_destination("fission://symbol/fission::Widget", true),
+            Some("fission://symbol/fission::Widget".to_string())
+        );
+        assert_eq!(safe_link_destination("javascript:alert(1)", true), None);
+    }
 }

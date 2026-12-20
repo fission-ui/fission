@@ -28,9 +28,10 @@ if rg -n '^\s*\[(patch|replace)(\.|\])' "${manifest_paths[@]}"; then
 fi
 
 # Cargo uses the Git source for workspace builds and the named registry
-# version for published packages. Permit only the two renderer dependencies
-# that need this to be discoverable from an external Fission Git checkout.
+# version for published packages. Only the renderer and windowing integrations
+# may consume Git forks, and the published build must require the same fixes.
 python3 - "${manifest_paths[@]}" <<'PY'
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -41,7 +42,27 @@ approved = {
     ("dependencies", "vello_gpu"): ("fission-vello-gpu", "vello_gpu"),
 }
 fork_url = "https://github.com/fission-ui/vello.git"
-fork_branch = "fission-integration"
+vello_branch = "fission-integration-0.5"
+winit_branch = "fission-integration"
+winit_url = "https://github.com/fission-ui/winit.git"
+shells = Path("crates/shell")
+winit_key = ("dependencies", "winit")
+android_key = ("target", 'cfg(target_os = "android")', *winit_key)
+winit_sources = {
+    (shells / "fission-shell-desktop/Cargo.toml", winit_key),
+    (shells / "fission-shell-mobile/Cargo.toml", android_key),
+    (shells / "fission-shell-winit/Cargo.toml", winit_key),
+    (shells / "fission-shell-winit/Cargo.toml", android_key),
+}
+with Path("Cargo.lock").open("rb") as lock:
+    winit_packages = [
+        pkg for pkg in tomllib.load(lock)["package"] if pkg["name"] == "fission-winit"
+    ]
+winit_source = f"git+{winit_url}?branch={winit_branch}#"
+if len(winit_packages) != 1 or not re.fullmatch(
+    re.escape(winit_source) + "[0-9a-f]{40}", winit_packages[0].get("source", "")
+):
+    sys.exit("error: all shells must resolve to one fission-winit integration branch revision")
 failed = False
 
 
@@ -57,6 +78,18 @@ def git_entries(value, keys=()):
 for manifest in map(Path, sys.argv[1:]):
     with manifest.open("rb") as source:
         for keys, entry in git_entries(tomllib.load(source)):
+            if (manifest, keys) in winit_sources:
+                expected = {
+                    "package": "fission-winit",
+                    "version": winit_packages[0]["version"],
+                    "git": winit_url,
+                    "branch": winit_branch,
+                }
+                if keys == android_key:
+                    expected["features"] = ["android-game-activity"]
+                if entry == expected:
+                    winit_sources.remove((manifest, keys))
+                    continue
             fork = approved.get(keys) if manifest == renderer else None
             if fork is not None:
                 package, directory = fork
@@ -66,16 +99,23 @@ for manifest in map(Path, sys.argv[1:]):
                     entry.get("package") == fork_package["name"] == package
                     and entry.get("version") == fork_package["version"]
                     and entry.get("git") == fork_url
-                    and entry.get("branch") == fork_branch
+                    and entry.get("branch") == vello_branch
                     and not entry.keys() & {"rev", "tag", "path", "registry", "registry-index"}
                 ):
+                    del approved[keys]
                     continue
             print(
                 f"error: {manifest}: {'.'.join(keys)} must use the registry or an approved "
-                "versioned Fission renderer fork dependency",
+                "versioned Fission fork dependency",
                 file=sys.stderr,
             )
             failed = True
+for keys in sorted(approved):
+    print(f"error: {renderer}: {'.'.join(keys)} must track the versioned Vello fork", file=sys.stderr)
+    failed = True
+for manifest, keys in sorted(winit_sources):
+    print(f"error: {manifest}: {'.'.join(keys)} must track the versioned windowing fork", file=sys.stderr)
+    failed = True
 sys.exit(failed)
 PY
 

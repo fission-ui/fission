@@ -420,6 +420,14 @@ pub fn setup_ctx_with_convention<'a>(
     }
 }
 
+pub fn attach_text_input_runtime_config(
+    ir: &mut CoreIR,
+    input_id: WidgetId,
+    config: TextInputRuntimeConfig,
+) {
+    ir.custom_render_objects.insert(input_id, Arc::new(config));
+}
+
 pub fn create_text_node(id: WidgetId, val: &str, multiline: bool) -> CoreIR {
     let mut ir = CoreIR::default();
     ir.nodes.insert(

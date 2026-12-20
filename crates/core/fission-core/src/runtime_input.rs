@@ -104,6 +104,7 @@ impl Runtime {
         layout: &LayoutSnapshot,
     ) -> Result<InputOutcome> {
         let dispatch_before = self.action_dispatch_epoch;
+        let pointer_scroll = matches!(&event, InputEvent::Pointer(PointerEvent::Scroll { .. }));
         let captured_before = self.custom_pointer_captures.len();
         let interaction = &self.runtime_state.interaction;
         let focus_before = focus_snapshot(interaction);
@@ -116,6 +117,13 @@ impl Runtime {
             )
         });
         let mut outcome = self.route_input(event, ir, layout)?;
+        if pointer_scroll {
+            outcome.requires_build |= crate::text_control::update_text_input_scroll_snapshots(
+                &mut self.runtime_state,
+                ir,
+                layout,
+            );
+        }
         let interaction = &self.runtime_state.interaction;
         let hover_changed = hover_before.is_some_and(|(path, annotation, cursor)| {
             path != interaction.hovered_path()
@@ -317,7 +325,19 @@ impl Runtime {
                 _ => false,
             };
 
-        if !pointer_targets_scrollbar {
+        // Hover still follows the cursor, but a custom surface entered after
+        // a press must not steal a detector's very first move (before pan
+        // slop), or swallow the release and leave the next press blocked.
+        let gesture_pointer = self.runtime_state.interaction.gesture_pointer;
+        let continuing_gesture = !pointer_has_custom_capture
+            && event_capture.is_some()
+            && event_capture == gesture_pointer
+            && (self.runtime_state.interaction.gesture_drag_owner.is_some()
+                || matches!(
+                    &event,
+                    InputEvent::Pointer(PointerEvent::Up { .. } | PointerEvent::Cancel { .. })
+                ));
+        if !pointer_targets_scrollbar && !continuing_gesture {
             if let (Some(point), InputEvent::Pointer(pointer_event)) =
                 (Self::event_point(&event), &event)
             {
@@ -790,6 +810,15 @@ impl Runtime {
                 requires_build: true,
                 ..InputOutcome::default()
             });
+        }
+
+        // Custom surfaces, range sliders and multi-contact viewports have had
+        // their turn. Only the original contact can advance or end the
+        // single-pointer press shared by selection and gesture controllers.
+        if let (Some(active), Some(incoming)) = (gesture_pointer, event_capture) {
+            if active != incoming {
+                return Ok(InputOutcome::default());
+            }
         }
 
         let mut pointer_select_all_target = None;
@@ -1339,18 +1368,17 @@ impl Runtime {
                                                 node_id,
                                                 ActionInput::None,
                                             );
-                                            let navigation_already_bound =
-                                                action_entry.as_ref().is_some_and(|entry| {
-                                                    entry.id
-                                                        == crate::NavigationRequested::static_id()
-                                                });
+                                            // An explicit Default action owns activation. Link
+                                            // metadata remains available to native/web semantics,
+                                            // but must not also trigger implicit shell navigation.
+                                            let activation_action_bound = action_entry.is_some();
                                             if let Some(envelope) = action_entry {
                                                 self.dispatch_node_with_input(
                                                     envelope, node_id, &input,
                                                 )?;
                                             }
                                             if let Some(hyperlink) =
-                                                hyperlink.filter(|_| !navigation_already_bound)
+                                                hyperlink.filter(|_| !activation_action_bound)
                                             {
                                                 self.dispatch_node_with_input(
                                                     crate::NavigationRequested::new(

@@ -1,10 +1,9 @@
 use crate::frame::{TerminalColor, TerminalFrame, TerminalStyle};
-use crate::text::TerminalTextMeasurer;
 use anyhow::{anyhow, Result};
 use fission_core::scrollbar::{scrollbar_geometry_for_node, ScrollbarAxis};
 use fission_core::ScrollStateMap;
 use fission_ir::op::{Color, Fill, LayoutOp, PaintOp, TextRun};
-use fission_ir::{CoreIR, Op, Semantics, WidgetId};
+use fission_ir::{CoreIR, Op, RichTextCaretSet, Semantics, WidgetId};
 use fission_layout::{LayoutPoint, LayoutRect, LayoutSnapshot};
 use fission_theme::Theme;
 use unicode_segmentation::UnicodeSegmentation;
@@ -71,7 +70,14 @@ impl TerminalRenderer {
         };
 
         match &node.op {
-            Op::Paint(op) => self.render_paint(node_id, op, snapshot, frame, ctx)?,
+            Op::Paint(op) => self.render_paint(
+                node_id,
+                op,
+                ir.rich_text_caret_sets.get(&node_id),
+                snapshot,
+                frame,
+                ctx,
+            )?,
             Op::Semantics(semantics) if node.children.is_empty() => {
                 self.render_semantic_fallback(node_id, semantics, snapshot, frame, ctx);
             }
@@ -130,6 +136,7 @@ impl TerminalRenderer {
         &self,
         node_id: WidgetId,
         op: &PaintOp,
+        secondary: Option<&RichTextCaretSet>,
         snapshot: &LayoutSnapshot,
         frame: &mut TerminalFrame,
         ctx: RenderCtx,
@@ -191,6 +198,7 @@ impl TerminalRenderer {
                     *wrap,
                     *caret_index,
                     caret_color.map(TerminalColor::from),
+                    secondary,
                     ctx.clip,
                 );
             }
@@ -419,34 +427,16 @@ fn draw_text(
     caret_color: Option<TerminalColor>,
     clip: CellClip,
 ) {
-    let (x, y, width, height) = rect_to_cells(rect);
-    if width <= 0 || height <= 0 {
-        return;
-    }
-    let lines = wrap_text(text, width as usize, wrap);
-    for (row, line) in lines.into_iter().take(height as usize).enumerate() {
-        draw_text_line(
-            frame,
-            x,
-            y + row as i32,
-            width as usize,
-            &line,
-            style,
-            true,
-            clip,
-        );
-    }
-    if let Some(caret) = caret_index {
-        draw_caret(
-            frame,
-            rect,
-            text,
-            wrap,
-            caret,
-            caret_color.unwrap_or(style.fg),
-            clip,
-        );
-    }
+    draw_text_cells(
+        frame,
+        rect,
+        text,
+        wrap,
+        clip,
+        |_| (style, true),
+        caret_index.map(|index| (index, caret_color.unwrap_or(style.fg))),
+        None,
+    );
 }
 
 fn draw_rich_text(
@@ -457,118 +447,139 @@ fn draw_rich_text(
     wrap: bool,
     caret_index: Option<usize>,
     caret_color: Option<TerminalColor>,
+    secondary: Option<&RichTextCaretSet>,
     clip: CellClip,
+) {
+    // Style boundaries do not split lines or grapheme clusters. Match the
+    // measurer's concatenated text, keeping byte offsets in that same space.
+    let joined: String;
+    let text = match runs {
+        [] => "",
+        [only] => only.text.as_str(),
+        _ => {
+            joined = runs.iter().map(|run| run.text.as_str()).collect();
+            &joined
+        }
+    };
+    let mut runs = runs.iter();
+    let mut end = 0;
+    let mut style = TerminalStyle::new(TerminalColor::WHITE, default_bg);
+    let mut preserve = true;
+    draw_text_cells(
+        frame,
+        rect,
+        text,
+        wrap,
+        clip,
+        |index| {
+            while end <= index {
+                let Some(run) = runs.next() else {
+                    break;
+                };
+                end += run.text.len();
+                preserve = run.style.background_color.is_none();
+                style = TerminalStyle {
+                    fg: TerminalColor::from(run.style.color),
+                    bg: run
+                        .style
+                        .background_color
+                        .map(TerminalColor::from)
+                        .unwrap_or(default_bg),
+                    bold: run.style.font_weight >= 600,
+                    underline: run.style.underline,
+                };
+            }
+            (style, preserve)
+        },
+        caret_index.map(|index| (index, caret_color.unwrap_or(TerminalColor::WHITE))),
+        secondary,
+    );
+}
+
+/// Lay out cells and byte-indexed carets in one pass so a caret at a soft
+/// wrap lands on the same row as its glyph, even across style boundaries.
+fn draw_text_cells(
+    frame: &mut TerminalFrame,
+    rect: LayoutRect,
+    text: &str,
+    wrap: bool,
+    clip: CellClip,
+    mut style_at: impl FnMut(usize) -> (TerminalStyle, bool),
+    mut primary: Option<(usize, TerminalColor)>,
+    secondary: Option<&RichTextCaretSet>,
 ) {
     let (x, y, width, height) = rect_to_cells(rect);
     if width <= 0 || height <= 0 {
         return;
     }
-    let mut row = 0i32;
-    let mut col = 0i32;
-    for run in runs {
-        let has_explicit_background = run.style.background_color.is_some();
-        let style = TerminalStyle {
-            fg: TerminalColor::from(run.style.color),
-            bg: run
-                .style
-                .background_color
-                .map(TerminalColor::from)
-                .unwrap_or(default_bg),
-            bold: run.style.font_weight >= 600,
-            underline: run.style.underline,
+    let clip = clip.intersect_layout_rect(rect);
+    // Editor lowering already orders the offsets. Only copy hand-built IR
+    // when it supplies carets out of order.
+    let indices = secondary.map_or(&[][..], |set| set.indices.as_slice());
+    let mut ordered = std::borrow::Cow::Borrowed(indices);
+    if !ordered.is_sorted() {
+        ordered.to_mut().sort_unstable();
+    }
+    let mut other = ordered.iter().copied().peekable();
+    let mut row = 0;
+    let mut col = 0;
+    for (index, glyph) in text
+        .grapheme_indices(true)
+        .chain(std::iter::once((text.len(), "")))
+    {
+        let newline = matches!(glyph, "\n" | "\r\n");
+        let cells = if glyph.is_empty() || newline {
+            0
+        } else {
+            glyph.width().max(1) as i32
         };
-        for line in wrap_text(&run.text, width as usize, wrap) {
-            for grapheme in UnicodeSegmentation::graphemes(line.as_str(), true) {
-                let w = UnicodeWidthStr::width(grapheme).max(1) as i32;
-                if wrap && col > 0 && col + w > width {
-                    row += 1;
-                    col = 0;
-                }
-                if row >= height {
-                    return;
-                }
-                let ch = grapheme.chars().next().unwrap_or(' ');
-                let style =
-                    style_for_cell(frame, x + col, y + row, style, !has_explicit_background);
-                set_cell(frame, x + col, y + row, ch, style, clip);
-                for extra in 1..w {
-                    set_cell(frame, x + col + extra, y + row, ' ', style, clip);
-                }
-                col += w;
-            }
+        if wrap && col > 0 && col + cells > width {
             row += 1;
             col = 0;
-            if row >= height {
-                return;
-            }
         }
-    }
-    if let Some(caret) = caret_index {
-        let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
-        draw_caret(
-            frame,
-            rect,
-            &text,
-            wrap,
-            caret,
-            caret_color.unwrap_or(TerminalColor::WHITE),
-            clip,
-        );
-    }
-}
-
-fn wrap_text(text: &str, width: usize, wrap: bool) -> Vec<String> {
-    if width == 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for raw_line in text.split('\n') {
-        if !wrap {
-            out.push(raw_line.to_string());
-            continue;
-        }
-        let mut line = String::new();
-        let mut line_width = 0usize;
-        for grapheme in UnicodeSegmentation::graphemes(raw_line, true) {
-            let grapheme_width = UnicodeWidthStr::width(grapheme).max(1);
-            if line_width > 0 && line_width + grapheme_width > width {
-                out.push(std::mem::take(&mut line));
-                line_width = 0;
-            }
-            line.push_str(grapheme);
-            line_width += grapheme_width;
-        }
-        out.push(line);
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
-}
-
-fn draw_text_line(
-    frame: &mut TerminalFrame,
-    x: i32,
-    y: i32,
-    max_width: usize,
-    line: &str,
-    style: TerminalStyle,
-    preserve_background: bool,
-    clip: CellClip,
-) {
-    let mut col = 0i32;
-    for grapheme in UnicodeSegmentation::graphemes(line, true) {
-        let width = TerminalTextMeasurer::char_width(grapheme.chars().next().unwrap_or(' ')) as i32;
-        if col + width > max_width as i32 {
+        if row >= height {
             break;
         }
-        let ch = grapheme.chars().next().unwrap_or(' ');
-        let style = style_for_cell(frame, x + col, y, style, preserve_background);
-        set_cell(frame, x + col, y, ch, style, clip);
-        for extra in 1..width {
-            set_cell(frame, x + col + extra, y, ' ', style, clip);
+        if cells > 0 && col + cells <= width {
+            let (style, preserve) = style_at(index);
+            let style = style_for_cell(frame, x + col, y + row, style, preserve);
+            set_cell(
+                frame,
+                x + col,
+                y + row,
+                glyph.chars().next().unwrap_or(' '),
+                style,
+                clip,
+            );
+            for extra in 1..cells {
+                set_cell(frame, x + col + extra, y + row, ' ', style, clip);
+            }
         }
-        col += width;
+        let mut caret = None;
+        while other.next_if(|&offset| offset <= index).is_some() {
+            caret = secondary.map(|set| TerminalColor::from(set.color));
+        }
+        if primary.is_some_and(|(offset, _)| offset <= index) {
+            caret = primary.take().map(|(_, color)| color);
+        }
+        if let Some(color) = caret {
+            let cx = x + col.min(width - 1);
+            let cy = y + row;
+            let style = style_for_cell(
+                frame,
+                cx,
+                cy,
+                TerminalStyle::new(color, TerminalColor::BLACK),
+                true,
+            );
+            set_cell(frame, cx, cy, '|', style, clip);
+        }
+        if newline {
+            row += 1;
+            col = 0;
+        } else {
+            col += cells;
+        }
     }
 }
 
@@ -585,62 +596,6 @@ fn style_for_cell(
         }
     }
     style
-}
-
-fn draw_caret(
-    frame: &mut TerminalFrame,
-    rect: LayoutRect,
-    text: &str,
-    wrap: bool,
-    caret_index: usize,
-    caret_color: TerminalColor,
-    clip: CellClip,
-) {
-    let (x, y, width, height) = rect_to_cells(rect);
-    if width <= 0 || height <= 0 {
-        return;
-    }
-    let (row, col) = caret_position(text, width, wrap, caret_index);
-    if row >= height {
-        return;
-    }
-    let caret_x = x + col.clamp(0, width.saturating_sub(1));
-    let caret_y = y + row;
-    let bg = frame
-        .get(caret_x.max(0) as u16, caret_y.max(0) as u16)
-        .map(|cell| cell.style.bg)
-        .unwrap_or(TerminalColor::BLACK);
-    set_cell(
-        frame,
-        caret_x,
-        caret_y,
-        '|',
-        TerminalStyle::new(caret_color, bg),
-        clip,
-    );
-}
-
-fn caret_position(text: &str, width: i32, wrap: bool, caret_index: usize) -> (i32, i32) {
-    let mut row = 0i32;
-    let mut col = 0i32;
-    let caret_index = caret_index.min(text.len());
-    for (idx, grapheme) in UnicodeSegmentation::grapheme_indices(text, true) {
-        if idx >= caret_index {
-            break;
-        }
-        if grapheme == "\n" {
-            row += 1;
-            col = 0;
-            continue;
-        }
-        let w = TerminalTextMeasurer::char_width(grapheme.chars().next().unwrap_or(' ')) as i32;
-        if wrap && col > 0 && col + w > width {
-            row += 1;
-            col = 0;
-        }
-        col += w.max(1);
-    }
-    (row, col)
 }
 
 fn set_cell(

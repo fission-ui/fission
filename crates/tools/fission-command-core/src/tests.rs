@@ -334,6 +334,186 @@ fn android_scaffold_uses_game_activity_text_host() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+fn ios_project() -> FissionProject {
+    FissionProject {
+        app: AppConfig {
+            name: "Scene Demo".to_string(),
+            app_id: "com.example.scenedemo".to_string(),
+            splash: None,
+        },
+        targets: BTreeSet::from([Target::Ios]),
+        capabilities: BTreeSet::new(),
+        native: NativeConfig::default(),
+    }
+}
+
+fn assert_default_scene(info: &plist::Dictionary) {
+    let scene = info["UIApplicationSceneManifest"].as_dictionary().unwrap();
+    assert_eq!(
+        scene["UIApplicationSupportsMultipleScenes"].as_boolean(),
+        Some(false)
+    );
+    let roles = scene["UISceneConfigurations"].as_dictionary().unwrap();
+    let configs = roles["UIWindowSceneSessionRoleApplication"]
+        .as_array()
+        .unwrap();
+    assert_eq!(configs.len(), 1);
+    let config = configs[0].as_dictionary().unwrap();
+    assert_eq!(
+        config["UISceneConfigurationName"].as_string(),
+        Some("Default")
+    );
+    // The Winit window already owns the view controller.
+    assert!(!config.contains_key("UISceneDelegateClassName"));
+    assert!(!config.contains_key("UISceneStoryboardFile"));
+}
+
+#[test]
+fn ios_scaffold_and_existing_project_without_capabilities_use_the_same_scene() {
+    let mut project = ios_project();
+    project.app.name = "Scan & Save".to_string();
+    let generated = render_ios_plist(&project, "scene_demo");
+    let fresh: plist::Dictionary = plist::from_bytes(generated.as_bytes()).unwrap();
+    assert_default_scene(&fresh);
+    assert_eq!(fresh["CFBundleDisplayName"].as_string(), Some("Scan&Save"));
+
+    let dir = unique_dir("ios-scene-upgrade");
+    fs::create_dir_all(dir.join("platforms/ios")).unwrap();
+    let path = dir.join("platforms/ios/Info.plist");
+    fs::write(&path, r#"<plist version="1.0"><dict/></plist>"#).unwrap();
+    apply_platform_capability_config(&dir, &project).unwrap();
+    let migrated: plist::Dictionary = plist::from_file(&path).unwrap();
+    assert_default_scene(&migrated);
+    assert!(!dir.join("platforms/ios/Entitlements.plist").exists());
+    fs::write(&path, &generated).unwrap();
+    apply_platform_capability_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), generated);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ios_sync_preserves_custom_scene_and_inserts_only_missing_root_permissions() {
+    use PlatformCapability::*;
+    let mut project = ios_project();
+    project.capabilities = BTreeSet::from([
+        IncomingFiles,
+        Nfc,
+        Wifi,
+        Geolocation,
+        Camera,
+        BarcodeScanner,
+        Microphone,
+        Bluetooth,
+        Biometric,
+    ]);
+    let dir = unique_dir("ios-scene-preserve");
+    let ios = dir.join("platforms/ios");
+    fs::create_dir_all(&ios).unwrap();
+    let path = ios.join("Info.plist");
+    let entitlements = ios.join("Entitlements.plist");
+    let custom = r#"<key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key><true/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array><dict>
+        <key>UISceneDelegateClassName</key><string>Acme.CustomDelegate</string>
+      </dict></array>
+    </dict>
+  </dict>"#;
+    fs::write(
+        &path,
+        format!(
+            r#"<plist version="1.0"><dict>
+  {custom}
+  <key>NSCameraUsageDescription</key><string>Scan a parcel</string>
+  <key>Nested</key><dict><key>NFCReaderUsageDescription</key><string>Nested NFC</string></dict>
+  <!-- <key>NSFaceIDUsageDescription</key> -->
+</dict></plist><!-- trailing </dict> -->"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &entitlements,
+        r#"<plist version="1.0"><dict>
+  <key>Nested</key><dict><key>Unrelated</key><true/></dict>
+</dict></plist>"#,
+    )
+    .unwrap();
+
+    apply_platform_capability_config(&dir, &project).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    let entitlements_after = fs::read(&entitlements).unwrap();
+    assert!(after.contains(custom));
+    assert_eq!(
+        after
+            .matches("<key>UIApplicationSceneManifest</key>")
+            .count(),
+        1
+    );
+    assert_eq!(
+        after.matches("<key>NSCameraUsageDescription</key>").count(),
+        1
+    );
+    assert_eq!(
+        after
+            .matches("<key>NSLocationWhenInUseUsageDescription</key>")
+            .count(),
+        1
+    );
+    let info: plist::Dictionary = plist::from_bytes(after.as_bytes()).unwrap();
+    assert_eq!(
+        info["NSCameraUsageDescription"].as_string(),
+        Some("Scan a parcel")
+    );
+    assert!(info["CFBundleDocumentTypes"].as_array().is_some());
+    for key in [
+        "NFCReaderUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NSFaceIDUsageDescription",
+        "NSMicrophoneUsageDescription",
+        "NSLocationWhenInUseUsageDescription",
+    ] {
+        assert!(info[key].as_string().is_some(), "{key}");
+    }
+    let grants: plist::Dictionary = plist::from_bytes(&entitlements_after).unwrap();
+    assert_eq!(grants["Nested"].as_dictionary().unwrap().len(), 1);
+    assert_eq!(
+        grants["com.apple.developer.networking.wifi-info"].as_boolean(),
+        Some(true)
+    );
+    assert_eq!(
+        grants["com.apple.developer.networking.HotspotConfiguration"].as_boolean(),
+        Some(true)
+    );
+    assert_eq!(
+        grants["com.apple.developer.nfc.readersession.formats"]
+            .as_array()
+            .unwrap()[0]
+            .as_string(),
+        Some("NDEF")
+    );
+
+    apply_platform_capability_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), after);
+    assert_eq!(fs::read(&entitlements).unwrap(), entitlements_after);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ios_sync_does_not_rewrite_a_plist_without_a_root_dictionary() {
+    let dir = unique_dir("ios-unexpected-plist");
+    fs::create_dir_all(dir.join("platforms/ios")).unwrap();
+    let path = dir.join("platforms/ios/Info.plist");
+    let original = r#"<plist version="1.0"><array><dict/></array></plist>"#;
+    fs::write(&path, original).unwrap();
+    let err = apply_platform_capability_config(&dir, &ios_project()).unwrap_err();
+    assert!(err.to_string().contains("Info.plist"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn incoming_file_associations_are_opt_in_for_native_targets() {
     let project = FissionProject {

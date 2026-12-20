@@ -48,9 +48,24 @@ fn terminal_executes_commands_pastes_and_copies_selection() {
     client.wait(1_500).expect("initial wait");
     focus_terminal(client);
 
+    // Send individual key presses through the shell's key handler. TypeText
+    // can use the IME path, and command output alone cannot prove that the
+    // user saw the PTY echo while typing, before Enter.
     client
-        .type_text("printf '\\124\\105\\122\\115\\137\\117\\113\\n'")
-        .expect("type printf");
+        .assert_text_not_visible("printf")
+        .expect("the command must not already be in the terminal");
+    for key in "printf".chars() {
+        client
+            .press_key(&key.to_string(), 0)
+            .expect("press printable key");
+    }
+    wait_for_text(client, "printf");
+    client
+        .screenshot(&format!("{}/00_before_enter.png", screenshot_dir()))
+        .expect("capture PTY echo before Enter");
+    client
+        .type_text(" '\\124\\105\\122\\115\\137\\117\\113\\n'")
+        .expect("type printf argument");
     client.press_key("Enter", 0).expect("run printf");
     wait_for_text(client, "TERM_OK");
     client

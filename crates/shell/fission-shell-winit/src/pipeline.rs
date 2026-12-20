@@ -522,7 +522,7 @@ impl Pipeline {
                     paint_patch_failed = true;
                     break;
                 };
-                let local_hash = local_paint_hash(node, geom.rect);
+                let local_hash = local_paint_hash(ir, node, geom.rect);
                 let paint = build_local_paint_list(
                     ir,
                     node_id,
@@ -572,6 +572,7 @@ impl Pipeline {
             if let Some(root) = ir.root {
                 let mut visited = HashSet::new();
                 let mut bindings = RetainedDynamicOps::default();
+                let caret_hashes = caret_subtree_hashes(ir);
                 let content_root = generate_render_layer_recursive(
                     root,
                     ir,
@@ -581,6 +582,7 @@ impl Pipeline {
                     animation_map,
                     &mut self.paint_cache,
                     &mut self.boundary_cache,
+                    &caret_hashes,
                     &self.runtime_dynamic_subtrees,
                     &self.scrollbar_paint,
                     &mut stats.paint_misses,
@@ -1747,6 +1749,7 @@ fn generate_render_layer_recursive(
     animation_map: &MotionStateMap,
     paint_cache: &mut HashMap<WidgetId, (u64, DisplayList)>,
     boundary_cache: &mut HashMap<WidgetId, BoundaryCacheEntry>,
+    caret_hashes: &HashMap<WidgetId, u64>,
     runtime_dynamic_subtrees: &HashMap<WidgetId, bool>,
     scrollbar_paint: &ScrollbarPalette,
     miss_count: &mut usize,
@@ -1770,7 +1773,7 @@ fn generate_render_layer_recursive(
         .copied()
         .unwrap_or(false);
 
-    let scene_cache_key = boundary_hash(node, rect);
+    let scene_cache_key = boundary_hash(caret_hashes, node, rect);
     let can_cache_scene = scene_cache_allowed && can_use_boundary_cache && node.parent.is_some();
     if can_cache_scene {
         if let Some(entry) = boundary_cache.get(&node_id) {
@@ -1926,7 +1929,7 @@ fn generate_render_layer_recursive(
         layer.style.transform = Some(transform);
     }
 
-    let local_hash = local_paint_hash(node, rect);
+    let local_hash = local_paint_hash(ir, node, rect);
     let local_paint = if let Some((cached_hash, cached_ops)) = paint_cache.get(&node_id) {
         if *cached_hash == local_hash {
             *hit_count += 1;
@@ -2038,6 +2041,7 @@ fn generate_render_layer_recursive(
                 animation_map,
                 paint_cache,
                 boundary_cache,
+                caret_hashes,
                 runtime_dynamic_subtrees,
                 scrollbar_paint,
                 miss_count,
@@ -2089,6 +2093,7 @@ fn generate_render_layer_recursive(
                 animation_map,
                 paint_cache,
                 boundary_cache,
+                caret_hashes,
                 runtime_dynamic_subtrees,
                 scrollbar_paint,
                 miss_count,
@@ -2118,6 +2123,7 @@ fn generate_render_layer_recursive(
                 animation_map,
                 paint_cache,
                 boundary_cache,
+                caret_hashes,
                 runtime_dynamic_subtrees,
                 scrollbar_paint,
                 miss_count,
@@ -2556,9 +2562,12 @@ fn collect_video_surfaces_with_visited(
     }
 }
 
-fn local_paint_hash(node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
+fn local_paint_hash(ir: &CoreIR, node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     node.op.hash(&mut hasher);
+    if let Some(carets) = ir.rich_text_caret_sets.get(&node.id) {
+        carets.hash(&mut hasher);
+    }
     rect.origin.x.to_bits().hash(&mut hasher);
     rect.origin.y.to_bits().hash(&mut hasher);
     rect.size.width.to_bits().hash(&mut hasher);
@@ -2566,9 +2575,35 @@ fn local_paint_hash(node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
     hasher.finish()
 }
 
-fn boundary_hash(node: &fission_ir::CoreNode, rect: LayoutRect) -> u64 {
+// A cached layer can own a descendant's caret pixels. Keep these keys
+// renderer-local: the sidecar is deliberately absent from serialized IR.
+fn caret_subtree_hashes(ir: &CoreIR) -> HashMap<WidgetId, u64> {
+    let mut hashes = HashMap::new();
+    for (&id, carets) in &ir.rich_text_caret_sets {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        carets.hash(&mut hasher);
+        let hash = hasher.finish();
+        // Include each node identity before combining, so identical carets in
+        // different editors stay distinct regardless of map iteration order.
+        let path = std::iter::successors(Some(id), |id| ir.nodes.get(id)?.parent);
+        for ancestor in path.take(ir.nodes.len()) {
+            *hashes.entry(ancestor).or_insert(0) ^= hash;
+        }
+    }
+    hashes
+}
+
+fn boundary_hash(
+    caret_hashes: &HashMap<WidgetId, u64>,
+    node: &fission_ir::CoreNode,
+    rect: LayoutRect,
+) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     node.hash.hash(&mut hasher);
+    if let Some(hash) = caret_hashes.get(&node.id) {
+        hash.hash(&mut hasher);
+    }
     rect.origin.x.to_bits().hash(&mut hasher);
     rect.origin.y.to_bits().hash(&mut hasher);
     rect.size.width.to_bits().hash(&mut hasher);
@@ -2750,6 +2785,19 @@ fn build_local_paint_list(
                 annotations,
                 resolved_layout: resolved_paragraph.cloned(),
             });
+            if let Some(carets) = ir
+                .rich_text_caret_sets
+                .get(&node_id)
+                .filter(|carets| !carets.indices.is_empty())
+            {
+                list.push(DisplayOp::DrawCaretSet {
+                    carets: carets.clone(),
+                    position: rect.origin,
+                    bounds: rect,
+                    node_id: Some(node_id),
+                    resolved_layout: resolved_paragraph.cloned(),
+                });
+            }
         }
         Op::Paint(fission_ir::PaintOp::DrawImage {
             request,

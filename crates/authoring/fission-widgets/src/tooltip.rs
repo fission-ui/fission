@@ -3,7 +3,7 @@ use crate::motion_support::{
     slide_y_in, slot_id, SLOT_CONTENT, SLOT_SURFACE,
 };
 use fission_core::motion::{MotionTrack, Presence};
-use fission_core::ui::{Container, SemanticsRegion, Text, Widget};
+use fission_core::ui::{Container, IgnorePointer, SemanticsRegion, Text, Widget};
 use fission_core::{WidgetId, WidgetIdExt};
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
@@ -140,7 +140,8 @@ impl TooltipMotionPlan {
 /// The tooltip appears when the trigger widget is hovered (detected via
 /// `view.runtime().interaction.is_hovered`) or when `is_visible` is explicitly
 /// set to `true`. The tooltip card is styled using `TooltipTheme` and rendered
-/// in the flyout portal layer.
+/// in the flyout portal layer. It describes the trigger without intercepting
+/// pointer input meant for controls beneath the card.
 ///
 /// # Fields
 ///
@@ -243,10 +244,10 @@ impl From<Tooltip> for Widget {
                 .role(fission_ir::Role::Tooltip)
                 .label(this.text.clone())
                 .into();
-            let flyout_node = crate::flyout(
-                fission_ir::WidgetId::derived(this.id.as_u128(), &[]),
-                tooltip_card,
-            );
+            // A tooltip can still cover the next control when the pointer
+            // moves or a click arrives. Keep its description in the semantics
+            // tree, but never let the card or its text steal that control's hit.
+            let flyout_node = crate::flyout(trigger_id, IgnorePointer::new(tooltip_card).into());
             ctx.register_portal_with_layer(
                 fission_core::PortalLayer::Flyout,
                 Some(this.id),

@@ -100,16 +100,39 @@ pub(super) fn gpu_screenshot(
         }
     }
 
-    let data = staging.slice(..).get_mapped_range();
+    mapped_screenshot_response(
+        &staging,
+        padded_bytes_per_row,
+        (texture_width, texture_height),
+        (output_width, output_height),
+        path,
+    )
+}
 
-    // Remove row padding (texture is Rgba8Unorm, no swizzle needed)
-    let mut rgba = Vec::with_capacity((texture_width * texture_height * 4) as usize);
-    for row in 0..texture_height {
-        let start = (row * padded_bytes_per_row) as usize;
-        let end = start + (texture_width * bytes_per_pixel) as usize;
-        rgba.extend_from_slice(&data[start..end]);
+/// Native and WebGPU copies both use padded rows of Rgba8Unorm pixels.
+pub(super) fn mapped_screenshot_response(
+    staging: &wgpu::Buffer,
+    padded_bytes_per_row: u32,
+    (texture_width, texture_height): (u32, u32),
+    (output_width, output_height): (u32, u32),
+    path: Option<&str>,
+) -> fission_test_driver::TestResponse {
+    let data = match staging.get_mapped_range(..) {
+        Ok(data) => data,
+        Err(error) => {
+            return fission_test_driver::TestResponse::Error {
+                message: format!(
+                    "renderer_screenshot_unavailable: GPU buffer view failed for {texture_width}x{texture_height} readback ({} bytes, {padded_bytes_per_row} bytes per row): {error}",
+                    staging.size()
+                ),
+            };
+        }
+    };
+    let row_bytes = texture_width as usize * 4;
+    let mut rgba = Vec::with_capacity(row_bytes * texture_height as usize);
+    for row in data.chunks_exact(padded_bytes_per_row as usize) {
+        rgba.extend_from_slice(&row[..row_bytes]);
     }
-
     drop(data);
     staging.unmap();
 

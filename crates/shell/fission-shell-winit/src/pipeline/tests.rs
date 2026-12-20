@@ -1,14 +1,14 @@
 use super::{
-    build_local_paint_list, composite_transform_matrix, scroll_offsets_changed,
-    transform_rect_bounds, translation_matrix, viewport_transform_matrix, InvalidationSet,
-    Pipeline,
+    boundary_hash, build_local_paint_list, caret_subtree_hashes, composite_transform_matrix,
+    local_paint_hash, scroll_offsets_changed, transform_rect_bounds, translation_matrix,
+    viewport_transform_matrix, InvalidationSet, Pipeline,
 };
 use fission_core::env::{Env, VideoState, VideoStateMap, WebState, WebStateMap};
 use fission_core::ScrollStateMap;
 use fission_core::{MotionPropertyId, MotionStateMap};
 use fission_ir::op::{
-    Color, Fill, ImageAlignment, ImageFit, ImageRequest, ImageSource, RichTextAnnotation, TextRun,
-    TextStyle,
+    Color, Fill, ImageAlignment, ImageFit, ImageRequest, ImageSource, RichTextAnnotation,
+    RichTextCaretSet, TextRun, TextStyle,
 };
 use fission_ir::semantics::ActionTrigger;
 use fission_ir::{
@@ -254,6 +254,182 @@ fn rich_text_annotations_flow_into_display_ops() {
         }
         other => panic!("expected rich text op, got {other:?}"),
     }
+}
+
+fn rich_text_with_secondary_caret(node_id: WidgetId) -> CoreIR {
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        node_id,
+        Op::Paint(PaintOp::DrawRichText {
+            runs: vec![TextRun {
+                text: "abcd".into(),
+                style: TextStyle {
+                    font_size: 14.0,
+                    color: Color::BLACK,
+                    underline: false,
+                    font_family: None,
+                    locale: None,
+                    font_weight: 400,
+                    font_style: fission_ir::op::FontStyle::Normal,
+                    line_height: None,
+                    letter_spacing: 0.0,
+                    background_color: None,
+                    typography: Default::default(),
+                },
+            }],
+            display_breaks: Vec::new(),
+            paragraph_styles: Vec::new(),
+            wrap: false,
+            caret_index: Some(0),
+            caret_color: None,
+            caret_width: None,
+            caret_height: None,
+            caret_radius: None,
+            paragraph_style: None,
+        }),
+        vec![],
+    );
+    ir.rich_text_caret_sets.insert(
+        node_id,
+        RichTextCaretSet {
+            indices: vec![2],
+            color: Color::BLACK,
+            width: 2.0,
+            height: None,
+            radius: None,
+        },
+    );
+    ir.set_root(node_id);
+    ir
+}
+
+#[test]
+fn secondary_rich_text_carets_follow_their_text_with_shared_geometry() {
+    let node_id = WidgetId::derived(91, &[0]);
+    let rect = LayoutRect::new(8.0, 12.0, 240.0, 32.0);
+    let ir = rich_text_with_secondary_caret(node_id);
+    let node = ir.nodes.get(&node_id).expect("rich text paint node");
+    let list = build_local_paint_list(&ir, node_id, node, rect, None).expect("display list");
+
+    assert!(matches!(
+        list.ops.first(),
+        Some(DisplayOp::DrawRichText { .. })
+    ));
+    match list.ops.get(1) {
+        Some(DisplayOp::DrawCaretSet {
+            carets,
+            position,
+            bounds,
+            node_id: Some(caret_node),
+            ..
+        }) => {
+            assert_eq!(carets.indices, vec![2]);
+            assert_eq!(*position, rect.origin);
+            assert_eq!(*bounds, rect);
+            assert_eq!(*caret_node, node_id);
+        }
+        other => panic!("expected caret set after rich text, got {other:?}"),
+    }
+}
+
+#[test]
+fn retained_scene_patches_secondary_carets_without_relaying_out_text() {
+    let id = WidgetId::derived(93, &[0]);
+    let mut ir = rich_text_with_secondary_caret(id);
+    let mut caret_set = ir.rich_text_caret_sets.remove(&id).unwrap();
+    let viewport = LayoutRect::new(0.0, 0.0, 240.0, 32.0);
+    let env = Env::default();
+    let scroll = ScrollStateMap::default();
+    let mut pipeline = Pipeline::new();
+    let mut layout = LayoutEngine::new();
+    let prepare = |pipeline: &mut Pipeline| {
+        pipeline
+            .prepare_current(
+                viewport.size,
+                viewport.size,
+                false,
+                &scroll,
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            )
+            .expect("prepare retained scene")
+    };
+    pipeline.replace_ir(ir.clone(), &env);
+    pipeline
+        .ensure_layout(viewport, &mut layout, &scroll)
+        .unwrap();
+    prepare(&mut pipeline);
+
+    // Neither the text nor the primary caret changes between these frames.
+    for expected in [Some(2), Some(3), None] {
+        if let Some(index) = expected {
+            caret_set.indices = vec![index];
+            ir.rich_text_caret_sets.insert(id, caret_set.clone());
+        } else {
+            ir.rich_text_caret_sets.remove(&id);
+        }
+        let invalidation = pipeline.replace_ir(ir.clone(), &env);
+        assert_eq!(invalidation.highest_class(), "paint");
+        assert!(pipeline.retained_scene().is_some());
+        assert_eq!(
+            pipeline
+                .ensure_layout(viewport, &mut layout, &scroll)
+                .unwrap(),
+            0
+        );
+        assert_eq!(prepare(&mut pipeline).paint_misses, 1);
+
+        let list = pipeline.retained_scene().unwrap().flatten();
+        let secondary: Vec<_> = list
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                DisplayOp::DrawCaretSet { carets, .. } => Some(carets.indices.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(secondary.len(), usize::from(expected.is_some()));
+        if let Some(index) = expected {
+            assert_eq!(secondary[0], &[index]);
+        }
+        assert!(!pipeline.replace_ir(ir.clone(), &env).any());
+    }
+}
+
+#[test]
+fn secondary_caret_changes_invalidate_the_rich_text_scene_cache() {
+    let node_id = WidgetId::derived(92, &[0]);
+    let parent_id = WidgetId::derived(92, &[1]);
+    let mut ir = rich_text_with_secondary_caret(node_id);
+    ir.add_node(
+        parent_id,
+        Op::Structural(fission_ir::StructuralOp::Group { stable_hash: 1 }),
+        vec![node_id],
+    );
+    ir.set_root(parent_id);
+    let node = &ir.nodes[&node_id];
+    let parent = &ir.nodes[&parent_id];
+    let rect = LayoutRect::new(0.0, 0.0, 80.0, 24.0);
+    let initial = caret_subtree_hashes(&ir);
+    let initial_local = local_paint_hash(&ir, node, rect);
+    ir.rich_text_caret_sets.get_mut(&node_id).unwrap().indices = vec![3];
+    let moved = caret_subtree_hashes(&ir);
+    assert_ne!(initial_local, local_paint_hash(&ir, node, rect));
+    for boundary in [node, parent] {
+        assert_ne!(
+            boundary_hash(&initial, boundary, rect),
+            boundary_hash(&moved, boundary, rect),
+        );
+    }
+
+    ir.rich_text_caret_sets.clear();
+    let removed = caret_subtree_hashes(&ir);
+    assert!(removed.is_empty());
+    assert_ne!(
+        boundary_hash(&removed, parent, rect),
+        boundary_hash(&moved, parent, rect),
+    );
 }
 
 #[test]

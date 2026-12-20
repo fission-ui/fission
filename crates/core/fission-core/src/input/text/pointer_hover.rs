@@ -29,7 +29,11 @@ impl TextInputController {
         let display_value = editing_state
             .filter(|state| state.preedit.is_some())
             .map(|state| Cow::Owned(state.display_text().0))
-            .unwrap_or_else(|| Cow::Borrowed(source_value.as_ref()));
+            .unwrap_or_else(|| {
+                Self::editor_fold_projection(ctx, input_id, source_value.as_ref())
+                    .map(|projection| Cow::Owned(projection.display_text().to_owned()))
+                    .unwrap_or_else(|| Cow::Borrowed(source_value.as_ref()))
+            });
         let metric_text = if semantics.masked {
             Cow::Owned(Self::mask_text_for_metrics(&display_value))
         } else {
@@ -77,6 +81,14 @@ impl TextInputController {
                     .saturating_sub(preedit.text.len())
                     .saturating_add(preedit_end - preedit_start)
             };
+        } else if !semantics.masked {
+            source_offset = Self::display_offset_to_source(
+                ctx,
+                input_id,
+                source_value.as_ref(),
+                source_offset,
+                crate::TextAffinity::Downstream,
+            );
         }
 
         Some(floor_char_boundary(

@@ -1,4 +1,4 @@
-use super::capture::{clamp_copy_extent_to_texture, rgba_screenshot_response};
+use super::capture::{clamp_copy_extent_to_texture, mapped_screenshot_response};
 use super::record_web_test_diagnostic;
 use std::cell::Cell;
 use std::sync::mpsc;
@@ -121,22 +121,11 @@ pub(super) fn gpu_screenshot_async(
             match mapped.await {
                 Ok(_) => {
                     record_web_test_diagnostic(488, texture_height);
-                    let data = staging.slice(..).get_mapped_range();
-                    let mut rgba =
-                        Vec::with_capacity((texture_width * texture_height * 4) as usize);
-                    for row in 0..texture_height {
-                        let start = (row * padded_bytes_per_row) as usize;
-                        let end = start + (texture_width * bytes_per_pixel) as usize;
-                        rgba.extend_from_slice(&data[start..end]);
-                    }
-                    drop(data);
-                    staging.unmap();
-                    rgba_screenshot_response(
-                        rgba,
-                        texture_width,
-                        texture_height,
-                        output_width,
-                        output_height,
+                    mapped_screenshot_response(
+                        &staging,
+                        padded_bytes_per_row,
+                        (texture_width, texture_height),
+                        (output_width, output_height),
                         None,
                     )
                 }

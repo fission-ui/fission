@@ -21,10 +21,10 @@ pub use widgets::{
     SafeArea, Scroll, SelectionPlatformStyle, SelectionRegion, SelectionRegionControls,
     SemanticsRegion, Slider, Spacer, Switch, Text, TextBaseline, TextContent,
     TextContextMenuAction, TextContextMenuConfig, TextDecoration, TextDecorationLines,
-    TextDecorationStyle, TextFontStyle, TextHyphenation, TextInput, TextLeadingDistribution,
-    TextLineBreakPolicy, TextRunStyle, TextScaler, TextShadow, TextTypography, VectorPath, Video,
-    VideoAudioActivation, VideoAudioOptions, VideoAudioPolicy, VideoSource, WindowDragRegion,
-    ZStack,
+    TextDecorationStyle, TextFontStyle, TextHyphenation, TextInput, TextInputEditor,
+    TextLeadingDistribution, TextLineBreakPolicy, TextRunStyle, TextScaler, TextShadow,
+    TextTypography, VectorPath, Video, VideoAudioActivation, VideoAudioOptions, VideoAudioPolicy,
+    VideoSource, WindowDragRegion, ZStack,
 };
 #[cfg(feature = "interactive-canvas")]
 pub use widgets::{

@@ -1225,6 +1225,11 @@ pub struct Semantics {
     /// The current value as a string (e.g., the text in an input field).
     pub value: Option<String>,
     /// Optional hyperlink destination for this semantic region.
+    ///
+    /// When no `Default` action is declared, activating the region requests
+    /// navigation to this destination. An explicit `Default` action owns
+    /// activation instead, while the hyperlink remains available to native and
+    /// web semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hyperlink: Option<Hyperlink>,
     /// Optional HTML popover invocation metadata.

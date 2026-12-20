@@ -9,7 +9,7 @@
 //!   action's type name.
 //! - [`GlobalState`] -- trait for application state managed by the runtime.
 
-use crate::env::RouteLocation;
+use crate::{env::RouteLocation, ActionInput};
 use blake3;
 use downcast_rs::{impl_downcast, Downcast};
 use fission_ir::WidgetId;
@@ -287,6 +287,11 @@ impl Action for CursorChanged {
 /// }
 /// ```
 pub trait Action: Serialize + DeserializeOwned + Any + Send + Sync + std::fmt::Debug {
+    /// Opt in when this action itself is a control's typed event. A matching
+    /// component input then supplies the value, even for a scoped binding with
+    /// its own routing ID. Ordinary actions always keep their bound payload.
+    const COMPONENT_EVENT_TYPE: Option<&'static str> = None;
+
     /// Returns the globally unique, deterministic identifier for this action type.
     fn static_id() -> ActionId
     where
@@ -320,7 +325,78 @@ pub struct ActionEnvelope {
     pub payload: Vec<u8>,
 }
 
+/// Static semantic actions have a single envelope slot. Keep an authored
+/// reducer's payload distinct from the event supplied by its control.
+#[derive(Debug, Serialize, Deserialize)]
+struct ComponentActivation {
+    action: ActionEnvelope,
+    event_type: String,
+    payload: Vec<u8>,
+}
+
+impl Action for ComponentActivation {
+    fn static_id() -> ActionId {
+        lazy_static! {
+            static ref ID: ActionId = ActionId::from_name("fission_core::ComponentActivation");
+        }
+        *ID
+    }
+}
+
 impl ActionEnvelope {
+    pub(crate) fn decode_for_handler<A: Action>(
+        &self,
+        input: &ActionInput,
+    ) -> serde_json::Result<A> {
+        let payload = A::COMPONENT_EVENT_TYPE
+            .and_then(|kind| input.component_interaction(kind))
+            .map_or(self.payload.as_slice(), |(_, event)| event);
+        serde_json::from_slice(payload)
+    }
+
+    /// Attach a control event to a semantic action without replacing the bound
+    /// action's payload. The reducer receives the event as
+    /// [`ActionInput::ComponentInteraction`](crate::ActionInput::ComponentInteraction).
+    pub fn with_component_input(&self, event_type: &str, payload: Vec<u8>) -> Self {
+        ComponentActivation {
+            action: self.clone(),
+            event_type: event_type.to_owned(),
+            payload,
+        }
+        .into()
+    }
+
+    pub(crate) fn component_activation(
+        &self,
+        target: WidgetId,
+        input: &ActionInput,
+    ) -> anyhow::Result<Option<(Self, ActionInput)>> {
+        if self.id != ComponentActivation::static_id() {
+            return Ok(None);
+        }
+        // This runs before reducer dispatch. Report corrupt semantic payloads
+        // through the same redacted diagnostic as a malformed bound action.
+        let activation: ComponentActivation = serde_json::from_slice(&self.payload)
+            .map_err(crate::registry::ActionDeserializationError::new)
+            .map_err(|error| {
+                let error = anyhow::Error::new(error);
+                crate::registry::emit_action_dispatch_failure(self.id, target, &error);
+                error
+            })?;
+        let event = ActionInput::ComponentInteraction {
+            source: target,
+            event_type: activation.event_type,
+            payload: activation.payload,
+        };
+        let input = match input {
+            ActionInput::ScopedRaw {
+                scope_id, target, ..
+            } => ActionInput::scoped_raw(*scope_id, *target, event),
+            _ => event,
+        };
+        Ok(Some((activation.action, input)))
+    }
+
     /// Returns an envelope routed like this one that carries `action` instead.
     ///
     /// Widgets that report a value, such as a picked date, a chosen suggestion
@@ -434,5 +510,51 @@ mod tests {
         assert_eq!(picked.id, bound.id);
         let decoded: Pick = serde_json::from_slice(&picked.payload).expect("payload decodes");
         assert_eq!(decoded, Pick(42));
+    }
+
+    #[test]
+    fn a_malformed_component_event_never_includes_its_content_in_the_error() {
+        let mut event = ActionEnvelope::from(Pick(42)).with_component_input("pick.v1", vec![]);
+        event.payload = br#""private document path""#.to_vec();
+        let mut runtime = crate::Runtime::default();
+        let error = runtime.dispatch(event, WidgetId::from_u128(4)).unwrap_err();
+        assert!(error.is::<crate::registry::ActionDeserializationError>());
+        assert_eq!(error.to_string(), "failed to deserialize action payload");
+    }
+
+    #[test]
+    fn a_semantic_component_event_preserves_the_scoped_reducer_payload_and_raw_scope() {
+        use crate::{authoring::BuildCtx, Handler, ReducerContext};
+
+        fn handle(result: &mut u32, owner: Pick, cx: &mut ReducerContext<u32>) {
+            assert_eq!(cx.input.action_scope_id(), Some(91));
+            assert_eq!(cx.input.scoped_target(), Some(WidgetId::from_u128(8)));
+            let (source, selection) = cx
+                .input
+                .decode_component_interaction::<u32>("pick.v1")
+                .unwrap();
+            assert_eq!(source, WidgetId::from_u128(4));
+            assert_eq!(owner, Pick(42));
+            *result = selection;
+        }
+
+        let mut build = BuildCtx::<u32>::new();
+        let owner = WidgetId::from_u128(2);
+        let action = build.bind_scoped(owner, "choose", Pick(42), handle as Handler<u32, Pick>);
+        let activation = action.with_component_input("pick.v1", b"16".to_vec());
+        let input = ActionInput::scoped_raw(91, WidgetId::from_u128(8), ActionInput::None);
+        let source = WidgetId::from_u128(4);
+        let mut result = 0;
+        build
+            .registry
+            .dispatch_with_input(&mut result, &activation, source, &input)
+            .unwrap();
+        assert_eq!(result, 16);
+        let mut runtime = crate::Runtime::default().with_global_state(0u32);
+        runtime.absorb_registry(build.registry);
+        runtime
+            .dispatch_with_input(activation, source, &input)
+            .unwrap();
+        assert_eq!(runtime.get_global_state::<u32>(), Some(&16));
     }
 }

@@ -9,7 +9,7 @@ use fission_ir::op::{
     TextOverflow, TextParagraphStyle, TextWidthBasis,
 };
 use fission_ir::{semantics::ActionTrigger, ActionEntry};
-use fission_layout::{ResolvedParagraphDisplayBreak, TextMeasurer};
+use fission_layout::{ParagraphCaretStop, ResolvedParagraphDisplayBreak, TextMeasurer};
 use fission_render::{
     Color as RenderColor, DisplayList, DisplayOp, Fill as RenderFill, LayoutPoint, LayoutRect,
     RenderScene, Renderer, TextStyle as RenderTextStyle,
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use vello_cpu::filter_effects::Filter;
 use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Shape, Stroke};
 use vello_cpu::peniko::{BlendMode, Color, Compose, FontData, GradientKind};
-use vello_cpu::{Glyph, ImageSource, PaintType, Pixmap, Tint};
+use vello_cpu::{Glyph, ImageSource, Paint, Pixmap, Tint};
 
 /// A painter that records what the encoder asked for instead of drawing it.
 #[derive(Default)]
@@ -41,17 +41,17 @@ struct RecordingPainter {
 }
 
 impl Painter for RecordingPainter {
-    fn fill_path(&mut self, _: Affine, _: PaintType, path: &BezPath) {
+    fn fill_path(&mut self, _: Affine, _: Paint, path: &BezPath) {
         self.paths += 1;
         self.path_bounds.push(path.bounding_box());
     }
-    fn fill_rect(&mut self, _: Affine, _: PaintType, _: &Rect) {
+    fn fill_rect(&mut self, _: Affine, _: Paint, _: &Rect) {
         self.rects += 1;
     }
-    fn fill_image_rect(&mut self, _: Affine, _: PaintType, _: Option<Tint>, _: &Rect) {
+    fn fill_image_rect(&mut self, _: Affine, _: Paint, _: Option<Tint>, _: &Rect) {
         self.rects += 1;
     }
-    fn stroke_path(&mut self, _: Affine, _: &Stroke, _: PaintType, path: &BezPath) {
+    fn stroke_path(&mut self, _: Affine, _: &Stroke, _: Paint, path: &BezPath) {
         self.paths += 1;
         self.path_bounds.push(path.bounding_box());
     }
@@ -77,14 +77,7 @@ impl Painter for RecordingPainter {
     fn apply_backdrop_filter(&mut self, _: Affine, clip: &BezPath, _: Filter) {
         self.backdrop_filters.push(clip.bounding_box());
     }
-    fn fill_glyphs(
-        &mut self,
-        transform: Affine,
-        _: PaintType,
-        _: &FontData,
-        _: f32,
-        glyphs: &[Glyph],
-    ) {
+    fn fill_glyphs(&mut self, transform: Affine, _: Paint, _: &FontData, _: f32, glyphs: &[Glyph]) {
         self.glyphs += glyphs.len();
         for glyph in glyphs {
             let position = transform * Point::new(glyph.x as f64, glyph.y as f64);
@@ -99,7 +92,7 @@ impl Painter for RecordingPainter {
     fn fill_variable_glyphs(
         &mut self,
         transform: Affine,
-        paint: PaintType,
+        paint: Paint,
         font: &FontData,
         size: f32,
         coords: &[i16],
@@ -122,7 +115,9 @@ impl Painter for RecordingPainter {
         self.resolve_external_surfaces.then(|| {
             ImageSource::external_texture(
                 vello_gpu::TextureId(texture_id),
-                vello_cpu::geometry::RectU16::new(0, 0, width, height),
+                vello_cpu::TextureRegion::Rect(vello_cpu::geometry::RectU16::new(
+                    0, 0, width, height,
+                )),
                 true,
             )
         })
@@ -160,7 +155,7 @@ fn normalized_gradient_geometry_maps_to_painted_bounds() {
         Rect::new(20.0, 40.0, 220.0, 140.0),
     );
 
-    let PaintType::Gradient(gradient) = brush else {
+    let vello_cpu::Brush::Gradient(gradient) = brush.brush else {
         panic!("expected gradient brush");
     };
     let GradientKind::Linear(position) = gradient.kind else {
@@ -531,6 +526,49 @@ fn rich_text_display_break_paints_the_next_segment_after_its_gap() {
         "one baseline should be painted for each segment"
     );
     assert!(rows[1] - rows[0] > gap);
+}
+
+#[test]
+fn rich_text_caret_set_paints_each_secondary_caret_at_resolved_positions() {
+    let mut resolved = fission_render::ResolvedParagraphLayout::empty(None);
+    resolved.caret_stops = vec![
+        ParagraphCaretStop {
+            index: 1,
+            upstream: false,
+            position: LayoutPoint::new(12.0, 3.0),
+            height: 18.0,
+        },
+        ParagraphCaretStop {
+            index: 4,
+            upstream: false,
+            position: LayoutPoint::new(42.0, 3.0),
+            height: 18.0,
+        },
+    ];
+    let painter = render_ops(vec![DisplayOp::DrawCaretSet {
+        carets: fission_ir::RichTextCaretSet {
+            indices: vec![1, 4],
+            color: fission_ir::op::Color {
+                r: 12,
+                g: 34,
+                b: 56,
+                a: 255,
+            },
+            width: 2.0,
+            height: Some(12.0),
+            radius: Some(1.0),
+        },
+        position: LayoutPoint::new(20.0, 10.0),
+        bounds: LayoutRect::new(20.0, 10.0, 100.0, 30.0),
+        node_id: None,
+        resolved_layout: Some(resolved),
+    }]);
+
+    assert_eq!(painter.path_bounds.len(), 2);
+    assert!((painter.path_bounds[0].x0 - 32.0).abs() < 0.01);
+    assert!((painter.path_bounds[1].x0 - 62.0).abs() < 0.01);
+    assert!((painter.path_bounds[0].width() - 2.0).abs() < 0.01);
+    assert!((painter.path_bounds[0].height() - 12.0).abs() < 0.01);
 }
 
 #[test]

@@ -995,6 +995,19 @@ fn generate_display_list_with_visited(
                         annotations,
                         resolved_layout: snapshot.get_resolved_paragraph(node_id).cloned(),
                     });
+                    if let Some(carets) = ir
+                        .rich_text_caret_sets
+                        .get(&node_id)
+                        .filter(|carets| !carets.indices.is_empty())
+                    {
+                        list.push(DisplayOp::DrawCaretSet {
+                            carets: carets.clone(),
+                            position: LayoutPoint::new(geom.rect.x(), geom.rect.y()),
+                            bounds: geom.rect,
+                            node_id: Some(node_id),
+                            resolved_layout: snapshot.get_resolved_paragraph(node_id).cloned(),
+                        });
+                    }
                 }
                 fission_ir::Op::Paint(fission_ir::PaintOp::DrawSvg {
                     content,

@@ -381,8 +381,8 @@ fn local_paint_cache_key_includes_display_list_bounds() {
     let original_bounds = LayoutRect::new(0.0, 0.0, 40.0, 20.0);
     let moved_bounds = LayoutRect::new(12.0, 8.0, 40.0, 20.0);
     assert_ne!(
-        local_paint_hash(node, original_bounds),
-        local_paint_hash(node, moved_bounds),
+        local_paint_hash(&ir, node, original_bounds),
+        local_paint_hash(&ir, node, moved_bounds),
         "cached display lists contain absolute bounds and must not survive movement"
     );
 }

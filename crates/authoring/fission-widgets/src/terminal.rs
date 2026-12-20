@@ -32,9 +32,11 @@ const DEFAULT_FONT_SIZE: f32 = 13.0;
 const DEFAULT_LINE_HEIGHT: f32 = 18.0;
 const DEFAULT_PADDING_X: f32 = 10.0;
 const DEFAULT_PADDING_Y: f32 = 8.0;
-const MIN_COLS: usize = 20;
-const MIN_ROWS: usize = 4;
 const READ_BUF_SIZE: usize = 4096;
+
+#[path = "terminal/metrics.rs"]
+mod metrics;
+use metrics::{estimated_cell_width, terminal_cell_width, terminal_grid_size, terminal_text_style};
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -181,19 +183,39 @@ impl TerminalView {
         self.autofocus = autofocus;
         self
     }
+
+    /// Returns the terminal grid for this view's dimensions and text style.
+    ///
+    /// Use this when an application needs cell coordinates that must match the
+    /// terminal's rendered and PTY grid (for example, selecting all visible
+    /// cells). The active text measurer resolves the same monospace family used
+    /// to paint terminal rows. If the environment has no text measurer, Fission
+    /// falls back to a conventional monospace-width estimate.
+    pub fn grid_size(&self, env: &fission_core::Env) -> (usize, usize) {
+        let cell_width = terminal_cell_width(env, self.font_size);
+        self.grid_size_with_cell_width(cell_width)
+    }
+
+    fn grid_size_with_cell_width(&self, cell_width: f32) -> (usize, usize) {
+        terminal_grid_size(
+            self.viewport_width,
+            self.viewport_height,
+            self.line_height,
+            self.padding_x,
+            self.padding_y,
+            cell_width,
+        )
+    }
 }
 
 impl From<TerminalView> for Widget {
     fn from(component: TerminalView) -> Self {
         let this = &component;
-
-        this.session.resize_for_viewport(
-            this.viewport_width,
-            this.viewport_height,
-            this.font_size,
-            this.line_height,
-        );
         let (_, view) = fission_core::build::current::<()>();
+        let cell_width = terminal_cell_width(view.env(), this.font_size);
+        let (cols, rows) = this.grid_size_with_cell_width(cell_width);
+        this.session
+            .resize_to_grid(cols, rows, this.viewport_width, this.viewport_height);
         let mut snapshot = this.session.snapshot();
         themed_palette(&mut snapshot.palette, &view.env().theme);
         let render_node = Arc::new(TerminalRenderNode::new(
@@ -203,6 +225,7 @@ impl From<TerminalView> for Widget {
             this.viewport_height,
             this.font_size,
             this.line_height,
+            cell_width,
             this.padding_x,
             this.padding_y,
             this.autofocus,
@@ -509,6 +532,7 @@ impl TerminalRenderNode {
         viewport_height: f32,
         font_size: f32,
         line_height: f32,
+        cell_width: f32,
         padding_x: f32,
         padding_y: f32,
         autofocus: bool,
@@ -520,24 +544,24 @@ impl TerminalRenderNode {
             viewport_height,
             font_size,
             line_height,
-            char_width: font_size * 0.6,
+            char_width: cell_width,
             padding_x,
             padding_y,
             autofocus,
         }
     }
 
-    fn cursor_rect(&self, node_rect: LayoutRect) -> Option<LayoutRect> {
+    // Paint and IME both take owner-local geometry. The runtime maps the IME
+    // rectangle through the panel's position, transforms and scroll offsets.
+    fn local_cursor_rect(&self) -> Option<LayoutRect> {
         if !self.snapshot.cursor_visible || self.snapshot.scrollback_offset > 0 {
             return None;
         }
         if self.snapshot.cursor_y >= self.snapshot.rows {
             return None;
         }
-        let x =
-            node_rect.origin.x + self.padding_x + self.snapshot.cursor_x as f32 * self.char_width;
-        let y =
-            node_rect.origin.y + self.padding_y + self.snapshot.cursor_y as f32 * self.line_height;
+        let x = self.padding_x + self.snapshot.cursor_x as f32 * self.char_width;
+        let y = self.padding_y + self.snapshot.cursor_y as f32 * self.line_height;
         let (width, height, y_offset) = match self.snapshot.cursor_shape {
             CursorShape::BlinkingUnderline | CursorShape::SteadyUnderline => {
                 (self.char_width.max(4.0), 2.0, self.line_height - 2.0)
@@ -600,7 +624,7 @@ impl TerminalRenderNode {
         }
     }
 
-    fn row_runs(&self, line: &Line) -> Vec<TextRun> {
+    fn row_runs(&self, line: &Line, base: &TextStyle) -> Vec<TextRun> {
         let mut runs = Vec::new();
         let mut current_style: Option<TerminalRunStyle> = None;
         let mut current_text = String::new();
@@ -620,7 +644,7 @@ impl TerminalRenderNode {
                         underline: false,
                     },
                     gap,
-                    self.font_size,
+                    base,
                 );
             }
 
@@ -639,7 +663,7 @@ impl TerminalRenderNode {
                 &mut current_text,
                 style,
                 text,
-                self.font_size,
+                base,
             );
             cursor_col = cell_index + cell.width().max(1);
         }
@@ -655,32 +679,15 @@ impl TerminalRenderNode {
                     underline: false,
                 },
                 " ".repeat(self.snapshot.cols - cursor_col),
-                self.font_size,
+                base,
             );
         }
 
-        flush_run(
-            &mut runs,
-            &mut current_style,
-            &mut current_text,
-            self.font_size,
-        );
+        flush_run(&mut runs, &mut current_style, &mut current_text, base);
         if runs.is_empty() {
             runs.push(TextRun {
                 text: " ".into(),
-                style: TextStyle {
-                    font_size: self.font_size,
-                    color: to_ir_color(self.snapshot.palette.foreground),
-                    underline: false,
-                    font_family: None,
-                    locale: None,
-                    font_weight: 400,
-                    font_style: fission_ir::op::FontStyle::Normal,
-                    line_height: None,
-                    letter_spacing: 0.0,
-                    background_color: None,
-                    typography: Default::default(),
-                },
+                style: base.clone(),
             });
         }
         runs
@@ -714,11 +721,18 @@ impl LowerWidget for TerminalRenderNode {
 
         let mut row_ids = Vec::with_capacity(self.snapshot.lines.len());
         let text_width = outer_width - self.padding_x * 2.0;
+        // The caret and selection advance in cells, including across ANSI
+        // colour changes. Use the same monospace family on every run.
+        let base = terminal_text_style(
+            self.font_size,
+            cx.env().theme.tokens.typography.font_family_mono.clone(),
+            to_ir_color(self.snapshot.palette.foreground),
+        );
         for (row_idx, line) in self.snapshot.lines.iter().enumerate() {
             let row_paint = IrBuilder::new(
                 cx.next_node_id(),
                 Op::Paint(PaintOp::DrawRichText {
-                    runs: self.row_runs(line),
+                    runs: self.row_runs(line, &base),
                     paragraph_styles: Vec::new(),
                     display_breaks: Vec::new(),
                     wrap: false,
@@ -815,36 +829,34 @@ impl LowerWidget for TerminalRenderNode {
             builder.build(cx)
         };
 
-        let cursor_box = self
-            .cursor_rect(LayoutRect::new(0.0, 0.0, outer_width, outer_height))
-            .map(|rect| {
-                let cursor_paint = IrBuilder::new(
-                    cx.next_node_id(),
-                    Op::Paint(PaintOp::DrawRect {
-                        fill: Some(Fill::Solid(to_ir_color(self.snapshot.palette.cursor_bg))),
-                        stroke: None,
-                        corner_radius: 0.0,
-                        shadow: None,
-                        corner_radii: None,
-                        border_sides: None,
-                    }),
-                )
-                .build(cx);
-                let id = cx.next_node_id();
-                let mut builder = IrBuilder::new(
-                    id,
-                    Op::Layout(LayoutOp::Positioned {
-                        left: Some(rect.origin.x),
-                        top: Some(rect.origin.y),
-                        right: None,
-                        bottom: None,
-                        width: Some(rect.size.width),
-                        height: Some(rect.size.height),
-                    }),
-                );
-                builder.add_child(cursor_paint);
-                builder.build(cx)
-            });
+        let cursor_box = self.local_cursor_rect().map(|rect| {
+            let cursor_paint = IrBuilder::new(
+                cx.next_node_id(),
+                Op::Paint(PaintOp::DrawRect {
+                    fill: Some(Fill::Solid(to_ir_color(self.snapshot.palette.cursor_bg))),
+                    stroke: None,
+                    corner_radius: 0.0,
+                    shadow: None,
+                    corner_radii: None,
+                    border_sides: None,
+                }),
+            )
+            .build(cx);
+            let id = cx.next_node_id();
+            let mut builder = IrBuilder::new(
+                id,
+                Op::Layout(LayoutOp::Positioned {
+                    left: Some(rect.origin.x),
+                    top: Some(rect.origin.y),
+                    right: None,
+                    bottom: None,
+                    width: Some(rect.size.width),
+                    height: Some(rect.size.height),
+                }),
+            );
+            builder.add_child(cursor_paint);
+            builder.build(cx)
+        });
 
         let layered = {
             let id = cx.next_node_id();
@@ -924,12 +936,15 @@ impl CustomRenderObject for TerminalRenderNode {
     ) -> CustomEventResult {
         match event {
             InputEvent::Pointer(PointerEvent::Down { point, button, .. }) => {
+                if *button == fission_core::event::PointerButton::Secondary
+                    && !self.snapshot.mouse_grabbed
+                {
+                    return CustomEventResult::ignored();
+                }
                 self.session.set_focused(true);
                 let (row, col, x_pixel_offset, y_pixel_offset) =
                     self.point_to_cell(*point, node_rect);
-                if self.snapshot.mouse_grabbed
-                    || *button != fission_core::event::PointerButton::Primary
-                {
+                if self.snapshot.mouse_grabbed {
                     let _ = self.session.send_mouse_event(
                         row,
                         col,
@@ -959,15 +974,20 @@ impl CustomRenderObject for TerminalRenderNode {
                     );
                 } else if self.session.is_selecting() {
                     self.session.update_selection(row, col);
+                } else {
+                    return CustomEventResult::ignored();
                 }
                 CustomEventResult::consumed()
             }
             InputEvent::Pointer(PointerEvent::Up { point, button, .. }) => {
+                if *button == fission_core::event::PointerButton::Secondary
+                    && !self.snapshot.mouse_grabbed
+                {
+                    return CustomEventResult::ignored();
+                }
                 let (row, col, x_pixel_offset, y_pixel_offset) =
                     self.point_to_cell(*point, node_rect);
-                if self.snapshot.mouse_grabbed
-                    || *button != fission_core::event::PointerButton::Primary
-                {
+                if self.snapshot.mouse_grabbed {
                     let _ = self.session.send_mouse_event(
                         row,
                         col,
@@ -1023,10 +1043,9 @@ impl CustomRenderObject for TerminalRenderNode {
                 && !text.is_empty()
                 && !matches!(key_code, KeyCode::Char(key) if text.chars().eq([*key])) =>
             {
-                // A remap or multiple scalars cannot go through one logical
-                // key. A matching single character still uses the emulator's
-                // negotiated key encoder. IME commits are separate events.
-                if self.session.send_text(text).is_ok() {
+                // A remap or multiple scalars replace the logical key. A
+                // matching character keeps its negotiated key encoding below.
+                if self.session.send_committed_text(text).is_ok() {
                     CustomEventResult::consumed()
                 } else {
                     CustomEventResult::ignored()
@@ -1073,7 +1092,7 @@ impl CustomRenderObject for TerminalRenderNode {
                 CustomEventResult::ignored()
             }
             InputEvent::Ime(ImeEvent::Commit { text }) => {
-                if self.session.send_text(text).is_ok() {
+                if self.session.send_committed_text(text).is_ok() {
                     return CustomEventResult::consumed();
                 }
                 CustomEventResult::ignored()
@@ -1083,8 +1102,8 @@ impl CustomRenderObject for TerminalRenderNode {
         }
     }
 
-    fn ime_cursor_area(&self, node_rect: LayoutRect) -> Option<LayoutRect> {
-        self.cursor_rect(node_rect)
+    fn ime_cursor_area(&self, _node_rect: LayoutRect) -> Option<LayoutRect> {
+        self.local_cursor_rect()
     }
 
     fn blur_actions(&self, _node_id: WidgetId) -> Vec<(WidgetId, fission_core::ActionEnvelope)> {
@@ -1284,13 +1303,34 @@ impl TerminalSession {
     }
 
     pub fn send_key(&self, key: TermKeyCode, modifiers: u8) -> Result<()> {
+        self.send_keys([key], map_modifiers(modifiers))
+    }
+
+    fn send_committed_text(&self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.clear_selection();
+        // The emulator queues keys on a worker. Writing directly to the PTY
+        // here can overtake earlier keys. The input source already applied
+        // the layout and modifiers, and this isn't a bracketed paste.
+        self.send_keys(text.chars().map(TermKeyCode::Char), KeyModifiers::NONE)
+    }
+
+    fn send_keys(
+        &self,
+        keys: impl IntoIterator<Item = TermKeyCode>,
+        modifiers: KeyModifiers,
+    ) -> Result<()> {
         self.inner.scrollback_offset.store(0, Ordering::Relaxed);
         let mut terminal = self
             .inner
             .terminal
             .lock()
             .map_err(|_| anyhow::anyhow!("terminal state poisoned"))?;
-        terminal.key_down(key, map_modifiers(modifiers))?;
+        for key in keys {
+            terminal.key_down(key, modifiers)?;
+        }
         Ok(())
     }
 
@@ -1384,6 +1424,10 @@ impl TerminalSession {
         }
     }
 
+    /// Resizes the PTY and terminal model using a conventional monospace cell
+    /// width estimate. Composed [`TerminalView`]s use their environment's actual
+    /// text measurer instead; applications that need matching cell coordinates
+    /// should use [`TerminalView::grid_size`].
     pub fn resize_for_viewport(
         &self,
         viewport_width: f32,
@@ -1391,14 +1435,18 @@ impl TerminalSession {
         font_size: f32,
         line_height: f32,
     ) {
-        let char_width = (font_size * 0.6).max(1.0);
-        let cols = ((viewport_width - DEFAULT_PADDING_X * 2.0) / char_width)
-            .floor()
-            .max(MIN_COLS as f32) as usize;
-        let rows = ((viewport_height - DEFAULT_PADDING_Y * 2.0) / line_height)
-            .floor()
-            .max(MIN_ROWS as f32) as usize;
+        let (cols, rows) = terminal_grid_size(
+            viewport_width,
+            viewport_height,
+            line_height,
+            DEFAULT_PADDING_X,
+            DEFAULT_PADDING_Y,
+            estimated_cell_width(font_size),
+        );
+        self.resize_to_grid(cols, rows, viewport_width, viewport_height);
+    }
 
+    fn resize_to_grid(&self, cols: usize, rows: usize, viewport_width: f32, viewport_height: f32) {
         let prev_cols = self.inner.cols.load(Ordering::Relaxed);
         let prev_rows = self.inner.rows.load(Ordering::Relaxed);
         if prev_cols == cols && prev_rows == rows {
@@ -1644,13 +1692,13 @@ fn append_run(
     current_text: &mut String,
     style: TerminalRunStyle,
     text: String,
-    font_size: f32,
+    base: &TextStyle,
 ) {
     if current_style.as_ref() == Some(&style) {
         current_text.push_str(&text);
         return;
     }
-    flush_run(runs, current_style, current_text, font_size);
+    flush_run(runs, current_style, current_text, base);
     *current_style = Some(style);
     current_text.push_str(&text);
 }
@@ -1659,7 +1707,7 @@ fn flush_run(
     runs: &mut Vec<TextRun>,
     current_style: &mut Option<TerminalRunStyle>,
     current_text: &mut String,
-    font_size: f32,
+    base: &TextStyle,
 ) {
     let Some(style) = current_style.take() else {
         current_text.clear();
@@ -1671,17 +1719,10 @@ fn flush_run(
     runs.push(TextRun {
         text: std::mem::take(current_text),
         style: TextStyle {
-            font_size,
             color: style.fg,
             underline: style.underline,
-            font_family: None,
-            locale: None,
-            font_weight: 400,
-            font_style: fission_ir::op::FontStyle::Normal,
-            line_height: None,
-            letter_spacing: 0.0,
             background_color: style.bg,
-            typography: Default::default(),
+            ..base.clone()
         },
     });
 }
@@ -1689,6 +1730,14 @@ fn flush_run(
 #[cfg(test)]
 #[path = "terminal/keyboard_tests.rs"]
 mod keyboard_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal/pointer_tests.rs"]
+mod pointer_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal/metrics_tests.rs"]
+mod metrics_tests;
 
 #[cfg(test)]
 mod tests {

@@ -66,6 +66,21 @@ impl TextInputController {
                         if let Some(filtered_text) =
                             Self::prepare_inserted_text(&semantics, &value, start, end, text)
                         {
+                            if Self::runtime_config(ctx, focused_id)
+                                .is_some_and(|config| config.editor.is_some())
+                            {
+                                // The IME only edits its primary range. Reuse
+                                // the composition path to notify the remapped
+                                // secondary selections and expanded folds.
+                                return self.handle_text_edit_command_for(
+                                    ctx,
+                                    focused_id,
+                                    crate::TextEditCommand::CommitComposition {
+                                        text: filtered_text,
+                                        source: crate::TextEditSource::Ime,
+                                    },
+                                );
+                            }
                             if let Some(result) = Self::apply_text_edit_transaction(
                                 ctx,
                                 &semantics,

@@ -20,7 +20,7 @@ use fission_ir::{
         TextWidthBasis as IrTextWidthBasis,
     },
     semantics::ActionTrigger,
-    ActionEntry, CompositeStyle, CoreIR, Role, Semantics, WidgetId,
+    ActionEntry, ActionSet, CompositeStyle, CoreIR, Role, Semantics, WidgetId,
 };
 use fission_layout::{LayoutRect, LayoutSnapshot};
 use fission_theme::TextLineHeightToken;

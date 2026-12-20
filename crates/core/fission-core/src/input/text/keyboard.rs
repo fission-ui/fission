@@ -1,6 +1,17 @@
 use super::*;
 
 impl TextInputController {
+    pub(super) fn indented_newline(value: &str, caret: usize) -> String {
+        let start = value[..caret].rfind('\n').map_or(0, |index| index + 1);
+        let mut newline = String::from("\n");
+        newline.extend(
+            value[start..]
+                .chars()
+                .take_while(|c| matches!(c, ' ' | '\t')),
+        );
+        newline
+    }
+
     pub(super) fn handle_key_with_produced_text(
         &mut self,
         ctx: &mut ControllerContext,
@@ -40,6 +51,15 @@ impl TextInputController {
             focused_id,
             semantics.value.as_deref().unwrap_or_default(),
         );
+        if let Some(handled) = self.handle_editor_insert(
+            ctx,
+            focused_id,
+            &semantics,
+            text,
+            crate::TextEditSource::Keyboard,
+        ) {
+            return handled;
+        }
         let value = ctx.text_edit.get_mut_or_default(focused_id).editing_value();
         self.handle_text_edit_command(
             ctx,
@@ -99,6 +119,22 @@ impl TextInputController {
             // Preserve any host/application handling of modified Return shortcuts.
             if modifiers != 0 && modifiers != MOD_SHIFT {
                 return false;
+            }
+        }
+
+        if semantics.disabled {
+            return false;
+        }
+        if Self::runtime_config(ctx, focused_id).is_some_and(|config| config.editor.is_some()) {
+            Self::sync_runtime_state(
+                ctx,
+                focused_id,
+                semantics.value.as_deref().unwrap_or_default(),
+            );
+            if let Some(handled) =
+                self.handle_editor_key(ctx, focused_id, semantics, &key_code, modifiers)
+            {
+                return handled;
             }
         }
 
@@ -377,12 +413,7 @@ impl TextInputController {
                     handled = true;
                     if !read_only {
                         let insert_str = if semantics.auto_indent {
-                            let line_start = value[..caret].rfind('\n').map(|p| p + 1).unwrap_or(0);
-                            let leading: String = value[line_start..]
-                                .chars()
-                                .take_while(|c| *c == ' ' || *c == '\t')
-                                .collect();
-                            format!("\n{}", leading)
+                            Self::indented_newline(&value, caret)
                         } else {
                             "\n".to_string()
                         };

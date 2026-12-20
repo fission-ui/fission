@@ -307,8 +307,9 @@ impl Runtime {
     /// and closing barriers restores the most recent valid target.
     pub fn reconcile_focus(&mut self, ir: &CoreIR) -> Result<bool> {
         use crate::hit_test::{
-            focus_barriers_in_tree_order, get_all_focusable_nodes, is_descendant_or_self,
-            is_enabled_focus_node, preferred_focus_node_in_scope,
+            focus_barriers_in_tree_order, get_all_focusable_nodes,
+            get_all_focusable_semantics_nodes, is_descendant_or_self, is_enabled_focus_node,
+            preferred_focus_node_in_scope,
         };
 
         let mut focus_changed = false;
@@ -426,8 +427,8 @@ impl Runtime {
             current.filter(|id| is_enabled_focus_node(ir, *id))
         };
 
-        let focusable_nodes = get_all_focusable_nodes(ir);
-        let newly_mounted_autofocus = focusable_nodes.iter().copied().find(|id| {
+        let focusable_semantics_nodes = get_all_focusable_semantics_nodes(ir);
+        let newly_mounted_autofocus = focusable_semantics_nodes.iter().copied().find(|id| {
             let is_autofocus = matches!(
                 ir.nodes.get(id).map(|node| &node.op),
                 Some(Op::Semantics(semantics))
@@ -439,7 +440,7 @@ impl Runtime {
                     .last()
                     .is_none_or(|barrier| is_descendant_or_self(ir, *id, *barrier))
         });
-        self.autofocus_nodes = focusable_nodes
+        self.autofocus_nodes = focusable_semantics_nodes
             .into_iter()
             .filter(|id| {
                 matches!(
@@ -705,6 +706,17 @@ impl Runtime {
         target: WidgetId,
         input: &ActionInput,
     ) -> Result<()> {
+        // All activation paths (including accessibility and keyboard) dispatch
+        // the same semantic entry. Resolve its event before routing so raw
+        // scopes and reducers see the original bound action, not the carrier.
+        let component_input;
+        let (action, input) = match action.component_activation(target, input)? {
+            Some((bound, event)) => {
+                component_input = event;
+                (bound, &component_input)
+            }
+            None => (action, input),
+        };
         self.action_dispatch_epoch = self.action_dispatch_epoch.wrapping_add(1);
         let action_id = action.id;
 
@@ -1026,6 +1038,10 @@ impl Runtime {
             }
             semantic_input || custom_input
         });
+        self.runtime_state.text_input_scroll.retain(|input_id| {
+            crate::text_control::text_input_scroll_node_id(ir, input_id)
+                .is_some_and(|scroll_id| ir.scroll_build_dependencies.contains(&scroll_id))
+        });
         for (id, node) in &ir.nodes {
             let Op::Semantics(semantics) = &node.op else {
                 continue;
@@ -1187,6 +1203,11 @@ impl Runtime {
         }
 
         self.runtime_state.hero.positions = current_heroes;
+        needs_follow_up_frame |= crate::text_control::update_text_input_scroll_snapshots(
+            &mut self.runtime_state,
+            ir,
+            layout,
+        );
         needs_follow_up_frame
     }
 

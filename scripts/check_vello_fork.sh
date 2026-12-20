@@ -5,8 +5,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 branch="$(git config --file .gitmodules --get submodule.third_party/vello.branch)"
-if [[ "$branch" != fission-integration ]]; then
-  echo >&2 "error: third_party/vello must track the fork's fission-integration branch"
+if [[ "$branch" != fission-integration-0.5 ]]; then
+  echo >&2 "error: third_party/vello must track the fork's fission-integration-0.5 branch"
   exit 1
 fi
 remote_ref="refs/remotes/origin/$branch"
@@ -28,7 +28,10 @@ snapshot, branch = sys.argv[1:]
 expected = f"git+https://github.com/fission-ui/vello.git?branch={branch}#{snapshot}"
 with open("Cargo.lock", "rb") as source:
     packages = tomllib.load(source)["package"]
-for name in ("fission-vello-cpu", "fission-vello-gpu"):
+for name in (
+    "fission-vello-common", "fission-glifo", "fission-vello-gpu-shaders",
+    "fission-vello-cpu", "fission-vello-gpu",
+):
     entries = [p for p in packages if p["name"] == name]
     if len(entries) != 1 or entries[0].get("source") != expected:
         sys.exit(f"error: {name} must resolve to the Vello release snapshot {snapshot} on {branch}")

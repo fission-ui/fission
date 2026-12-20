@@ -19,9 +19,9 @@ pub use op::{
     AlignItems, BackdropFilter, BlendMode, BorderSides, CompositeScalar, CompositeStyle,
     CornerRadii, EmbedKind, FlexDirection, FlexWrap, FlyoutAlignment, FlyoutOptions,
     FlyoutPlacement, FlyoutWidth, GradientExtend, GridPlacement, GridTrack, ImageBatchInstance,
-    ImageSampling, JustifyContent, LayoutDirection, LayoutOp, Op, PaintOp, StructuralOp,
-    TextDisplayBreak, ViewportBoundary, ViewportClip, ViewportMargin, ViewportPanAxis,
-    ViewportTransform, ViewportZoomPolicy,
+    ImageSampling, JustifyContent, LayoutDirection, LayoutOp, Op, PaintOp, RichTextCaretSet,
+    StructuralOp, TextDisplayBreak, ViewportBoundary, ViewportClip, ViewportMargin,
+    ViewportPanAxis, ViewportTransform, ViewportZoomPolicy,
 };
 pub use semantics::{
     ActionEntry, ActionSet, ActionTrigger, CanvasNodeMoveTarget, CanvasSelectionPolicy,
@@ -84,6 +84,12 @@ pub struct CoreIR {
     /// processing another interaction.
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub coalesced_text_inputs: HashSet<WidgetId>,
+    /// Additional caret positions for rich-text editor nodes. The regular
+    /// `DrawRichText` caret is the primary caret; this map carries secondary
+    /// carets keyed by their DrawRichText node ID. Like other rendering
+    /// sidecars, this is in-process metadata and is not serialized.
+    #[serde(skip)]
+    pub rich_text_caret_sets: HashMap<WidgetId, RichTextCaretSet>,
     /// Per-widget custom render objects. Keyed by the wrapper `WidgetId` created
     /// during lowering of an `InternalRenderNode`. Skipped by serde because the
     /// concrete trait objects are not serialisable.
@@ -100,6 +106,10 @@ impl std::fmt::Debug for CoreIR {
             .field("scroll_build_dependencies", &self.scroll_build_dependencies)
             .field("coalesced_text_inputs", &self.coalesced_text_inputs)
             .field(
+                "rich_text_caret_sets",
+                &format!("({} entries)", self.rich_text_caret_sets.len()),
+            )
+            .field(
                 "custom_render_objects",
                 &format!("({} entries)", self.custom_render_objects.len()),
             )
@@ -109,8 +119,9 @@ impl std::fmt::Debug for CoreIR {
 
 impl PartialEq for CoreIR {
     fn eq(&self, other: &Self) -> bool {
-        // custom_render_objects are intentionally excluded from equality --
-        // they are ephemeral, non-serialisable extensions.
+        // Runtime rendering metadata is intentionally excluded from equality:
+        // these sidecars are ephemeral and do not participate in authored IR
+        // identity or serialized snapshots.
         self.nodes == other.nodes
             && self.root == other.root
             && self.layout_direction == other.layout_direction
@@ -127,6 +138,7 @@ impl Default for CoreIR {
             layout_direction: LayoutDirection::default(),
             scroll_build_dependencies: HashSet::new(),
             coalesced_text_inputs: HashSet::new(),
+            rich_text_caret_sets: HashMap::new(),
             custom_render_objects: HashMap::new(),
         }
     }

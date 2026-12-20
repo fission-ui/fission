@@ -10,7 +10,7 @@ use crate::ui::widgets::selection_region::{
     region_runtime_config, selection_region_handle_id, SelectionRegionControls,
 };
 use crate::{TextAffinity, TextPosition};
-use fission_ir::{op::LayoutOp, Op, Semantics, WidgetId};
+use fission_ir::{op::LayoutOp, ActionTrigger, CoreIR, Op, Semantics, WidgetId};
 use fission_layout::{LayoutNodeGeometry, LayoutPoint};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,22 +47,23 @@ impl InputController for SelectableTextController {
                 modifiers,
                 kind,
                 ..
-            }) => self.pointer_down(ctx, *point, button, *modifiers, *kind),
-            InputEvent::Pointer(PointerEvent::Move { point, .. }) => self.pointer_move(ctx, *point),
+            }) => self.pointer_down(ctx, *point, button, *modifiers, *kind, event),
+            InputEvent::Pointer(PointerEvent::Move { point, .. }) => {
+                self.pointer_move(ctx, *point, event)
+            }
             InputEvent::Pointer(PointerEvent::Up {
                 point,
                 button,
                 kind,
                 ..
-            }) => self.pointer_up(ctx, *point, button, *kind),
+            }) => self.pointer_up(ctx, *point, button, *kind, event),
             InputEvent::Pointer(PointerEvent::Cancel { .. }) => {
                 let Some(region_id) = Self::active_region(ctx) else {
                     return false;
                 };
-                ctx.selectable_text
-                    .region_mut_or_default(region_id)
-                    .selecting = false;
+                Self::forward_shared_press(ctx, event);
                 let state = ctx.selectable_text.region_mut_or_default(region_id);
+                state.selecting = false;
                 state.drag_started = false;
                 state.active_handle = None;
                 state.magnifier_visible = false;
@@ -81,7 +82,15 @@ impl SelectableTextController {
         button: &crate::event::PointerButton,
         modifiers: u8,
         kind: crate::event::PointerKind,
+        event: &InputEvent,
     ) -> bool {
+        // Let GestureController reject an additional button press before it
+        // can start an unrelated selection on an already captured pointer.
+        if matches!(button, crate::event::PointerButton::Primary)
+            && ctx.gesture.pressed_button.is_some()
+        {
+            return false;
+        }
         let hit = crate::hit_test::hit_test_with_viewports(
             ctx.ir,
             ctx.layout,
@@ -111,8 +120,11 @@ impl SelectableTextController {
                 }
             }
         }
+        let Some(hit) = hit else {
+            return false;
+        };
         if matches!(button, crate::event::PointerButton::Secondary) {
-            let Some(target) = Self::target_at_point(ctx, point) else {
+            let Some(target) = Self::target_for_hit(ctx, hit, point) else {
                 return false;
             };
             let Some(document) = document_for_selection_owner(ctx.ir, target.region_id) else {
@@ -148,7 +160,7 @@ impl SelectableTextController {
         if !matches!(button, crate::event::PointerButton::Primary) {
             return false;
         }
-        let Some(target) = Self::target_at_point(ctx, point) else {
+        let Some(target) = Self::target_for_hit(ctx, hit, point) else {
             return false;
         };
         let Some(document) = document_for_selection_owner(ctx.ir, target.region_id) else {
@@ -205,13 +217,28 @@ impl SelectableTextController {
         ctx.interaction.set_focused(Some(target.region_id));
         ctx.context_menu.close();
         Self::sync_affordances(ctx, target.region_id, &document, false);
+        if Self::has_default_action_ancestor(ctx.ir, target.member_id)
+            || Self::has_inline_activation(ctx, hit, point)
+        {
+            // Share the press with the control or inline link. Text keeps
+            // ownership of selection updates, while the gesture state decides
+            // whether release is still a click.
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
         true
     }
 
-    fn pointer_move(&mut self, ctx: &mut ControllerContext, point: LayoutPoint) -> bool {
+    fn pointer_move(
+        &mut self,
+        ctx: &mut ControllerContext,
+        point: LayoutPoint,
+        event: &InputEvent,
+    ) -> bool {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
+        Self::forward_shared_press(ctx, event);
         let Some(document) = document_for_selection_owner(ctx.ir, region_id) else {
             return false;
         };
@@ -311,6 +338,7 @@ impl SelectableTextController {
         point: LayoutPoint,
         button: &crate::event::PointerButton,
         kind: crate::event::PointerKind,
+        event: &InputEvent,
     ) -> bool {
         if !matches!(button, crate::event::PointerButton::Primary) {
             return false;
@@ -318,6 +346,7 @@ impl SelectableTextController {
         let Some(region_id) = Self::active_region(ctx) else {
             return false;
         };
+        Self::forward_shared_press(ctx, event);
         let controls = Self::controls(ctx, region_id);
         let (down_at, down_point, drag_started) = ctx
             .selectable_text
@@ -926,6 +955,28 @@ impl SelectableTextController {
             ctx.viewport,
             point,
         )?;
+        Self::target_for_hit(ctx, hit, point)
+    }
+
+    // An inline link's accessible node is a child of its painted paragraph,
+    // not an ancestor of the hit. Use the same shaped range as gesture dispatch.
+    fn has_inline_activation(ctx: &ControllerContext, hit: WidgetId, point: LayoutPoint) -> bool {
+        super::hover::resolve_rich_text_annotation_at_point(ctx, &[hit], point).is_some_and(
+            |(_, annotation)| {
+                annotation.hyperlink.is_some()
+                    || annotation
+                        .actions
+                        .iter()
+                        .any(|entry| entry.trigger == ActionTrigger::Default)
+            },
+        )
+    }
+
+    fn target_for_hit(
+        ctx: &ControllerContext,
+        hit: WidgetId,
+        point: LayoutPoint,
+    ) -> Option<SelectionTarget> {
         let mut current = Some(hit);
         let mut selectable: Option<(WidgetId, Semantics)> = None;
         while let Some(node_id) = current {
@@ -942,11 +993,32 @@ impl SelectableTextController {
                             semantics: member_semantics,
                         });
                     }
+                    if Self::has_inline_activation(ctx, hit, point) {
+                        return None;
+                    }
                     let document = document_for_selection_owner(ctx.ir, node_id)?;
                     return Self::nearest_target(ctx, node_id, point, &document);
                 }
                 if selectable.is_none() && semantics.selectable_text && !semantics.disabled {
                     selectable = Some((node_id, semantics.clone()));
+                }
+                // The region can extend a selection through empty space, but
+                // a press on a nested control isn't a press on nearby text.
+                // A directly hit selectable label still shares its button's
+                // press so a click activates and a drag selects.
+                if selectable.is_none()
+                    && (semantics.draggable
+                        || super::gesture::has_drag_handler(semantics)
+                        || semantics.actions.entries.iter().any(|entry| {
+                            matches!(
+                                entry.trigger,
+                                ActionTrigger::Default
+                                    | ActionTrigger::SecondaryClick
+                                    | ActionTrigger::LongPress
+                            )
+                        }))
+                {
+                    return None;
                 }
             }
             current = node.parent;
@@ -1231,11 +1303,46 @@ impl SelectableTextController {
         walk(ir, owner)
     }
 
-    fn active_region(ctx: &ControllerContext) -> Option<WidgetId> {
+    pub(super) fn active_region(ctx: &ControllerContext) -> Option<WidgetId> {
         ctx.selectable_text
             .regions
             .iter()
             .find_map(|(id, state)| state.selecting.then_some(*id))
+    }
+
+    // A region may wrap several buttons. Only the pressed member has a button
+    // ancestor, so follow the gesture started on down instead of looking for
+    // an action above the region again on move, release or cancellation.
+    fn forward_shared_press(ctx: &mut ControllerContext, event: &InputEvent) {
+        if matches!(
+            ctx.gesture.pressed_button,
+            Some(crate::event::PointerButton::Primary)
+        ) {
+            let mut gesture_controller = super::gesture::GestureController;
+            let _ = gesture_controller.handle_event(ctx, event);
+        }
+    }
+
+    fn has_default_action_ancestor(ir: &CoreIR, node_id: WidgetId) -> bool {
+        let mut current = Some(node_id);
+        while let Some(id) = current {
+            let Some(node) = ir.nodes.get(&id) else {
+                return false;
+            };
+            if let Op::Semantics(semantics) = &node.op {
+                if !semantics.disabled
+                    && semantics
+                        .actions
+                        .entries
+                        .iter()
+                        .any(|entry| entry.trigger == ActionTrigger::Default)
+                {
+                    return true;
+                }
+            }
+            current = node.parent;
+        }
+        false
     }
 
     fn node_or_ancestor_matches(

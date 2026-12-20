@@ -33,6 +33,6 @@ fission-theme = { path = "../../core/fission-theme", version = "0.16.0" }
 anyhow = "1.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { package = "fission-winit", version = "0.30.13-fission.7", features = ["android-game-activity"] }
+winit = { package = "fission-winit", version = "0.30.13-fission.8", git = "https://github.com/fission-ui/winit.git", branch = "fission-integration", features = ["android-game-activity"] }
 
 [dev-dependencies]

@@ -197,6 +197,36 @@ pub struct TextDisplayBreak {
     pub gap_after: LayoutUnit,
 }
 
+/// Visual caret positions for additional selections in a rich-text editor.
+///
+/// The ordinary [`PaintOp::DrawRichText`] caret remains the primary caret.
+/// This metadata carries only secondary carets so it can be added without
+/// changing the existing text-paint operation's public shape. Indices are
+/// UTF-8 byte offsets in the concatenated displayed runs and must be legal
+/// caret stops in the resolved paragraph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RichTextCaretSet {
+    pub indices: Vec<usize>,
+    pub color: Color,
+    pub width: f32,
+    #[serde(default)]
+    pub height: Option<f32>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl std::hash::Hash for RichTextCaretSet {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Signed zero compares equal, so use the same bits for both signs.
+        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+        self.indices.hash(state);
+        self.color.hash(state);
+        bits(self.width).hash(state);
+        self.height.map(bits).hash(state);
+        self.radius.map(bits).hash(state);
+    }
+}
+
 /// A declarative layout length resolved by the constraint engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Length {

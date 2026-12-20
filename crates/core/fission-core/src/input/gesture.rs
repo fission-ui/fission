@@ -1,16 +1,29 @@
+use super::selectable_text::SelectableTextController;
 use super::{ControllerContext, InputController};
 use crate::event::{ExternalDragEvent, GestureEvent, InputEvent, PointerEvent};
 use crate::scrollbar::{
     scrollbar_drag_offset, scrollbar_drag_offset_with_grab, scrollbar_geometry_for_node,
     scrollbar_hit_test, scrollbar_point_for_node, ScrollbarDragState, ScrollbarHitKind,
 };
-use crate::{Action, ActionEnvelope, ActionId, ActionInput, DragSessionPayload, DragSessionState};
+use crate::{ActionEnvelope, ActionId, ActionInput, DragSessionPayload, DragSessionState};
 use fission_ir::op::RichTextAnnotation;
 use fission_ir::{semantics::ActionTrigger, Op, WidgetId};
 use fission_layout::{LayoutPoint, LayoutSnapshot};
 
 fn interaction_target_is_unavailable(ir: &fission_ir::CoreIR, node_id: WidgetId) -> bool {
     !ir.nodes.contains_key(&node_id) || crate::hit_test::is_interaction_inert(ir, node_id)
+}
+
+pub(super) fn has_drag_handler(semantics: &fission_ir::Semantics) -> bool {
+    semantics.actions.entries.iter().any(|entry| {
+        matches!(
+            entry.trigger,
+            ActionTrigger::DragStart
+                | ActionTrigger::DragUpdate
+                | ActionTrigger::DragEnd
+                | ActionTrigger::DragCancel
+        )
+    })
 }
 
 fn owns_custom_context_menu(semantics: &fission_ir::Semantics) -> bool {
@@ -44,6 +57,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         .target_node
         .is_some_and(|target| interaction_target_is_unavailable(ir, target));
     if !pointer_sequence_active {
+        interaction.gesture_pointer = None;
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
         interaction.canvas_drag_origin = None;
@@ -91,6 +105,7 @@ pub(crate) fn cancel_unavailable_pointer_sequence(
         gesture.long_press_dispatched = false;
         gesture.is_panning = false;
         gesture.target_node = None;
+        interaction.gesture_pointer = None;
         interaction.gesture_drag_owner = None;
         interaction.gesture_pan_anchor = None;
         interaction.canvas_drag_origin = None;
@@ -254,6 +269,7 @@ impl InputController for GestureController {
                         ctx.gesture.pointer_kind = *kind;
                         ctx.gesture.modifiers = *modifiers;
                         ctx.gesture.scrollbar_drag = None;
+                        ctx.interaction.gesture_pointer = Some(*pointer_id);
                         ctx.interaction.gesture_drag_owner = None;
                         ctx.interaction.gesture_pan_anchor = None;
                         ctx.interaction.canvas_drag_origin = None;
@@ -327,6 +343,20 @@ impl InputController for GestureController {
                             ctx.gesture.pressed_button,
                             Some(crate::event::PointerButton::Primary)
                         ) {
+                            return false;
+                        }
+
+                        if SelectableTextController::active_region(ctx).is_some() {
+                            if let Some(start) = ctx.gesture.start_point {
+                                let dx = point.x - start.x;
+                                let dy = point.y - start.y;
+                                if dx * dx + dy * dy > 5.0 * 5.0 {
+                                    // Selection owns this drag, but the enclosing
+                                    // control must no longer treat release as a tap.
+                                    ctx.gesture.long_press_dispatched = true;
+                                }
+                            }
+                            ctx.gesture.last_point = Some(*point);
                             return false;
                         }
 
@@ -819,6 +849,7 @@ impl GestureController {
         ctx.gesture.press_started_at = None;
         ctx.gesture.long_press_dispatched = false;
         ctx.gesture.is_panning = false;
+        ctx.interaction.gesture_pointer = None;
         ctx.interaction.gesture_drag_owner = None;
         ctx.interaction.gesture_pan_anchor = None;
         ctx.interaction.canvas_drag_origin = None;
@@ -857,18 +888,8 @@ impl GestureController {
         let mut current_id = Some(start_node);
         while let Some(node_id) = current_id {
             let node = ctx.ir.nodes.get(&node_id)?;
-            if let Op::Semantics(semantics) = &node.op {
-                if semantics.actions.entries.iter().any(|entry| {
-                    matches!(
-                        entry.trigger,
-                        ActionTrigger::DragStart
-                            | ActionTrigger::DragUpdate
-                            | ActionTrigger::DragEnd
-                            | ActionTrigger::DragCancel
-                    )
-                }) {
-                    return Some(node_id);
-                }
+            if matches!(&node.op, Op::Semantics(semantics) if has_drag_handler(semantics)) {
+                return Some(node_id);
             }
             current_id = node.parent;
         }
@@ -930,11 +951,10 @@ impl GestureController {
             handled = true;
         }
 
-        let navigation_already_bound = annotation.actions.iter().any(|entry| {
-            entry.trigger == ActionTrigger::Default
-                && ActionId::from_u128(entry.action_id) == crate::NavigationRequested::static_id()
-        });
-        if trigger == ActionTrigger::Default && !navigation_already_bound {
+        // A declared Default action owns activation; retain hyperlink metadata
+        // for semantics without also dispatching implicit shell navigation.
+        let activation_action_bound = action_entry.is_some();
+        if trigger == ActionTrigger::Default && !activation_action_bound {
             if let Some(hyperlink) = annotation.hyperlink.clone() {
                 ctx.dispatched_actions.push((
                     node_id,
@@ -1278,13 +1298,12 @@ impl GestureController {
                     }
                     if trigger == ActionTrigger::Default {
                         if let Some(hyperlink) = &sem.hyperlink {
-                            let navigation_already_bound =
-                                sem.actions.entries.iter().any(|entry| {
-                                    entry.trigger == ActionTrigger::Default
-                                        && ActionId::from_u128(entry.action_id)
-                                            == crate::NavigationRequested::static_id()
-                                });
-                            if !navigation_already_bound {
+                            let activation_action_bound = sem
+                                .actions
+                                .entries
+                                .iter()
+                                .any(|entry| entry.trigger == ActionTrigger::Default);
+                            if !activation_action_bound {
                                 ctx.dispatched_actions.push((
                                     node_id,
                                     crate::NavigationRequested::new(

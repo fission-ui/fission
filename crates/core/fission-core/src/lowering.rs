@@ -15,6 +15,7 @@ pub struct LoweringContext<'a> {
     pub(crate) layout: Option<&'a LayoutSnapshot>,
     id_stack: Vec<(WidgetId, u32)>,
     form_field_stack: Vec<FormFieldContext>,
+    text_input_scroll_dependencies: HashSet<WidgetId>,
     global_seq: u32,
 }
 
@@ -46,6 +47,7 @@ impl<'a> LoweringContext<'a> {
             layout,
             id_stack: Vec::new(),
             form_field_stack: Vec::new(),
+            text_input_scroll_dependencies: HashSet::new(),
             global_seq: 0,
         }
     }
@@ -68,6 +70,17 @@ impl<'a> LoweringContext<'a> {
     /// call this directly when they create offset-dependent children.
     pub fn mark_scroll_build_dependency(&mut self, node_id: WidgetId) {
         self.ir.scroll_build_dependencies.insert(node_id);
+    }
+
+    /// Marks a public TextInput ID whose internal scroll position affects the
+    /// authored tree. The TextInput lowering pass resolves this to its private
+    /// scroll node and registers the ordinary scroll build dependency.
+    pub fn mark_text_input_scroll_dependency(&mut self, input_id: WidgetId) {
+        self.text_input_scroll_dependencies.insert(input_id);
+    }
+
+    pub(crate) fn take_text_input_scroll_dependency(&mut self, input_id: WidgetId) -> bool {
+        self.text_input_scroll_dependencies.remove(&input_id)
     }
 
     /// Marks a text input as safe for shells to update directly from retained
@@ -155,6 +168,9 @@ impl<'a> LoweringContext<'a> {
             layout: self.layout,
             id_stack: std::mem::take(&mut self.id_stack),
             form_field_stack: std::mem::take(&mut self.form_field_stack),
+            text_input_scroll_dependencies: std::mem::take(
+                &mut self.text_input_scroll_dependencies,
+            ),
             global_seq: self.global_seq,
         };
         // `lower` is application/widget code and can panic. Restore the parent
@@ -164,6 +180,7 @@ impl<'a> LoweringContext<'a> {
         self.ir = scoped.ir;
         self.id_stack = scoped.id_stack;
         self.form_field_stack = scoped.form_field_stack;
+        self.text_input_scroll_dependencies = scoped.text_input_scroll_dependencies;
         self.global_seq = scoped.global_seq;
         match result {
             Ok(result) => result,
@@ -902,42 +919,7 @@ fn build_layout_nodes(ir: &CoreIR, ordered_ids: Vec<WidgetId>) -> Vec<LayoutInpu
                 (LayoutOp::AbsoluteFill, None, None, 0.0, 0.0)
             }
 
-            _ => {
-                // A semantics wrapper describes the control inside it. When that control is a box
-                // with its own width, the wrapper takes only its width, so a stretching column does
-                // not stretch the wrapper, and with it the control's accessible and hit-test
-                // bounds, past what is drawn. Heights stay with the wrapper's own layout.
-                let (width, min_width, max_width) = match (&node.op, node.children.as_slice()) {
-                    (Op::Semantics(_), [child]) => match ir.nodes.get(child).map(|c| &c.op) {
-                        Some(Op::Layout(LayoutOp::Box {
-                            width: Some(width),
-                            min_width,
-                            max_width,
-                            ..
-                        })) => (Some(*width), *min_width, *max_width),
-                        _ => (None, None, None),
-                    },
-                    _ => (None, None, None),
-                };
-                (
-                    LayoutOp::Box {
-                        width,
-                        height: None,
-                        min_width,
-                        max_width,
-                        min_height: None,
-                        max_height: None,
-                        padding: [0.0; 4],
-                        flex_grow: 0.0,
-                        flex_shrink: 1.0,
-                        aspect_ratio: None,
-                    },
-                    width,
-                    None,
-                    0.0,
-                    1.0,
-                )
-            }
+            _ => wrapper_layout(ir, node),
         };
 
         input_nodes.push(LayoutInputNode {
@@ -957,6 +939,81 @@ fn build_layout_nodes(ir: &CoreIR, ordered_ids: Vec<WidgetId>) -> Vec<LayoutInpu
     }
 
     input_nodes
+}
+
+fn wrapper_layout(
+    ir: &CoreIR,
+    node: &fission_ir::CoreNode,
+) -> (LayoutOp, Option<f32>, Option<f32>, f32, f32) {
+    use fission_ir::op::{BoxAlignment, BoxStyle, Length};
+
+    let (child, scrollable) = match (&node.op, node.children.as_slice()) {
+        (Op::Semantics(semantics), [child]) => (
+            ir.nodes.get(child).map(|c| &c.op),
+            semantics.scrollable_x || semantics.scrollable_y,
+        ),
+        _ => (None, false),
+    };
+    // The parent flex line sees the semantic region, not its viewport. Give
+    // the region the viewport's allocation and stretch the viewport into it,
+    // even when a short list would otherwise size itself to the visible rows.
+    if let Some(Op::Layout(LayoutOp::Scroll {
+        width: None,
+        height: None,
+        flex_grow,
+        flex_shrink,
+        ..
+    })) = child
+    {
+        if scrollable && *flex_grow > 0.0 {
+            let style = BoxStyle {
+                alignment: BoxAlignment::Stretch,
+                min_height: Some(Length::Points(0.0)),
+                ..Default::default()
+            };
+            return (
+                LayoutOp::StyledBox {
+                    style,
+                    flex_grow: *flex_grow,
+                    flex_shrink: *flex_shrink,
+                },
+                None,
+                None,
+                *flex_grow,
+                *flex_shrink,
+            );
+        }
+    }
+
+    // Keep accessible and hit-test bounds within a control's declared width.
+    // Heights stay with the wrapper's own layout.
+    let (width, min_width, max_width) = match child {
+        Some(Op::Layout(LayoutOp::Box {
+            width: Some(width),
+            min_width,
+            max_width,
+            ..
+        })) => (Some(*width), *min_width, *max_width),
+        _ => (None, None, None),
+    };
+    (
+        LayoutOp::Box {
+            width,
+            height: None,
+            min_width,
+            max_width,
+            min_height: None,
+            max_height: None,
+            padding: [0.0; 4],
+            flex_grow: 0.0,
+            flex_shrink: 1.0,
+            aspect_ratio: None,
+        },
+        width,
+        None,
+        0.0,
+        1.0,
+    )
 }
 
 #[cfg(test)]

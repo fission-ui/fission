@@ -382,6 +382,7 @@ impl DocumentationPage<'_> {
             let markdown = MarkdownViewer {
                 markdown: self.route.body.clone(),
                 show_scrollbar: false,
+                on_link: None,
             };
             children.push(markdown.into());
             if let Some(pager) = self.content_adjacent_pages(tokens) {
@@ -648,6 +649,7 @@ impl DocumentationPage<'_> {
             Container::new(MarkdownViewer {
                 markdown: strip_first_heading(&self.route.body, &self.route.title),
                 show_scrollbar: false,
+                on_link: None,
             })
             .into(),
         );

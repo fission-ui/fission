@@ -1,3 +1,4 @@
+use super::scroll::scroll_semantics;
 use crate::authoring::Lower;
 use crate::lowering::{IrBuilder, LoweringContext};
 use crate::ui::Widget;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 
 type ItemBuilder = Arc<dyn Fn(usize) -> Widget + Send + Sync + 'static>;
 type ItemKey = Arc<dyn Fn(usize) -> WidgetId + Send + Sync + 'static>;
+const SCROLL_DIRECTION: FlexDirection = FlexDirection::Column;
 
 /// A virtualized vertical list backed by widgets that are already constructed.
 ///
@@ -42,6 +44,10 @@ pub struct LazyColumnBuilder {
     pub(crate) item_height: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    semantic_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    semantics_identifier: Option<String>,
     #[serde(default)]
     item_count: usize,
     #[serde(skip)]
@@ -60,6 +66,8 @@ impl fmt::Debug for LazyColumnBuilder {
             .field("id", &self.id)
             .field("item_height", &self.item_height)
             .field("content_width", &self.content_width)
+            .field("semantic_label", &self.semantic_label)
+            .field("semantics_identifier", &self.semantics_identifier)
             .field("item_count", &self.item_count)
             .field("has_item_builder", &self.item_builder.is_some())
             .finish()
@@ -156,6 +164,20 @@ impl LazyColumnBuilder {
         self
     }
 
+    /// Names this list's vertical scroll region for assistive technology.
+    /// The list already owns its viewport; no enclosing scroll view is needed.
+    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+        self.semantic_label = Some(label.into());
+        self
+    }
+
+    /// Sets a stable, non-localized identifier for the accessible scroll region.
+    /// Use [`Self::id`] separately to retain the viewport's scroll offset.
+    pub fn semantics_identifier(mut self, identifier: impl Into<String>) -> Self {
+        self.semantics_identifier = Some(identifier.into());
+        self
+    }
+
     /// Sets a known width for the list's content while leaving the viewport
     /// width to its parent layout constraints.
     pub fn content_width(mut self, width: f32) -> Self {
@@ -170,6 +192,8 @@ impl Default for LazyColumnBuilder {
             id: None,
             item_height: 0.0,
             content_width: None,
+            semantic_label: None,
+            semantics_identifier: None,
             item_count: 0,
             item_builder: None,
             item_key: None,
@@ -200,7 +224,7 @@ impl Lower for LazyColumn {
 impl Lower for LazyColumnBuilder {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let scroll_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
-        lower_lazy_column(
+        let viewport = lower_lazy_column(
             cx,
             scroll_id,
             if self.visible_rows.is_empty() {
@@ -220,7 +244,17 @@ impl Lower for LazyColumnBuilder {
                 // allocated from the surrounding list's positional sequence.
                 cx.with_scope(row_id, |cx| row.lower(cx))
             },
+        );
+        // Keep the offset and rebuild dependency on the layout node. The
+        // region's identity must not depend on which keyed rows are visible.
+        scroll_semantics(
+            WidgetId::derived(scroll_id.as_u128(), &[u32::MAX]),
+            viewport,
+            SCROLL_DIRECTION,
+            self.semantic_label.clone(),
+            self.semantics_identifier.clone(),
         )
+        .build(cx)
     }
 }
 
@@ -346,7 +380,7 @@ fn lower_lazy_column(
     let mut scroll = IrBuilder::new(
         scroll_id,
         Op::Layout(LayoutOp::Scroll {
-            direction: FlexDirection::Column,
+            direction: SCROLL_DIRECTION,
             show_scrollbar: true,
             // Let parent constraints define the viewport. Clamping this to the
             // app window width clips rows in an enclosing horizontal scroller.

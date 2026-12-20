@@ -560,6 +560,36 @@ fn keyed_lazy_column_rows_keep_their_widget_identity_when_reordered() {
 }
 
 #[test]
+fn lazy_scroll_region_fills_only_the_space_after_a_fixed_header() {
+    let list_id = WidgetId::explicit("alignment.lazy-viewport");
+    for count in [1, 26_000] {
+        let list = LazyColumn::with_keyed_item_builder(
+            count,
+            20.0,
+            |index| WidgetId::derived(42, &[index as u32]),
+            |_| Container::default().height(20.0).into(),
+        )
+        .id(list_id)
+        .semantic_label("Results");
+        let panel = fission_core::ui::Column::default()
+            .children(vec![Container::default().height(40.0).into(), list.into()]);
+        let (ir, layout) = layout_from_widget(panel.into());
+        let viewport = layout.get_node_geometry(list_id).unwrap().rect;
+        let region = ir.nodes[&list_id].parent.unwrap();
+        assert_eq!(layout.get_node_geometry(region).unwrap().rect, viewport);
+        assert!(approx_eq(viewport.y(), 40.0), "{count} rows: {viewport:?}");
+        assert!(
+            approx_eq(viewport.height(), 160.0),
+            "{count} rows: {viewport:?}"
+        );
+        assert!(
+            approx_eq(viewport.width(), 200.0),
+            "{count} rows: {viewport:?}"
+        );
+    }
+}
+
+#[test]
 fn lazy_column_keeps_wide_content_inside_a_horizontal_scroller() {
     let outer_scroll_id = WidgetId::explicit("alignment.outer-horizontal-scroll");
     let list_id = WidgetId::explicit("alignment.wide-lazy-list");
