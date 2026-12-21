@@ -160,8 +160,12 @@ ANDROID_TARGET_TRIPLE=x86_64-linux-android fission build --target android --proj
 ```
 
 After upgrading the CLI, rerun `fission add-target android --project-dir .`
-to refresh unmodified generated scripts. If you customised the old scripts,
-compare any `.fission-new` files with your versions before building.
+to refresh unmodified generated scripts and the Android launch theme. If you
+customised the old scripts, compare any `.fission-new` files with your versions
+before building. If you edited `platforms/android/res/values/styles.xml`, make
+sure `FissionLaunchTheme` inherits from an AppCompat theme such as
+`Theme.AppCompat.NoActionBar`. Otherwise the APK can build and install but
+close before Android starts the Rust app.
 
 ### Java sources and Gradle dependencies
 

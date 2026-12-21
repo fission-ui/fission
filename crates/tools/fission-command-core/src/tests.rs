@@ -260,6 +260,81 @@ fn android_project() -> FissionProject {
 }
 
 #[test]
+fn android_launch_theme_refresh_upgrades_only_generated_styles() {
+    let dir = unique_dir("android-launch-theme");
+    // Keep init's generated guidance inside the fixture even with an in-repo TMPDIR.
+    fs::create_dir(dir.join(".git")).unwrap();
+    init_project(&dir, None, None, None).unwrap();
+    assert!(dir.join("AGENTS.md").is_file());
+    add_targets(&dir, &[Target::Android]).unwrap();
+    let mut project = read_project_config(&dir).unwrap();
+    let styles = dir.join("platforms/android/res/values/styles.xml");
+    let generated = fs::read_to_string(&styles).unwrap();
+    let current = r#"parent="Theme.AppCompat.NoActionBar""#;
+    let legacy = r#"parent="@android:style/Theme.Material.NoActionBar""#;
+    assert!(generated.contains(current));
+    let previous = generated.replace(current, legacy).replace('\n', "\r\n");
+    fs::write(&styles, &previous).unwrap();
+    for _ in 0..2 {
+        sync_platform_config(&dir, &project).unwrap();
+        assert_eq!(fs::read_to_string(&styles).unwrap(), generated);
+    }
+
+    fs::write(dir.join("assets/launch.xml"), "<animated-vector />").unwrap();
+    project.app.splash = Some(SplashConfig {
+        background_color: None,
+        image: None,
+        resize_mode: None,
+        android_animated_icon: Some("assets/launch.xml".into()),
+        android_animation_duration_ms: Some(650),
+    });
+    sync_platform_config(&dir, &project).unwrap();
+    let animated = fs::read_to_string(&styles).unwrap();
+    assert!(animated.contains("@drawable/fission_splash_animated_icon"));
+    assert!(animated.contains(">650</item>"));
+    fs::write(&styles, animated.replace(current, legacy)).unwrap();
+    sync_platform_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&styles).unwrap(), animated);
+
+    project.app.splash = None;
+    let edited = previous.replace("</resources>", "<style name=\"Custom\" /></resources>");
+    fs::write(&styles, &edited).unwrap();
+    sync_platform_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&styles).unwrap(), edited);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn android_launch_theme_only_targets_the_framework_activity_without_an_override() {
+    let dir = unique_dir("android-launch-activity");
+    let project = android_project();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/app-icon.png"), DEFAULT_APP_ICON_PNG).unwrap();
+    scaffold_android_bundle(&dir, &project, WritePolicy::Overwrite).unwrap();
+    let manifest = dir.join("platforms/android/AndroidManifest.xml");
+    let source = r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity a:name=".Other" a:exported="true" />
+    <activity a:name="rs.fission.runtime.FissionActivity" a:exported="true" />
+  </application>
+</manifest>"#;
+    fs::write(&manifest, source).unwrap();
+    let expected = source.replace(
+        r#"a:name="rs.fission.runtime.FissionActivity""#,
+        r#"a:name="rs.fission.runtime.FissionActivity" a:theme="@style/FissionLaunchTheme""#,
+    );
+    for _ in 0..2 {
+        splash::apply_platform_splash_config(&dir, &project).unwrap();
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), expected);
+    }
+    let custom = expected.replace("@style/FissionLaunchTheme", "@style/CustomHost");
+    fs::write(&manifest, &custom).unwrap();
+    splash::apply_platform_splash_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), custom);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn android_gradle_refresh_keeps_project_dependencies_and_custom_scripts() {
     let dir = unique_dir("android-gradle-abi-upgrade");
     let mut project = android_project();

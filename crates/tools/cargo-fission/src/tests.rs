@@ -573,6 +573,8 @@ fn add_target_updates_manifest_and_scaffold() {
     assert!(android_manifest.contains("rs.fission.runtime.FissionActivity"));
     let android_styles =
         std::fs::read_to_string(dir.join("platforms/android/res/values/styles.xml")).unwrap();
+    assert!(android_styles
+        .contains(r#"<style name="FissionLaunchTheme" parent="Theme.AppCompat.NoActionBar">"#));
     assert!(android_styles.contains("android:windowBackground"));
     assert!(android_styles.contains("android:windowSplashScreenAnimatedIcon"));
     let android_package_script =
@@ -796,6 +798,9 @@ manifest = re.sub(r'android:hasCode="(?:true|false)"', f'android:hasCode="{has_c
     let manifest = fs::read_to_string(manifest_path).unwrap();
     assert!(manifest.contains("android:hasCode=\"false\""));
     assert!(manifest.contains("android.app.NativeActivity"));
+    let styles = fs::read_to_string(dir.join("platforms/android/res/values/styles.xml")).unwrap();
+    assert!(styles.contains(r#"parent="@android:style/Theme.Material.NoActionBar""#));
+    assert!(!styles.contains("Theme.AppCompat"));
     let package_script = fs::read_to_string(package_path).unwrap();
     assert!(package_script.contains(":app:assemble"));
     assert!(package_script.contains("app/src/main/jniLibs/$FISSION_ANDROID_ABI"));

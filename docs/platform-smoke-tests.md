@@ -38,7 +38,9 @@ Doctor checks Rust targets, wasm-pack, Node.js CDP support, Chrome/Chromium, Xco
 Install the Rust targets once:
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android wasm32-unknown-unknown
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim wasm32-unknown-unknown
+rustup target add aarch64-linux-android  # ARM64 device or emulator
+rustup target add x86_64-linux-android   # x86_64 emulator
 ```
 
 ## iOS
@@ -87,7 +89,13 @@ Required tools:
 - Android SDK
 - Android NDK
 - Android emulator package
-- Rust target `aarch64-linux-android`
+- A matching system image and Rust target: `arm64-v8a` with
+  `aarch64-linux-android`, or `x86_64` with `x86_64-linux-android`
+
+The emulator defaults to the host architecture. For an existing AVD set
+`ANDROID_AVD_NAME` to its name. If you set `ANDROID_TARGET_TRIPLE`, it must
+match the image and the running emulator. The script checks this before
+installing the APK.
 
 The package script auto-detects the newest installed NDK, the correct NDK LLVM prebuilt host directory, the latest installed Android platform, and build-tools. Use these environment variables only when you need explicit control:
 
