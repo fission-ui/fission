@@ -79,6 +79,8 @@ glam = "0.29"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = "2"
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 accesskit = "0.24.1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))'.dependencies]
@@ -86,7 +88,10 @@ arboard = "3.4"
 rfd = { version = "0.14.1", default-features = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-accesskit_android = { version = "0.7.4", features = ["embedded-dex"] }
+# Match the Android adapter's tree types. It rechecks accessibility on the UI
+# thread before raising queued events, even if a service has since disconnected.
+accesskit = "0.25.2"
+accesskit_android = { version = "0.9.1", features = ["embedded-dex"] }
 # AndroidApp::window_insets was added after the minimum version accepted by winit.
 android-activity = "0.6.2"
 jni = "0.21"

@@ -66,6 +66,24 @@ Read [`src/lib.rs`](src/lib.rs) first. Both shells dispatch `StartProbe` with
 of the bundled PNG. Only the successful callback reveals the image probe and
 logo. No animation, timer or input should be needed to get there.
 
+## Check Android after an accessibility service disconnects
+
+Run `platforms/android/test-emulator.sh` first. Leave the counter and **Tap**
+button visible in the foreground. Use an emulator without a persistent
+accessibility service, with the SDK's `platform-tools` on your path. Substitute
+the serial shown by `adb devices`:
+
+```bash
+python3 tests/apps/mobile-smoke/platforms/android/test_accessibility.py --serial emulator-5554
+```
+
+UI Automator briefly enables accessibility to read the view hierarchy. Once it
+exits, the next tap changes the counter while no service is listening. The app
+must stay alive and a second inspection must expose the new count. The check
+repeats the cycle, comparing the Android hierarchy, LiveTest text and process ID.
+It uses the existing forwarded port (`FISSION_TEST_CONTROL_PORT`, default
+`48761`) and does not change accessibility settings.
+
 ## Verify the iOS window is actually visible
 
 The simulator health check can pass while UIKit displays only the background.
