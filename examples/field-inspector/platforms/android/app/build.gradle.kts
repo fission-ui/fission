@@ -21,6 +21,10 @@ android {
         targetSdk = (System.getenv("ANDROID_TARGET_API_LEVEL") ?: "35").toInt()
         versionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("ANDROID_VERSION_NAME") ?: "0.1.0"
+
+        ndk {
+            abiFilters += listOf(System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a")
+        }
     }
 
     sourceSets {

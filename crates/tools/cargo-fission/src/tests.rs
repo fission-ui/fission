@@ -1,6 +1,9 @@
 use super::*;
 use std::{fs, path::PathBuf, process::Command};
 
+#[cfg(unix)]
+mod android_emulator;
+
 fn unique_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cargo-fission-{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -158,6 +161,15 @@ fn write_fake_android_tools(android_home: &std::path::Path, fake_bin: &std::path
     let ndk_bin = android_home.join("ndk/27.0.0/toolchains/llvm/prebuilt/linux-x86_64/bin");
     fs::create_dir_all(android_home.join("platforms/android-35")).unwrap();
     fs::create_dir_all(&ndk_bin).unwrap();
+    for tool in [
+        "aarch64-linux-android24-clang",
+        "aarch64-linux-android24-clang++",
+        "x86_64-linux-android24-clang",
+        "x86_64-linux-android24-clang++",
+        "llvm-ar",
+    ] {
+        write_executable(ndk_bin.join(tool), "#!/bin/sh\nexit 2\n");
+    }
 
     write_executable(
         fake_bin.join("cargo"),
@@ -169,8 +181,24 @@ if [[ "${2:-}" != --manifest-path || ! "${3:-}" -ef "$FAKE_ANDROID_MANIFEST" ]];
 fi
 case "$1" in
   build)
-    if [[ "${4:-}" != --lib || "${5:-}" != --target || "${6:-}" != aarch64-linux-android ]]; then
-      printf 'fake Android Cargo expected --lib --target aarch64-linux-android\n' >&2
+    case "$FAKE_ABI" in
+      arm64-v8a) target=aarch64-linux-android; cargo_arch=AARCH64 ;;
+      x86_64) target=x86_64-linux-android; cargo_arch=X86_64 ;;
+      *) exit 2 ;;
+    esac
+    if [[ "${4:-}" != --lib || "${5:-}" != --target || "${6:-}" != "$target" ]]; then
+      printf 'fake Android Cargo expected --lib --target %s, got %s\n' "$target" "$*" >&2
+      exit 2
+    fi
+    tools="$ANDROID_HOME/ndk/27.0.0/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    cc="CC_${target//-/_}"
+    cxx="CXX_${target//-/_}"
+    ar="AR_${target//-/_}"
+    linker="CARGO_TARGET_${cargo_arch}_LINUX_ANDROID_LINKER"
+    cargo_ar="CARGO_TARGET_${cargo_arch}_LINUX_ANDROID_AR"
+    if [[ "${!cc}" != "$tools/${target}24-clang" || "${!cxx}" != "$tools/${target}24-clang++" ||
+          "${!ar}" != "$tools/llvm-ar" || "${!linker}" != "${!cc}" || "${!cargo_ar}" != "${!ar}" ]]; then
+      printf 'incorrect Android NDK tools for %s\n' "$target" >&2
       exit 2
     fi
     profile=debug
@@ -191,7 +219,7 @@ case "$1" in
     fi
     artifact_dir="$FAKE_TARGET_DIR/$6/$profile"
     mkdir -p "$artifact_dir"
-    printf 'fake %s cdylib\n' "$profile" > "$artifact_dir/lib${lib_name}.so"
+    printf 'fake %s cdylib %s\n' "$profile" "$target" > "$artifact_dir/lib${lib_name}.so"
     ;;
   metadata)
     if [[ "$#" != 6 || "$4" != --format-version || "$5" != 1 || "$6" != --no-deps ]]; then
@@ -239,8 +267,9 @@ case "$3" in
 esac
 activity=rs/fission/runtime/FissionActivity.java
 jni="$project/app/src/main/jniLibs"
-if [[ ! -s "$project/java/$activity" || ! -d "$jni" ]] ||
+if [[ ! -s "$project/java/$activity" || "$FISSION_ANDROID_ABI" != "$FAKE_ABI" || ! -d "$jni/$FAKE_ABI" ]] ||
    ! grep -Fq 'java.srcDirs("../java")' "$project/app/build.gradle.kts" ||
+   ! grep -Fq 'abiFilters += listOf(System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a")' "$project/app/build.gradle.kts" ||
    ! grep -Fq 'jniLibs.srcDirs("src/main/jniLibs")' "$project/app/build.gradle.kts"; then
   printf 'fake Gradle expected Java activity sources and staged JNI libraries\n' >&2
   exit 2
@@ -256,8 +285,10 @@ mkdir -p "$(dirname "$artifact")"
   while IFS= read -r file; do
     printf '%s_ENTRY=lib/%s\n' "$prefix" "${file#./}"
     printf '%s_NATIVE_PAYLOAD=%s\n' "$prefix" "$(cat "$jni/$file")"
-  done < <(cd "$jni" && find . -type f | sort)
+  done < <(cd "$jni" && find "./$FISSION_ANDROID_ABI" -type f | sort)
 } > "$artifact"
+# Real Gradle writes build progress to stdout. It must not become part of the APK path.
+printf 'BUILD SUCCESSFUL\n'
 "#,
     );
 }
@@ -553,10 +584,11 @@ fn add_target_updates_manifest_and_scaffold() {
     assert!(android_package_script
         .contains("ANDROID_MIN_API_LEVEL=\"${ANDROID_MIN_API_LEVEL:-${ANDROID_API_LEVEL:-24}}\""));
     assert!(android_package_script.contains("ANDROID_TARGET_API_LEVEL="));
-    assert!(android_package_script.contains("aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang"));
+    assert!(android_package_script.contains("x86_64-linux-android"));
+    assert!(android_package_script.contains("aarch64-linux-android"));
     assert!(android_package_script.contains("GRADLE_CMD"));
     assert!(android_package_script.contains(":app:assemble"));
-    assert!(android_package_script.contains("app/src/main/jniLibs/arm64-v8a"));
+    assert!(android_package_script.contains("app/src/main/jniLibs/$FISSION_ANDROID_ABI"));
     assert!(android_package_script.contains("FISSION_GRADLE"));
     let android_aab_script =
         std::fs::read_to_string(dir.join("platforms/android/package-aab.sh")).unwrap();
@@ -766,7 +798,7 @@ manifest = re.sub(r'android:hasCode="(?:true|false)"', f'android:hasCode="{has_c
     assert!(manifest.contains("android.app.NativeActivity"));
     let package_script = fs::read_to_string(package_path).unwrap();
     assert!(package_script.contains(":app:assemble"));
-    assert!(package_script.contains("app/src/main/jniLibs/arm64-v8a"));
+    assert!(package_script.contains("app/src/main/jniLibs/$FISSION_ANDROID_ABI"));
     assert!(!package_script.contains("import pathlib"));
 }
 
@@ -921,9 +953,8 @@ fn ios_package_script_executes_without_python_plistlib() {
 }
 
 #[cfg(unix)]
-#[test]
-fn android_package_scripts_stage_gradle_activity_and_native_library() {
-    let dir = unique_dir("android-package-e2e");
+fn android_script_fixture(name: &str) -> PathBuf {
+    let dir = unique_dir(name);
     run([
         "fission",
         "init",
@@ -949,45 +980,56 @@ fn android_package_scripts_stage_gradle_activity_and_native_library() {
     fs::create_dir_all(&fake_bin).unwrap();
     fs::create_dir_all(&fake_target).unwrap();
     write_fake_android_tools(&android_home, &fake_bin);
-    let keystore = dir.join("upload.keystore");
-    fs::write(&keystore, "fake release keystore").unwrap();
-    let native_manifest = dir.join("platforms/android/native-entry/Cargo.toml");
-    let cargo_metadata = serde_json::json!({"target_directory": fake_target}).to_string();
+    fs::write(dir.join("upload.keystore"), "fake release keystore").unwrap();
+    dir
+}
 
-    let package_command = |script: &str, profile: &str| {
-        let mut command = Command::new("bash");
-        command
-            .arg(script)
-            .current_dir(&dir)
-            .env("PATH", path_with_fake_bin(&fake_bin))
-            .env("FAKE_TARGET_DIR", &fake_target)
-            .env("FAKE_ANDROID_MANIFEST", &native_manifest)
-            .env("FAKE_ANDROID_KEYSTORE", &keystore)
-            .env("FAKE_CARGO_METADATA", &cargo_metadata)
-            .env("FISSION_GRADLE", "gradle")
-            .env("ANDROID_HOME", &android_home)
-            .env("ANDROID_NDK", android_home.join("ndk/27.0.0"))
-            .env("ANDROID_PROFILE", profile)
-            .env_remove("ANDROID_TARGET_TRIPLE")
-            .env_remove("ANDROID_TOOLCHAIN")
-            .env_remove("ANDROID_API_LEVEL")
-            .env_remove("ANDROID_MIN_API_LEVEL")
-            .env_remove("ANDROID_TARGET_API_LEVEL")
-            .env_remove("ANDROID_KEY_PASSWORD");
-        command
-    };
+#[cfg(unix)]
+fn android_script(dir: &std::path::Path, script: &str, expected_abi: &str) -> Command {
+    let mut command = Command::new("bash");
+    let android_home = dir.join("fake-android-sdk");
+    let fake_target = dir.join("fake-target");
+    command
+        .arg(dir.join("platforms/android").join(script))
+        .current_dir(dir)
+        // Never inherit a developer's real SDK, toolchain overrides or release signing settings.
+        .env_clear()
+        .env("PATH", path_with_fake_bin(&dir.join("fake-bin")))
+        .env("TMPDIR", dir)
+        .env("FAKE_ABI", expected_abi)
+        .env("FAKE_TARGET_DIR", &fake_target)
+        .env(
+            "FAKE_ANDROID_MANIFEST",
+            dir.join("platforms/android/native-entry/Cargo.toml"),
+        )
+        .env("FAKE_ANDROID_KEYSTORE", dir.join("upload.keystore"))
+        .env(
+            "FAKE_CARGO_METADATA",
+            serde_json::json!({"target_directory": fake_target}).to_string(),
+        )
+        .env("FISSION_GRADLE", "gradle")
+        .env("ANDROID_HOME", &android_home)
+        .env("ANDROID_NDK", android_home.join("ndk/27.0.0"));
+    command
+}
 
-    let output = package_command("platforms/android/package-apk.sh", "debug")
-        .output()
-        .unwrap();
+#[cfg(unix)]
+fn run_android_script(command: &mut Command) -> String {
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
-        "package-apk.sh failed\nstdout:\n{}\nstderr:\n{}",
+        "Android script failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8(output.stdout).unwrap()
+}
 
-    let apk = String::from_utf8(output.stdout).unwrap();
+#[cfg(unix)]
+#[test]
+fn android_package_scripts_stage_gradle_activity_and_native_library() {
+    let dir = android_script_fixture("android-package-e2e");
+    let apk = run_android_script(&mut android_script(&dir, "package-apk.sh", "arm64-v8a"));
     let apk = PathBuf::from(apk.trim());
     assert_eq!(apk.extension().and_then(|ext| ext.to_str()), Some("apk"));
     let apk_payload = fs::read_to_string(apk).unwrap();
@@ -998,21 +1040,39 @@ fn android_package_scripts_stage_gradle_activity_and_native_library() {
     assert!(apk_payload.contains("GRADLE_TASK=:app:assembleDebug"));
     assert!(apk_payload.contains("GRADLE_ACTIVITY_SOURCE=rs/fission/runtime/FissionActivity.java"));
     assert!(apk_payload.contains("APK_ENTRY=lib/arm64-v8a/libandroid_package_e2e.so"));
-    assert!(apk_payload.contains("APK_NATIVE_PAYLOAD=fake debug cdylib"));
+    assert!(apk_payload.contains("APK_NATIVE_PAYLOAD=fake debug cdylib aarch64-linux-android"));
 
-    let output = package_command("platforms/android/package-aab.sh", "release")
-        .env("ANDROID_KEYSTORE", &keystore)
-        .env("ANDROID_KEYSTORE_PASSWORD", "fixture-password")
-        .env("ANDROID_KEYSTORE_ALIAS", "upload")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "package-aab.sh failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let aab = String::from_utf8(output.stdout).unwrap();
+    // Alternate targets in one project. Gradle must package only the requested
+    // ABI even with another target's library still staged in jniLibs.
+    let release_bundle = |abi| {
+        let mut command = android_script(&dir, "package-aab.sh", abi);
+        command
+            .env("ANDROID_PROFILE", "release")
+            .env("ANDROID_KEYSTORE", dir.join("upload.keystore"))
+            .env("ANDROID_KEYSTORE_PASSWORD", "fixture-password")
+            .env("ANDROID_KEYSTORE_ALIAS", "upload");
+        command
+    };
+    for (mut command, kind, profile) in [
+        (
+            android_script(&dir, "package-apk.sh", "x86_64"),
+            "APK",
+            "debug",
+        ),
+        (release_bundle("x86_64"), "AAB", "release"),
+    ] {
+        let path = run_android_script(command.env("ANDROID_TARGET_TRIPLE", "x86_64-linux-android"));
+        let payload = fs::read_to_string(path.trim()).unwrap();
+        assert!(payload.contains(&format!(
+            "{kind}_ENTRY=lib/x86_64/libandroid_package_e2e.so"
+        )));
+        assert!(payload.contains(&format!(
+            "{kind}_NATIVE_PAYLOAD=fake {profile} cdylib x86_64-linux-android"
+        )));
+        assert!(!payload.contains("lib/arm64-v8a/"));
+    }
+
+    let aab = run_android_script(&mut release_bundle("arm64-v8a"));
     let aab = PathBuf::from(aab.trim());
     assert_eq!(aab.extension().and_then(|ext| ext.to_str()), Some("aab"));
     let aab_payload = fs::read_to_string(aab).unwrap();
@@ -1020,7 +1080,8 @@ fn android_package_scripts_stage_gradle_activity_and_native_library() {
     assert!(aab_payload.contains("GRADLE_TASK=:app:bundleRelease"));
     assert!(aab_payload.contains("GRADLE_ACTIVITY_SOURCE=rs/fission/runtime/FissionActivity.java"));
     assert!(aab_payload.contains("AAB_ENTRY=lib/arm64-v8a/libandroid_package_e2e.so"));
-    assert!(aab_payload.contains("AAB_NATIVE_PAYLOAD=fake release cdylib"));
+    assert!(aab_payload.contains("AAB_NATIVE_PAYLOAD=fake release cdylib aarch64-linux-android"));
+    assert!(!aab_payload.contains("lib/x86_64/"));
     assert!(!aab_payload.contains("fake debug cdylib"));
 }
 

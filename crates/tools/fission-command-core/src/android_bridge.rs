@@ -146,7 +146,7 @@ fn ensure_speech_query(root: &Path) -> Result<()> {
     fs::write(&path, updated).with_context(|| format!("update speech query in {}", path.display()))
 }
 
-fn fingerprint(source: &str) -> String {
+pub(super) fn fingerprint(source: &str) -> String {
     format!("{:x}", Sha1::digest(source.as_bytes()))
 }
 

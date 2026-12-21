@@ -2,46 +2,83 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$ANDROID_HOME" ]]; then
+  case "$(uname -s)" in
+    Darwin) ANDROID_HOME="$HOME/Library/Android/sdk" ;;
+    *) ANDROID_HOME="$HOME/Android/Sdk" ;;
+  esac
+fi
+export ANDROID_HOME
 ADB="$ANDROID_HOME/platform-tools/adb"
 EMULATOR_BIN="$ANDROID_HOME/emulator/emulator"
-AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+AVDMANAGER="${ANDROID_AVDMANAGER:-$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager}"
 
-detect_latest_emulator_api() {
-  find "$ANDROID_HOME/system-images" -path '*/google_apis/arm64-v8a' -type d 2>/dev/null \
-    | sed -n 's#.*system-images/android-\([0-9][0-9]*\)/google_apis/arm64-v8a#\1#p' \
-    | sort -n \
-    | tail -1
-}
+# A specified image is authoritative even when no google_apis image exists.
+SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-}"
+IMAGE_TAG=google_apis
+IMAGE_ABI=""
+API="${ANDROID_EMULATOR_API_LEVEL:-}"
+if [[ -n "$SYSTEM_IMAGE" ]]; then
+  image_pattern='^system-images;android-([a-zA-Z0-9._-]+);([a-zA-Z0-9._-]+);(arm64-v8a|x86_64)$'
+  if [[ ! "$SYSTEM_IMAGE" =~ $image_pattern ]]; then
+    printf 'Invalid ANDROID_SYSTEM_IMAGE: %s. Expected system-images;android-<api>;<tag>;<arm64-v8a|x86_64>.\n' "$SYSTEM_IMAGE" >&2
+    exit 1
+  fi
+  IMAGE_API="${BASH_REMATCH[1]}"
+  IMAGE_TAG="${BASH_REMATCH[2]}"
+  IMAGE_ABI="${BASH_REMATCH[3]}"
+  if [[ -n "$API" && "$API" != "$IMAGE_API" ]]; then
+    printf 'ANDROID_EMULATOR_API_LEVEL=%s conflicts with ANDROID_SYSTEM_IMAGE=%s.\n' "$API" "$SYSTEM_IMAGE" >&2
+    exit 1
+  fi
+  API="$IMAGE_API"
+fi
 
-android_system_image_path() {
-  local image="$1"
-  image="${image#system-images;}"
-  printf '%s/system-images/%s\n' "$ANDROID_HOME" "${image//;/\/}"
-}
-
-wait_for_android_boot() {
-  "$ADB" wait-for-device
-  until "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -q '^1$'; do
-    sleep 1
-  done
-  local deadline=$((SECONDS + 180))
-  until "$ADB" shell cmd package list packages >/dev/null 2>&1; do
-    if (( SECONDS > deadline )); then
-      printf 'Android package manager did not become available. Restart the emulator with ANDROID_EMULATOR_RESTART=1 and try again.\n' >&2
-      exit 1
-    fi
-    sleep 1
-  done
-}
-
-ANDROID_EMULATOR_API_LEVEL="${ANDROID_EMULATOR_API_LEVEL:-$(detect_latest_emulator_api)}"
-if [[ -z "$ANDROID_EMULATOR_API_LEVEL" ]]; then
-  printf 'No Android arm64 google_apis emulator image found under %s/system-images.\nInstall one with sdkmanager "system-images;android-35;google_apis;arm64-v8a" or set ANDROID_SYSTEM_IMAGE.\n' "$ANDROID_HOME" >&2
+TARGET="${ANDROID_TARGET_TRIPLE:-}"
+if [[ -z "$TARGET" ]]; then
+  case "${IMAGE_ABI:-$(uname -m)}" in
+    x86_64|amd64) TARGET=x86_64-linux-android ;;
+    *) TARGET=aarch64-linux-android ;;
+  esac
+fi
+case "$TARGET" in
+  aarch64-linux-android) FISSION_ANDROID_ABI=arm64-v8a ;;
+  x86_64-linux-android) FISSION_ANDROID_ABI=x86_64 ;;
+  *)
+    printf 'Unsupported ANDROID_TARGET_TRIPLE: %s. Use aarch64-linux-android or x86_64-linux-android.\n' "$TARGET" >&2
+    exit 1
+    ;;
+esac
+export FISSION_ANDROID_ABI
+if [[ -n "$IMAGE_ABI" && "$IMAGE_ABI" != "$FISSION_ANDROID_ABI" ]]; then
+  printf 'ANDROID_TARGET_TRIPLE=%s requires %s, but ANDROID_SYSTEM_IMAGE=%s.\n' "$TARGET" "$FISSION_ANDROID_ABI" "$SYSTEM_IMAGE" >&2
   exit 1
 fi
-AVD_NAME="${ANDROID_AVD_NAME:-FissionApi${ANDROID_EMULATOR_API_LEVEL}Arm64}"
-SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-system-images;android-${ANDROID_EMULATOR_API_LEVEL};google_apis;arm64-v8a}"
+export ANDROID_TARGET_TRIPLE="$TARGET"
+
+if [[ -z "$API" ]]; then
+  for platform in "$ANDROID_HOME"/system-images/android-*; do
+    [[ -d "$platform/$IMAGE_TAG/$FISSION_ANDROID_ABI" ]] || continue
+    level="${platform##*/android-}"
+    if [[ "$level" =~ ^[0-9]+$ ]] && (( level > ${API:-0} )); then
+      API="$level"
+    fi
+  done
+fi
+if [[ -z "$API" && -z "${ANDROID_AVD_NAME:-}" ]]; then
+  printf 'No %s %s emulator image found under %s/system-images.\nInstall one with sdkmanager "system-images;android-35;%s;%s" or set ANDROID_SYSTEM_IMAGE.\n' "$IMAGE_TAG" "$FISSION_ANDROID_ABI" "$ANDROID_HOME" "$IMAGE_TAG" "$FISSION_ANDROID_ABI" >&2
+  exit 1
+fi
+AVD_SUFFIX=Arm64
+if [[ "$FISSION_ANDROID_ABI" == x86_64 ]]; then
+  AVD_SUFFIX=X86_64
+fi
+if [[ "$IMAGE_TAG" != google_apis ]]; then
+  AVD_SUFFIX="${AVD_SUFFIX}_$IMAGE_TAG"
+fi
+AVD_NAME="${ANDROID_AVD_NAME:-FissionApi$API$AVD_SUFFIX}"
+SYSTEM_IMAGE="system-images;android-$API;$IMAGE_TAG;$FISSION_ANDROID_ABI"
 DEVICE_PORT="${ANDROID_TEST_CONTROL_DEVICE_PORT:-48761}"
 HOST_PORT="${FISSION_TEST_CONTROL_PORT:-48761}"
 HEADLESS="${ANDROID_EMULATOR_HEADLESS:-0}"
@@ -54,42 +91,81 @@ for tool in "$ADB" "$EMULATOR_BIN" "$AVDMANAGER"; do
   fi
 done
 
-if ! "$AVDMANAGER" list avd | grep -q "Name: $AVD_NAME"; then
-  if [[ ! -d "$(android_system_image_path "$SYSTEM_IMAGE")" ]]; then
+if ! "$AVDMANAGER" list avd | awk -v name="$AVD_NAME" '$1 == "Name:" && $2 == name { found=1 } END { exit !found }'; then
+  if [[ -z "$API" ]]; then
+    printf 'No AVD named %s or installed %s %s image. Set ANDROID_SYSTEM_IMAGE to create it.\n' "$AVD_NAME" "$IMAGE_TAG" "$FISSION_ANDROID_ABI" >&2
+    exit 1
+  fi
+  if [[ ! -d "$ANDROID_HOME/system-images/android-$API/$IMAGE_TAG/$FISSION_ANDROID_ABI" ]]; then
     printf 'Android system image is not installed: %s\nInstall it with sdkmanager "%s" or set ANDROID_SYSTEM_IMAGE.\n' "$SYSTEM_IMAGE" "$SYSTEM_IMAGE" >&2
     exit 1
   fi
-  echo "no" | "$AVDMANAGER" create avd -n "$AVD_NAME" -k "$SYSTEM_IMAGE" --abi "google_apis/arm64-v8a" --device "pixel_5"
+  echo "no" | "$AVDMANAGER" create avd -n "$AVD_NAME" -k "$SYSTEM_IMAGE" --abi "$IMAGE_TAG/$FISSION_ANDROID_ABI" --device "pixel_5"
 fi
 
-RUNNING_EMULATOR=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
-if [[ -n "$RUNNING_EMULATOR" && "$RESTART_EMULATOR" == "1" ]]; then
-  "$ADB" -s "$RUNNING_EMULATOR" emu kill >/dev/null || true
-  until ! "$ADB" devices | grep -q '^emulator-'; do
+# Never install onto a connected phone or restart a different AVD.
+running_emulator() {
+  local serial name
+  while read -r serial; do
+    name=$("$ADB" -s "$serial" emu avd name 2>/dev/null | tr -d '\r' | sed -n '1p') || continue
+    if [[ "$name" == "$AVD_NAME" ]]; then
+      printf '%s\n' "$serial"
+      return
+    fi
+  done < <("$ADB" devices | awk '/^emulator-/ && $2 == "device" {print $1}')
+}
+
+wait_for_android_boot() {
+  local deadline=$((SECONDS + 180))
+  while (( SECONDS < deadline )); do
+    SERIAL=$(running_emulator)
+    if [[ -n "$SERIAL" ]] &&
+       "$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -q '^1$' &&
+       "$ADB" -s "$SERIAL" shell cmd package list packages >/dev/null 2>&1; then
+      return
+    fi
     sleep 1
   done
-  RUNNING_EMULATOR=""
+  printf 'Emulator %s did not become ready. See %s/build/emulator.log.\n' "$AVD_NAME" "$SCRIPT_DIR" >&2
+  exit 1
+}
+
+SERIAL=$(running_emulator)
+if [[ -n "$SERIAL" && "$RESTART_EMULATOR" == "1" ]]; then
+  "$ADB" -s "$SERIAL" emu kill >/dev/null
+  deadline=$((SECONDS + 60))
+  while "$ADB" devices | awk -v id="$SERIAL" '$1 == id { found=1 } END { exit !found }'; do
+    if (( SECONDS >= deadline )); then
+      printf 'Emulator %s did not stop.\n' "$SERIAL" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  SERIAL=""
 fi
 
-if [[ -z "$RUNNING_EMULATOR" ]]; then
-  EMULATOR_ARGS=(-avd "$AVD_NAME" -gpu "${ANDROID_EMULATOR_GPU:-swiftshader_indirect}" -no-audio)
+if [[ -z "$SERIAL" ]]; then
+  EMULATOR_ARGS=(-avd "$AVD_NAME" -gpu "${ANDROID_EMULATOR_GPU:-swiftshader}" -no-audio)
   if [[ "$HEADLESS" == "1" ]]; then
     EMULATOR_ARGS+=(-no-window)
   fi
-  printf 'Launching emulator %s (%s)\n' "$AVD_NAME" "$([[ "$HEADLESS" == "1" ]] && echo headless || echo visible)"
-  "$EMULATOR_BIN" "${EMULATOR_ARGS[@]}" >/tmp/fission-android-emulator.log 2>&1 &
-  wait_for_android_boot
+  printf 'Launching emulator %s (%s)\n' "$AVD_NAME" "$FISSION_ANDROID_ABI"
+  mkdir -p "$SCRIPT_DIR/build"
+  nohup "$EMULATOR_BIN" "${EMULATOR_ARGS[@]}" >"$SCRIPT_DIR/build/emulator.log" 2>&1 &
+  disown || true
 else
-  printf 'Using existing emulator %s\n' "$RUNNING_EMULATOR"
-  wait_for_android_boot
-  if [[ "$HEADLESS" != "1" ]]; then
-    printf 'If the window is not visible, restart with ANDROID_EMULATOR_RESTART=1 to relaunch a visible emulator.\n'
-  fi
+  printf 'Using existing emulator %s (%s)\n' "$SERIAL" "$AVD_NAME"
+fi
+wait_for_android_boot
+BOOTED_ABI=$("$ADB" -s "$SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r')
+if [[ "$BOOTED_ABI" != "$FISSION_ANDROID_ABI" ]]; then
+  printf 'AVD %s reports ABI %s, expected %s for %s. Check ANDROID_AVD_NAME and ANDROID_TARGET_TRIPLE.\n' "$AVD_NAME" "$BOOTED_ABI" "$FISSION_ANDROID_ABI" "$TARGET" >&2
+  exit 1
 fi
 
 APK=$("$SCRIPT_DIR/package-apk.sh")
 read -r -a ADB_INSTALL_FLAGS <<< "${ADB_INSTALL_FLAGS:---no-streaming -r}"
-"$ADB" install "${ADB_INSTALL_FLAGS[@]}" "$APK"
-"$ADB" forward "tcp:$HOST_PORT" "tcp:$DEVICE_PORT"
-"$ADB" shell am start -n ai.worka.fission.mobile.smoke/rs.fission.runtime.FissionActivity >/dev/null
+"$ADB" -s "$SERIAL" install "${ADB_INSTALL_FLAGS[@]}" "$APK"
+"$ADB" -s "$SERIAL" forward "tcp:$HOST_PORT" "tcp:$DEVICE_PORT"
+"$ADB" -s "$SERIAL" shell am start -n ai.worka.fission.mobile.smoke/rs.fission.runtime.FissionActivity >/dev/null
 printf 'APK=%s\n' "$APK"

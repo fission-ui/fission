@@ -1,3 +1,4 @@
+use crate::android::Abi;
 use anyhow::{bail, Result};
 use fission_command_core::Target;
 use std::env;
@@ -161,6 +162,22 @@ fn check_rust_targets(targets: &[Target]) -> Vec<Check> {
 
     let installed = command_stdout(&rustup, ["target", "list", "--installed"])
         .unwrap_or_else(|_| String::new());
+    if targets.contains(&Target::Android) {
+        let image = env::var("ANDROID_SYSTEM_IMAGE").unwrap_or_default();
+        match Abi::configured() {
+            Ok(configured) => {
+                let selected =
+                    configured.or_else(|| Abi::from_device(image.rsplit(';').next()?).ok());
+                checks.extend(android_rust_targets(&installed, selected, Abi::host()));
+            }
+            Err(error) => checks.push(Check::error(
+                "android",
+                "Rust target",
+                error.to_string(),
+                "correct ANDROID_TARGET_TRIPLE",
+            )),
+        }
+    }
     for rust_target in required_rust_targets(targets) {
         if installed.lines().any(|line| line.trim() == rust_target) {
             checks.push(Check::ok(
@@ -181,13 +198,45 @@ fn check_rust_targets(targets: &[Target]) -> Vec<Check> {
     checks
 }
 
+// Device-only builders and emulator-only builders are both valid. An explicit
+// target, on the other hand, must be installed even if the other one is.
+fn android_rust_targets(installed: &str, selected: Option<Abi>, host: Abi) -> Vec<Check> {
+    let mut targets = vec![selected.unwrap_or(host)];
+    if selected.is_none() && host != Abi::Arm64 {
+        targets.push(Abi::Arm64);
+    }
+    let available = |abi: &Abi| installed.lines().any(|line| line.trim() == abi.triple());
+    let any_installed = targets.iter().any(available);
+    targets
+        .iter()
+        .map(|abi| {
+            let target = abi.triple();
+            let install = format!("run `rustup target add {target}`");
+            if available(abi) {
+                Check::ok("rust", target, "target is installed")
+            } else if any_installed {
+                let usage = if *abi == host {
+                    "host emulators"
+                } else {
+                    "ARM64 packages"
+                };
+                Check::warn(
+                    "rust",
+                    target,
+                    format!("not installed for {usage}"),
+                    install,
+                )
+            } else {
+                Check::error("rust", target, "target is not installed", install)
+            }
+        })
+        .collect()
+}
+
 fn required_rust_targets(targets: &[Target]) -> Vec<&'static str> {
     let mut required = Vec::new();
     if targets.contains(&Target::Web) {
         required.push("wasm32-unknown-unknown");
-    }
-    if targets.contains(&Target::Android) {
-        required.push("aarch64-linux-android");
     }
     if targets.contains(&Target::Ios) {
         required.push("aarch64-apple-ios");
@@ -330,22 +379,24 @@ fn check_android() -> Vec<Check> {
         )),
     }
 
-    match latest_android_system_image_api(&android_home) {
-        Some(api) => checks.push(Check::ok(
-            "android",
-            "Android emulator image",
-            format!("latest installed google_apis arm64 image is API {}", api),
-        )),
-        None => checks.push(Check::warn(
-            "android",
-            "Android emulator image",
-            format!(
-                "no google_apis arm64 emulator image found under {}",
-                android_home.join("system-images").display()
-            ),
-            "install one with `sdkmanager \"system-images;android-35;google_apis;arm64-v8a\"` or set ANDROID_SYSTEM_IMAGE",
-        )),
-    }
+    let configured = Abi::configured().ok().flatten();
+    let image = env::var("ANDROID_SYSTEM_IMAGE").unwrap_or_default();
+    let api = env::var("ANDROID_EMULATOR_API_LEVEL").unwrap_or_default();
+    let abi = match emulator_image(&android_home, configured, &image, &api) {
+        Ok((abi, check)) => {
+            checks.push(check);
+            abi
+        }
+        Err(error) => {
+            checks.push(Check::error(
+                "android",
+                "Android emulator image",
+                error.to_string(),
+                "check ANDROID_SYSTEM_IMAGE, ANDROID_EMULATOR_API_LEVEL and ANDROID_TARGET_TRIPLE",
+            ));
+            configured.unwrap_or_else(Abi::host)
+        }
+    };
 
     let build_tools_dir = android_home.join("build-tools");
     match latest_child_dir(&build_tools_dir) {
@@ -389,18 +440,20 @@ fn check_android() -> Vec<Check> {
                 "NDK LLVM toolchain",
                 format!("using {}", toolchain.display()),
             ));
-            let min_api = env::var("ANDROID_MIN_API_LEVEL").unwrap_or_else(|_| "24".to_string());
-            let clang = toolchain.join(format!("aarch64-linux-android{}-clang", min_api));
+            let min_api = env::var("ANDROID_MIN_API_LEVEL")
+                .or_else(|_| env::var("ANDROID_API_LEVEL"))
+                .unwrap_or_else(|_| "24".to_string());
+            let clang = toolchain.join(format!("{}{min_api}-clang", abi.triple()));
             if clang.exists() {
                 checks.push(Check::ok(
                     "android",
-                    "aarch64 clang",
+                    format!("{} clang", abi.name()),
                     format!("found {}", clang.display()),
                 ));
             } else {
                 checks.push(Check::error(
                     "android",
-                    "aarch64 clang",
+                    format!("{} clang", abi.name()),
                     format!("{} does not exist", clang.display()),
                     "set ANDROID_MIN_API_LEVEL to an API supported by the installed NDK",
                 ));
@@ -692,7 +745,55 @@ fn latest_android_api(platforms_dir: &Path) -> Option<u32> {
     apis.into_iter().max()
 }
 
-fn latest_android_system_image_api(android_home: &Path) -> Option<u32> {
+fn emulator_image(
+    android_home: &Path,
+    target: Option<Abi>,
+    image: &str,
+    api: &str,
+) -> Result<(Abi, Check)> {
+    let (abi, tag, level) = if image.is_empty() {
+        (target.unwrap_or_else(Abi::host), "google_apis", api)
+    } else {
+        let fields = image.split(';').collect::<Vec<_>>();
+        let ["system-images", platform, tag, arch] = fields.as_slice() else {
+            bail!("Invalid ANDROID_SYSTEM_IMAGE: {image}");
+        };
+        let Some(level) = platform.strip_prefix("android-") else {
+            bail!("Invalid Android image platform: {platform}");
+        };
+        let abi = Abi::from_device(arch)?;
+        if target.is_some_and(|target| target != abi) || (!api.is_empty() && api != level) {
+            bail!("Android emulator image {image} conflicts with the configured target or API");
+        }
+        (abi, *tag, level)
+    };
+    let name = abi.name();
+    let installed = if level.is_empty() {
+        latest_android_system_image_api(android_home, name).map(|api| api.to_string())
+    } else {
+        android_home
+            .join(format!("system-images/android-{level}/{tag}/{name}"))
+            .is_dir()
+            .then(|| level.to_owned())
+    };
+    let check = if let Some(api) = installed {
+        Check::ok(
+            "android",
+            "Android emulator image",
+            format!("{tag} {name} image is API {api}"),
+        )
+    } else {
+        let level = if level.is_empty() { "35" } else { level };
+        Check::warn(
+            "android", "Android emulator image",
+            format!("no matching {tag} {name} image under {}", android_home.join("system-images").display()),
+            format!("install one with `sdkmanager \"system-images;android-{level};{tag};{name}\"` or set ANDROID_SYSTEM_IMAGE"),
+        )
+    };
+    Ok((abi, check))
+}
+
+fn latest_android_system_image_api(android_home: &Path, abi: &str) -> Option<u32> {
     let root = android_home.join("system-images");
     let mut apis = Vec::new();
     for entry in fs::read_dir(&root).ok()? {
@@ -705,7 +806,7 @@ fn latest_android_system_image_api(android_home: &Path) -> Option<u32> {
         let Ok(api) = value.parse::<u32>() else {
             continue;
         };
-        if entry.path().join("google_apis/arm64-v8a").is_dir() {
+        if entry.path().join("google_apis").join(abi).is_dir() {
             apis.push(api);
         }
     }
@@ -734,4 +835,52 @@ fn version_key(path: &Path) -> Vec<u32> {
         .filter(|part| !part.is_empty())
         .filter_map(|part| part.parse::<u32>().ok())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_doctor_accepts_device_or_emulator_only_but_requires_explicit_target() {
+        for installed in [Abi::Arm64, Abi::X86_64] {
+            let checks = android_rust_targets(installed.triple(), None, Abi::X86_64);
+            assert!(checks.iter().all(|check| check.status != Status::Error));
+            assert!(checks
+                .iter()
+                .any(|check| check.status == Status::Ok && check.name == installed.triple()));
+        }
+        let checks = android_rust_targets(Abi::Arm64.triple(), Some(Abi::X86_64), Abi::X86_64);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, Status::Error);
+        assert_eq!(checks[0].name, "x86_64-linux-android");
+    }
+
+    #[test]
+    fn android_doctor_checks_the_selected_image_instead_of_the_latest_other_abi() {
+        let dir = env::temp_dir().join(format!("fission-android-images-{}", std::process::id()));
+        for image in [
+            "android-34/google_apis/x86_64",
+            "android-36/google_apis/arm64-v8a",
+            "android-35/default/x86_64",
+        ] {
+            fs::create_dir_all(dir.join("system-images").join(image)).unwrap();
+        }
+        let (_, found) = emulator_image(&dir, Some(Abi::X86_64), "", "").unwrap();
+        assert_eq!(found.status, Status::Ok);
+        assert!(found.detail.contains("x86_64") && found.detail.contains("34"));
+        let image = "system-images;android-35;default;x86_64";
+        let (abi, selected) = emulator_image(&dir, None, image, "").unwrap();
+        assert_eq!(abi, Abi::X86_64);
+        assert_eq!(selected.status, Status::Ok);
+        assert!(emulator_image(&dir, Some(Abi::Arm64), image, "").is_err());
+        assert!(emulator_image(&dir, None, image, "36").is_err());
+        let (_, missing) = emulator_image(&dir, Some(Abi::X86_64), "", "36").unwrap();
+        assert_eq!(missing.status, Status::Warn);
+        assert!(missing
+            .suggestion
+            .unwrap()
+            .contains("system-images;android-36;google_apis;x86_64"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -120,6 +120,7 @@ For Android it also generates:
 
 - `platforms/android/AndroidManifest.xml`
 - `platforms/android/package-apk.sh`
+- `platforms/android/package-aab.sh`
 - `platforms/android/run-emulator.sh`
 - `platforms/android/test-emulator.sh`
 
@@ -132,6 +133,53 @@ For Web it also generates:
 - `platforms/web/test-browser.sh`
 
 The generated iOS bundle, Android package, and browser host page all use `assets/app-icon.png` as the default app icon seed.
+
+## Android emulators and devices
+
+On an x86_64 Linux host with the Android SDK, NDK and Gradle installed, add
+the Rust target and an x86_64 system image, then run the emulator smoke test:
+
+```sh
+rustup target add x86_64-linux-android
+sdkmanager "system-images;android-35;google_apis;x86_64"
+fission add-target android --project-dir .
+fission test --target android --headless --project-dir .
+```
+
+The emulator launcher uses the newest installed Google APIs image matching
+the host architecture. On ARM64, install `aarch64-linux-android` and the
+`arm64-v8a` image instead. Set `ANDROID_AVD_NAME` to reuse a named emulator.
+An explicit `ANDROID_SYSTEM_IMAGE` selects its own API, tag and ABI.
+If you also set `ANDROID_TARGET_TRIPLE`, the target must match that image.
+
+Standalone APK and AAB builds still target ARM64, even on an Intel host.
+To build an x86_64 APK without launching the emulator:
+
+```sh
+ANDROID_TARGET_TRIPLE=x86_64-linux-android fission build --target android --project-dir .
+```
+
+After upgrading the CLI, rerun `fission add-target android --project-dir .`
+to refresh unmodified generated scripts. If you customised the old scripts,
+compare any `.fission-new` files with your versions before building.
+
+### Java sources and Gradle dependencies
+
+Declare native Android modules in `fission.toml`. For example:
+
+```toml
+[[native.modules]]
+name = "playback"
+
+[native.modules.android]
+source_dirs = ["native/android/java"]
+gradle_dependencies = ["androidx.media3:media3-exoplayer:1.6.1"]
+```
+
+Paths are relative to the project root. Both APK and AAB tasks apply the
+generated `platforms/android/native-modules.gradle`. The CLI regenerates this
+file from the manifest, so keep dependency and source-directory changes in
+`fission.toml`. The generated project already uses Google Maven and Maven Central.
 
 See also:
 
