@@ -21,16 +21,17 @@ pub use fission_shell_winit::offscreen;
 #[cfg(all(feature = "application-menu", target_os = "macos"))]
 pub use fission_shell_winit::ApplicationMenuConfig;
 pub use fission_shell_winit::{
-    test_control, BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost, ClipboardHost,
-    GeolocationHost, HapticHost, InvalidationSet, MemoryBarcodeScannerHost, MemoryBiometricHost,
-    MemoryBluetoothHost, MemoryCameraHost, MemoryClipboardHost, MemoryGeolocationHost,
-    MemoryHapticHost, MemoryMicrophoneHost, MemoryNfcHost, MemoryNotificationHost,
-    MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost, MicrophoneHost, NfcHost, NotificationHost,
-    PasskeyHost, Pipeline, UnsupportedBarcodeScannerHost, UnsupportedBiometricHost,
-    UnsupportedBluetoothHost, UnsupportedCameraHost, UnsupportedGeolocationHost,
-    UnsupportedHapticHost, UnsupportedMicrophoneHost, UnsupportedNfcHost,
-    UnsupportedNotificationHost, UnsupportedPasskeyHost, UnsupportedVolumeHost,
-    UnsupportedWifiHost, VolumeHost, WifiHost,
+    test_control, AppCommandCall, AppCommandContext, AppCommandError, AppCommandHandle,
+    AppCommandRequestId, AppCommandResponder, BarcodeScannerHost, BiometricHost, BluetoothHost,
+    CameraHost, ClipboardHost, GeolocationHost, HapticHost, InvalidationSet,
+    MemoryBarcodeScannerHost, MemoryBiometricHost, MemoryBluetoothHost, MemoryCameraHost,
+    MemoryClipboardHost, MemoryGeolocationHost, MemoryHapticHost, MemoryMicrophoneHost,
+    MemoryNfcHost, MemoryNotificationHost, MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost,
+    MicrophoneHost, NfcHost, NotificationHost, PasskeyHost, Pipeline,
+    UnsupportedBarcodeScannerHost, UnsupportedBiometricHost, UnsupportedBluetoothHost,
+    UnsupportedCameraHost, UnsupportedGeolocationHost, UnsupportedHapticHost,
+    UnsupportedMicrophoneHost, UnsupportedNfcHost, UnsupportedNotificationHost,
+    UnsupportedPasskeyHost, UnsupportedVolumeHost, UnsupportedWifiHost, VolumeHost, WifiHost,
 };
 #[cfg(feature = "tray")]
 pub use fission_shell_winit::{
@@ -102,6 +103,33 @@ where
     {
         self.inner = self.inner.with_key_handler(handler);
         self
+    }
+
+    /// Registers one typed, UI-thread command and returns its submission
+    /// capability. Keep the handle inside an authenticated application-owned
+    /// transport; Fission does not open an IPC listener. The handler may
+    /// dispatch typed actions through the regular reducer/effect pipeline and
+    /// retain its responder while an application approval flow is shown.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    pub fn register_app_command<C, R, F>(mut self, handler: F) -> (Self, AppCommandHandle<C, R>)
+    where
+        C: Send + 'static,
+        R: Send + 'static,
+        F: for<'a> Fn(
+                C,
+                AppCommandResponder<R>,
+                &mut AppCommandContext<'a>,
+            ) -> Result<(), AppCommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let (inner, handle) = self.inner.register_app_command(handler);
+        self.inner = inner;
+        (self, handle)
     }
 
     /// Let the app-wide handler match macOS Option shortcuts against the

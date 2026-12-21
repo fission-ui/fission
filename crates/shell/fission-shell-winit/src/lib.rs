@@ -157,7 +157,27 @@ fn release_web_wake_gate_after_event_cycle(
 use pollster::block_on;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+mod app_command;
 mod frame_hook;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+use app_command::{
+    register_app_command, AppCommandLifetime, AppCommandLifetimeGuard, AppCommandSource,
+};
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+pub use app_command::{
+    AppCommandCall, AppCommandContext, AppCommandError, AppCommandHandle, AppCommandRequestId,
+    AppCommandResponder,
+};
 mod gpu_context;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod incoming_files;
@@ -3654,6 +3674,21 @@ where
     frame_hook: Option<FrameHook<S>>,
     frame_hook_interval: Duration,
     presented_frame_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_lifetime: AppCommandLifetime,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_sources: Vec<Box<dyn AppCommandSource>>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_guard: Option<AppCommandLifetimeGuard>,
     native_surface_handlers: NativeSurfaceRegistry,
     title: String,
     #[cfg(all(
@@ -3755,6 +3790,21 @@ where
             frame_hook: None,
             frame_hook_interval: frame_hook::DEFAULT_INTERVAL,
             presented_frame_hook: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_lifetime: AppCommandLifetime::default(),
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_sources: Vec::new(),
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_guard: None,
             native_surface_handlers: NativeSurfaceRegistry::default(),
             title: "Fission".into(),
             #[cfg(all(
@@ -3840,6 +3890,41 @@ where
     {
         self.key_handler = Some(Arc::new(handler));
         self
+    }
+
+    /// Registers one typed command and returns the only handle that can submit
+    /// that command type. The handler runs on the UI thread and can dispatch
+    /// typed actions through the app's reducer/effect pipeline without gaining
+    /// direct access to global state.
+    ///
+    /// Keep the returned handle inside an authenticated application-owned
+    /// transport. No IPC listener is opened by this API. A handler can retain
+    /// the responder while the UI presents an approval flow, then complete it
+    /// from the resulting app action. Requests that are not registered have no
+    /// handle and therefore no dispatch path.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    pub fn register_app_command<C, R, F>(mut self, handler: F) -> (Self, AppCommandHandle<C, R>)
+    where
+        C: Send + 'static,
+        R: Send + 'static,
+        F: for<'a> Fn(
+                C,
+                AppCommandResponder<R>,
+                &mut AppCommandContext<'a>,
+            ) -> Result<(), AppCommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let (source, handle) = register_app_command(&self.app_command_lifetime, handler);
+        if self.app_command_guard.is_none() {
+            self.app_command_guard = Some(self.app_command_lifetime.guard());
+        }
+        self.app_command_sources.push(source);
+        (self, handle)
     }
 
     /// Let the app-wide key handler match macOS Option shortcuts using the
@@ -4746,6 +4831,26 @@ where
             Arc<std::sync::atomic::AtomicBool>,
         )> {
             let event_proxy = context_event_proxy.clone();
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let app_command_lifetime = app.app_command_lifetime.clone();
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let mut app_command_sources = std::mem::take(&mut app.app_command_sources);
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            {
+                let wake_proxy = event_proxy.clone();
+                app_command_lifetime.install_waker(Arc::new(move || {
+                    wake_proxy.send_event(TestEvent::Wake).is_ok()
+                }));
+            }
             #[cfg(target_os = "android")]
             let mut platform_window = platform_window;
             #[cfg(not(target_os = "android"))]
@@ -5071,8 +5176,22 @@ where
             let mut navigation_history =
                 navigation::NavigationHistory::new(env.current_route.clone());
 
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let app_command_guard = app
+                .app_command_guard
+                .take()
+                .unwrap_or_else(|| app_command_lifetime.guard());
+
             let close_signal = close_requested.clone();
             let event_handler = move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| {
+                #[cfg(all(
+                    not(target_arch = "wasm32"),
+                    not(any(target_os = "android", target_os = "ios"))
+                ))]
+                let _app_command_guard = &app_command_guard;
                 #[cfg(target_arch = "wasm32")]
                 let _keep_navigation_listeners_alive = &web_navigation_listeners;
                 #[cfg(target_arch = "wasm32")]
@@ -6607,6 +6726,34 @@ where
                         // Mapped to a redraw before dispatch.
                         TestEvent::WebRedrawFrame => {}
                         TestEvent::Wake => {
+                            #[cfg(all(
+                                not(target_arch = "wasm32"),
+                                not(any(target_os = "android", target_os = "ios"))
+                            ))]
+                            {
+                                app_command_lifetime.acknowledge_wake();
+                                let mut command_dispatched = false;
+                                for source in &mut app_command_sources {
+                                    command_dispatched |= source.dispatch_pending(&mut runtime);
+                                }
+                                if command_dispatched {
+                                    invalidations.mark_build();
+                                    if process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    ) {
+                                        invalidations.mark_build();
+                                    }
+                                    if let Some(window) = platform_window.active_window() {
+                                        window.request_redraw();
+                                    }
+                                }
+                            }
                             #[cfg(any(target_os = "android", target_os = "ios"))]
                             {
                                 let incoming_files = incoming_files::drain_pending();
@@ -7006,6 +7153,14 @@ where
                         }
                     }
                     Event::LoopExiting => {
+                        #[cfg(all(
+                            not(target_arch = "wasm32"),
+                            not(any(target_os = "android", target_os = "ios"))
+                        ))]
+                        {
+                            app_command_lifetime.close();
+                            app_command_sources.clear();
+                        }
                         #[cfg(target_os = "ios")]
                         frame_trace.ios_redraw.cancel();
                         #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
