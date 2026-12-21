@@ -6,6 +6,11 @@ use std::path::Path;
 
 const HELPER: &str = "platforms/android/java/rs/fission/runtime/FissionAndroidCapabilities.java";
 const MARKER: &str = "platforms/android/.fission-capabilities.sha1";
+pub(super) const ACTIVITY: &str = "platforms/android/java/rs/fission/runtime/FissionActivity.java";
+const LEGACY_ACTIVITIES: &[&str] = &[
+    "2d0283a2db24bbe1de0fdd941519fd4f024683d3", // Minimal GameActivity.
+    "7eba2e9440af15c390cd6debafd48151423d3a26", // Video host before incoming intents.
+];
 const API_VERSION: &str = "public static final int FISSION_BRIDGE_API_VERSION = 2;";
 // These identify public, unmodified generated templates, not a security boundary.
 const LEGACY_GENERATED: &[&str] = &[
@@ -63,6 +68,7 @@ const SPEECH: Bridge = Bridge {
 /// Refresh the Android bridges before packaging. Customised obsolete bridges are
 /// preserved, with a candidate written next to them for an explicit merge.
 pub fn prepare_android_capability_helper(root: &Path) -> Result<()> {
+    upgrade_activity(root)?;
     prepare(
         root,
         &CAPABILITIES,
@@ -77,6 +83,36 @@ pub fn prepare_android_capability_helper(root: &Path) -> Result<()> {
         &["bea11a23b56fbee6f99556bb8b75223f6cbd6d35"],
     )?;
     ensure_speech_query(root)
+}
+
+// Activity is an application extension point. Only refresh the exact stock
+// GameActivity hosts that predate incoming intents. In particular, do not
+// introduce GameActivity dependencies into a NativeActivity project.
+fn upgrade_activity(root: &Path) -> Result<()> {
+    let path = root.join(ACTIVITY);
+    if path.is_symlink() {
+        return Ok(());
+    }
+    let Some(source) = super::read_optional_string(&path)? else {
+        return Ok(());
+    };
+    if source.contains("fissionMarkNativeBridgeReady(") {
+        return Ok(());
+    }
+    let normalized = format!("{}\n", source.trim_end().replace("\r\n", "\n"));
+    let generated = super::render_android_activity_java();
+    if LEGACY_ACTIVITIES.contains(&fingerprint(&normalized).as_str()) {
+        super::write_file(&path, generated)?;
+    } else if source.contains("com.google.androidgamesdk.GameActivity") {
+        let candidate = path.with_extension("java.fission-new");
+        super::write_file_with_policy(&candidate, generated, super::WritePolicy::PreserveExisting)?;
+        eprintln!(
+            "Preserved customised {}. Review {} for incoming file delivery.",
+            path.display(),
+            candidate.display()
+        );
+    }
+    Ok(())
 }
 
 // Android 11+ package visibility is a query, not a permission. Locate real
@@ -214,6 +250,51 @@ mod tests {
         ));
         fs::create_dir_all(root.join(Path::new(HELPER).parent().unwrap())).unwrap();
         root
+    }
+
+    #[test]
+    fn old_activity_upgrades_once_but_does_not_replace_project_sources() {
+        let root = root();
+        let path = root.join(ACTIVITY);
+        let candidate = path.with_extension("java.fission-new");
+        let old = "package rs.fission.runtime;\n\npublic final class FissionActivity extends com.google.androidgamesdk.GameActivity {\n}\n";
+        let current = super::super::render_android_activity_java();
+        assert!(current.contains("public static void fissionMarkNativeBridgeReady()"));
+        prepare_android_capability_helper(&root).unwrap();
+        assert!(!path.exists());
+        for source in [
+            old.to_owned(),
+            old.replace('\n', "\r\n"),
+            old.trim_end().to_owned(),
+        ] {
+            fs::write(&path, source).unwrap();
+            for _ in 0..2 {
+                prepare_android_capability_helper(&root).unwrap();
+                assert_eq!(fs::read_to_string(&path).unwrap(), current);
+                assert!(!candidate.exists());
+            }
+        }
+        let native = old.replace(
+            "com.google.androidgamesdk.GameActivity",
+            "android.app.NativeActivity",
+        );
+        fs::write(&path, &native).unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), native);
+        assert!(!candidate.exists());
+
+        let custom = format!("{old}// Locally maintained activity\n");
+        fs::write(&path, &custom).unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        assert_eq!(fs::read_to_string(&candidate).unwrap(), current);
+        fs::write(&candidate, "local merge in progress").unwrap();
+        prepare_android_capability_helper(&root).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+        assert_eq!(
+            fs::read_to_string(&candidate).unwrap(),
+            "local merge in progress"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

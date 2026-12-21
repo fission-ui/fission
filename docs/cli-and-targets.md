@@ -337,6 +337,13 @@ edited `platforms/android/res/values/styles.xml`, the CLI preserves it. Make
 sure `FissionLaunchTheme` inherits from `Theme.AppCompat.NoActionBar` or
 another AppCompat theme. Android creates the activity before Rust starts.
 
+If logcat reports that `FissionActivity.fissionMarkNativeBridgeReady()` is
+missing, the Java activity predates support for opening files from other
+apps. Run `fission add-target android --project-dir .` and rebuild. The CLI
+updates the original generated GameActivity hosts. If you have changed
+`FissionActivity.java`, merge the incoming-file methods from the adjacent
+`FissionActivity.java.fission-new` file. Keep your own activity changes.
+
 ### Web / WASM
 
 Required tools:

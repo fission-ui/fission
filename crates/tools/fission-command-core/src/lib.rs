@@ -2626,7 +2626,7 @@ fn scaffold_android_bundle(
         write_policy,
     )?;
     write_file_with_policy(
-        &root.join("platforms/android/java/rs/fission/runtime/FissionActivity.java"),
+        &root.join(android_bridge::ACTIVITY),
         render_android_activity_java(),
         write_policy,
     )?;
