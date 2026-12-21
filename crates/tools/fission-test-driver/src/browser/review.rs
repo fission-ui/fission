@@ -46,6 +46,68 @@ pub struct CanvasGeometry {
     pub pixel_height: u32,
 }
 
+// Request metadata is needed to classify later network failures. Routine console
+// output (including LiveTest's own trace) belongs in the driver's trace buffers,
+// not the finite review budget. Never filter errors by message text.
+#[derive(Default)]
+pub(super) struct ReviewEvents {
+    events: Vec<Value>,
+    truncated: bool,
+    device_loss: Option<String>,
+}
+
+impl ReviewEvents {
+    const LIMIT: usize = 512;
+
+    pub(super) fn record(&mut self, message: &Value) {
+        let params = &message["params"];
+        if self.device_loss.is_none()
+            && message["method"] == "Runtime.consoleAPICalled"
+            && params["type"] == "error"
+        {
+            self.device_loss = params["args"][0]["value"]
+                .as_str()
+                .filter(|text| text.starts_with("Fission WebGPU device lost ("))
+                .map(bounded);
+        }
+        let relevant = match message["method"].as_str() {
+            Some(
+                "Network.requestWillBeSent" | "Network.loadingFailed" | "Runtime.exceptionThrown",
+            ) => true,
+            Some("Network.responseReceived") => params["response"]["status"]
+                .as_f64()
+                .is_some_and(|status| status >= 400.0),
+            Some("Runtime.consoleAPICalled") => {
+                matches!(params["type"].as_str(), Some("error" | "assert"))
+            }
+            Some("Log.entryAdded") => params["entry"]["level"] == "error",
+            _ => false,
+        };
+        if relevant {
+            if self.events.len() < Self::LIMIT {
+                self.events.push(message.clone());
+            } else {
+                self.truncated = true;
+            }
+        }
+    }
+
+    pub(super) fn check_renderer(&self) -> Result<()> {
+        if let Some(reason) = &self.device_loss {
+            let hint = if cfg!(target_os = "linux")
+                && std::env::var("FISSION_CHROME_WEBGPU_PROFILE").as_deref()
+                    != Ok("swiftshader-vulkan")
+            {
+                " For headless Linux, retry with FISSION_CHROME_WEBGPU_PROFILE=swiftshader-vulkan."
+            } else {
+                ""
+            };
+            anyhow::bail!("renderer_device_lost: {reason}{hint}");
+        }
+        Ok(())
+    }
+}
+
 /// Called in an owned, deadline-supervised review worker. No browser session
 /// or arbitrary evaluation API is exposed as part of the CLI contract.
 pub fn review_case(options: BrowserTestOptions, mount_url: &str) -> Result<BrowserReview> {
@@ -69,7 +131,7 @@ pub fn review_case(options: BrowserTestOptions, mount_url: &str) -> Result<Brows
     // slow Chromium start-up and navigation inside that budget instead of
     // imposing a smaller, unrelated per-command cap.
     let _operation_deadline = client.operation_deadline.scoped(deadline);
-    client.report_only = true;
+    client.review_events = Some(ReviewEvents::default());
     for domain in [
         "Page.enable",
         "Runtime.enable",
@@ -113,7 +175,12 @@ pub fn review_case(options: BrowserTestOptions, mount_url: &str) -> Result<Brows
     }
     let _ = controller.client.drain_events(Duration::from_millis(150));
     let icons = controller.evaluate_json("Array.from(document.querySelectorAll('link[rel]')).filter(e=>e.rel.split(/\\s+/).includes('icon')||e.rel==='apple-touch-icon').map(e=>e.href)").ok().and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()).unwrap_or_default();
-    report.observations = observations(&controller.client.review_events, &options.url, &icons);
+    let review = controller
+        .client
+        .review_events
+        .take()
+        .context("missing review event collector")?;
+    report.observations = observations(&review.events, &options.url, &icons);
     if report.observations.len() > 128 {
         report.failure.get_or_insert(
             "observation_limit: more than 128 failures; repair the reported errors and rerun"
@@ -121,7 +188,7 @@ pub fn review_case(options: BrowserTestOptions, mount_url: &str) -> Result<Brows
         );
     }
     report.observations.truncate(128);
-    if controller.client.review_events.len() >= 512 {
+    if review.truncated {
         report
             .limitations
             .push("Observation limit reached; case is incomplete.".into());
@@ -142,6 +209,7 @@ fn inspect(
     c.client.send("Page.navigate", json!({"url": &o.url}))?;
     loop {
         c.client.drain_events(Duration::from_millis(25))?;
+        c.fail_on_browser_errors()?;
         let status = read_runtime_status(&mut c.client)?;
         r.renderer = status.renderer.clone();
         r.rendered_frames = status.rendered_frames;
@@ -177,8 +245,8 @@ fn inspect(
         "navigation: route redirected outside owned mount; repair the route redirect"
     );
     r.ready = true;
-    c.client.errors.clear(); // observed errors retained in review_events
     if o.mode == BrowserSmokeMode::FissionCanvas {
+        c.fail_on_browser_errors()?;
         ensure_response_ok(c.send_bridge_command(TestCommand::Pump {})?)?;
         let response = c.send_bridge_command(TestCommand::GetTree {})?;
         if let TestResponse::Tree { nodes } = response {
@@ -405,6 +473,91 @@ fn network_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_volume_cannot_hide_browser_failures() {
+        let mut review = ReviewEvents::default();
+        let console = |level: &str| {
+            json!({
+                "method": "Runtime.consoleAPICalled",
+                "params": {"type": level, "args": [{"value": "FISSION_WEB_TEST_TRACE 479 1"}]}
+            })
+        };
+        for _ in 0..(2 * ReviewEvents::LIMIT) {
+            review.record(&console("log"));
+            review.record(&json!({"method":"Log.entryAdded","params":{"entry":{"level":"info"}}}));
+            review.record(
+                &json!({"method":"Network.responseReceived","params":{"response":{"status":200}}}),
+            );
+        }
+        assert!(review.events.is_empty());
+        // Even a message that looks like a trace is an error at these levels.
+        review.record(&console("error"));
+        review.record(&console("assert"));
+        review.record(&json!({"method":"Runtime.exceptionThrown","params":{"exceptionDetails":{"text":"panic"}}}));
+        review.record(&json!({"method":"Log.entryAdded","params":{"entry":{"level":"error","text":"failure"}}}));
+        let document = "http://localhost:123/";
+        let asset = "http://localhost:123/missing.wasm";
+        review.record(&json!({"method":"Network.requestWillBeSent","params":{
+            "requestId":"script","type":"Script","request":{"method":"GET","url":asset}
+        }}));
+        review.record(&json!({"method":"Network.loadingFailed","params":{"requestId":"script","errorText":"unavailable"}}));
+        review.record(&json!({"method":"Network.responseReceived","params":{
+            "requestId":"script","type":"Script","response":{"status":404,"url":asset}
+        }}));
+        assert!(!review.truncated);
+        let reported = observations(&review.events, document, &[]);
+        assert_eq!(
+            reported.iter().map(|o| o.kind.as_str()).collect::<Vec<_>>(),
+            [
+                "console_error",
+                "console_error",
+                "runtime_exception",
+                "browser_log",
+                "resource_failure",
+                "resource_failure"
+            ]
+        );
+        assert_eq!(reported[4].url.as_deref(), Some(asset));
+        assert!(reported.iter().all(|o| !o.optional));
+    }
+
+    #[test]
+    fn device_loss_interrupts_frame_waits_and_keeps_console_evidence() {
+        let mut review = ReviewEvents::default();
+        let console = |level: &str, text: &str| {
+            json!({
+                "method": "Runtime.consoleAPICalled",
+                "params": {"type": level, "args": [{"value": text}]}
+            })
+        };
+        let loss = "Fission WebGPU device lost (Destroyed): Device was destroyed.";
+        review.record(&console("log", loss));
+        review.record(&console("error", "unrelated console failure"));
+        review.check_renderer().unwrap();
+        review.record(&console("error", loss));
+        let error = review.check_renderer().unwrap_err().to_string();
+        assert!(error.starts_with("renderer_device_lost: "));
+        assert!(error.contains(loss));
+        let failures = observations(&review.events, "http://localhost/", &[]);
+        assert_eq!(failures.len(), 2);
+        assert!(failures[1].evidence.contains(loss));
+    }
+
+    #[test]
+    fn observation_limit_only_trips_when_a_relevant_event_is_dropped() {
+        let mut review = ReviewEvents::default();
+        let error = json!({"method":"Runtime.exceptionThrown"});
+        for _ in 0..ReviewEvents::LIMIT {
+            review.record(&error);
+        }
+        review.record(&json!({"method":"Runtime.consoleAPICalled","params":{"type":"log"}}));
+        assert!(!review.truncated);
+        review.record(&error);
+        assert!(review.truncated);
+        assert_eq!(review.events.len(), ReviewEvents::LIMIT);
+    }
+
     fn node(id: &str, x: f32, width: f32, parent: Option<&str>, scroll: bool) -> SemanticNode {
         serde_json::from_value(json!({
             "identifier":id,"widget_id":id,"stable_node_id":id,"parent":parent,"children":[],

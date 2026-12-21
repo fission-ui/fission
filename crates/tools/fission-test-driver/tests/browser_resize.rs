@@ -418,6 +418,33 @@ fn canvas_same_session_state_route_frames_raw_bridge_timeout_and_recovery() -> a
 
 #[test]
 #[ignore = "requires FISSION_RESIZE_WEBGPU_URL, WebGPU-enabled Chromium, and loopback sockets"]
+fn webgpu_visual_review_pumps_and_captures_the_first_viewport() -> anyhow::Result<()> {
+    let url = std::env::var("FISSION_RESIZE_WEBGPU_URL")?;
+    let mount = url.split('?').next().unwrap();
+    let dir = tempfile::tempdir()?;
+    let output = std::env::var_os("FISSION_RESIZE_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.path().to_owned());
+    std::fs::create_dir_all(&output)?;
+    let screenshot = output.join("webgpu-review-390.png");
+    let mut options = BrowserTestOptions::new(&url)
+        .fission_canvas()
+        .screenshot(&screenshot);
+    options.viewport_width = 390;
+    options.viewport_height = 900;
+    let report = fission_test_driver::browser::review::review_case(options, mount)?;
+    assert!(report.failure.is_none(), "{report:?}");
+    assert!(report.ready && report.bridge_ready, "{report:?}");
+    assert_eq!(report.renderer.as_deref(), Some("webgpu-vello"));
+    assert_eq!(report.viewport, Some((390, 900)));
+    assert!(report.observations.iter().all(|o| o.optional), "{report:?}");
+    assert_eq!(report.screenshot.as_ref(), Some(&screenshot));
+    assert_eq!(image::image_dimensions(&screenshot)?, (390, 900));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires FISSION_RESIZE_WEBGPU_URL, WebGPU-enabled Chromium, and loopback sockets"]
 fn webgpu_renderer_resizes_without_recreating_mapped_config_buffer() -> anyhow::Result<()> {
     let url = std::env::var("FISSION_RESIZE_WEBGPU_URL")?;
     let client = LiveTestClient::launch_browser(BrowserTestOptions::new(&url).fission_canvas())?;
