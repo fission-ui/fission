@@ -970,12 +970,6 @@ fn create_render_state<'w>(
         .configure(&device_handle.device, &surface.config);
 
     let target_texture_size = (surface.config.width, surface.config.height);
-    recreate_target_texture(
-        &mut surface,
-        render_cx,
-        target_texture_size.0,
-        target_texture_size.1,
-    );
 
     #[cfg(feature = "scene3d")]
     let scene3d_renderer = scene3d_renderer::Scene3DRenderer::new(
@@ -986,10 +980,9 @@ fn create_render_state<'w>(
         wgpu::TextureFormat::Rgba8Unorm,
     );
 
-    let request = native_renderer_request();
     let (main_renderer, renderer_report) = create_native_main_renderer(
         device_handle,
-        request,
+        render_cx.request,
         viewport.physical_size.width,
         viewport.physical_size.height,
         viewport.scale_factor,
@@ -1223,6 +1216,14 @@ fn create_native_main_renderer(
         )
     };
     // Both CPU requests render through vello_cpu now; they differ only in how they are reported.
+    if device_handle.profile == gpu_context::SurfaceProfile::SoftwareUpload
+        && request == RendererRequest::Auto
+    {
+        return Ok(software(
+            "native-software-upload",
+            "downlevel_gl_adapter".to_string(),
+        ));
+    }
     if matches!(request, RendererRequest::NativeSoftware) || auto_software_adapter {
         return Ok(software(
             "native-software-upload",
@@ -1427,7 +1428,7 @@ async fn create_webgpu_presenter(
 ) -> anyhow::Result<WebGpuPresenter> {
     canvas.set_width(viewport.physical_size.width.max(1));
     canvas.set_height(viewport.physical_size.height.max(1));
-    let mut render_cx = RenderContext::new();
+    let mut render_cx = RenderContext::new(request);
 
     // Acquire the adapter/device and construct Vello before asking the visible
     // canvas for its WebGPU context. A failed `getContext("webgpu")` ownership
@@ -1490,12 +1491,6 @@ async fn create_webgpu_presenter(
         .configure(&device_handle.device, &surface.config);
 
     let target_texture_size = (surface.config.width, surface.config.height);
-    recreate_target_texture(
-        &mut surface,
-        &render_cx,
-        target_texture_size.0,
-        target_texture_size.1,
-    );
     let active_renderer = match &main_renderer {
         MainRenderer::Vello { .. } => "webgpu-vello",
         MainRenderer::Software { .. } => "webgpu-software",
@@ -4826,13 +4821,8 @@ where
 
             // Rendering state is created lazily so Android can wait for a valid
             // native surface after the first resume event.
-            #[cfg(target_os = "android")]
-            if std::env::var_os("WGPU_BACKEND").is_none() {
-                eprintln!("fission-shell-winit: forcing WGPU_BACKEND=gl on Android");
-                std::env::set_var("WGPU_BACKEND", "gl");
-            }
             #[cfg(not(target_arch = "wasm32"))]
-            let mut render_cx = RenderContext::new();
+            let mut render_cx = RenderContext::new(native_renderer_request());
             #[cfg(not(target_arch = "wasm32"))]
             let mut render_state: Option<RenderState<'_>> = None;
             #[cfg(target_arch = "wasm32")]
@@ -8664,15 +8654,17 @@ where
                                         );
                                         surface_target_replaced = true;
                                     }
-                                    if surface_target_replaced
-                                        || render_target_size != render_state.target_texture_size
-                                    {
+                                    if render_target_size != render_state.target_texture_size {
                                         recreate_target_texture(
                                             &mut render_state.surface,
                                             &render_cx,
                                             render_target_size.0,
                                             render_target_size.1,
                                         );
+                                        render_state.target_texture_size = render_target_size;
+                                        surface_target_replaced = true;
+                                    }
+                                    if surface_target_replaced {
                                         #[cfg(feature = "scene3d")]
                                         {
                                             let device_handle =
@@ -8684,7 +8676,6 @@ where
                                                 render_target_size.1,
                                             );
                                         }
-                                        render_state.target_texture_size = render_target_size;
                                         software_frame_valid = false;
                                     }
                                 }

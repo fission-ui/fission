@@ -112,6 +112,54 @@ fn copy(device: &Device, queue: &Queue, blitter: &SurfaceBlitter, target: &Textu
 }
 
 #[test]
+fn software_upload_blits_and_resizes_without_compute_or_storage() {
+    use crate::gpu_context::SurfaceProfile;
+
+    let mut context = crate::RenderContext::new(crate::RendererRequest::Auto);
+    let id = pollster::block_on(context.device_result(None)).expect("headless presentation device");
+    let handle = &context.devices[id];
+    let adapter = handle.adapter();
+    eprintln!(
+        "Upload test: {:?}, max compute workgroups per dimension: {}",
+        adapter.get_info().backend,
+        adapter.limits().max_compute_workgroups_per_dimension
+    );
+    if adapter.limits().max_compute_workgroups_per_dimension == 0 {
+        assert_eq!(handle.profile, SurfaceProfile::SoftwareUpload);
+        let (renderer, report) =
+            crate::create_native_main_renderer(handle, context.request, 2, 1, 1.0).unwrap();
+        assert!(matches!(renderer, crate::MainRenderer::Software { .. }));
+        assert_eq!(
+            report.fallback_reason.as_deref(),
+            Some("downlevel_gl_adapter")
+        );
+    }
+    // Exercise the same upload-only textures even on a full WebGPU device.
+    let device = handle.device.clone();
+    let queue = handle.queue.clone();
+    let profile = SurfaceProfile::SoftwareUpload;
+    let (source, view) = profile.frame_target(&device, 2, 1);
+    assert!(!source
+        .usage()
+        .contains(wgpu::TextureUsages::STORAGE_BINDING));
+    let mut blitter = SurfaceBlitter::new(&device, source.format(), &view, None);
+    let first = [255, 0, 0, 255, 0, 255, 0, 255];
+    upload(&queue, &source, &first);
+    let target = texture(&device, 2, 1, source.format());
+    copy(&device, &queue, &blitter, &target);
+    assert_eq!(read_rgba(&device, &queue, &target), first);
+
+    let (resized, view) = profile.frame_target(&device, 1, 2);
+    assert_eq!(resized.usage(), source.usage());
+    let second = [0, 0, 255, 255, 255, 255, 0, 255];
+    upload(&queue, &resized, &second);
+    blitter.update_source(&device, &view);
+    let target = texture(&device, 1, 2, resized.format());
+    copy(&device, &queue, &blitter, &target);
+    assert_eq!(read_rgba(&device, &queue, &target), second);
+}
+
+#[test]
 fn screenshot_preserves_padded_rows_and_reports_an_expired_mapping() {
     use base64::Engine;
     use fission_test_driver::TestResponse;

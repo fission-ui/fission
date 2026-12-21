@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::surface_blitter::SurfaceBlitter;
+use crate::{renderer_diagnostics::RendererRequest, surface_blitter::SurfaceBlitter};
 use wgpu::{
     Adapter, Device, Instance, Limits, Queue, Surface, SurfaceConfiguration, SurfaceTarget,
     Texture, TextureFormat, TextureView,
@@ -66,11 +66,13 @@ impl std::error::Error for Error {
 pub struct RenderContext {
     pub instance: Instance,
     pub devices: Vec<DeviceHandle>,
+    pub(super) request: RendererRequest,
 }
 
 /// A device with the adapter and queue it was created from.
 pub struct DeviceHandle {
     adapter: Adapter,
+    pub(super) profile: SurfaceProfile,
     pub device: Device,
     pub queue: Queue,
 }
@@ -79,6 +81,10 @@ impl DeviceHandle {
     /// The adapter this device was created from.
     pub fn adapter(&self) -> &Adapter {
         &self.adapter
+    }
+
+    pub(super) fn frame_target(&self, width: u32, height: u32) -> (Texture, TextureView) {
+        self.profile.frame_target(&self.device, width, height)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -110,10 +116,53 @@ fn surface_device_limits(supported: Limits) -> Limits {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SurfaceProfile {
+    Full,
+    SoftwareUpload,
+}
+
+/// A native GLES 3.0 surface can present CPU-rendered pixels even when it
+/// cannot provide a full WebGPU device. Keep explicit GPU requests strict.
+fn surface_requirements(
+    backend: wgpu::Backend,
+    supported: Limits,
+    request: RendererRequest,
+) -> (Limits, SurfaceProfile) {
+    let full = surface_device_limits(supported.clone());
+    if !cfg!(target_arch = "wasm32")
+        && backend == wgpu::Backend::Gl
+        && matches!(
+            request,
+            RendererRequest::Auto
+                | RendererRequest::NativeSoftware
+                | RendererRequest::NativeVelloCpu
+        )
+        && !full.check_limits(&supported)
+    {
+        // Use the physical display limits, not the 2048px GLES baseline:
+        // high-density phones commonly have a taller backing texture.
+        let upload = Limits::downlevel_webgl2_defaults()
+            .using_resolution(supported.clone())
+            .using_alignment(supported.clone());
+        if upload.check_limits(&supported) {
+            return (upload, SurfaceProfile::SoftwareUpload);
+        }
+    }
+    (full, SurfaceProfile::Full)
+}
+
 impl RenderContext {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
-        let backends = wgpu::Backends::from_env().unwrap_or_default();
+    pub fn new(request: RendererRequest) -> Self {
+        // Keep the Android GLES default local to this instance. Never mutate
+        // the process environment after the activity has started threads.
+        let backends = wgpu::Backends::from_env().unwrap_or_else(|| {
+            if cfg!(target_os = "android") {
+                wgpu::Backends::GL
+            } else {
+                wgpu::Backends::default()
+            }
+        });
         let flags = wgpu::InstanceFlags::from_build_config().with_env();
         let memory_budget_thresholds = wgpu::MemoryBudgetThresholds::default();
         let backend_options = wgpu::BackendOptions::from_env_or_default();
@@ -127,6 +176,7 @@ impl RenderContext {
         Self {
             instance,
             devices: Vec::new(),
+            request,
         }
     }
 
@@ -175,7 +225,7 @@ impl RenderContext {
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
         };
-        let (target_texture, target_view) = create_targets(width, height, &device_handle.device);
+        let (target_texture, target_view) = device_handle.frame_target(width, height);
         let blitter = SurfaceBlitter::new(&device_handle.device, format, &target_view, None);
         let surface = RenderSurface {
             surface,
@@ -196,7 +246,7 @@ impl RenderContext {
     ///
     /// If `width` or `height` is zero.
     pub fn resize_surface(&self, surface: &mut RenderSurface<'_>, width: u32, height: u32) {
-        let (texture, view) = create_targets(width, height, &self.devices[surface.dev_id].device);
+        let (texture, view) = self.devices[surface.dev_id].frame_target(width, height);
         let device = &self.devices[surface.dev_id].device;
         surface.target_texture = texture;
         surface.target_view = view;
@@ -243,9 +293,14 @@ impl RenderContext {
                 .await
                 .map_err(Error::RequestAdapter)?;
         let features = adapter.features();
-        let limits = surface_device_limits(adapter.limits());
+        let (limits, profile) =
+            surface_requirements(adapter.get_info().backend, adapter.limits(), self.request);
         let maybe_features = wgpu::Features::CLEAR_TEXTURE | wgpu::Features::PIPELINE_CACHE;
-        let required_features = features & maybe_features;
+        let required_features = if profile == SurfaceProfile::SoftwareUpload {
+            wgpu::Features::empty()
+        } else {
+            features & maybe_features
+        };
         log::info!(
             "requesting wgpu device from adapter {:?} with features {:?} and limits {:?}",
             adapter.get_info(),
@@ -268,6 +323,7 @@ impl RenderContext {
             })?;
         self.devices.push(DeviceHandle {
             adapter,
+            profile,
             device,
             queue,
         });
@@ -275,31 +331,42 @@ impl RenderContext {
     }
 }
 
-/// The intermediate texture a frame is rendered into before it is blitted to the surface.
-///
-/// The compositor samples layer textures and the renderer draws with render passes, so the
-/// target is both a render attachment and a sampled texture; the copy usages let the compositor
-/// seed and read back layer bases.
-fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, TextureView) {
-    let target_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Fission frame target"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+impl SurfaceProfile {
+    /// The intermediate texture a frame is rendered into before it is blitted to the surface.
+    ///
+    /// The compositor samples layer textures and the renderer draws with render passes, so the
+    /// target is both a render attachment and a sampled texture; the copy usages let the compositor
+    /// seed and read back layer bases.
+    pub(super) fn frame_target(
+        self,
+        device: &Device,
+        width: u32,
+        height: u32,
+    ) -> (Texture, TextureView) {
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
-        format: TextureFormat::Rgba8Unorm,
-        view_formats: &[],
-    });
-    let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (target_texture, target_view)
+            | wgpu::TextureUsages::COPY_DST;
+        if self == Self::Full {
+            usage |= wgpu::TextureUsages::STORAGE_BINDING;
+        }
+        let target_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Fission frame target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            usage,
+            format: TextureFormat::Rgba8Unorm,
+            view_formats: &[],
+        });
+        let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (target_texture, target_view)
+    }
 }
 
 /// A window surface with its configuration and intermediate target.
@@ -330,6 +397,54 @@ impl fmt::Debug for RenderSurface<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn gles_without_compute_can_present_full_resolution_software_frames() {
+        let supported = Limits {
+            max_texture_dimension_2d: 8192,
+            ..Limits::downlevel_webgl2_defaults()
+        };
+        assert!(!surface_device_limits(supported.clone()).check_limits(&supported));
+        for request in [
+            RendererRequest::Auto,
+            RendererRequest::NativeSoftware,
+            RendererRequest::NativeVelloCpu,
+        ] {
+            let (limits, profile) =
+                surface_requirements(wgpu::Backend::Gl, supported.clone(), request);
+            assert_eq!(profile, SurfaceProfile::SoftwareUpload);
+            assert!(limits.check_limits(&supported));
+            assert_eq!(limits.max_texture_dimension_2d, 8192);
+            assert_eq!(limits.max_compute_workgroups_per_dimension, 0);
+            assert_eq!(limits.max_storage_textures_per_shader_stage, 0);
+        }
+    }
+
+    #[test]
+    fn upload_profile_never_changes_explicit_gpu_or_capable_devices() {
+        let gl = wgpu::Backend::Gl;
+        let low = Limits::downlevel_webgl2_defaults();
+        for (backend, request, supported) in [
+            (gl, RendererRequest::NativeVelloGpu, low.clone()),
+            (gl, RendererRequest::WebGpuVello, low.clone()),
+            (wgpu::Backend::Vulkan, RendererRequest::Auto, low.clone()),
+            (gl, RendererRequest::Auto, Limits::default()),
+            (
+                gl,
+                RendererRequest::Auto,
+                Limits {
+                    max_bind_groups: 3,
+                    ..low
+                },
+            ),
+        ] {
+            assert_eq!(
+                surface_requirements(backend, supported.clone(), request),
+                (surface_device_limits(supported), SurfaceProfile::Full)
+            );
+        }
+    }
 
     #[test]
     fn metal_varying_budget_does_not_reject_an_otherwise_supported_device() {
