@@ -87,6 +87,8 @@ rfd = { version = "0.14.1", default-features = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 accesskit_android = { version = "0.7.4", features = ["embedded-dex"] }
+# AndroidApp::window_insets was added after the minimum version accepted by winit.
+android-activity = "0.6.2"
 jni = "0.21"
 ndk-context = "0.1"
 winit = { package = "fission-winit", version = "0.30.13-fission.8", git = "https://github.com/fission-ui/winit.git", branch = "fission-integration", features = ["android-game-activity"] }

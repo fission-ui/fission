@@ -3408,6 +3408,7 @@ dependencies = [
  "accesskit_macos",
  "accesskit_unix",
  "accesskit_windows",
+ "android-activity",
  "anyhow",
  "arboard",
  "base64",

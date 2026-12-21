@@ -330,6 +330,14 @@ fission run --target android --project-dir .
 fission test --target android --project-dir .
 ```
 
+If the clock covers your title or the navigation bar covers the last button,
+wrap the screen in `SafeArea`. Put `Scroll` inside it, as in
+[`mobile-smoke`](../tests/apps/mobile-smoke/src/lib.rs). This keeps the
+scrollable area clear of the system bars and display cutouts when the
+phone rotates. Leave any full-screen background outside `SafeArea`.
+The shell already converts `Env.window_insets` to logical units; don't
+add the status bar's height again or use it to predict the keyboard height.
+
 If an existing app closes immediately with `You need to use a Theme.AppCompat
 theme`, run `fission add-target android --project-dir .` with the updated CLI
 and rebuild the APK. This refreshes the generated launch theme. If you have

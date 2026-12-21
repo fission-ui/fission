@@ -318,6 +318,8 @@ mod android_file_system;
 mod android_incoming_files;
 #[cfg(target_os = "android")]
 mod android_print;
+#[cfg(any(test, target_os = "android"))]
+mod android_safe_area;
 #[cfg(target_os = "android")]
 mod android_text_input;
 #[cfg(target_os = "ios")]
@@ -919,6 +921,7 @@ fn window_insets_from_safe_area_frames(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn window_safe_area_insets(window: &Window, scale_factor: f64) -> WindowInsets {
     #[cfg(target_os = "ios")]
     {
@@ -5039,6 +5042,8 @@ where
             let mut window_viewport = WindowViewportState::from_window(&platform_window);
             #[cfg(target_os = "android")]
             let mut window_viewport: Option<WindowViewportState> = None;
+            #[cfg(target_os = "android")]
+            let mut safe_edges = android_safe_area::SafeEdges::default();
             #[cfg(not(target_os = "android"))]
             let mut pending_resize = Some(window_viewport);
             #[cfg(target_os = "android")]
@@ -5120,6 +5125,13 @@ where
                 frame_trace.ios_redraw.begin_event(&platform_window, &event);
                 let debug_android_events = cfg!(target_os = "android")
                     && std::env::var_os("FISSION_DEBUG_ANDROID_EVENTS").is_some();
+
+                // Winit consumes InsetsChanged, even when the surface size stays
+                // the same. Read GameActivity's cache once per event-loop wake.
+                #[cfg(target_os = "android")]
+                if matches!(event, Event::NewEvents(_)) {
+                    safe_edges.update(android_safe_area::SafeEdges::read(elwt), &mut invalidations);
+                }
 
                 let mut handle_test_event = |test_event: TestEvent| {
                     if debug_android_events {
@@ -8690,8 +8702,12 @@ where
                                     &mut invalidations,
                                 );
                                 env.viewport_size = build_viewport;
-                                env.window_insets =
+                                #[cfg(target_os = "android")]
+                                let insets = safe_edges.logical(viewport_state.scale_factor);
+                                #[cfg(not(target_os = "android"))]
+                                let insets =
                                     window_safe_area_insets(window, viewport_state.scale_factor);
+                                env.window_insets = insets;
                                 env.system_theme_mode = match window.theme() {
                                     Some(WindowTheme::Dark) => fission_theme::DesignMode::Dark,
                                     Some(WindowTheme::Light) | None => {
