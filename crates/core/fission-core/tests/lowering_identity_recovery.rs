@@ -171,6 +171,37 @@ fn assert_tree(ir: &CoreIR) {
 }
 
 #[test]
+fn repeated_conflicts_keep_distinct_markers_when_an_unrelated_error_is_fixed() {
+    let root = WidgetId::explicit("toolbar");
+    let markers = |other_conflict: bool| {
+        let earlier = WidgetId::explicit("unrelated");
+        let repeated = WidgetId::explicit("repeated");
+        let row = Row::default()
+            .children(vec![
+                Text::new("one").id(earlier),
+                Text::new("two").id(if other_conflict {
+                    earlier
+                } else {
+                    WidgetId::explicit("corrected")
+                }),
+                Text::new("first").id(repeated),
+                Text::new("second").id(repeated),
+                Text::new("third").id(repeated),
+            ])
+            .id(root);
+        let ir = internal::lower_widget_to_ir(&row);
+        assert_tree(&ir);
+        let slots = &ir.nodes[&root].children;
+        assert_eq!(slots[2], repeated);
+        for id in &slots[3..] {
+            assert!(matches!(&ir.nodes[id].op, Op::Semantics(s) if s.role == Role::Alert));
+        }
+        [slots[3], slots[4]]
+    };
+    assert_eq!(markers(true), markers(false));
+}
+
+#[test]
 fn a_child_cannot_steal_its_still_open_parents_id() {
     let parent = WidgetId::explicit("parent");
     let child = WidgetId::explicit("child");

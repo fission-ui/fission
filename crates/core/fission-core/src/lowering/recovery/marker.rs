@@ -19,9 +19,13 @@ impl LoweringContext<'_> {
         seed: WidgetId,
         build: impl Fn(&mut LoweringContext<'_>, WidgetId) -> WidgetId,
     ) -> WidgetId {
-        let mut attempt = 0;
+        // Count per conflict, not per frame: fixing an unrelated duplicate
+        // must not move keyboard focus to a different error. Repeated keys
+        // in a list should not retry every previously occupied slot either.
+        let next = self.recovery.diagnostic_slots.entry(seed).or_default();
         loop {
-            let id = WidgetId::derived(seed.as_u128(), &[0xF155_E770, attempt]);
+            let id = WidgetId::derived(seed.as_u128(), &[0xF155_E770, *next]);
+            *next += 1;
             let mut cx =
                 LoweringContext::new(self.env, self.runtime_state, self.measurer, self.layout);
             let root = cx.with_scope(id, |cx| build(cx, id));
@@ -32,7 +36,6 @@ impl LoweringContext<'_> {
                 self.ir.nodes.extend(cx.ir.nodes);
                 return root;
             }
-            attempt += 1;
         }
     }
 

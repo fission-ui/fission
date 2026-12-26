@@ -1030,6 +1030,7 @@ impl Widget {
             WidgetKind::SemanticsRegion(region) => {
                 (region.identifier.clone(), region.label.clone())
             }
+            WidgetKind::Custom(widget) => (None, Some(widget.debug_tag.clone())),
             // Text and input values may be private. IDs and widget kinds are
             // sufficient context for these nodes; never inspect their values.
             _ => (None, None),

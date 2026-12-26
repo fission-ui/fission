@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 mod recovery;
-pub use recovery::LoweringError;
+pub use recovery::{rejected_identity, LoweringError};
 
 pub struct LoweringContext<'a> {
     pub(crate) env: &'a Env,

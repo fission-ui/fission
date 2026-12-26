@@ -166,7 +166,9 @@ pub fn component(input: Component) -> syn::Result<Tokens> {
                     let __component_build_trace=#rt::identity::ComponentBuildTrace::start(#name_string);
                     let __base=#rt::identity::current_id();
                     let __owner=#rt::identity::child_id(__base,#name_string,&__scope_key);
-                    #rt::identity::BuildSession::claim(__owner,#name_string);
+                    if !#rt::identity::BuildSession::try_claim(__owner) {
+                        return #rt::core::internal::rejected_identity(__owner, "Compose key", #name_string);
+                    }
                     #rt::core::build::with_implicit_widget_id(__owner,||{
                         let __mount=#rt::Mount::new(#name_string,__view);
                         #(#local_handles)*
@@ -642,7 +644,7 @@ impl Emitter<'_> {
         };
         Ok(quote!({
             let __key=#key;
-            #rt::identity::with_node(stringify!(#widget),&__key,||{
+            #rt::identity::with_widget_node(stringify!(#widget),&__key,||{
                 let mut __widget:#widget=#base;
                 #(#fields)*
                 #(#events)*

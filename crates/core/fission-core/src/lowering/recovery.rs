@@ -1,7 +1,7 @@
 use super::LoweringContext;
 use crate::Widget;
 use fission_ir::{Op, WidgetId};
-use std::{fmt, io::Write};
+use std::{collections::HashMap, fmt, io::Write};
 
 mod marker;
 
@@ -38,6 +38,36 @@ impl fmt::Display for LoweringError {
 
 impl std::error::Error for LoweringError {}
 
+/// Authoring layers can detect a duplicate before they have a lowering
+/// context. Carry the rejection to the same boundary as an IR collision
+/// without running the duplicate's state, action or portal registrations.
+pub fn rejected_identity(id: WidgetId, kind: &'static str, name: &'static str) -> Widget {
+    #[derive(Debug)]
+    struct Rejected {
+        id: WidgetId,
+        kind: &'static str,
+        name: &'static str,
+    }
+
+    impl crate::authoring::LowerWidget for Rejected {
+        fn widget_id(&self) -> Option<WidgetId> {
+            Some(self.id)
+        }
+
+        fn lower_dyn(&self, cx: &mut LoweringContext<'_>) -> WidgetId {
+            cx.recovery.pending = Some(LoweringError {
+                node_id: self.id,
+                existing_kind: self.kind,
+                incoming_kind: self.name,
+                scope: cx.current_identity_scope(),
+                widget_path: Vec::new(),
+            });
+            self.id
+        }
+    }
+    crate::authoring::custom_widget(format!("{kind}: {name}"), Rejected { id, kind, name })
+}
+
 fn node_kind(op: &Op) -> &'static str {
     match op {
         Op::Layout(_) => "layout",
@@ -55,6 +85,7 @@ pub(super) struct Recovery {
     owners: Vec<Option<WidgetId>>,
     pub(super) pending: Option<LoweringError>,
     markers: Vec<Marker>,
+    diagnostic_slots: HashMap<WidgetId, u32>,
     text_only: bool,
     diagnostic_attached: bool,
 }

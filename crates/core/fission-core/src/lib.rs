@@ -248,8 +248,8 @@ pub mod authoring {
 pub mod internal {
     pub use crate::build_context::BuildCtx;
     pub use crate::lowering::{
-        build_layout_tree, update_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext,
-        LoweringError,
+        build_layout_tree, rejected_identity, update_layout_tree, wrap_zstack_child, IrBuilder,
+        LoweringContext, LoweringError,
     };
 
     /// Mutable access to the IR a context is lowering into.

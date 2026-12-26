@@ -9,6 +9,46 @@ use fission_ir::{CoreIR, Op};
 struct State;
 impl GlobalState for State {}
 
+fission_component! {
+    Queue<State> {}
+    view(_queue, _state, _cx) =>
+        Row(children: [
+            for (key, title) in [("a", "Play"), ("a", "Rejected"), ("b", "Next")] {
+                Tooltip(key: key, text: title, is_visible: true, child: Text(title))
+            },
+        ])
+}
+
+#[test]
+fn repeated_keys_reject_only_the_duplicate_before_registering_its_portal() {
+    let runtime = Runtime::default();
+    let env = Env::default();
+    let mut ctx = BuildCtx::<State>::new();
+    let view = View::new(&State, &runtime.runtime_state, &env, None);
+    let widget: Widget = build::enter(&mut ctx, &view, || Queue::new().into());
+    assert_eq!(ctx.take_portals().len(), 2);
+    let ir = internal::lower_widget_to_ir(&widget);
+    let contains = |title| {
+        ir.nodes
+            .values()
+            .any(|node| node.op.text().as_deref() == Some(title))
+    };
+    assert!(contains("Play") && contains("Next") && !contains("Rejected"));
+    let alerts = ir.nodes.values().filter(|node| {
+        matches!(
+            &node.op, Op::Semantics(s) if s.role == Role::Alert
+        )
+    });
+    assert_eq!(alerts.count(), 1);
+    let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+    internal::lower_widget(&widget, &mut cx);
+    let error = cx.try_into_ir().unwrap_err().to_string();
+    assert!(
+        error.contains("Tooltip") && error.contains("key"),
+        "{error}"
+    );
+}
+
 /// A control needs its own final ID during conversion, for example when it
 /// registers a motion or an overlay, not only after the parent has been built.
 #[derive(Default)]
@@ -32,6 +72,27 @@ fission_component! {
             Text("Custom").id(WidgetId::explicit("custom")),
             Tooltip(id: WidgetId::explicit("explicit"), text: "Hint", is_visible: true, child: Text("Help")),
         ])
+}
+
+#[test]
+fn repeated_component_owners_do_not_run_the_rejected_component() {
+    let runtime = Runtime::default();
+    let env = Env::default();
+    let mut ctx = BuildCtx::<State>::new();
+    let view = View::new(&State, &runtime.runtime_state, &env, None);
+    let widget: Widget = build::enter(&mut ctx, &view, || {
+        fission::compose::BuildSession::run(|| {
+            Row::default()
+                .children(vec![Controls::new().into(), Controls::new().into()])
+                .into()
+        })
+    });
+    assert_eq!(ctx.take_portals().len(), 1);
+    let ir = internal::lower_widget_to_ir(&widget);
+    let children = &ir.nodes[&ir.root.unwrap()].children;
+    assert_eq!(children.len(), 2);
+    assert!(ir.nodes.contains_key(&WidgetId::explicit("custom")));
+    assert!(matches!(&ir.nodes[&children[1]].op, Op::Semantics(s) if s.role == Role::Alert));
 }
 
 #[test]
