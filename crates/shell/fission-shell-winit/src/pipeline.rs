@@ -22,6 +22,7 @@ use fission_shell::{NativeSurfaceFrame, VideoSurfaceFrame};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 use transform_matrix::*;
@@ -29,7 +30,7 @@ use transform_matrix::*;
 use web_time::Instant;
 
 fn render_trace_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("FISSION_RENDER_TRACE").is_ok())
 }
 
@@ -236,8 +237,7 @@ pub struct Pipeline {
     compositor_animation_keys: HashSet<(WidgetId, MotionPropertyId)>,
     runtime_dynamic_nodes: HashSet<WidgetId>,
     runtime_dynamic_subtrees: HashMap<WidgetId, bool>,
-    retained_texture_plans: Vec<CompositorTexturePlan>,
-    texture_plan_revision: u64,
+    retained_texture_plans: OnceLock<Vec<CompositorTexturePlan>>,
     texture_plan_scale: f64,
     retained_texture_root_transform: Option<[f32; 16]>,
     viewport_state: ViewportStateMap,
@@ -279,8 +279,7 @@ impl Pipeline {
             compositor_animation_keys: HashSet::new(),
             runtime_dynamic_nodes: HashSet::new(),
             runtime_dynamic_subtrees: HashMap::new(),
-            retained_texture_plans: Vec::new(),
-            texture_plan_revision: 0,
+            retained_texture_plans: OnceLock::new(),
             texture_plan_scale: 1.0,
             retained_texture_root_transform: None,
             viewport_state: ViewportStateMap::default(),
@@ -386,7 +385,7 @@ impl Pipeline {
             // entries are already removed above, so a later full rebuild cannot
             // reuse stale descendants.
             self.pending_paint_nodes.extend(changed_paint_nodes);
-            self.retained_texture_plans.clear();
+            self.retained_texture_plans.take();
         } else if invalidation.any() {
             self.invalidate_retained_scene();
         }
@@ -583,7 +582,7 @@ impl Pipeline {
                 self.retained_scene = None;
                 self.retained_dynamic_ops = RetainedDynamicOps::default();
                 self.pending_paint_nodes.clear();
-                self.retained_texture_plans.clear();
+                self.retained_texture_plans.take();
                 self.retained_texture_root_transform = None;
             } else if self.retained_scene.is_some() {
                 let patched_node_count = paint_updates.len();
@@ -600,7 +599,7 @@ impl Pipeline {
                     self.retained_scene = None;
                     self.retained_dynamic_ops = RetainedDynamicOps::default();
                     self.pending_paint_nodes.clear();
-                    self.retained_texture_plans.clear();
+                    self.retained_texture_plans.take();
                     self.retained_texture_root_transform = None;
                 }
             }
@@ -664,6 +663,12 @@ impl Pipeline {
             .expect("retained render scene missing before render");
         if scene_replaced {
             self.retained_paint_op_count = count_render_paint_ops(scene);
+            self.retained_texture_plans.take();
+        } else if dynamic_change {
+            // Only patch plans if a consumer requested them for this scene.
+            if let Some(plans) = self.retained_texture_plans.get_mut() {
+                patch_texture_compositor_plans(plans, scene);
+            }
         }
         self.retained_texture_root_transform = scene.roots.first().and_then(|root| match root {
             RenderNode::Layer(layer) => layer.style.transform,
@@ -988,7 +993,7 @@ impl Pipeline {
         self.retained_scene = None;
         self.retained_dynamic_ops = RetainedDynamicOps::default();
         self.pending_paint_nodes.clear();
-        self.retained_texture_plans.clear();
+        self.retained_texture_plans.take();
         self.retained_texture_root_transform = None;
     }
 
@@ -1080,20 +1085,25 @@ impl Pipeline {
         self.retained_scene.as_ref()
     }
 
-    /// Only the opted-in GPU renderer needs localized scenes and texture keys.
-    /// Software and direct Vello frames must not clone or hash these trees.
-    pub fn texture_compositor_plans(&mut self, scale: f64) -> &[CompositorTexturePlan] {
+    /// Returns plans for the prepared scene at the current display scale (1× by
+    /// default). Direct renderers never have to build these localized scenes.
+    pub fn texture_compositor_plans(&self) -> &[CompositorTexturePlan] {
         let Some(scene) = self.retained_scene.as_ref() else {
             return &[];
         };
-        if self.retained_texture_plans.is_empty() || self.texture_plan_scale != scale {
+        self.retained_texture_plans
+            .get_or_init(|| self.build_texture_compositor_plans(scene))
+    }
+
+    pub(crate) fn texture_compositor_plans_at_scale(
+        &mut self,
+        scale: f64,
+    ) -> &[CompositorTexturePlan] {
+        if self.texture_plan_scale != scale {
             self.texture_plan_scale = scale;
-            self.retained_texture_plans = self.build_texture_compositor_plans(scene);
-        } else if self.texture_plan_revision != self.scene_revision {
-            patch_texture_compositor_plans(&mut self.retained_texture_plans, scene);
+            self.retained_texture_plans.take();
         }
-        self.texture_plan_revision = self.scene_revision;
-        &self.retained_texture_plans
+        self.texture_compositor_plans()
     }
 
     pub fn texture_compositor_root_transform(&self) -> Option<[f32; 16]> {

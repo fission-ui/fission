@@ -105,7 +105,7 @@ fn fractional_offsets_snap_only_the_cached_translation_at_the_current_scale() {
                 &Default::default(),
             )
             .unwrap();
-        let viewport = &pipeline.texture_compositor_plans(scale)[0];
+        let viewport = &pipeline.texture_compositor_plans_at_scale(scale)[0];
         let content = &viewport.children[0];
         assert_eq!(content.transform.unwrap()[13], expected);
         assert_eq!(scroll.get_offset(OUTER), offset);

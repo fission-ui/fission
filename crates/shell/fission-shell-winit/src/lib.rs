@@ -3568,7 +3568,7 @@ fn compositor_plans_for_frame(
     if !enabled || !pipeline.native_surfaces.is_empty() {
         return &[];
     }
-    let plans = pipeline.texture_compositor_plans(scale_factor);
+    let plans = pipeline.texture_compositor_plans_at_scale(scale_factor);
     if texture_plans_fit_device_limits(plans, scale_factor, max_texture_dimension_2d, budget_bytes)
     {
         plans

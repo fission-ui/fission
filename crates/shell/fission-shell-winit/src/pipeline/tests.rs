@@ -1005,8 +1005,11 @@ fn nested_dynamic_descendant_becomes_child_texture_plan() {
         )
         .unwrap();
 
-    let plans = pipeline.texture_compositor_plans(1.0);
+    assert!(pipeline.retained_texture_plans.get().is_none());
+    let prepared = &pipeline;
+    let plans = prepared.texture_compositor_plans();
     assert!(!plans.is_empty());
+    assert!(std::ptr::eq(plans, prepared.texture_compositor_plans()));
     assert!(
         plans.iter().any(|plan| !plan.children.is_empty()),
         "expected at least one retained texture plan to extract nested dynamic descendants"
@@ -1102,7 +1105,7 @@ fn resize_preview_keeps_texture_compositor_root_transform() {
         .unwrap();
 
     assert!(pipeline.texture_compositor_root_transform().is_none());
-    assert!(!pipeline.texture_compositor_plans(1.0).is_empty());
+    assert!(!pipeline.texture_compositor_plans().is_empty());
 }
 
 #[test]
