@@ -226,6 +226,42 @@ fn inserting_a_second_child_removes_old_inherited_text_constraints() {
 }
 
 #[test]
+fn prepared_scene_revision_tracks_pixels_not_rebuild_requests() {
+    let mut pipeline = Pipeline::new();
+    let mut engine = LayoutEngine::new();
+    let env = Env::default();
+    let viewport = LayoutRect::new(0.0, 0.0, 320.0, 240.0);
+    let scroll = ScrollStateMap::default();
+    let mut prepare = |color, width| {
+        pipeline.replace_ir(painted_siblings_ir(color, Some(Color::BLUE), width), &env);
+        pipeline
+            .ensure_layout(viewport, &mut engine, &scroll)
+            .unwrap();
+        pipeline
+            .prepare_current(
+                viewport.size,
+                viewport.size,
+                false,
+                &scroll,
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            )
+            .unwrap();
+        pipeline.scene_revision
+    };
+
+    let first = prepare(Color::RED, 40.0);
+    assert_eq!(first, prepare(Color::RED, 40.0));
+    let painted = prepare(Color::GREEN, 40.0);
+    assert_ne!(first, painted);
+    assert_eq!(painted, prepare(Color::GREEN, 40.0));
+    let resized = prepare(Color::GREEN, 55.0);
+    assert_ne!(painted, resized);
+    assert_eq!(resized, prepare(Color::GREEN, 55.0));
+}
+
+#[test]
 fn paint_only_update_patches_the_retained_layer_and_preserves_sibling_cache() {
     let mut pipeline = Pipeline::new();
     let mut layout_engine = LayoutEngine::new();

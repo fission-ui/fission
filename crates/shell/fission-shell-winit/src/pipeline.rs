@@ -194,6 +194,9 @@ pub struct Pipeline {
     pub layout_invariant_violation_count: u32,
     pub layout_full_rebuild_count: u32,
     retained_scene: Option<RenderScene>,
+    // A rebuild can produce identical output, and a scroll can change pixels
+    // without a rebuild. Track changes to the prepared scene, not build ticks.
+    pub(crate) scene_revision: u64,
     retained_dynamic_ops: RetainedDynamicOps,
     pending_paint_nodes: HashSet<WidgetId>,
     layout_input_nodes: Vec<LayoutInputNode>,
@@ -233,6 +236,7 @@ impl Pipeline {
             layout_invariant_violation_count: 0,
             layout_full_rebuild_count: 0,
             retained_scene: None,
+            scene_revision: 0,
             retained_dynamic_ops: RetainedDynamicOps::default(),
             pending_paint_nodes: HashSet::new(),
             layout_input_nodes: Vec::new(),
@@ -509,6 +513,7 @@ impl Pipeline {
         }
         stats.video_surfaces = self.video_surfaces.len();
 
+        let scene_replaced = self.retained_scene.is_none() || !self.pending_paint_nodes.is_empty();
         if self.retained_scene.is_some() && !self.pending_paint_nodes.is_empty() {
             let dirty_nodes = std::mem::take(&mut self.pending_paint_nodes);
             let mut paint_updates = HashMap::with_capacity(dirty_nodes.len());
@@ -607,13 +612,16 @@ impl Pipeline {
             }
         }
 
-        self.patch_retained_scene(
+        let dynamic_change = self.patch_retained_scene(
             render_viewport_size,
             layout_viewport_size,
             resize_preview,
             scroll_map,
             animation_map,
         );
+        if scene_replaced || dynamic_change {
+            self.scene_revision = self.scene_revision.wrapping_add(1);
+        }
         let scene = self
             .retained_scene
             .as_ref()
@@ -958,52 +966,58 @@ impl Pipeline {
         resize_preview: bool,
         scroll_map: &ScrollStateMap,
         animation_map: &MotionStateMap,
-    ) {
+    ) -> bool {
         let Some(scene) = self.retained_scene.as_mut() else {
-            return;
+            return false;
         };
 
-        scene.bounds = LayoutRect::new(
+        let scene_bounds = LayoutRect::new(
             0.0,
             0.0,
             render_viewport_size.width,
             render_viewport_size.height,
         );
-        let scene_bounds = scene.bounds;
+        let mut changed = scene.bounds != scene_bounds;
+        scene.bounds = scene_bounds;
         if let Some(presentation_layer) = layer_mut_at_path(scene, &[0]) {
             presentation_layer.bounds = scene_bounds;
             presentation_layer.style.clip = Some(LayerClip::Rect(scene_bounds));
-            presentation_layer.style.transform = presentation_transform_matrix(
+            let transform = presentation_transform_matrix(
                 render_viewport_size,
                 layout_viewport_size,
                 resize_preview,
             );
+            changed |= presentation_layer.style.transform != transform;
+            presentation_layer.style.transform = transform;
         }
 
         for binding in &self.retained_dynamic_ops.opacity {
             let alpha =
                 resolve_scalar_value(&binding.scalar, animation_map, MotionPropertyId::Opacity);
             if let Some(layer) = layer_mut_at_path(scene, &binding.layer_path) {
+                changed |= layer.style.opacity != alpha;
                 layer.style.opacity = alpha;
             }
         }
 
         for binding in &self.retained_dynamic_ops.transform {
             if let Some(layer) = layer_mut_at_path(scene, &binding.layer_path) {
-                layer.style.transform = compose_dynamic_layer_transform(
+                let transform = compose_dynamic_layer_transform(
                     binding,
                     scroll_map,
                     &self.viewport_state,
                     animation_map,
                 );
+                changed |= layer.style.transform != transform;
+                layer.style.transform = transform;
             }
         }
 
         let Some(ir) = self.prev_ir.as_ref() else {
-            return;
+            return changed;
         };
         let Some(snapshot) = self.last_snapshot.as_ref() else {
-            return;
+            return changed;
         };
         for binding in &self.retained_dynamic_ops.scrollbar {
             let Some(scrollbar) = build_scrollbar_paint(
@@ -1018,9 +1032,11 @@ impl Pipeline {
             if let Some(RenderNode::Paint(list)) =
                 render_node_mut_at_path(scene, &binding.node_path)
             {
+                changed |= *list != scrollbar;
                 *list = scrollbar;
             }
         }
+        changed
     }
 
     pub fn retained_scene(&self) -> Option<&RenderScene> {

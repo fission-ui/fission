@@ -378,7 +378,12 @@ fn retained_scene_patches_secondary_carets_without_relaying_out_text() {
                 .unwrap(),
             0
         );
+        let before = pipeline.scene_revision;
         assert_eq!(prepare(&mut pipeline).paint_misses, 1);
+        assert_ne!(
+            before, pipeline.scene_revision,
+            "caret patch changes pixels"
+        );
 
         let list = pipeline.retained_scene().unwrap().flatten();
         let secondary: Vec<_> = list
@@ -394,6 +399,9 @@ fn retained_scene_patches_secondary_carets_without_relaying_out_text() {
             assert_eq!(secondary[0], &[index]);
         }
         assert!(!pipeline.replace_ir(ir.clone(), &env).any());
+        let after = pipeline.scene_revision;
+        prepare(&mut pipeline);
+        assert_eq!(after, pipeline.scene_revision, "idle rebuild is reusable");
     }
 }
 
@@ -701,6 +709,13 @@ fn custom_embeds_flow_into_native_surfaces() {
         )
         .unwrap();
 
+    #[cfg(not(target_arch = "wasm32"))]
+    assert!(crate::native_raster::RasterKey::for_frame(
+        &pipeline,
+        1.0,
+        crate::theme_background_render_color(&Env::default()),
+    )
+    .is_none());
     assert_eq!(
         pipeline.native_surfaces,
         vec![fission_shell::NativeSurfaceFrame {
@@ -914,6 +929,32 @@ fn dynamic_layer_with_static_contents_gets_content_cache_key() {
 
     assert!(animated_layer.style.cache_key.is_none());
     assert!(animated_layer.style.content_cache_key.is_some());
+
+    // The paint is cached, but the composited pixels depend on the live alpha.
+    let before = pipeline.scene_revision;
+    let mut motion = MotionStateMap::default();
+    motion.values.insert(
+        (WidgetId::explicit("fade-cache"), MotionPropertyId::Opacity),
+        fission_core::MotionValue::Scalar(0.9),
+    );
+    let size = LayoutSize::new(320.0, 240.0);
+    let mut prepare = || {
+        pipeline
+            .prepare_current(
+                size,
+                size,
+                false,
+                &scroll,
+                &motion,
+                &Default::default(),
+                &Default::default(),
+            )
+            .unwrap();
+        pipeline.scene_revision
+    };
+    let faded = prepare();
+    assert_ne!(before, faded);
+    assert_eq!(faded, prepare());
 }
 
 #[test]
@@ -1250,6 +1291,7 @@ fn scroll_only_layers_patch_retained_transforms_after_offset_changes() {
 
     let mut scroll1 = ScrollStateMap::default();
     scroll1.set_offset(scroll, 180.0);
+    let before_scroll = pipeline.scene_revision;
     pipeline
         .prepare_current(
             LayoutSize {
@@ -1268,6 +1310,7 @@ fn scroll_only_layers_patch_retained_transforms_after_offset_changes() {
         )
         .unwrap();
 
+    assert_ne!(before_scroll, pipeline.scene_revision);
     fn find_layer_by_node(
         node: &fission_render::RenderNode,
         node_id: WidgetId,

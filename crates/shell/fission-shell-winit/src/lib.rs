@@ -211,6 +211,8 @@ mod accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod accessibility_adapter;
 use accessibility::AccessibilityBridge;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_raster;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod offscreen;
 mod pipeline;
@@ -714,6 +716,8 @@ struct ActivePlayer {
 struct RenderState<'w> {
     surface: RenderSurface<'w>,
     target_texture_size: (u32, u32),
+    #[cfg(not(target_arch = "wasm32"))]
+    last_raster: Option<native_raster::RasterKey>,
     #[cfg(feature = "scene3d")]
     scene3d_renderer: scene3d_renderer::Scene3DRenderer,
     #[cfg(feature = "scene3d")]
@@ -1015,6 +1019,7 @@ fn create_render_state<'w>(
     Ok(RenderState {
         surface,
         target_texture_size,
+        last_raster: None,
         #[cfg(feature = "scene3d")]
         scene3d_renderer,
         #[cfg(feature = "scene3d")]
@@ -5094,8 +5099,6 @@ where
                 eprintln!("failed to install Web animation-frame scheduler: {error}");
             }
             let mut presented_frames: u64 = 0;
-            #[cfg(not(target_arch = "wasm32"))]
-            let mut software_frame_valid = false;
             let mut next_text_trace_seq: u64 = 0;
             let mut pending_text_traces: VecDeque<PendingTextTrace> = VecDeque::new();
             let mut pending_input_at: Option<Instant> = None;
@@ -8503,7 +8506,15 @@ where
                                         }
                                     }
                                 }
-                                match runtime.tick(dt_ms) {
+                                let tick = runtime.tick(dt_ms);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let timer_only = !invalidations.any()
+                                    && pending_input_at.is_none()
+                                    && tick.as_ref().is_ok_and(|result| {
+                                        result.resource_actions_dispatched > 0
+                                            && result.changed_motions.is_empty()
+                                    });
+                                match tick {
                                     Ok(tick_result) => {
                                         if tick_result.resource_actions_dispatched > 0 {
                                             // Timer reducers aren't owned by the active editor.
@@ -8872,7 +8883,7 @@ where
                                                 render_target_size.1,
                                             );
                                         }
-                                        software_frame_valid = false;
+                                        render_state.last_raster = None;
                                     }
                                 }
 
@@ -10133,7 +10144,20 @@ fission_render_vello::cpu::render_to_rgba8(
                                             }
                                             #[cfg(not(feature = "scene3d"))]
                                             let scene3d_bindings = ExternalTextureBindings::new();
+                                            // Always dispatch timer actions and rebuild. Only
+                                            // the prepared scene can tell us if pixels changed.
+                                            let raster_key = native_raster::RasterKey::for_frame(
+                                                &pipeline,
+                                                scale_factor,
+                                                theme_background_render_color(&env),
+                                            );
+                                            let target_current = raster_key.is_some()
+                                                && render_state.last_raster == raster_key;
+                                            let reuse_timer_raster = timer_only && target_current;
+                                            let raster_started =
+                                                trace_build_phases.then(Instant::now);
                                             match &mut render_state.main_renderer {
+                                                _ if reuse_timer_raster => {}
                                                 MainRenderer::Vello {
                                                     renderer,
                                                     texture_compositor,
@@ -10161,7 +10185,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     .ok()
                                                     .as_deref()
                                                         == Some("1");
-                                                    if !enable_texture_compositor
+                                                    let rendered = if !enable_texture_compositor
                                                         || texture_plans.is_empty()
                                                         || !texture_plans_fit_limits
                                                         || has_active_scroll_offsets
@@ -10195,13 +10219,13 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                     error,
                                                                 )
                                                             })
-                                                            .ok();
+                                                            .is_ok()
                                                     } else {
                                                         let force_full_compositor_redraw =
                                                             invalidations.build
                                                                 || invalidations.layout
                                                                 || invalidations.paint;
-                                                        let _compositor_stats = texture_compositor
+                                                        texture_compositor
                                                         .render_layers(
                                                             &device_handle.device,
                                                             &device_handle.queue,
@@ -10224,19 +10248,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                 error,
                                                             )
                                                         })
-                                                        .ok();
-                                                    }
+                                                        .is_ok()
+                                                    };
+                                                    render_state.last_raster =
+                                                        if rendered { raster_key } else { None };
                                                 }
                                                 MainRenderer::Software { cpu_renderer } => {
-                                                    let has_dynamic_surfaces = stats.video_surfaces
-                                                        > 0
-                                                        || !pipeline.web_surfaces.is_empty()
-                                                        || !pipeline.native_surfaces.is_empty();
                                                     if crate::pipeline::software_frame_needs_raster(
-                                                        software_frame_valid,
+                                                        target_current,
                                                         invalidations,
                                                         stats.paint_misses,
-                                                        has_dynamic_surfaces,
+                                                        raster_key.is_none(),
                                                     ) {
                                                         let retained_scene = pipeline
                                                         .retained_scene()
@@ -10335,7 +10357,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                             .elapsed()
                                                             .as_secs_f64()
                                                             * 1000.0;
-                                                        software_frame_valid = true;
+                                                        render_state.last_raster = raster_key;
                                                     }
                                                 }
                                             }
@@ -10475,6 +10497,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                                 },
                                             );
                                             if trace_build_phases {
+                                                let raster_ms =
+                                                    raster_started.map_or(0.0, |start| {
+                                                        surface_blit_started
+                                                            .duration_since(start)
+                                                            .as_secs_f64()
+                                                            * 1000.0
+                                                    });
+                                                eprintln!(
+                                                    "[fission-perf] native_raster frame={presented_frames} timer_only={timer_only} reused={reuse_timer_raster} scene={} raster_ms={raster_ms:.3} acquire_ms={surface_acquire_ms:.3} blit_ms={surface_blit_ms:.3} submit_ms={surface_submit_ms:.3} present_ms={surface_present_ms:.3} screenshot_ms={screenshot_ms:.3}",
+                                                    pipeline.scene_revision,
+                                                );
                                                 eprintln!(
                                                     "[fission-perf] frame_stages frame={presented_frames} rebuilt={rebuilt} update_ms={update_ms:.3} build_ms={build_ms:.3} layout_ms={layout_ms:.3} layout_updates={layout_updates} post_layout_ms={post_layout_ms:.3} accessibility_ms={accessibility_update_ms:.3} prepare_ms={prepare_ms:.3} render_present_ms={:.3} total_ms={:.3}",
                                                     render_started.elapsed().as_secs_f64() * 1000.0,
