@@ -563,7 +563,6 @@ struct ButtonStyleResolved {
     inset_shadows: Vec<BoxShadow>,
     stroke: Option<Stroke>,
     focus_ring: Option<Stroke>,
-    layout_border_width: f32,
     font_size: f32,
     font_weight: u16,
     line_height: Option<f32>,
@@ -922,6 +921,91 @@ impl Button {
         if let Some(overridden_stroke) = style_override.and_then(|style| style.border.clone()) {
             stroke = Some(overridden_stroke);
         }
+
+        ButtonStyleResolved {
+            background_fill: self
+                .background_fill
+                .clone()
+                .or_else(|| style_override.and_then(|style| style.background_fill.clone()))
+                .or_else(|| component_style.background.clone()),
+            text_color: self
+                .text_color
+                .or_else(|| style_override.and_then(|style| style.text_color))
+                .unwrap_or(component_style.text_color.unwrap_or(tokens.primary)),
+            width: style_override
+                .and_then(|style| style.width)
+                .or(component_style.width),
+            max_width: style_override
+                .and_then(|style| style.max_width)
+                .or(component_style.max_width),
+            padding: style_override
+                .and_then(|style| style.padding)
+                .unwrap_or_else(|| {
+                    component_style.padding_box(
+                        default_style.padding_horizontal,
+                        default_style.padding_vertical,
+                    )
+                }),
+            height: style_override
+                .and_then(|style| style.height)
+                .or(component_style.height)
+                .unwrap_or(default_style.height),
+            min_height: style_override
+                .and_then(|style| style.min_height)
+                .or(component_style.min_height),
+            corner_radius: style_override
+                .and_then(|style| style.corner_radius)
+                .or(component_style.radius)
+                .unwrap_or(default_style.radius),
+            outer_shadows,
+            inset_shadows,
+            stroke,
+            focus_ring,
+            font_size: style_override
+                .and_then(|style| style.font_size)
+                .or(component_style.font_size)
+                .unwrap_or(default_style.text_size),
+            font_weight: style_override
+                .and_then(|style| style.font_weight)
+                .or(component_style.font_weight)
+                .unwrap_or(default_style.font_weight),
+            line_height: style_override
+                .and_then(|style| style.line_height)
+                .or(component_style.line_height),
+            letter_spacing: style_override
+                .and_then(|style| style.letter_spacing)
+                .or(component_style.letter_spacing),
+            gap: style_override
+                .and_then(|style| style.gap)
+                .or(component_style.gap)
+                .unwrap_or(6.0),
+            icon_size: style_override
+                .and_then(|style| style.icon_size)
+                .or(component_style.icon_size)
+                .unwrap_or(default_style.icon_size),
+            opacity: style_override
+                .and_then(|style| style.opacity)
+                .or(component_style.opacity)
+                .filter(|opacity| opacity.is_finite())
+                .unwrap_or(if is_disabled { 0.5 } else { 1.0 })
+                .clamp(0.0, 1.0),
+            translate_y: style_override
+                .and_then(|style| style.translate_y)
+                .or(component_style.translate_y)
+                .filter(|offset| offset.is_finite())
+                .unwrap_or(0.0),
+        }
+    }
+
+    // This measurement is independent of the current pointer/focus state.
+    // Only layout needs it; resolving it inside each motion state would scan
+    // the entire recipe again for every candidate in both build and lowering.
+    fn layout_border_width(&self, env: &Env) -> f32 {
+        let default_style = &env.theme.components.button;
+        let hierarchy = self.variant.hierarchy();
+        let style_override = self.style.as_ref();
+        let replaces_component_recipe =
+            style_override.is_some_and(|style| style.replace_component_recipe);
         let mut layout_border_width = style_override
             .and_then(|style| style.border.as_ref())
             .map(|stroke| stroke.width)
@@ -975,82 +1059,7 @@ impl Button {
                 layout_border_width = layout_border_width.max(width);
             }
         }
-        layout_border_width = layout_border_width.max(0.0);
-
-        ButtonStyleResolved {
-            background_fill: self
-                .background_fill
-                .clone()
-                .or_else(|| style_override.and_then(|style| style.background_fill.clone()))
-                .or_else(|| component_style.background.clone()),
-            text_color: self
-                .text_color
-                .or_else(|| style_override.and_then(|style| style.text_color))
-                .unwrap_or(component_style.text_color.unwrap_or(tokens.primary)),
-            width: style_override
-                .and_then(|style| style.width)
-                .or(component_style.width),
-            max_width: style_override
-                .and_then(|style| style.max_width)
-                .or(component_style.max_width),
-            padding: style_override
-                .and_then(|style| style.padding)
-                .unwrap_or_else(|| {
-                    component_style.padding_box(
-                        default_style.padding_horizontal,
-                        default_style.padding_vertical,
-                    )
-                }),
-            height: style_override
-                .and_then(|style| style.height)
-                .or(component_style.height)
-                .unwrap_or(default_style.height),
-            min_height: style_override
-                .and_then(|style| style.min_height)
-                .or(component_style.min_height),
-            corner_radius: style_override
-                .and_then(|style| style.corner_radius)
-                .or(component_style.radius)
-                .unwrap_or(default_style.radius),
-            outer_shadows,
-            inset_shadows,
-            stroke,
-            focus_ring,
-            layout_border_width,
-            font_size: style_override
-                .and_then(|style| style.font_size)
-                .or(component_style.font_size)
-                .unwrap_or(default_style.text_size),
-            font_weight: style_override
-                .and_then(|style| style.font_weight)
-                .or(component_style.font_weight)
-                .unwrap_or(default_style.font_weight),
-            line_height: style_override
-                .and_then(|style| style.line_height)
-                .or(component_style.line_height),
-            letter_spacing: style_override
-                .and_then(|style| style.letter_spacing)
-                .or(component_style.letter_spacing),
-            gap: style_override
-                .and_then(|style| style.gap)
-                .or(component_style.gap)
-                .unwrap_or(6.0),
-            icon_size: style_override
-                .and_then(|style| style.icon_size)
-                .or(component_style.icon_size)
-                .unwrap_or(default_style.icon_size),
-            opacity: style_override
-                .and_then(|style| style.opacity)
-                .or(component_style.opacity)
-                .filter(|opacity| opacity.is_finite())
-                .unwrap_or(if is_disabled { 0.5 } else { 1.0 })
-                .clamp(0.0, 1.0),
-            translate_y: style_override
-                .and_then(|style| style.translate_y)
-                .or(component_style.translate_y)
-                .filter(|offset| offset.is_finite())
-                .unwrap_or(0.0),
-        }
+        layout_border_width.max(0.0)
     }
 
     fn interaction_styles(&self, env: &Env) -> ButtonStateValues<ButtonStyleResolved> {
@@ -1632,7 +1641,7 @@ impl Lower for Button {
             && self.height.is_none();
         let layout_padding = self.padding.unwrap_or_else(|| {
             let [start, end, top, bottom] = resolved_style.padding;
-            let border = resolved_style.layout_border_width;
+            let border = self.layout_border_width(cx.env);
             let (left, right) = match cx.env.layout_direction {
                 _ if square => (0.0, 0.0),
                 fission_ir::LayoutDirection::LeftToRight => (start, end),
