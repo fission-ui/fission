@@ -322,7 +322,20 @@ jobs:
       # The structural audit now runs once in the native regression suite.
 
   android:
-    name: Android package smoke
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android package smoke
+            target: aarch64-linux-android
+            api: 0
+          - name: Android TextInput (API 24)
+            target: x86_64-linux-android
+            api: 24
+          - name: Android TextInput (API 35)
+            target: x86_64-linux-android
+            api: 35
     if: >-
       github.event_name != 'pull_request' ||
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.pull_request.author_association)
@@ -342,7 +355,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.target }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -352,7 +365,7 @@ jobs:
           packages: ''
 
       - name: Install Linux native build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config acl
 
       - name: Set up Gradle
         run: |
@@ -371,12 +384,15 @@ jobs:
             "ndk;${ANDROID_NDK_VERSION}"
 
       - name: Diagnose Android toolchain
+        if: matrix.api == 0
         run: cargo run -p cargo-fission --bin fission -- doctor android --project-dir tests/apps/mobile-smoke --strict
 
       - name: Enable Android filesystem capability smoke coverage
+        if: matrix.api == 0
         run: cargo run --locked -p cargo-fission --bin fission -- add-capability filesystem --project-dir tests/apps/mobile-smoke
 
       - name: Check mobile-smoke for Android
+        if: matrix.api == 0
         run: |
           export ANDROID_NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
           export ANDROID_TOOLCHAIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -389,10 +405,43 @@ jobs:
           cargo check -p fission --target aarch64-linux-android --no-default-features --features android,game,scene2d,scene3d
 
       - name: Package mobile-smoke APK
+        if: matrix.api == 0
         run: |
           export ANDROID_NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
           ./platforms/android/package-apk.sh
         working-directory: tests/apps/mobile-smoke
+
+      - name: Exercise GameActivity text input in an emulator
+        if: matrix.api != 0
+        timeout-minutes: 35
+        working-directory: tests/apps/mobile-smoke
+        env:
+          ANDROID_SYSTEM_IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+          ANDROID_TARGET_TRIPLE: ${{ matrix.target }}
+          ANDROID_EMULATOR_HEADLESS: '1'
+          FISSION_ANDROID_ABI: x86_64
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          export ANDROID_AVDMANAGER="$(command -v avdmanager)"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sdkmanager "$ANDROID_SYSTEM_IMAGE"
+          ./platforms/android/test-emulator.sh
+          serial=$(adb -e get-serialno)
+          [[ "$serial" == emulator-* ]]
+          adb -s "$serial" shell setprop debug.checkjni 1
+          adb -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" shell wm dismiss-keyguard || adb -s "$serial" shell input keyevent 82
+          bash platforms/android/test-text-input.sh "$serial"
+
+      - name: Report emulator startup or input failures
+        if: failure() && matrix.api != 0
+        working-directory: tests/apps/mobile-smoke
+        run: |
+          tail -50 platforms/android/build/emulator.log || true
+          adb -e logcat -d | grep -E 'AndroidRuntime|FATAL|JNI DETECTED|Fission Android text|panicked at|Fatal signal|[Tt]extInputProbe' | tail -100 || true
 
   ios:
     name: iOS simulator and device compile
