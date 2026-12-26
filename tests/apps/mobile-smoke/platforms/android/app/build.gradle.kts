@@ -17,6 +17,7 @@ android {
 
     defaultConfig {
         applicationId = "ai.worka.fission.mobile.smoke"
+        testInstrumentationRunner = "rs.fission.runtime.TextInputProbe"
         minSdk = (System.getenv("ANDROID_MIN_API_LEVEL") ?: "24").toInt()
         targetSdk = (System.getenv("ANDROID_TARGET_API_LEVEL") ?: "35").toInt()
         versionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInt()

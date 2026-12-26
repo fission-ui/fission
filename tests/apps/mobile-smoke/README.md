@@ -66,6 +66,29 @@ Read [`src/lib.rs`](src/lib.rs) first. Both shells dispatch `StartProbe` with
 of the bundled PNG. Only the successful callback reveals the image probe and
 logo. No animation, timer or input should be needed to get there.
 
+## Exercise Android's keyboard connection
+
+Use an unlocked emulator with a system keyboard, `adb` and Gradle on your PATH.
+The first command builds and starts the smoke app. The second installs a test
+APK and restarts **only the smoke app** under instrumentation. Substitute your
+emulator serial from `adb devices`; the test will not accept a phone serial.
+
+```bash
+ANDROID_SYSTEM_IMAGE='system-images;android-35;google_apis;x86_64' \
+  ./tests/apps/mobile-smoke/platforms/android/test-emulator.sh
+bash tests/apps/mobile-smoke/platforms/android/test-text-input.sh emulator-5554
+```
+
+CI checks API 24 (before autofill), API 28 (autofill and a screen offset) and
+API 35 (full view transform and the embedded accessibility delegate). On API
+24–28 the host view remains available, but the embedded AccessKit delegate
+needs APIs that aren't public until API 29. LiveTest taps the field
+and reads the resulting widget state. The edits themselves go through the
+GameActivity surface's Android `InputConnection`: composition, emoji, a UTF-16
+selection, a second edit after refocusing and deletion. The counter must still
+respond on each blur. This tests the Android bridge, not a particular vendor's
+keyboard or an autofill provider.
+
 ## Check Android after an accessibility service disconnects
 
 Run `platforms/android/test-emulator.sh` first. Leave the counter and **Tap**

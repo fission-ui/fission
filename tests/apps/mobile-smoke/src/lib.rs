@@ -105,6 +105,7 @@ fission_component! {
                                         child: TextInput(
                                             id: Some(WidgetId::explicit("mobile-smoke.label")),
                                             semantics_identifier: "mobile-smoke.label".to_string(),
+                                            autofill_hints: vec!["name".to_string()],
                                             bind: state.label,
                                         ),
                                     ),

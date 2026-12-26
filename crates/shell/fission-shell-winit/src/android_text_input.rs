@@ -1,159 +1,144 @@
-//! Android host services that are not exposed by android-activity's text API.
+//! Android-only state shared between the Winit thread and the Java UI thread.
 
-use jni::objects::{JObject, JString, JValue};
-use jni::sys::jobject;
-use jni::{JNIEnv, JavaVM};
-use std::sync::{Arc, OnceLock};
-use winit::platform::android::activity::AndroidApp;
+use fission_render::LayoutRect;
+use winit::event::ImeTextState;
 
-#[derive(Clone)]
-struct AndroidTextHost {
-    vm: Arc<JavaVM>,
-    activity: usize,
-}
+#[cfg(target_os = "android")]
+mod host;
+#[cfg(target_os = "android")]
+pub(super) use host::AndroidTextHost;
 
-static HOST: OnceLock<AndroidTextHost> = OnceLock::new();
+/// GameTextInput restarts the IME when the application sets its state. Don't
+/// echo an accepted platform edit or resubmit the same state on every layout.
+#[derive(Default)]
+pub(super) struct EditingState(Option<ImeTextState>);
 
-pub(crate) fn install(app: &AndroidApp) {
-    let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
-        eprintln!("Fission could not attach Android text services to the Java VM");
-        return;
-    };
-    let _ = HOST.set(AndroidTextHost {
-        vm: Arc::new(vm),
-        activity: app.activity_as_ptr() as usize,
-    });
-}
+impl EditingState {
+    pub(super) fn observe(&mut self, value: &ImeTextState) {
+        self.0 = Some(value.clone());
+    }
 
-pub(crate) fn update_cursor_area(rect: fission_render::LayoutRect, scale_factor: f32) {
-    let Some(host) = HOST.get() else { return };
-    let _ = host.with_env(|env, activity| {
-        let view = content_view(env, activity)?;
-        let service_name = env.new_string("input_method")?;
-        let manager = env
-            .call_method(
-                activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
-                &[JValue::Object(&JObject::from(service_name))],
-            )?
-            .l()?;
-        if manager.is_null() {
-            return Ok(());
+    pub(super) fn should_publish(&mut self, value: &ImeTextState) -> bool {
+        if self.0.as_ref() == Some(value) {
+            return false;
         }
+        self.observe(value);
+        true
+    }
 
-        let builder = env.new_object(
-            "android/view/inputmethod/CursorAnchorInfo$Builder",
-            "()V",
-            &[],
-        )?;
-        env.call_method(
-            &builder,
-            "setInsertionMarkerLocation",
-            "(FFFFI)Landroid/view/inputmethod/CursorAnchorInfo$Builder;",
-            &[
-                JValue::Float(rect.x() * scale_factor),
-                JValue::Float((rect.y() + rect.height()) * scale_factor),
-                JValue::Float(rect.y() * scale_factor),
-                JValue::Float((rect.y() + rect.height()) * scale_factor),
-                JValue::Int(1),
-            ],
-        )?;
-        let anchor = env
-            .call_method(
-                builder,
-                "build",
-                "()Landroid/view/inputmethod/CursorAnchorInfo;",
-                &[],
-            )?
-            .l()?;
-        env.call_method(
-            manager,
-            "updateCursorAnchorInfo",
-            "(Landroid/view/View;Landroid/view/inputmethod/CursorAnchorInfo;)V",
-            &[JValue::Object(&view), JValue::Object(&anchor)],
-        )?;
-        Ok(())
-    });
-}
-
-pub(crate) fn configure_autofill(hints: &[String]) {
-    let Some(host) = HOST.get() else { return };
-    let _ = host.with_env(|env, activity| {
-        let view = content_view(env, activity)?;
-        if hints.is_empty() {
-            env.call_method(
-                &view,
-                "setAutofillHints",
-                "([Ljava/lang/String;)V",
-                &[JValue::Object(&JObject::null())],
-            )?;
-            return Ok(());
-        }
-        let string_class = env.find_class("java/lang/String")?;
-        let array = env.new_object_array(hints.len() as i32, string_class, JObject::null())?;
-        for (index, hint) in hints.iter().enumerate() {
-            let hint = env.new_string(hint)?;
-            env.set_object_array_element(&array, index as i32, JString::from(hint))?;
-        }
-        let array_object = JObject::from(array);
-        env.call_method(
-            &view,
-            "setAutofillHints",
-            "([Ljava/lang/String;)V",
-            &[JValue::Object(&array_object)],
-        )?;
-        env.call_method(&view, "setImportantForAutofill", "(I)V", &[JValue::Int(1)])?;
-        Ok(())
-    });
-}
-
-fn content_view<'local>(
-    env: &mut JNIEnv<'local>,
-    activity: &JObject<'_>,
-) -> jni::errors::Result<JObject<'local>> {
-    let window = env
-        .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?
-        .l()?;
-    let decor = env
-        .call_method(window, "getDecorView", "()Landroid/view/View;", &[])?
-        .l()?;
-    let content = env
-        .call_method(
-            decor,
-            "findViewById",
-            "(I)Landroid/view/View;",
-            &[JValue::Int(0x0102_0002)],
-        )?
-        .l()?;
-    let child = env
-        .call_method(
-            &content,
-            "getChildAt",
-            "(I)Landroid/view/View;",
-            &[JValue::Int(0)],
-        )?
-        .l()?;
-    if child.is_null() {
-        Ok(content)
-    } else {
-        Ok(child)
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
     }
 }
 
-impl AndroidTextHost {
-    fn with_env<R>(
-        &self,
-        operation: impl for<'local> FnOnce(
-            &mut JNIEnv<'local>,
-            &JObject<'static>,
-        ) -> jni::errors::Result<R>,
-    ) -> Result<R, String> {
-        let mut env = self
-            .vm
-            .attach_current_thread()
-            .map_err(|error| error.to_string())?;
-        let activity = unsafe { JObject::from_raw(self.activity as jobject) };
-        operation(&mut env, &activity).map_err(|error| error.to_string())
+/// Coordinates in physical pixels local to the GameActivity surface.
+/// The Java view's matrix supplies the separate local-to-screen transform.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Marker {
+    horizontal: f32,
+    top: f32,
+    bottom: f32,
+}
+
+impl Marker {
+    fn new(rect: LayoutRect, scale: f32) -> Option<Self> {
+        let horizontal = rect.x() * scale;
+        let top = rect.y() * scale;
+        let bottom = (rect.y() + rect.height()) * scale;
+        (scale > 0.0
+            && horizontal.is_finite()
+            && top.is_finite()
+            && bottom.is_finite()
+            && bottom > top)
+            .then_some(Self {
+                horizontal,
+                top,
+                bottom,
+            })
+    }
+}
+
+/// One queued Java callback per burst. Some(empty) explicitly clears autofill;
+/// None leaves the current configuration alone.
+#[derive(Default)]
+struct Pending {
+    hints: Option<Vec<String>>,
+    marker: Option<Marker>,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.hints.is_none() && self.marker.is_none()
+    }
+
+    fn configure(&mut self, hints: &[String], allowed: bool) {
+        if !allowed {
+            self.marker = None;
+        }
+        self.hints = Some(if allowed { hints.to_vec() } else { Vec::new() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_is_view_local_and_scaled_exactly_once() {
+        let rect = LayoutRect::new(12.5, 6.0, 2.0, 18.0);
+        assert_eq!(
+            Marker::new(rect, 2.5),
+            Some(Marker {
+                horizontal: 31.25,
+                top: 15.0,
+                bottom: 60.0
+            })
+        );
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(Marker::new(rect, scale).is_none());
+        }
+        for height in [-1.0, 0.0, f32::NAN] {
+            assert!(Marker::new(LayoutRect::new(0.0, 2.0, 2.0, height), 2.0).is_none());
+        }
+    }
+
+    #[test]
+    fn blur_cancels_the_queued_marker_but_still_clears_the_previous_hint() {
+        let mut pending = Pending::default();
+        assert!(pending.is_empty());
+        pending.configure(&["name".into()], true);
+        pending.marker = Marker::new(LayoutRect::new(10.0, 20.0, 2.0, 18.0), 2.0);
+        assert!(pending.marker.is_some());
+        pending.configure(&["name".into()], false);
+        assert!(!pending.is_empty());
+        assert_eq!(pending.hints, Some(Vec::new()));
+        assert_eq!(pending.marker, None);
+        let _ = std::mem::take(&mut pending);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn keyboard_state_is_not_echoed_and_app_corrections_are_not_lost() {
+        let mut editing = EditingState::default();
+        let mut value = ImeTextState {
+            text: "a💚".to_string(),
+            selection_start: 3,
+            selection_end: 3,
+            composing: Some((1, 3)),
+        };
+        editing.observe(&value);
+        assert!(!editing.should_publish(&value));
+        value.composing = None;
+        assert!(editing.should_publish(&value));
+        value.selection_end = 1;
+        assert!(editing.should_publish(&value));
+        value.text = "A💚".to_string();
+        assert!(editing.should_publish(&value));
+        assert!(!editing.should_publish(&value));
+        editing.clear();
+        assert!(
+            editing.should_publish(&value),
+            "a new editor needs its initial value"
+        );
     }
 }
