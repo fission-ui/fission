@@ -334,6 +334,9 @@ jobs:
           - name: Android TextInput (API 24)
             target: x86_64-linux-android
             api: 24
+          - name: Android TextInput (API 28)
+            target: x86_64-linux-android
+            api: 28
           - name: Android TextInput (API 35)
             target: x86_64-linux-android
             api: 35
@@ -441,8 +444,11 @@ jobs:
         if: failure() && matrix.api != 0
         working-directory: tests/apps/mobile-smoke
         run: |
-          tail -50 platforms/android/build/emulator.log || true
-          adb -e logcat -d | grep -E 'AndroidRuntime|FATAL|JNI DETECTED|Fission Android text|panicked at|Fatal signal|[Tt]extInputProbe' | tail -100 || true
+          grep -E '^(WARNING|ERROR|PANIC)' platforms/android/build/emulator.log | tail -15 || true
+          adb -e shell logcat -d -b crash -b main -v threadtime -s \
+            RustStdoutStderr:I TextInputProbe:E AndroidRuntime:E DEBUG:F libc:F art:F \
+            | grep -E -A3 'AndroidRuntime|FATAL|JNI DETECTED|Fission Android text|panicked at|Fatal signal|[Tt]extInputProbe|Abort message' \
+            | tail -100 || true
 
   ios:
     name: iOS simulator and device compile

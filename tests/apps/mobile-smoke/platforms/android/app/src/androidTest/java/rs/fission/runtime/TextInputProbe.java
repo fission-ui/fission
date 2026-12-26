@@ -97,6 +97,9 @@ public final class TextInputProbe extends Instrumentation {
             if (onUi(() -> {
                 View view = activity.getCurrentFocus();
                 if (!(view instanceof SurfaceView) || (connection() != null) != enabled) return false;
+                if (Build.VERSION.SDK_INT >= 29 && view.getAccessibilityDelegate() == null) {
+                    return false;
+                }
                 if (Build.VERSION.SDK_INT < 26) return true;
                 // This is the view served by the keyboard, not its FrameLayout parent.
                 String[] hints = view.getAutofillHints();
@@ -109,6 +112,6 @@ public final class TextInputProbe extends Instrumentation {
             })) return;
             SystemClock.sleep(100);
         } while (SystemClock.elapsedRealtime() < deadline);
-        throw new AssertionError("Input connection and autofill did not switch to enabled=" + enabled);
+        throw new AssertionError("Input connection, accessibility delegate or autofill mismatch; enabled=" + enabled);
     }
 }

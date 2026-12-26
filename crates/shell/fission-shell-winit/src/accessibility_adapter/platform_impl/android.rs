@@ -12,7 +12,7 @@ use winit::{
 };
 
 pub struct Adapter {
-    adapter: InjectingAdapter,
+    adapter: Option<InjectingAdapter>,
 }
 
 impl Adapter {
@@ -23,6 +23,14 @@ impl Adapter {
         action_handler: impl 'static + ActionHandler + Send,
         _deactivation_handler: impl 'static + DeactivationHandler,
     ) -> Self {
+        // The embedded delegate needs InMemoryDexClassLoader (26) and calls
+        // View.getAccessibilityDelegate (29) from a non-unwinding JNI callback.
+        // AccessKit unwraps both lookups; deferring activation does not help.
+        let sdk = android_activity::AndroidApp::sdk_version();
+        if sdk < 29 {
+            eprintln!("Fission: embedded AccessKit requires Android API 29; using the native host view on API {sdk}");
+            return Self { adapter: None };
+        }
         let app = event_loop.android_app();
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) }.unwrap();
         let mut env = vm.get_env().unwrap();
@@ -37,11 +45,15 @@ impl Adapter {
             .l()
             .unwrap();
         let adapter = InjectingAdapter::new(&mut env, &view, activation_handler, action_handler);
-        Self { adapter }
+        Self {
+            adapter: Some(adapter),
+        }
     }
 
     pub fn update_if_active(&mut self, updater: impl FnOnce() -> TreeUpdate) {
-        self.adapter.update_if_active(updater);
+        if let Some(adapter) = &mut self.adapter {
+            adapter.update_if_active(updater);
+        }
     }
 
     pub fn process_event(&mut self, _window: &Window, _event: &WindowEvent) {}

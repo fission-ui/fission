@@ -79,7 +79,10 @@ ANDROID_SYSTEM_IMAGE='system-images;android-35;google_apis;x86_64' \
 bash tests/apps/mobile-smoke/platforms/android/test-text-input.sh emulator-5554
 ```
 
-CI checks both API 24 (before autofill) and API 35. LiveTest taps the field
+CI checks API 24 (before autofill), API 28 (autofill and a screen offset) and
+API 35 (full view transform and the embedded accessibility delegate). On API
+24–28 the host view remains available, but the embedded AccessKit delegate
+needs APIs that aren't public until API 29. LiveTest taps the field
 and reads the resulting widget state. The edits themselves go through the
 GameActivity surface's Android `InputConnection`: composition, emoji, a UTF-16
 selection, a second edit after refocusing and deletion. The counter must still
