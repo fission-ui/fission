@@ -33,11 +33,11 @@ pub(crate) fn card() -> Vec<Widget> {
 }
 
 fission_component! {
-    CardDemo<GalleryState> |_demo, _state, cx| {
+    CardDemo<GalleryState>
+    |_demo, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-    Container(
+    } => Container(
         CardLayout::new()
             .header(
                 CardHeader::new(CardTitle::new("Messages synced"))
@@ -69,12 +69,12 @@ fission_component! {
                 .into(),
             ])),
     )
-    .max_width_length(Length::points(CARD_MAX_WIDTH))
+        .max_width_length(Length::points(CARD_MAX_WIDTH))
 }
 
 fission_component! {
-    CardOptionsButton<()> |_button, _state, _cx| {} =>
-    Button(
+    CardOptionsButton<()>
+    |_button, _state, _cx| {} => Button(
         variant: ButtonVariant::Ghost,
         icon_content: ButtonIconContent::new(
             Icon::svg(fission::icons::material::navigation::more_horiz::regular()),
@@ -88,20 +88,28 @@ pub(crate) fn accordion() -> Vec<Widget> {
 }
 
 fission_component! {
-    AccordionDemo<GalleryState> |_demo, state, cx| {} =>
-    Accordion(
+    AccordionDemo<GalleryState>
+    |_demo, state, cx| {} => Accordion(
         items: vec![
             AccordionItem {
                 title: "Section 1".into(),
                 content: Text::new("Content of section 1").into(),
                 is_expanded: state.accordion_open == 0,
-                on_toggle: Some(with_reducer!(cx.build, ToggleAccordion(0), toggle_accordion)),
+                on_toggle: Some(with_reducer!(
+                    cx.build,
+                    ToggleAccordion(0),
+                    toggle_accordion
+                )),
             },
             AccordionItem {
                 title: "Section 2".into(),
                 content: Text::new("Content of section 2").into(),
                 is_expanded: state.accordion_open == 1,
-                on_toggle: Some(with_reducer!(cx.build, ToggleAccordion(1), toggle_accordion)),
+                on_toggle: Some(with_reducer!(
+                    cx.build,
+                    ToggleAccordion(1),
+                    toggle_accordion
+                )),
             },
         ],
         motion: None,
@@ -113,8 +121,8 @@ pub(crate) fn stepper() -> Vec<Widget> {
 }
 
 fission_component! {
-    StepperDemo<()> |_demo, _state, _cx| {} =>
-    Stepper(
+    StepperDemo<()>
+    |_demo, _state, _cx| {} => Stepper(
         steps: vec![
             "Import".into(),
             "Configure".into(),
@@ -130,8 +138,8 @@ pub(crate) fn timeline() -> Vec<Widget> {
 }
 
 fission_component! {
-    TimelineDemo<()> |_demo, _state, _cx| {} =>
-    Timeline(
+    TimelineDemo<()>
+    |_demo, _state, _cx| {} => Timeline(
         items: vec![
             TimelineItem {
                 title: "Created".into(),
@@ -157,8 +165,8 @@ pub(crate) fn tree_view() -> Vec<Widget> {
 }
 
 fission_component! {
-    TreeViewDemo<GalleryState> |_demo, state, cx| {} =>
-    TreeView(
+    TreeViewDemo<GalleryState>
+    |_demo, state, cx| {} => TreeView(
         items: vec![TreeItem {
             id: "src".into(),
             label: "src/".into(),

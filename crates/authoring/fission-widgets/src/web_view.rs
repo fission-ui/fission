@@ -1,9 +1,12 @@
+use crate::motion_support::{slot_id, SLOT_SURFACE};
 use fission_core::authoring::{IrBuilder, LowerWidget, LoweringContext};
 use fission_core::ui::SemanticsRegion;
 use fission_core::{Widget, WidgetId};
 use fission_ir::Role;
 use fission_ir::{EmbedKind, LayoutOp, Op};
 use serde::{Deserialize, Serialize};
+
+const IMPLICIT_WEB_VIEW_ID_SALT: u32 = 0x5745_4256;
 
 /// Embeds a web document inside a graphical Fission application.
 ///
@@ -48,11 +51,16 @@ impl WebView {
 }
 
 impl From<WebView> for Widget {
-    fn from(component: WebView) -> Self {
+    fn from(mut component: WebView) -> Self {
         let (ctx, _) = fission_core::build::current::<()>();
-        let mut component = component;
-        if let Some(id) = fission_core::build::current_widget_id() {
-            component.id = id;
+        // A Compose scope identifies the wrapper, not the native browser
+        // registered by WebView::new. Allocate only for the default sentinel.
+        if component.id.as_u128() == 0 {
+            if let Some(id) =
+                fission_core::build::next_implicit_widget_id(IMPLICIT_WEB_VIEW_ID_SALT)
+            {
+                component.id = id;
+            }
         }
         let this = &component;
 
@@ -74,6 +82,7 @@ impl From<WebView> for Widget {
                 height: this.height,
             },
         ))
+        .id(this.id)
         .role(Role::Group)
         .label(this.label.clone().unwrap_or_else(|| this.url.clone()))
         .into()
@@ -90,7 +99,9 @@ struct WebViewLowerer {
 
 impl LowerWidget for WebViewLowerer {
     fn lower_dyn(&self, cx: &mut LoweringContext) -> WidgetId {
-        let id = cx.widget_node_id(self.id);
+        // The semantics wrapper can already own the public ID. Only the IR
+        // node needs a distinct slot; the host still addresses the original ID.
+        let id = cx.widget_node_id(slot_id(self.id, SLOT_SURFACE));
 
         let builder = IrBuilder::new(
             id,

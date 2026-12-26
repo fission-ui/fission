@@ -5,10 +5,12 @@ use crate::motion_support::{
 use crate::FlyoutOptions;
 use fission_core::motion::{MotionTrack, Presence};
 use fission_core::op::Color;
-use fission_core::ui::{Container, SemanticsRegion, Widget};
+use fission_core::ui::{Composite, Container, SemanticsRegion, Widget};
 use fission_core::{ActionEnvelope, WidgetId, WidgetIdExt};
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
+
+const IMPLICIT_POPOVER_ID_SALT: u32 = 0x5070_6F76;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// Optional motion presets owned by [`Popover`].
@@ -227,8 +229,11 @@ fn popover_with_passthrough_anchors(
     additional_anchors: Vec<WidgetId>,
 ) -> Widget {
     let (ctx, view) = fission_core::build::current::<()>();
-    if let Some(id) = fission_core::build::current_widget_id() {
-        component.id = id;
+    if component.id.as_u128() == 0 {
+        component.id = fission_core::build::converting_widget_id::<Popover>()
+            .or_else(fission_core::build::converting_widget_id::<PopoverWithAdditionalAnchors>)
+            .or_else(|| fission_core::build::next_implicit_widget_id(IMPLICIT_POPOVER_ID_SALT))
+            .unwrap_or(component.id);
     }
     let this = &component;
 
@@ -343,5 +348,11 @@ fn popover_with_passthrough_anchors(
         }
     }
 
-    trigger_wrapper
+    // WidgetIdExt assigns the owning control's ID to the returned root. Keep
+    // the anchor on its child even when the popup has a separate explicit ID.
+    if fission_core::build::current_widget_id().is_some() {
+        Composite::new(trigger_wrapper).into()
+    } else {
+        trigger_wrapper
+    }
 }

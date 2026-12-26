@@ -82,6 +82,27 @@ fn terminal_app_renders_real_fission_widget_tree_to_cells() {
 }
 
 #[test]
+fn terminal_retains_valid_siblings_around_duplicate_widget_ids() {
+    use fission_core::{WidgetId, WidgetIdExt};
+    let duplicate = WidgetId::explicit("terminal.duplicate");
+    let widget: Widget = Column::default()
+        .children(vec![
+            Text::new("Original").id(duplicate),
+            Text::new("Rejected").id(duplicate),
+            Text::new("Later").into(),
+        ])
+        .into();
+    let mut app = TerminalApp::<State, _>::new(widget);
+    let frame = app.render_frame(40, 10).expect("render recovered frame");
+    let text = frame.as_plain_text();
+    assert!(
+        text.contains("Original") && text.contains("[!]") && text.contains("Later"),
+        "{text}"
+    );
+    assert!(!text.contains("Rejected"));
+}
+
+#[test]
 fn terminal_verifier_rejects_graphical_only_paint() {
     let mut ir = fission_ir::CoreIR::new();
     let id = fission_ir::WidgetId::from_u128(1);

@@ -6,6 +6,8 @@ use std::path::Path;
 
 const DEFAULT_SPLASH_BACKGROUND: &str = "#F8FAFC";
 const DEFAULT_SPLASH_IMAGE: &str = "assets/app-icon.png";
+const GAME_ACTIVITY_THEME: &str = "Theme.AppCompat.NoActionBar";
+const NATIVE_ACTIVITY_THEME: &str = "@android:style/Theme.Material.NoActionBar";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SplashConfig {
@@ -75,15 +77,22 @@ fn apply_android_splash_config(root: &Path, project: &FissionProject) -> Result<
         &root.join("platforms/android/res/values/colors.xml"),
         &render_android_splash_colors(&color),
     )?;
-    write_file(
+    let duration = project
+        .app
+        .splash
+        .as_ref()
+        .and_then(|config| config.android_animation_duration_ms)
+        .unwrap_or(800);
+    sync_android_splash_styles(
         &root.join("platforms/android/res/values/styles.xml"),
-        &render_android_splash_styles(window_icon, project),
+        sync_android_launch_theme(root)?,
+        window_icon,
+        duration,
     )?;
     write_file(
         &root.join("platforms/android/res/drawable/fission_splash_background.xml"),
         &render_android_splash_background(&static_icon),
     )?;
-    ensure_android_manifest_uses_splash_theme(root)?;
     ensure_android_package_script_copies_resources(root)
 }
 
@@ -287,17 +296,62 @@ fn render_android_splash_colors(color: &str) -> String {
     )
 }
 
-fn render_android_splash_styles(window_icon: &str, project: &FissionProject) -> String {
-    let duration = project
-        .app
-        .splash
-        .as_ref()
-        .and_then(|config| config.android_animation_duration_ms)
-        .unwrap_or(800);
+// GameActivity extends AppCompatActivity. A platform Material theme compiles
+// and packages successfully but aborts before the first Rust frame.
+fn sync_android_splash_styles(
+    path: &Path,
+    parent: &str,
+    window_icon: &str,
+    duration: u16,
+) -> Result<()> {
+    let rendered = render_android_splash_styles(parent, window_icon, duration);
+    if let Some(previous) = crate::read_optional_string(path)? {
+        let normalized = previous.replace("\r\n", "\n");
+        if normalized == rendered {
+            return Ok(());
+        }
+        if !is_generated_android_style(&normalized) {
+            if parent == GAME_ACTIVITY_THEME && normalized.contains(NATIVE_ACTIVITY_THEME) {
+                eprintln!(
+                    "Preserved customised {}. FissionLaunchTheme must inherit from Theme.AppCompat, \
+                     e.g. {GAME_ACTIVITY_THEME}, for GameActivity.",
+                    path.display()
+                );
+            }
+            return Ok(());
+        }
+    }
+    write_file(path, &rendered)
+}
+
+fn is_generated_android_style(source: &str) -> bool {
+    // Both the icon and the duration may have changed in fission.toml since
+    // the previous build. Match the entire old template, not just its name.
+    let Some(duration) = source
+        .split_once(r#"<item name="android:windowSplashScreenAnimationDuration">"#)
+        .and_then(|(_, tail)| tail.split_once("</item>"))
+        .and_then(|(value, _)| value.parse::<u16>().ok())
+    else {
+        return false;
+    };
+    let icons = [
+        "@drawable/fission_splash_image",
+        "@drawable/fission_splash_animated_icon",
+    ];
+    [NATIVE_ACTIVITY_THEME, GAME_ACTIVITY_THEME]
+        .iter()
+        .any(|parent| {
+            icons
+                .iter()
+                .any(|icon| source == render_android_splash_styles(parent, icon, duration))
+        })
+}
+
+fn render_android_splash_styles(parent: &str, window_icon: &str, duration: u16) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="FissionLaunchTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="FissionLaunchTheme" parent="{parent}">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowDisablePreview">false</item>
@@ -409,30 +463,40 @@ fn xml_escape_attr(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn ensure_android_manifest_uses_splash_theme(root: &Path) -> Result<()> {
+fn sync_android_launch_theme(root: &Path) -> Result<&'static str> {
+    const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
     let path = root.join("platforms/android/AndroidManifest.xml");
-    if !path.exists() {
-        return Ok(());
-    }
-    let existing =
-        fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
-    if existing.contains("android:theme=\"@style/FissionLaunchTheme\"") {
-        return Ok(());
-    }
-    let updated = if existing.contains("android:launchMode=\"singleTask\">") {
-        existing.replacen(
-            "android:launchMode=\"singleTask\">",
-            "android:launchMode=\"singleTask\"\n            android:theme=\"@style/FissionLaunchTheme\">",
-            1,
-        )
-    } else {
-        existing.replacen(
-            "android:exported=\"true\"",
-            "android:exported=\"true\"\n            android:theme=\"@style/FissionLaunchTheme\"",
-            1,
-        )
+    let Some(existing) = crate::read_optional_string(&path)? else {
+        return Ok(NATIVE_ACTIVITY_THEME);
     };
-    fs::write(&path, updated).with_context(|| format!("failed to write {}", path.display()))
+    let doc = roxmltree::Document::parse(&existing)
+        .with_context(|| format!("parse Android manifest {}", path.display()))?;
+    // Older NativeActivity hosts package platform resources without AppCompat.
+    for (name, parent) in [
+        ("rs.fission.runtime.FissionActivity", GAME_ACTIVITY_THEME),
+        ("android.app.NativeActivity", NATIVE_ACTIVITY_THEME),
+    ] {
+        if let Some(activity) = doc.descendants().find(|node| {
+            node.has_tag_name("activity") && node.attribute((ANDROID_NS, "name")) == Some(name)
+        }) {
+            if activity.attribute((ANDROID_NS, "theme")).is_none() {
+                let attr = activity
+                    .attribute_node((ANDROID_NS, "name"))
+                    .context("missing Android activity name")?;
+                let prefix = activity
+                    .lookup_prefix(ANDROID_NS)
+                    .context("missing Android namespace prefix")?;
+                let mut updated = existing.clone();
+                updated.insert_str(
+                    attr.range().end,
+                    &format!(r#" {prefix}:theme="@style/FissionLaunchTheme""#),
+                );
+                write_file(&path, &updated)?;
+            }
+            return Ok(parent);
+        }
+    }
+    Ok(NATIVE_ACTIVITY_THEME)
 }
 
 fn ensure_android_package_script_copies_resources(root: &Path) -> Result<()> {

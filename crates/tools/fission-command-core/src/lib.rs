@@ -1235,6 +1235,7 @@ fn apply_mobile_run_script_hardening(root: &Path, project: &FissionProject) -> R
         apply_ios_package_script_hardening(root)?;
     }
     if project.targets.contains(&Target::Android) {
+        android_scripts::upgrade_android_scripts(root, project)?;
         apply_android_run_script_hardening(root)?;
         apply_android_package_script_hardening(root)?;
         apply_android_manifest_hardening(root)?;
@@ -1294,12 +1295,12 @@ fn apply_ios_package_script_hardening(root: &Path) -> Result<()> {
 
 fn apply_android_run_script_hardening(root: &Path) -> Result<()> {
     let path = root.join("platforms/android/run-emulator.sh");
-    if !path.exists() {
+    if !path.exists() || path.with_extension("sh.fission-new").exists() {
         return Ok(());
     }
     let existing =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
-    if existing.contains(":app:assemble") {
+    if existing.contains(":app:assemble") || existing.contains("FISSION_ANDROID_ABI") {
         return Ok(());
     }
     let mut updated = existing.clone();
@@ -1351,7 +1352,7 @@ fn apply_android_run_script_hardening(root: &Path) -> Result<()> {
 
 fn apply_android_package_script_hardening(root: &Path) -> Result<()> {
     let path = root.join("platforms/android/package-apk.sh");
-    if !path.exists() {
+    if !path.exists() || path.with_extension("sh.fission-new").exists() {
         return Ok(());
     }
     let existing =
@@ -1436,6 +1437,15 @@ fn apply_android_app_build_gradle_hardening(root: &Path) -> Result<()> {
     let existing =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
     let mut updated = existing.replace("../native-modules.gradle.kts", "../native-modules.gradle");
+    // Only migrate the generated defaultConfig block, never an app's own flavor filters.
+    for newline in ["\r\n", "\n"] {
+        let block = format!("        ndk {{{newline}            abiFilters += listOf(\"arm64-v8a\"){newline}        }}");
+        let replacement = block.replace(
+            r#"listOf("arm64-v8a")"#,
+            r#"listOf(System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a")"#,
+        );
+        updated = updated.replacen(&block, &replacement, 1);
+    }
     updated = updated.replace(
         "versionCode = 1",
         "versionCode = (System.getenv(\"ANDROID_VERSION_CODE\") ?: \"1\").toInt()",
@@ -2288,7 +2298,8 @@ fn scaffold_target_with_policy(
                 "Android",
                 "Runnable emulator target. The CLI generates a Gradle Android project shell plus scripts that build, install, and launch the Fission app on an Android emulator.",
                 &[
-                    "Install the Rust target: `rustup target add aarch64-linux-android`.",
+                    "Install `rustup target add aarch64-linux-android` for phones and ARM64 emulators. For x86_64 emulators, use `rustup target add x86_64-linux-android`.",
+                    "Emulator tests use the host architecture by default. APK and AAB packaging default to ARM64. Set `ANDROID_TARGET_TRIPLE` for an explicit target; any `ANDROID_SYSTEM_IMAGE` must match it.",
                     "Run `fission doctor android --project-dir .` to check SDK, NDK, emulator, and Rust target setup.",
                     "Run `fission devices --project-dir .` to list connected Android devices and configured emulators.",
                     "Run `fission run --target android --project-dir .` to build, install, launch, and attach to logs.",
@@ -2615,7 +2626,7 @@ fn scaffold_android_bundle(
         write_policy,
     )?;
     write_file_with_policy(
-        &root.join("platforms/android/java/rs/fission/runtime/FissionActivity.java"),
+        &root.join(android_bridge::ACTIVITY),
         render_android_activity_java(),
         write_policy,
     )?;
@@ -3680,7 +3691,7 @@ android {{
         versionName = System.getenv("ANDROID_VERSION_NAME") ?: "0.1.0"
 
         ndk {{
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf(System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a")
         }}
     }}
 

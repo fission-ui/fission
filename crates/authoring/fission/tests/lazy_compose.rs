@@ -5,14 +5,19 @@ use std::ops::ControlFlow;
 
 fission_component! {
     LazyCounterRow<()> {
-        props { title: &'static str }
-        state { count: u32 = 0 }
+        props {
+            title: &'static str,
+        }
+
+        state {
+            count: u32 = 0,
+        }
     }
-    view(row, _state, _cx) =>
-        Button(
-            child: Text(format!("{}: {}", row.title, row.count)),
-            on_press: reduce { row.count += 1; },
-        )
+
+    view(row, _state, _cx) => Button(
+        child: Text(format!("{}: {}", row.title, row.count)),
+        on_press: reduce { row.count += 1; },
+    )
 }
 
 fn build_rows(runtime: &Runtime, titles: Vec<&'static str>) -> (Widget, BuildCtx<()>) {

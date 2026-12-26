@@ -134,15 +134,25 @@ impl BuildSession {
             core::build::provide(Self::default(), f)
         }
     }
+    /// Reserve an identity before registering state, actions or portals.
+    pub fn try_claim(id: WidgetId) -> bool {
+        core::build::try_read::<Self>().is_none_or(|session| {
+            session
+                .0
+                .lock()
+                .unwrap_or_else(|lock| lock.into_inner())
+                .insert(id)
+        })
+    }
+
+    // Generic authoring helpers can return non-widget values (for example
+    // canvas records). Report the conflict without unwinding a host callback.
     pub fn claim(id: WidgetId, name: &str) {
-        if let Some(session) = core::build::try_read::<Self>() {
-            assert!(
-                session
-                    .0
-                    .lock()
-                    .expect("duplicate-key checker poisoned")
-                    .insert(id),
-                "duplicate component/control identity for {name}; supply a distinct semantic key"
+        if !Self::try_claim(id) {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "fission-compose: duplicate component/control identity {id} for {name}; supply a distinct semantic key"
             );
         }
     }
@@ -179,6 +189,24 @@ pub struct NodeContext {
 pub fn with_node<R, K: UiKey>(name: &str, key: &K, f: impl FnOnce() -> R) -> R {
     let id = child_id(current_id(), name, key);
     BuildSession::claim(id, name);
+    in_node(id, key, f)
+}
+
+/// The generated widget path can decline the entire conversion of a duplicate.
+#[doc(hidden)]
+pub fn with_widget_node<K: UiKey>(
+    name: &'static str,
+    key: &K,
+    f: impl FnOnce() -> core::Widget,
+) -> core::Widget {
+    let id = child_id(current_id(), name, key);
+    if !BuildSession::try_claim(id) {
+        return core::internal::rejected_identity(id, "Compose key", name);
+    }
+    in_node(id, key, f)
+}
+
+fn in_node<R>(id: WidgetId, key: &impl UiKey, f: impl FnOnce() -> R) -> R {
     let node = NodeContext {
         id,
         label: key.encode_ui_key(),

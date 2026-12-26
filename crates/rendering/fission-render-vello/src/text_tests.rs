@@ -678,6 +678,30 @@ fn word_spacing_participates_in_measurement_and_cache_identity() {
 }
 
 #[test]
+fn japanese_word_boundaries_do_not_depend_on_soft_line_breaks() {
+    let measurer = measurer();
+    let label = measurer.get_layout("日本語", 16.0, None);
+    assert!(label.width() > 0.0);
+
+    // Parley also treats line breaks as word boundaries. Suppress the usual
+    // breaks between CJK characters so only dictionary boundaries remain.
+    let mut run = text_run("こんにちは世界", 16.0, 20.0);
+    run.style.typography.line_break = fission_ir::op::TextLineBreakPolicy::Strict;
+    let rich = VelloTextMeasurer::rich_layout_input_from_ir_runs(&[run]);
+    let layout = measurer.layout_rich(
+        &rich.text,
+        rich.base_size,
+        rich.base_color,
+        &rich.styles,
+        &rich.inline_boxes,
+        None,
+    );
+    let greeting = Cluster::from_byte_index(&layout, 0).expect("first Japanese cluster");
+    let world = greeting.next_logical_word().expect("word after こんにちは");
+    assert_eq!(&rich.text[world.text_range().start..], "世界");
+}
+
+#[test]
 fn declared_line_break_and_hyphenation_policies_change_native_wrapping() {
     let measurer = measurer();
     let normal = text_run("pneumonoultramicroscopicsilicovolcanoconiosis", 16.0, 20.0);

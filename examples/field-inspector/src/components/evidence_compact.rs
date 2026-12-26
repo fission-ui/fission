@@ -5,6 +5,11 @@ use fission::prelude::*;
 
 fission_component! {
     pub EvidenceCompact<FieldInspectorState> {}
-    view(_c, _state, cx) {} =>
-        Column(gap: cx.view.env().theme.tokens.spacing.s, children: [EvidenceControls(), EvidencePhoto(true)])
+    view(_c, _state, cx) {} => Column(
+        gap: cx.view.env().theme.tokens.spacing.s,
+        children: [
+            EvidenceControls(),
+            EvidencePhoto(true),
+        ],
+    )
 }

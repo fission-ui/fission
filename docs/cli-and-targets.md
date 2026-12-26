@@ -34,6 +34,13 @@ Diagnose local SDKs, emulators, browsers, and Rust targets:
 fission doctor web ios android --project-dir my-app
 ```
 
+Format Rust and the widget trees inside `fission_component!`. Use `--check` in CI to report differences without editing the files:
+
+```sh
+fission fmt --project-dir my-app
+fission fmt --all --check
+```
+
 List the devices and runtime targets the CLI can launch:
 
 ```sh
@@ -238,10 +245,13 @@ bundle with `codesign`. A provisioning profile requires a signing identity.
 
 ## Toolchains, env vars, and paths
 
-Install the Rust targets:
+Install the Rust targets for the platforms you use:
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android wasm32-unknown-unknown
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+rustup target add aarch64-linux-android  # ARM64 device or emulator
+rustup target add x86_64-linux-android   # x86_64 emulator
+rustup target add wasm32-unknown-unknown
 ```
 
 Run doctor before platform work:
@@ -280,7 +290,23 @@ Required tools:
 
 - Android SDK
 - Android NDK
-- Rust target `aarch64-linux-android`
+- Rust target matching the device or emulator image
+
+The emulator scripts select `x86_64` on Intel and AMD hosts and `arm64-v8a`
+on Apple Silicon. Install the matching SDK system image as well as the Rust
+target. For instance, on an x86_64 Linux host with the SDK tools on your path:
+
+```sh
+rustup target add x86_64-linux-android
+sdkmanager "system-images;android-35;google_apis;x86_64"
+fission add-target android --project-dir .
+fission doctor android --project-dir .
+fission test --target android --headless --project-dir .
+```
+
+Standalone APK and AAB builds still default to ARM64. For an x86_64 APK
+without launching an emulator, run
+`ANDROID_TARGET_TRIPLE=x86_64-linux-android fission build --target android --project-dir .`.
 
 The generated package script detects `ANDROID_HOME`, the latest installed NDK, the matching NDK LLVM prebuilt host directory, the latest installed Android platform, and build-tools. Override these only when the auto-detected value is wrong:
 
@@ -310,6 +336,28 @@ Generated app command after `fission add-target android`:
 fission run --target android --project-dir .
 fission test --target android --project-dir .
 ```
+
+If the clock covers your title or the navigation bar covers the last button,
+wrap the screen in `SafeArea`. Put `Scroll` inside it, as in
+[`mobile-smoke`](../tests/apps/mobile-smoke/src/lib.rs). This keeps the
+scrollable area clear of the system bars and display cutouts when the
+phone rotates. Leave any full-screen background outside `SafeArea`.
+The shell already converts `Env.window_insets` to logical units; don't
+add the status bar's height again or use it to predict the keyboard height.
+
+If an existing app closes immediately with `You need to use a Theme.AppCompat
+theme`, run `fission add-target android --project-dir .` with the updated CLI
+and rebuild the APK. This refreshes the generated launch theme. If you have
+edited `platforms/android/res/values/styles.xml`, the CLI preserves it. Make
+sure `FissionLaunchTheme` inherits from `Theme.AppCompat.NoActionBar` or
+another AppCompat theme. Android creates the activity before Rust starts.
+
+If logcat reports that `FissionActivity.fissionMarkNativeBridgeReady()` is
+missing, the Java activity predates support for opening files from other
+apps. Run `fission add-target android --project-dir .` and rebuild. The CLI
+updates the original generated GameActivity hosts. If you have changed
+`FissionActivity.java`, merge the incoming-file methods from the adjacent
+`FissionActivity.java.fission-new` file. Keep your own activity changes.
 
 ### Web / WASM
 

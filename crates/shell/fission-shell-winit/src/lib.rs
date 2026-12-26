@@ -157,7 +157,27 @@ fn release_web_wake_gate_after_event_cycle(
 use pollster::block_on;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+mod app_command;
 mod frame_hook;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+use app_command::{
+    register_app_command, AppCommandLifetime, AppCommandLifetimeGuard, AppCommandSource,
+};
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+pub use app_command::{
+    AppCommandCall, AppCommandContext, AppCommandError, AppCommandHandle, AppCommandRequestId,
+    AppCommandResponder,
+};
 mod gpu_context;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod incoming_files;
@@ -191,6 +211,8 @@ mod accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod accessibility_adapter;
 use accessibility::AccessibilityBridge;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_raster;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod offscreen;
 mod pipeline;
@@ -318,6 +340,8 @@ mod android_file_system;
 mod android_incoming_files;
 #[cfg(target_os = "android")]
 mod android_print;
+#[cfg(any(test, target_os = "android"))]
+mod android_safe_area;
 #[cfg(target_os = "android")]
 mod android_text_input;
 #[cfg(target_os = "ios")]
@@ -330,6 +354,8 @@ mod ios_file_system;
 mod ios_incoming_files;
 #[cfg(target_os = "ios")]
 mod ios_print;
+#[cfg(any(target_os = "ios", test))]
+mod ios_redraw;
 #[cfg(target_os = "macos")]
 mod macos_capabilities;
 #[cfg(target_os = "macos")]
@@ -690,6 +716,8 @@ struct ActivePlayer {
 struct RenderState<'w> {
     surface: RenderSurface<'w>,
     target_texture_size: (u32, u32),
+    #[cfg(not(target_arch = "wasm32"))]
+    last_raster: Option<native_raster::RasterKey>,
     #[cfg(feature = "scene3d")]
     scene3d_renderer: scene3d_renderer::Scene3DRenderer,
     #[cfg(feature = "scene3d")]
@@ -917,6 +945,7 @@ fn window_insets_from_safe_area_frames(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn window_safe_area_insets(window: &Window, scale_factor: f64) -> WindowInsets {
     #[cfg(target_os = "ios")]
     {
@@ -968,12 +997,6 @@ fn create_render_state<'w>(
         .configure(&device_handle.device, &surface.config);
 
     let target_texture_size = (surface.config.width, surface.config.height);
-    recreate_target_texture(
-        &mut surface,
-        render_cx,
-        target_texture_size.0,
-        target_texture_size.1,
-    );
 
     #[cfg(feature = "scene3d")]
     let scene3d_renderer = scene3d_renderer::Scene3DRenderer::new(
@@ -984,10 +1007,9 @@ fn create_render_state<'w>(
         wgpu::TextureFormat::Rgba8Unorm,
     );
 
-    let request = native_renderer_request();
     let (main_renderer, renderer_report) = create_native_main_renderer(
         device_handle,
-        request,
+        render_cx.request,
         viewport.physical_size.width,
         viewport.physical_size.height,
         viewport.scale_factor,
@@ -997,6 +1019,7 @@ fn create_render_state<'w>(
     Ok(RenderState {
         surface,
         target_texture_size,
+        last_raster: None,
         #[cfg(feature = "scene3d")]
         scene3d_renderer,
         #[cfg(feature = "scene3d")]
@@ -1221,6 +1244,14 @@ fn create_native_main_renderer(
         )
     };
     // Both CPU requests render through vello_cpu now; they differ only in how they are reported.
+    if device_handle.profile == gpu_context::SurfaceProfile::SoftwareUpload
+        && request == RendererRequest::Auto
+    {
+        return Ok(software(
+            "native-software-upload",
+            "downlevel_gl_adapter".to_string(),
+        ));
+    }
     if matches!(request, RendererRequest::NativeSoftware) || auto_software_adapter {
         return Ok(software(
             "native-software-upload",
@@ -1425,7 +1456,7 @@ async fn create_webgpu_presenter(
 ) -> anyhow::Result<WebGpuPresenter> {
     canvas.set_width(viewport.physical_size.width.max(1));
     canvas.set_height(viewport.physical_size.height.max(1));
-    let mut render_cx = RenderContext::new();
+    let mut render_cx = RenderContext::new(request);
 
     // Acquire the adapter/device and construct Vello before asking the visible
     // canvas for its WebGPU context. A failed `getContext("webgpu")` ownership
@@ -1488,12 +1519,6 @@ async fn create_webgpu_presenter(
         .configure(&device_handle.device, &surface.config);
 
     let target_texture_size = (surface.config.width, surface.config.height);
-    recreate_target_texture(
-        &mut surface,
-        &render_cx,
-        target_texture_size.0,
-        target_texture_size.1,
-    );
     let active_renderer = match &main_renderer {
         MainRenderer::Vello { .. } => "webgpu-vello",
         MainRenderer::Software { .. } => "webgpu-software",
@@ -2200,9 +2225,15 @@ fn request_redraw_once(window: &Window, frame_schedule: &mut FrameScheduleState)
         }
     }
 
-    // Native platforms use winit's redraw dispatch. Web schedules a single
-    // owned animation frame so redraws yield to browser tasks and LiveTest CDP
-    // commands instead of chaining microtask user events.
+    // UIKit can discard setNeedsDisplay issued from the view's own drawRect:.
+    // Keep the existing outstanding-frame gate until the new draw actually starts.
+    #[cfg(target_os = "ios")]
+    if frame_schedule.ios_redraw.defer_if_drawing() {
+        return true;
+    }
+
+    // Also cover the fallback when the Web animation-frame request failed
+    // and cleared the outstanding frame above.
     window.request_redraw();
     frame_schedule.redraw_scheduled = true;
     true
@@ -2271,6 +2302,8 @@ struct FrameScheduleState {
     redraw_reasons: Vec<String>,
     redraw_scheduled: bool,
     redraw_requested_at: Option<Instant>,
+    #[cfg(any(target_os = "ios", test))]
+    ios_redraw: ios_redraw::Redraw<Window>,
     #[cfg(target_arch = "wasm32")]
     web_redraw: Option<WebRedrawScheduler>,
 }
@@ -2401,11 +2434,7 @@ impl FrameScheduleState {
     fn new(enabled: bool) -> Self {
         Self {
             enabled,
-            redraw_reasons: Vec::new(),
-            redraw_scheduled: false,
-            redraw_requested_at: None,
-            #[cfg(target_arch = "wasm32")]
-            web_redraw: None,
+            ..Self::default()
         }
     }
 
@@ -2446,6 +2475,8 @@ impl FrameScheduleState {
         if let Some(web_redraw) = self.web_redraw.as_ref() {
             web_redraw.cancel();
         }
+        #[cfg(any(target_os = "ios", test))]
+        self.ios_redraw.cancel();
         self.redraw_scheduled = false;
         request_to_redraw
     }
@@ -3455,134 +3486,12 @@ fn reset_text_input_caret(
     }
 }
 
-#[derive(Debug, Clone)]
-struct PendingTextTrace {
-    seq: u64,
-    source: String,
-    target: Option<WidgetId>,
-    started_at: Instant,
-    handled_at: Option<Instant>,
-    effects_at: Option<Instant>,
-    present_after_frame: u64,
-}
-
-fn start_text_trace(
-    enabled: bool,
-    traces: &mut VecDeque<PendingTextTrace>,
-    next_seq: &mut u64,
-    source: impl Into<String>,
-    target: Option<WidgetId>,
-    presented_frames: u64,
-) -> Option<u64> {
-    if !enabled {
-        return None;
-    }
-    *next_seq += 1;
-    let seq = *next_seq;
-    traces.push_back(PendingTextTrace {
-        seq,
-        source: source.into(),
-        target,
-        started_at: Instant::now(),
-        handled_at: None,
-        effects_at: None,
-        present_after_frame: presented_frames + 1,
-    });
-    Some(seq)
-}
-
-fn mark_text_trace_handled(traces: &mut VecDeque<PendingTextTrace>, seq: Option<u64>) {
-    if let Some(seq) = seq {
-        if let Some(trace) = traces.iter_mut().rev().find(|trace| trace.seq == seq) {
-            trace.handled_at = Some(Instant::now());
-        }
-    }
-}
-
-fn mark_text_trace_effects(traces: &mut VecDeque<PendingTextTrace>, seq: Option<u64>) {
-    if let Some(seq) = seq {
-        if let Some(trace) = traces.iter_mut().rev().find(|trace| trace.seq == seq) {
-            trace.effects_at = Some(Instant::now());
-        }
-    }
-}
-
-fn set_text_trace_target(
-    traces: &mut VecDeque<PendingTextTrace>,
-    seq: Option<u64>,
-    target: Option<WidgetId>,
-) {
-    if let Some(seq) = seq {
-        if let Some(trace) = traces.iter_mut().rev().find(|trace| trace.seq == seq) {
-            trace.target = target;
-        }
-    }
-}
-
-fn cancel_text_trace(traces: &mut VecDeque<PendingTextTrace>, seq: Option<u64>) {
-    if let Some(seq) = seq {
-        traces.retain(|trace| trace.seq != seq);
-    }
-}
-
-fn flush_text_traces(
-    enabled: bool,
-    traces: &mut VecDeque<PendingTextTrace>,
-    presented_frames: u64,
-) {
-    if !enabled {
-        traces.clear();
-        return;
-    }
-
-    loop {
-        let should_flush = traces
-            .front()
-            .map(|trace| trace.present_after_frame <= presented_frames)
-            .unwrap_or(false);
-        if !should_flush {
-            break;
-        }
-
-        let Some(trace) = traces.pop_front() else {
-            break;
-        };
-        let now = Instant::now();
-        let handled_at = trace.handled_at.unwrap_or(now);
-        let effects_at = trace.effects_at.unwrap_or(handled_at);
-        let total_ms = now.duration_since(trace.started_at).as_secs_f64() * 1000.0;
-        let handle_ms = handled_at.duration_since(trace.started_at).as_secs_f64() * 1000.0;
-        let effects_ms = effects_at.duration_since(handled_at).as_secs_f64() * 1000.0;
-        let post_handler_to_present_ms = now.duration_since(effects_at).as_secs_f64() * 1000.0;
-
-        let target_u128 = trace.target.map(|id| id.as_u128());
-        let msg = format!(
-            "text_input_latency seq={} src={} handle_ms={:.2} effects_ms={:.2} post_handler_to_present_ms={:.2} total_ms={:.2} frame={}",
-            trace.seq,
-            trace.source,
-            handle_ms,
-            effects_ms,
-            post_handler_to_present_ms,
-            total_ms,
-            presented_frames
-        );
-        eprintln!("[text-trace] {}", msg);
-        diag::emit(
-            diag::DiagCategory::Input,
-            diag::DiagLevel::Info,
-            diag::DiagEventKind::InputEvent {
-                kind: msg,
-                target: target_u128,
-                position: None,
-            },
-        );
-    }
-}
-
 mod input_events;
 mod live_test_interaction;
+mod text_trace;
 use input_events::*;
 use live_test_interaction::*;
+use text_trace::*;
 
 fn wrap_portal_for_viewport(
     id: Option<WidgetId>,
@@ -3648,6 +3557,21 @@ where
     frame_hook: Option<FrameHook<S>>,
     frame_hook_interval: Duration,
     presented_frame_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_lifetime: AppCommandLifetime,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_sources: Vec<Box<dyn AppCommandSource>>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    app_command_guard: Option<AppCommandLifetimeGuard>,
     native_surface_handlers: NativeSurfaceRegistry,
     title: String,
     #[cfg(all(
@@ -3749,6 +3673,21 @@ where
             frame_hook: None,
             frame_hook_interval: frame_hook::DEFAULT_INTERVAL,
             presented_frame_hook: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_lifetime: AppCommandLifetime::default(),
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_sources: Vec::new(),
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            app_command_guard: None,
             native_surface_handlers: NativeSurfaceRegistry::default(),
             title: "Fission".into(),
             #[cfg(all(
@@ -3834,6 +3773,41 @@ where
     {
         self.key_handler = Some(Arc::new(handler));
         self
+    }
+
+    /// Registers one typed command and returns the only handle that can submit
+    /// that command type. The handler runs on the UI thread and can dispatch
+    /// typed actions through the app's reducer/effect pipeline without gaining
+    /// direct access to global state.
+    ///
+    /// Keep the returned handle inside an authenticated application-owned
+    /// transport. No IPC listener is opened by this API. A handler can retain
+    /// the responder while the UI presents an approval flow, then complete it
+    /// from the resulting app action. Requests that are not registered have no
+    /// handle and therefore no dispatch path.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    pub fn register_app_command<C, R, F>(mut self, handler: F) -> (Self, AppCommandHandle<C, R>)
+    where
+        C: Send + 'static,
+        R: Send + 'static,
+        F: for<'a> Fn(
+                C,
+                AppCommandResponder<R>,
+                &mut AppCommandContext<'a>,
+            ) -> Result<(), AppCommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let (source, handle) = register_app_command(&self.app_command_lifetime, handler);
+        if self.app_command_guard.is_none() {
+            self.app_command_guard = Some(self.app_command_lifetime.guard());
+        }
+        self.app_command_sources.push(source);
+        (self, handle)
     }
 
     /// Let the app-wide key handler match macOS Option shortcuts using the
@@ -4740,6 +4714,26 @@ where
             Arc<std::sync::atomic::AtomicBool>,
         )> {
             let event_proxy = context_event_proxy.clone();
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let app_command_lifetime = app.app_command_lifetime.clone();
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let mut app_command_sources = std::mem::take(&mut app.app_command_sources);
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            {
+                let wake_proxy = event_proxy.clone();
+                app_command_lifetime.install_waker(Arc::new(move || {
+                    wake_proxy.send_event(TestEvent::Wake).is_ok()
+                }));
+            }
             #[cfg(target_os = "android")]
             let mut platform_window = platform_window;
             #[cfg(not(target_os = "android"))]
@@ -4818,13 +4812,8 @@ where
 
             // Rendering state is created lazily so Android can wait for a valid
             // native surface after the first resume event.
-            #[cfg(target_os = "android")]
-            if std::env::var_os("WGPU_BACKEND").is_none() {
-                eprintln!("fission-shell-winit: forcing WGPU_BACKEND=gl on Android");
-                std::env::set_var("WGPU_BACKEND", "gl");
-            }
             #[cfg(not(target_arch = "wasm32"))]
-            let mut render_cx = RenderContext::new();
+            let mut render_cx = RenderContext::new(native_renderer_request());
             #[cfg(not(target_arch = "wasm32"))]
             let mut render_state: Option<RenderState<'_>> = None;
             #[cfg(target_arch = "wasm32")]
@@ -4988,8 +4977,6 @@ where
                 eprintln!("failed to install Web animation-frame scheduler: {error}");
             }
             let mut presented_frames: u64 = 0;
-            #[cfg(not(target_arch = "wasm32"))]
-            let mut software_frame_valid = false;
             let mut next_text_trace_seq: u64 = 0;
             let mut pending_text_traces: VecDeque<PendingTextTrace> = VecDeque::new();
             let mut pending_input_at: Option<Instant> = None;
@@ -5041,6 +5028,8 @@ where
             let mut window_viewport = WindowViewportState::from_window(&platform_window);
             #[cfg(target_os = "android")]
             let mut window_viewport: Option<WindowViewportState> = None;
+            #[cfg(target_os = "android")]
+            let mut safe_edges = android_safe_area::SafeEdges::default();
             #[cfg(not(target_os = "android"))]
             let mut pending_resize = Some(window_viewport);
             #[cfg(target_os = "android")]
@@ -5068,8 +5057,22 @@ where
             let mut navigation_history =
                 navigation::NavigationHistory::new(env.current_route.clone());
 
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            let app_command_guard = app
+                .app_command_guard
+                .take()
+                .unwrap_or_else(|| app_command_lifetime.guard());
+
             let close_signal = close_requested.clone();
             let event_handler = move |event: Event<TestEvent>, elwt: &EventLoopWindowTarget| {
+                #[cfg(all(
+                    not(target_arch = "wasm32"),
+                    not(any(target_os = "android", target_os = "ios"))
+                ))]
+                let _app_command_guard = &app_command_guard;
                 #[cfg(target_arch = "wasm32")]
                 let _keep_navigation_listeners_alive = &web_navigation_listeners;
                 #[cfg(target_arch = "wasm32")]
@@ -5118,8 +5121,17 @@ where
                     }
                     other => other,
                 };
+                #[cfg(target_os = "ios")]
+                frame_trace.ios_redraw.begin_event(&platform_window, &event);
                 let debug_android_events = cfg!(target_os = "android")
                     && std::env::var_os("FISSION_DEBUG_ANDROID_EVENTS").is_some();
+
+                // Winit consumes InsetsChanged, even when the surface size stays
+                // the same. Read GameActivity's cache once per event-loop wake.
+                #[cfg(target_os = "android")]
+                if matches!(event, Event::NewEvents(_)) {
+                    safe_edges.update(android_safe_area::SafeEdges::read(elwt), &mut invalidations);
+                }
 
                 let mut handle_test_event = |test_event: TestEvent| {
                     if debug_android_events {
@@ -6112,6 +6124,9 @@ where
                                 PointerButton::Primary,
                                 false,
                             );
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                            }
                             let _ = response_tx.send(resp);
                             request_redraw_logged(
                                 window,
@@ -6595,6 +6610,34 @@ where
                         // Mapped to a redraw before dispatch.
                         TestEvent::WebRedrawFrame => {}
                         TestEvent::Wake => {
+                            #[cfg(all(
+                                not(target_arch = "wasm32"),
+                                not(any(target_os = "android", target_os = "ios"))
+                            ))]
+                            {
+                                app_command_lifetime.acknowledge_wake();
+                                let mut command_dispatched = false;
+                                for source in &mut app_command_sources {
+                                    command_dispatched |= source.dispatch_pending(&mut runtime);
+                                }
+                                if command_dispatched {
+                                    invalidations.mark_build();
+                                    if process_pending_effects(
+                                        &mut runtime,
+                                        &effect_result_tx,
+                                        &event_proxy,
+                                        &async_registry,
+                                        &mut active_services,
+                                        &mut service_bindings,
+                                        &mut next_service_instance_id,
+                                    ) {
+                                        invalidations.mark_build();
+                                    }
+                                    if let Some(window) = platform_window.active_window() {
+                                        window.request_redraw();
+                                    }
+                                }
+                            }
                             #[cfg(any(target_os = "android", target_os = "ios"))]
                             {
                                 let incoming_files = incoming_files::drain_pending();
@@ -6962,6 +7005,8 @@ where
                         );
                     }
                     Event::Suspended => {
+                        #[cfg(target_os = "ios")]
+                        let _ = frame_trace.redraw_started();
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             render_state = None;
@@ -6992,6 +7037,16 @@ where
                         }
                     }
                     Event::LoopExiting => {
+                        #[cfg(all(
+                            not(target_arch = "wasm32"),
+                            not(any(target_os = "android", target_os = "ios"))
+                        ))]
+                        {
+                            app_command_lifetime.close();
+                            app_command_sources.clear();
+                        }
+                        #[cfg(target_os = "ios")]
+                        frame_trace.ios_redraw.cancel();
                         #[cfg(all(target_arch = "wasm32", fission_web_test_control))]
                         web_test_control::fail_pending_capture_requests();
                         #[cfg(target_arch = "wasm32")]
@@ -7824,7 +7879,11 @@ where
                             || invalidations.any()
                             || resize_unsettled
                             || pending_capture_settle;
-                        let active_keys = active_animation_keys(&runtime);
+                        let active_keys = if frame_trace.enabled {
+                            active_animation_keys(&runtime)
+                        } else {
+                            Vec::new()
+                        };
                         record_web_test_diagnostic(364, has_pending_work as u32);
 
                         #[cfg(target_arch = "wasm32")]
@@ -8312,8 +8371,28 @@ where
                                             dt.as_millis() as u64
                                         }
                                     });
-                                let pre_tick_active = active_animation_keys(&runtime);
-                                match runtime.tick(dt_ms) {
+                                let pre_tick_active =
+                                    frame_trace.enabled.then(|| active_animation_keys(&runtime));
+                                if frame_trace.enabled {
+                                    let tick_at =
+                                        runtime.clock().current_time().saturating_add(dt_ms);
+                                    for (key, deadline, interval_ms, policy) in
+                                        runtime.active_timer_deadlines()
+                                    {
+                                        if let Some(late_ms) = tick_at.checked_sub(deadline) {
+                                            eprintln!("[frame-trace] phase=timer_due frame={} key={key:?} interval_ms={interval_ms} late_ms={late_ms} policy={policy:?}", presented_frames + 1);
+                                        }
+                                    }
+                                }
+                                let tick = runtime.tick(dt_ms);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let timer_only = !invalidations.any()
+                                    && pending_input_at.is_none()
+                                    && tick.as_ref().is_ok_and(|result| {
+                                        result.resource_actions_dispatched > 0
+                                            && result.changed_motions.is_empty()
+                                    });
+                                match tick {
                                     Ok(tick_result) => {
                                         if tick_result.resource_actions_dispatched > 0 {
                                             // Timer reducers aren't owned by the active editor.
@@ -8325,10 +8404,8 @@ where
                                                 &runtime.runtime_state.motion,
                                             );
                                         invalidations.merge(tick_invalidations);
-                                        let reasons = if tick_result.changed_motions.is_empty() {
-                                            Vec::new()
-                                        } else {
-                                            tick_result
+                                        if let Some(pre_tick_active) = pre_tick_active {
+                                            let mut reasons: Vec<_> = tick_result
                                                 .changed_motions
                                                 .iter()
                                                 .map(|(target, property)| {
@@ -8339,16 +8416,28 @@ where
                                                         tick_invalidations.highest_class()
                                                     )
                                                 })
-                                                .collect::<Vec<_>>()
-                                        };
-                                        frame_trace.emit(
-                                            "redraw_requested",
-                                            presented_frames + 1,
-                                            &pre_tick_active,
-                                            tick_invalidations,
-                                            &reasons,
-                                            &format!("dt_ms={}", dt_ms),
-                                        );
+                                                .collect();
+                                            let actions = tick_result.resource_actions_dispatched;
+                                            if actions != 0 {
+                                                reasons.push(format!(
+                                                    "resource:timer:{actions}:build"
+                                                ));
+                                            }
+                                            let next_timer_ms =
+                                                runtime.next_timer_deadline().map(|deadline| {
+                                                    deadline.saturating_sub(
+                                                        runtime.clock().current_time(),
+                                                    )
+                                                });
+                                            frame_trace.emit(
+                                                "redraw_requested",
+                                                presented_frames + 1,
+                                                &pre_tick_active,
+                                                invalidations,
+                                                &reasons,
+                                                &format!("dt_ms={dt_ms} timer_actions={actions} next_timer_ms={next_timer_ms:?}"),
+                                            );
+                                        }
                                     }
                                     Err(e) => {
                                         eprintln!("Runtime tick error: {:?}", e);
@@ -8650,15 +8739,17 @@ where
                                         );
                                         surface_target_replaced = true;
                                     }
-                                    if surface_target_replaced
-                                        || render_target_size != render_state.target_texture_size
-                                    {
+                                    if render_target_size != render_state.target_texture_size {
                                         recreate_target_texture(
                                             &mut render_state.surface,
                                             &render_cx,
                                             render_target_size.0,
                                             render_target_size.1,
                                         );
+                                        render_state.target_texture_size = render_target_size;
+                                        surface_target_replaced = true;
+                                    }
+                                    if surface_target_replaced {
                                         #[cfg(feature = "scene3d")]
                                         {
                                             let device_handle =
@@ -8670,8 +8761,7 @@ where
                                                 render_target_size.1,
                                             );
                                         }
-                                        render_state.target_texture_size = render_target_size;
-                                        software_frame_valid = false;
+                                        render_state.last_raster = None;
                                     }
                                 }
 
@@ -8685,8 +8775,12 @@ where
                                     &mut invalidations,
                                 );
                                 env.viewport_size = build_viewport;
-                                env.window_insets =
+                                #[cfg(target_os = "android")]
+                                let insets = safe_edges.logical(viewport_state.scale_factor);
+                                #[cfg(not(target_os = "android"))]
+                                let insets =
                                     window_safe_area_insets(window, viewport_state.scale_factor);
+                                env.window_insets = insets;
                                 env.system_theme_mode = match window.theme() {
                                     Some(WindowTheme::Dark) => fission_theme::DesignMode::Dark,
                                     Some(WindowTheme::Light) | None => {
@@ -9928,7 +10022,20 @@ fission_render_vello::cpu::render_to_rgba8(
                                             }
                                             #[cfg(not(feature = "scene3d"))]
                                             let scene3d_bindings = ExternalTextureBindings::new();
+                                            // Always dispatch timer actions and rebuild. Only
+                                            // the prepared scene can tell us if pixels changed.
+                                            let raster_key = native_raster::RasterKey::for_frame(
+                                                &pipeline,
+                                                scale_factor,
+                                                theme_background_render_color(&env),
+                                            );
+                                            let target_current = raster_key.is_some()
+                                                && render_state.last_raster == raster_key;
+                                            let reuse_timer_raster = timer_only && target_current;
+                                            let raster_started =
+                                                trace_build_phases.then(Instant::now);
                                             match &mut render_state.main_renderer {
+                                                _ if reuse_timer_raster => {}
                                                 MainRenderer::Vello {
                                                     renderer,
                                                     texture_compositor,
@@ -9956,7 +10063,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     .ok()
                                                     .as_deref()
                                                         == Some("1");
-                                                    if !enable_texture_compositor
+                                                    let rendered = if !enable_texture_compositor
                                                         || texture_plans.is_empty()
                                                         || !texture_plans_fit_limits
                                                         || has_active_scroll_offsets
@@ -9990,13 +10097,13 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                     error,
                                                                 )
                                                             })
-                                                            .ok();
+                                                            .is_ok()
                                                     } else {
                                                         let force_full_compositor_redraw =
                                                             invalidations.build
                                                                 || invalidations.layout
                                                                 || invalidations.paint;
-                                                        let _compositor_stats = texture_compositor
+                                                        texture_compositor
                                                         .render_layers(
                                                             &device_handle.device,
                                                             &device_handle.queue,
@@ -10019,19 +10126,17 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                 error,
                                                             )
                                                         })
-                                                        .ok();
-                                                    }
+                                                        .is_ok()
+                                                    };
+                                                    render_state.last_raster =
+                                                        if rendered { raster_key } else { None };
                                                 }
                                                 MainRenderer::Software { cpu_renderer } => {
-                                                    let has_dynamic_surfaces = stats.video_surfaces
-                                                        > 0
-                                                        || !pipeline.web_surfaces.is_empty()
-                                                        || !pipeline.native_surfaces.is_empty();
                                                     if crate::pipeline::software_frame_needs_raster(
-                                                        software_frame_valid,
+                                                        target_current,
                                                         invalidations,
                                                         stats.paint_misses,
-                                                        has_dynamic_surfaces,
+                                                        raster_key.is_none(),
                                                     ) {
                                                         let retained_scene = pipeline
                                                         .retained_scene()
@@ -10130,7 +10235,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                                             .elapsed()
                                                             .as_secs_f64()
                                                             * 1000.0;
-                                                        software_frame_valid = true;
+                                                        render_state.last_raster = raster_key;
                                                     }
                                                 }
                                             }
@@ -10269,6 +10374,24 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     total_ms: now.elapsed().as_secs_f64() * 1000.0,
                                                 },
                                             );
+                                            if trace_build_phases {
+                                                let raster_ms =
+                                                    raster_started.map_or(0.0, |start| {
+                                                        surface_blit_started
+                                                            .duration_since(start)
+                                                            .as_secs_f64()
+                                                            * 1000.0
+                                                    });
+                                                eprintln!(
+                                                    "[fission-perf] native_raster frame={presented_frames} timer_only={timer_only} reused={reuse_timer_raster} scene={} raster_ms={raster_ms:.3} acquire_ms={surface_acquire_ms:.3} blit_ms={surface_blit_ms:.3} submit_ms={surface_submit_ms:.3} present_ms={surface_present_ms:.3} screenshot_ms={screenshot_ms:.3}",
+                                                    pipeline.scene_revision,
+                                                );
+                                                eprintln!(
+                                                    "[fission-perf] frame_stages frame={presented_frames} rebuilt={rebuilt} update_ms={update_ms:.3} build_ms={build_ms:.3} layout_ms={layout_ms:.3} layout_updates={layout_updates} post_layout_ms={post_layout_ms:.3} accessibility_ms={accessibility_update_ms:.3} prepare_ms={prepare_ms:.3} render_present_ms={:.3} total_ms={:.3}",
+                                                    render_started.elapsed().as_secs_f64() * 1000.0,
+                                                    now.elapsed().as_secs_f64() * 1000.0,
+                                                );
+                                            }
                                             diag::emit(
                                                 diag::DiagCategory::Frame,
                                                 diag::DiagLevel::Debug,

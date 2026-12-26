@@ -15,45 +15,45 @@ fission_component! {
     view(_preview, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let close = cx.bind(ResetTimeline, reduce_with!(reset_timeline));
-    } =>
-        PreviewShell(
-            Column(
-                gap: tokens.spacing.s,
-                children: [
-                    Text(
-                        "Real Drawer widget. Play opens the side panel through the portal layer.",
-                    )
+    } => PreviewShell(
+        Column(
+            gap: tokens.spacing.s,
+            children: [
+                Text("Real Drawer widget. Play opens the side panel through the portal layer.",)
                     .size(tokens.typography.font_size_sm)
                     .color(style::text_muted()),
-                    SmallButton("Open real drawer".to_string(), cx.bind(TogglePlay, reduce_with!(toggle_play))),
-                    Drawer(
-                        id: WidgetId::explicit("gallery.real.drawer"),
-                        side: DrawerSide::Right,
-                        is_open: preview_active(state),
-                        on_dismiss: close.clone(),
-                        dismiss_semantics_identifier: "gallery.real.drawer.backdrop".to_string(),
-                        content: Column(
-                            gap: tokens.spacing.s,
-                            children: [
-                                Text("Settings").size(tokens.typography.font_size_lg),
-                                Text("This is the actual Drawer content.")
-                                    .size(tokens.typography.font_size_sm),
-                                Button(
-                                    variant: ButtonVariant::Outline,
-                                    child: Text("Close drawer"),
-                                    on_press: close.clone(),
-                                )
+                SmallButton(
+                    "Open real drawer".to_string(),
+                    cx.bind(TogglePlay, reduce_with!(toggle_play)),
+                ),
+                Drawer(
+                    id: WidgetId::explicit("gallery.real.drawer"),
+                    side: DrawerSide::Right,
+                    is_open: preview_active(state),
+                    on_dismiss: close.clone(),
+                    dismiss_semantics_identifier: "gallery.real.drawer.backdrop".to_string(),
+                    content: Column(
+                        gap: tokens.spacing.s,
+                        children: [
+                            Text("Settings").size(tokens.typography.font_size_lg),
+                            Text("This is the actual Drawer content.")
+                                .size(tokens.typography.font_size_sm),
+                            Button(
+                                variant: ButtonVariant::Outline,
+                                child: Text("Close drawer"),
+                                on_press: close.clone(),
+                            )
                                 .semantics_identifier("gallery.real.drawer.close"),
-                            ],
-                        ),
-                        width: DRAWER_WIDTH,
-                        motion: preview_active(state)
-                            .then(|| drawer_motion(state))
-                            .flatten(),
+                        ],
                     ),
-                ],
-            ),
-        )
+                    width: DRAWER_WIDTH,
+                    motion: preview_active(state)
+                        .then(|| drawer_motion(state))
+                        .flatten(),
+                ),
+            ],
+        ),
+    )
 }
 
 fn drawer_motion(state: &AnimationGalleryState) -> Option<DrawerMotion> {

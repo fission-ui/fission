@@ -13,61 +13,61 @@ const AVAILABLE_ATOMS: [MotionAtom; 6] = [
 ];
 
 fission_component! {
-    pub(super) ComposerControls<AnimationGalleryState> |_controls, state, cx| {
+    pub(super) ComposerControls<AnimationGalleryState>
+    |_controls, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let mut undo = state.composition_atoms.clone();
         undo.pop();
-    } =>
-        Container(
-            Column(
-                gap: tokens.spacing.s,
-                children: [
-                    SectionTitle("Composition Builder".to_string()),
-                    Wrap(
-                        direction: FlexDirection::Row,
-                        spacing: tokens.spacing.s,
-                        children: [
-                            for atom in AVAILABLE_ATOMS {
-                                SmallButton(
-                                    add_atom_label(atom).to_string(),
-                                    cx.bind(
-                                        SetCompositionAtoms({
-                                            let mut next = state.composition_atoms.clone();
-                                            next.push(atom);
-                                            next
-                                        }),
-                                        reduce_with!(set_composition_atoms),
-                                    ),
-                                    key: add_atom_label(atom),
-                                )
-                            },
-                        ],
-                    ),
-                    Row(
-                        gap: tokens.spacing.s,
-                        children: [
+    } => Container(
+        Column(
+            gap: tokens.spacing.s,
+            children: [
+                SectionTitle("Composition Builder".to_string()),
+                Wrap(
+                    direction: FlexDirection::Row,
+                    spacing: tokens.spacing.s,
+                    children: [
+                        for atom in AVAILABLE_ATOMS {
                             SmallButton(
-                                "Undo Last".to_string(),
+                                add_atom_label(atom).to_string(),
                                 cx.bind(
-                                    SetCompositionAtoms(undo),
+                                    SetCompositionAtoms({
+                                        let mut next = state.composition_atoms.clone();
+                                        next.push(atom);
+                                        next
+                                    }),
                                     reduce_with!(set_composition_atoms),
                                 ),
+                                key: add_atom_label(atom),
+                            )
+                        },
+                    ],
+                ),
+                Row(
+                    gap: tokens.spacing.s,
+                    children: [
+                        SmallButton(
+                            "Undo Last".to_string(),
+                            cx.bind(
+                                SetCompositionAtoms(undo),
+                                reduce_with!(set_composition_atoms),
                             ),
-                            SmallButton(
-                                "Clear".to_string(),
-                                cx.bind(
-                                    SetCompositionAtoms(Vec::new()),
-                                    reduce_with!(set_composition_atoms),
-                                ),
+                        ),
+                        SmallButton(
+                            "Clear".to_string(),
+                            cx.bind(
+                                SetCompositionAtoms(Vec::new()),
+                                reduce_with!(set_composition_atoms),
                             ),
-                            Text(format!("{} atoms", state.composition_atoms.len()))
-                                .size(tokens.typography.font_size_sm)
-                                .color(style::text_muted()),
-                        ],
-                    ),
-                ],
-            ),
-        )
+                        ),
+                        Text(format!("{} atoms", state.composition_atoms.len()))
+                            .size(tokens.typography.font_size_sm)
+                            .color(style::text_muted()),
+                    ],
+                ),
+            ],
+        ),
+    )
         .padding_all(tokens.spacing.s)
         .border(style::border(), 1.0)
         .border_radius(tokens.radii.xl)

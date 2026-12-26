@@ -6,13 +6,18 @@ use fission::prelude::*;
 const CAPABILITY_MIN_WIDTH: f32 = 280.0;
 
 fission_component! {
-    pub CapabilityGrid<FieldInspectorState> { lines: Vec<CapabilityLine> }
-    view(grid, _state, _cx) =>
-        ResponsiveGrid([
+    pub CapabilityGrid<FieldInspectorState> {
+        lines: Vec<CapabilityLine>,
+    }
+
+    view(grid, _state, _cx) => ResponsiveGrid(
+        [
             for line in grid.lines.iter().cloned() {
                 CapabilityCell(line.clone(), key: line.id)
             },
-        ], CAPABILITY_MIN_WIDTH)
+        ],
+        CAPABILITY_MIN_WIDTH,
+    )
 }
 
 #[cfg(test)]

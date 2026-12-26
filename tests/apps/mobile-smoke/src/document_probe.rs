@@ -383,7 +383,10 @@ fission_component! {
         let tokens = &env.theme.tokens;
         let pending = state.documents.phase.pending();
         let error = state.documents.error.as_ref().map(|message| {
-            env.i18n.get(&env.locale, message).unwrap_or(message).to_owned()
+            env.i18n
+                .get(&env.locale, message)
+                .unwrap_or(message)
+                .to_owned()
         });
     } => Column(
         gap: tokens.spacing.m,
@@ -395,47 +398,63 @@ fission_component! {
                 key: "save",
                 disabled: pending,
                 on_press: with_reducer!(cx.build, ChooseSaveDocument, choose_save_document),
-            ).semantics_identifier("mobile-smoke.documents.save"),
+            )
+                .semantics_identifier("mobile-smoke.documents.save"),
             Button(
                 child: Text(TextContent::Key("documents.import".into())),
                 key: "import",
                 disabled: pending,
                 on_press: with_reducer!(cx.build, ChooseImportDocument, choose_import_document),
-            ).semantics_identifier("mobile-smoke.documents.import"),
+            )
+                .semantics_identifier("mobile-smoke.documents.import"),
             Button(
                 child: Text(TextContent::Key("documents.update".into())),
                 key: "update",
                 disabled: pending || state.documents.destination.is_none(),
                 on_press: with_reducer!(cx.build, UpdateSavedDocument, update_saved_document),
-            ).semantics_identifier("mobile-smoke.documents.update"),
+            )
+                .semantics_identifier("mobile-smoke.documents.update"),
             Button(
                 child: Text(TextContent::Key("documents.print".into())),
                 key: "print",
                 disabled: pending,
                 on_press: with_reducer!(cx.build, PrintDocument, print_document),
-            ).semantics_identifier("mobile-smoke.documents.print"),
-            if pending { Spinner() },
+            )
+                .semantics_identifier("mobile-smoke.documents.print"),
+            if pending {
+                Spinner()
+            },
             Text(TextContent::Key(state.documents.phase.key().into()))
                 .semantics_identifier("mobile-smoke.documents.status"),
             if let Some(error) = error {
-                Text(error).color(tokens.colors.text_primary)
+                Text(error)
+                    .color(tokens.colors.text_primary)
                     .semantics_identifier("mobile-smoke.documents.error")
             },
             if let Some(name) = &state.documents.file_name {
-                Column(gap: tokens.spacing.s, children: [
-                    Text(TextContent::Key("documents.file".into())),
-                    Text(name.clone()),
-                ])
+                Column(
+                    gap: tokens.spacing.s,
+                    children: [
+                        Text(TextContent::Key("documents.file".into())),
+                        Text(name.clone()),
+                    ],
+                )
             },
-            Row(gap: tokens.spacing.s, children: [
-                Text(TextContent::Key("documents.bytes".into())),
-                Text(state.documents.byte_len.to_string()),
-            ]),
+            Row(
+                gap: tokens.spacing.s,
+                children: [
+                    Text(TextContent::Key("documents.bytes".into())),
+                    Text(state.documents.byte_len.to_string()),
+                ],
+            ),
             if let Some(text) = &state.documents.imported_text {
-                Column(gap: tokens.spacing.s, children: [
-                    Text(TextContent::Key("documents.imported_text".into())),
-                    Text(text.clone()).semantics_identifier("mobile-smoke.documents.content"),
-                ])
+                Column(
+                    gap: tokens.spacing.s,
+                    children: [
+                        Text(TextContent::Key("documents.imported_text".into())),
+                        Text(text.clone()).semantics_identifier("mobile-smoke.documents.content"),
+                    ],
+                )
             },
         ],
     )

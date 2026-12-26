@@ -10,16 +10,20 @@ const TABS: [(&str, &str); 3] = [
 ];
 
 fission_component! {
-/// The Primary, Social and Promotions tabs.
-    pub(super) FolderTabs<InboxState> |_tabs, state, cx| =>
-    Tabs(
+    /// The Primary, Social and Promotions tabs.
+    pub(super) FolderTabs<InboxState>
+    |_tabs, state, cx| => Tabs(
         active_index: state.active_tab,
-        items: TABS.iter().enumerate().map(|(index, (title, identifier))| TabItem {
-            title: cx.tr(title),
-            content: Spacer::default().into(),
-            on_press: Some(cx.bind(SelectTab(index), reduce_with!(select_tab))),
-            semantics_identifier: Some((*identifier).into()),
-        }).collect::<Vec<_>>(),
+        items: TABS
+            .iter()
+            .enumerate()
+            .map(|(index, (title, identifier))| TabItem {
+                title: cx.tr(title),
+                content: Spacer::default().into(),
+                on_press: Some(cx.bind(SelectTab(index), reduce_with!(select_tab))),
+                semantics_identifier: Some((*identifier).into()),
+            })
+            .collect::<Vec<_>>(),
         size: ComponentSize::Sm,
     )
 }

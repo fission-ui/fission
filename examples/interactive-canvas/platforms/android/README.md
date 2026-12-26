@@ -2,7 +2,8 @@
 
 Runnable emulator target. The CLI generates a Gradle Android project shell plus scripts that build, install, and launch the Fission app on an Android emulator.
 
-- Install the Rust target: `rustup target add aarch64-linux-android`.
+- Install `rustup target add aarch64-linux-android` for phones and ARM64 emulators. For x86_64 emulators, use `rustup target add x86_64-linux-android`.
+- Emulator tests use the host architecture by default. APK and AAB packaging default to ARM64. Set `ANDROID_TARGET_TRIPLE` for an explicit target; any `ANDROID_SYSTEM_IMAGE` must match it.
 - Run `fission doctor android --project-dir .` to check SDK, NDK, emulator, and Rust target setup.
 - Run `fission devices --project-dir .` to list connected Android devices and configured emulators.
 - Run `fission run --target android --project-dir .` to build, install, launch, and attach to logs.

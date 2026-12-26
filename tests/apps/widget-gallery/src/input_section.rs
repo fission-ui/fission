@@ -47,81 +47,63 @@ pub(crate) fn button() -> Vec<Widget> {
 }
 
 fission_component! {
-    ButtonDemo<GalleryState> |_demo, _state, cx| {
+    ButtonDemo<GalleryState>
+    |_demo, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let noop = with_reducer!(cx.build, Noop, noop);
-    } =>
-        Column(children: [
-        Wrap(
-            direction: FlexDirection::Row,
-            spacing: tokens.spacing.s,
-            run_spacing: tokens.spacing.s,
-            children: [
-                Button(
-                    variant: ButtonVariant::Filled,
-                    child: Text("Primary"),
-                    on_press: noop,
-                )
-                .semantics_identifier("gallery.button.filled"),
-                Button(
-                    variant: ButtonVariant::SecondaryGray,
-                    child: Text("Secondary"),
-                )
-                .semantics_identifier("gallery.button.secondary"),
-                Button(
-                    variant: ButtonVariant::Outline,
-                    child: Text("Outline"),
-                )
-                .semantics_identifier("gallery.button.outline"),
-                Button(
-                    variant: ButtonVariant::Ghost,
-                    child: Text("Ghost"),
-                )
-                .semantics_identifier("gallery.button.ghost"),
-                Button(
-                    variant: ButtonVariant::Destructive,
-                    child: Text("Delete"),
-                )
-                .semantics_identifier("gallery.button.destructive"),
-                Button(
-                    variant: ButtonVariant::LinkColor,
-                    child: Text("Link"),
-                )
-                .semantics_identifier("gallery.button.link"),
-                Button(
-                    variant: ButtonVariant::Outline,
-                    icon_content: ButtonIconContent::new(
-                        Icon::svg(fission::icons::material::content::add::regular()),
-                        "Add item",
-                    ),
-                )
-                .semantics_identifier("gallery.button.icon"),
-                Button(
-                    variant: ButtonVariant::Filled,
-                    child: Text("Disabled"),
-                    disabled: true,
-                )
-                .semantics_identifier("gallery.button.disabled"),
-            ],
-        ),
-        Wrap(
-            direction: FlexDirection::Row,
-            spacing: tokens.spacing.s,
-            run_spacing: tokens.spacing.s,
-            children: [
-                SizedButton(ComponentSize::Sm, "Small"),
-                SizedButton(ComponentSize::Md, "Medium"),
-                SizedButton(ComponentSize::Lg, "Large"),
-                SizedButton(ComponentSize::Xl, "Extra large"),
-            ],
-        ),
-    ])
+    } => Column(
+        children: [
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.s,
+                run_spacing: tokens.spacing.s,
+                children: [
+                    Button(variant: ButtonVariant::Filled, child: Text("Primary"), on_press: noop,)
+                        .semantics_identifier("gallery.button.filled"),
+                    Button(variant: ButtonVariant::SecondaryGray, child: Text("Secondary"),)
+                        .semantics_identifier("gallery.button.secondary"),
+                    Button(variant: ButtonVariant::Outline, child: Text("Outline"),)
+                        .semantics_identifier("gallery.button.outline"),
+                    Button(variant: ButtonVariant::Ghost, child: Text("Ghost"),)
+                        .semantics_identifier("gallery.button.ghost"),
+                    Button(variant: ButtonVariant::Destructive, child: Text("Delete"),)
+                        .semantics_identifier("gallery.button.destructive"),
+                    Button(variant: ButtonVariant::LinkColor, child: Text("Link"),)
+                        .semantics_identifier("gallery.button.link"),
+                    Button(
+                        variant: ButtonVariant::Outline,
+                        icon_content: ButtonIconContent::new(
+                            Icon::svg(fission::icons::material::content::add::regular()),
+                            "Add item",
+                        ),
+                    )
+                        .semantics_identifier("gallery.button.icon"),
+                    Button(variant: ButtonVariant::Filled, child: Text("Disabled"), disabled: true,)
+                        .semantics_identifier("gallery.button.disabled"),
+                ],
+            ),
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.s,
+                run_spacing: tokens.spacing.s,
+                children: [
+                    SizedButton(ComponentSize::Sm, "Small"),
+                    SizedButton(ComponentSize::Md, "Medium"),
+                    SizedButton(ComponentSize::Lg, "Large"),
+                    SizedButton(ComponentSize::Xl, "Extra large"),
+                ],
+            ),
+        ],
+    )
 }
 
 fission_component! {
-    SizedButton<()> { size: ComponentSize, label: &'static str }
-    view(button, _state, _cx) {} =>
-        Button(size: button.size, child: Text(button.label))
+    SizedButton<()> {
+        size: ComponentSize,
+        label: &'static str,
+    }
+
+    view(button, _state, _cx) {} => Button(size: button.size, child: Text(button.label))
 }
 
 pub(crate) fn text_input() -> Vec<Widget> {
@@ -129,53 +111,63 @@ pub(crate) fn text_input() -> Vec<Widget> {
 }
 
 fission_component! {
-    TextInputDemo<GalleryState> |_demo, state, cx| {
+    TextInputDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Column(children: [
-        Container(TextInput(
-            id: WidgetId::explicit("gallery.text_input"),
-            semantics_identifier: "gallery.text_input".to_string(),
-            value: state.text_value.clone(),
-            placeholder: Some("Type something...".into()),
-            on_input: with_reducer!(cx.build, UpdateText, update_text),
-        ))
-        .width_length(Length::clamp(
-            Length::points(CONTROL_MIN_WIDTH),
-            Length::percent(100.0),
-            Length::points(CONTROL_MAX_WIDTH),
-        )),
-        // Fields in a row share a top edge so their labels line up, even when
-        // one grows to show an error.
-        Row(
-            gap: tokens.spacing.m,
-            align_items: fission::op::AlignItems::Start,
-            children: [
-                Container(TextInput(
-                    id: WidgetId::explicit("gallery.field.email"),
-                    label: Some("Work email".into()),
-                    placeholder: Some("ada@studio.co".into()),
-                    helper_text: Some("We'll send the invite here.".into()),
-                ))
-                .width(CONTROL_MIN_WIDTH),
-                Container(TextInput(
-                    id: WidgetId::explicit("gallery.field.team"),
-                    label: Some("Team name".into()),
-                    value: "Platform team!",
-                    error_text: Some("Use letters, numbers and spaces only.".into()),
-                ))
-                .width(CONTROL_MIN_WIDTH),
-                Container(TextInput(
-                    id: WidgetId::explicit("gallery.field.plan"),
-                    label: Some("Plan".into()),
-                    value: "Pro",
-                    helper_text: Some("Managed by your admin.".into()),
-                    enabled: false,
-                ))
-                .width(CONTROL_MIN_WIDTH),
-            ],
-        ),
-    ])
+    } => Column(
+        children: [
+            Container(
+                TextInput(
+                    id: WidgetId::explicit("gallery.text_input"),
+                    semantics_identifier: "gallery.text_input".to_string(),
+                    value: state.text_value.clone(),
+                    placeholder: Some("Type something...".into()),
+                    on_input: with_reducer!(cx.build, UpdateText, update_text),
+                ),
+            )
+                .width_length(Length::clamp(
+                    Length::points(CONTROL_MIN_WIDTH),
+                    Length::percent(100.0),
+                    Length::points(CONTROL_MAX_WIDTH),
+                )),
+            // Fields in a row share a top edge so their labels line up, even when
+            // one grows to show an error.
+            Row(
+                gap: tokens.spacing.m,
+                align_items: fission::op::AlignItems::Start,
+                children: [
+                    Container(
+                        TextInput(
+                            id: WidgetId::explicit("gallery.field.email"),
+                            label: Some("Work email".into()),
+                            placeholder: Some("ada@studio.co".into()),
+                            helper_text: Some("We'll send the invite here.".into()),
+                        ),
+                    )
+                        .width(CONTROL_MIN_WIDTH),
+                    Container(
+                        TextInput(
+                            id: WidgetId::explicit("gallery.field.team"),
+                            label: Some("Team name".into()),
+                            value: "Platform team!",
+                            error_text: Some("Use letters, numbers and spaces only.".into()),
+                        ),
+                    )
+                        .width(CONTROL_MIN_WIDTH),
+                    Container(
+                        TextInput(
+                            id: WidgetId::explicit("gallery.field.plan"),
+                            label: Some("Plan".into()),
+                            value: "Pro",
+                            helper_text: Some("Managed by your admin.".into()),
+                            enabled: false,
+                        ),
+                    )
+                        .width(CONTROL_MIN_WIDTH),
+                ],
+            ),
+        ],
+    )
 }
 
 pub(crate) fn checkbox() -> Vec<Widget> {
@@ -183,15 +175,17 @@ pub(crate) fn checkbox() -> Vec<Widget> {
 }
 
 fission_component! {
-    CheckboxDemo<GalleryState> |_demo, state, cx| {} =>
-    HStack(
+    CheckboxDemo<GalleryState>
+    |_demo, state, cx| {} => HStack(
         spacing: None,
-        children: [Checkbox(
-            checked: state.checked,
-            on_toggle: with_reducer!(cx.build, ToggleChecked, toggle_checked),
-            label: Some("Accept terms and conditions".to_string()),
-        )
-        .semantics_identifier("gallery.checkbox")],
+        children: [
+            Checkbox(
+                checked: state.checked,
+                on_toggle: with_reducer!(cx.build, ToggleChecked, toggle_checked),
+                label: Some("Accept terms and conditions".to_string()),
+            )
+                .semantics_identifier("gallery.checkbox"),
+        ],
     )
 }
 
@@ -200,17 +194,17 @@ pub(crate) fn switch() -> Vec<Widget> {
 }
 
 fission_component! {
-    SwitchDemo<GalleryState> |_demo, state, cx| {
+    SwitchDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    HStack(
+    } => HStack(
         spacing: tokens.spacing.s,
         children: [
             Switch(
                 checked: state.switch_on,
                 on_toggle: with_reducer!(cx.build, ToggleSwitch, toggle_switch),
             )
-            .semantics_identifier("gallery.switch"),
+                .semantics_identifier("gallery.switch"),
             Text("Airplane mode").color(tokens.colors.text_primary),
         ],
     )
@@ -221,25 +215,27 @@ pub(crate) fn slider() -> Vec<Widget> {
 }
 
 fission_component! {
-    SliderDemo<GalleryState> |_demo, state, cx| {
+    SliderDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    HStack(
+    } => HStack(
         spacing: tokens.spacing.s,
         children: [
-            Container(Slider(
-                id: WidgetId::explicit("gallery.slider"),
-                semantics_identifier: "gallery.slider".to_string(),
-                value: state.slider_value,
-                min: 0.0,
-                max: 100.0,
-                on_change: with_reducer!(cx.build, SetSlider(0.0), set_slider),
-            ))
-            .width_length(Length::clamp(
-                Length::points(CONTROL_MIN_WIDTH),
-                Length::percent(100.0),
-                Length::points(SLIDER_MAX_WIDTH),
-            )),
+            Container(
+                Slider(
+                    id: WidgetId::explicit("gallery.slider"),
+                    semantics_identifier: "gallery.slider".to_string(),
+                    value: state.slider_value,
+                    min: 0.0,
+                    max: 100.0,
+                    on_change: with_reducer!(cx.build, SetSlider(0.0), set_slider),
+                ),
+            )
+                .width_length(Length::clamp(
+                    Length::points(CONTROL_MIN_WIDTH),
+                    Length::percent(100.0),
+                    Length::points(SLIDER_MAX_WIDTH),
+                )),
             Text(format!("{:.0}", state.slider_value)).color(tokens.colors.text_secondary),
         ],
     )
@@ -250,14 +246,16 @@ pub(crate) fn number_input() -> Vec<Widget> {
 }
 
 fission_component! {
-    NumberInputDemo<GalleryState> |_demo, state, cx| {} =>
-    HStack(
+    NumberInputDemo<GalleryState>
+    |_demo, state, cx| {} => HStack(
         spacing: None,
-        children: [NumberInput(
-            value: state.number_value,
-            step: 1.0,
-            on_increment: with_reducer!(cx.build, IncrementNumber, increment_number),
-            on_decrement: with_reducer!(cx.build, DecrementNumber, decrement_number),
-        )],
+        children: [
+            NumberInput(
+                value: state.number_value,
+                step: 1.0,
+                on_increment: with_reducer!(cx.build, IncrementNumber, increment_number),
+                on_decrement: with_reducer!(cx.build, DecrementNumber, decrement_number),
+            ),
+        ],
     )
 }

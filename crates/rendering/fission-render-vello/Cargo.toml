@@ -25,7 +25,9 @@ vello_cpu = { package = "fission-vello-cpu", version = "0.5.0-fission.1", git = 
 vello_gpu = { package = "fission-vello-gpu", version = "0.5.0-fission.1", git = "https://github.com/fission-ui/vello.git", branch = "fission-integration-0.5" }
 # 30.0.0 treats WebGPU’s null result for a successful error scope as an error.
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
-parley = "0.11.1"
+# Include ICU's word and line dictionaries even when a label's script differs
+# from the app locale (for example, 日本語 in an English language picker).
+parley = { version = "0.11.1", features = ["complex-scripts"] }
 fission-diagnostics = { path = "../../tools/fission-diagnostics", version = "0.16.0" }
 image = "0.24"
 lazy_static = "1.5.0"

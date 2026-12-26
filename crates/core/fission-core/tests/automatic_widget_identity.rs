@@ -278,10 +278,13 @@ fn duplicate_manual_ids_are_rejected() {
     }
     .into();
 
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        internal::lower_widget_to_ir(&tree)
-    }));
-    assert!(result.is_err());
+    let env = Env::default();
+    let runtime = fission_core::RuntimeState::default();
+    let mut lowering = internal::LoweringContext::new(&env, &runtime, None, None);
+    let root = internal::lower_widget(&tree, &mut lowering);
+    lowering.set_root(root);
+    let error = lowering.try_into_ir().expect_err("duplicate identity");
+    assert_eq!(error.node_id, duplicate);
 }
 
 #[test]

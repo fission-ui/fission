@@ -51,7 +51,9 @@ fn collect(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 
 fn main() -> Result<()> {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let root = project.parent().context("website has no workspace parent")?;
+    let root = project
+        .parent()
+        .context("website has no workspace parent")?;
     let section = std::env::args().nth(1).unwrap_or_else(|| "charts".into());
     if !matches!(section.as_str(), "charts" | "widgets") {
         bail!("choose charts (the default) or widgets");

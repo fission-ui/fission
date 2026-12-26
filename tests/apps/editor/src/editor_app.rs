@@ -20,10 +20,18 @@ fission_component! {
             reduce_with!(on_editor_started),
         );
 
-        let tree_scan_loaded = cx.build.bind(TreeScanCompleted, reduce_with!(on_tree_scan_completed));
-        let tree_scan_failed = cx.build.bind(TreeScanFailed, reduce_with!(on_tree_scan_failed));
-        let git_status_loaded = cx.build.bind(GitStatusLoaded, reduce_with!(on_git_status_loaded));
-        let git_status_failed = cx.build.bind(GitStatusFailed, reduce_with!(on_git_status_failed));
+        let tree_scan_loaded = cx
+            .build
+            .bind(TreeScanCompleted, reduce_with!(on_tree_scan_completed));
+        let tree_scan_failed = cx
+            .build
+            .bind(TreeScanFailed, reduce_with!(on_tree_scan_failed));
+        let git_status_loaded = cx
+            .build
+            .bind(GitStatusLoaded, reduce_with!(on_git_status_loaded));
+        let git_status_failed = cx
+            .build
+            .bind(GitStatusFailed, reduce_with!(on_git_status_failed));
         let fs_completed = cx.build.bind(FsCompleted, reduce_with!(on_fs_completed));
         let fs_failed = cx.build.bind(FsFailed, reduce_with!(on_fs_failed));
         let poll_terminal = cx.build.bind(PollTerminal, reduce_with!(on_poll_terminal));
@@ -107,7 +115,5 @@ fission_component! {
         let _: Widget = ContextMenu.into();
         let _: Widget = CompletionPopup.into();
         let _: Widget = HoverTooltip.into();
-
-    } =>
-    EditorWorkspace
+    } => EditorWorkspace
 }

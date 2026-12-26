@@ -246,10 +246,8 @@ fn windows_shortcut_identity_support_is_opt_in() {
     assert!(!nsis.contains("!define FISSION_APP_USER_MODEL_ID"));
 }
 
-#[test]
-fn android_scaffold_uses_game_activity_text_host() {
-    let dir = unique_dir("android-game-activity-scaffold");
-    let project = FissionProject {
+fn android_project() -> FissionProject {
+    FissionProject {
         app: AppConfig {
             name: "Text Session Demo".to_string(),
             app_id: "com.example.text_session".to_string(),
@@ -258,7 +256,144 @@ fn android_scaffold_uses_game_activity_text_host() {
         targets: BTreeSet::from([Target::Android]),
         capabilities: BTreeSet::new(),
         native: NativeConfig::default(),
-    };
+    }
+}
+
+#[test]
+fn android_launch_theme_refresh_upgrades_only_generated_styles() {
+    let dir = unique_dir("android-launch-theme");
+    // Keep init's generated guidance inside the fixture even with an in-repo TMPDIR.
+    fs::create_dir(dir.join(".git")).unwrap();
+    init_project(&dir, None, None, None).unwrap();
+    assert!(dir.join("AGENTS.md").is_file());
+    add_targets(&dir, &[Target::Android]).unwrap();
+    let mut project = read_project_config(&dir).unwrap();
+    let styles = dir.join("platforms/android/res/values/styles.xml");
+    let generated = fs::read_to_string(&styles).unwrap();
+    let current = r#"parent="Theme.AppCompat.NoActionBar""#;
+    let legacy = r#"parent="@android:style/Theme.Material.NoActionBar""#;
+    assert!(generated.contains(current));
+    let previous = generated.replace(current, legacy).replace('\n', "\r\n");
+    fs::write(&styles, &previous).unwrap();
+    for _ in 0..2 {
+        sync_platform_config(&dir, &project).unwrap();
+        assert_eq!(fs::read_to_string(&styles).unwrap(), generated);
+    }
+
+    fs::write(dir.join("assets/launch.xml"), "<animated-vector />").unwrap();
+    project.app.splash = Some(SplashConfig {
+        background_color: None,
+        image: None,
+        resize_mode: None,
+        android_animated_icon: Some("assets/launch.xml".into()),
+        android_animation_duration_ms: Some(650),
+    });
+    sync_platform_config(&dir, &project).unwrap();
+    let animated = fs::read_to_string(&styles).unwrap();
+    assert!(animated.contains("@drawable/fission_splash_animated_icon"));
+    assert!(animated.contains(">650</item>"));
+    fs::write(&styles, animated.replace(current, legacy)).unwrap();
+    sync_platform_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&styles).unwrap(), animated);
+
+    project.app.splash = None;
+    let edited = previous.replace("</resources>", "<style name=\"Custom\" /></resources>");
+    fs::write(&styles, &edited).unwrap();
+    sync_platform_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&styles).unwrap(), edited);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn android_launch_theme_only_targets_the_framework_activity_without_an_override() {
+    let dir = unique_dir("android-launch-activity");
+    let project = android_project();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/app-icon.png"), DEFAULT_APP_ICON_PNG).unwrap();
+    scaffold_android_bundle(&dir, &project, WritePolicy::Overwrite).unwrap();
+    let manifest = dir.join("platforms/android/AndroidManifest.xml");
+    let source = r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity a:name=".Other" a:exported="true" />
+    <activity a:name="rs.fission.runtime.FissionActivity" a:exported="true" />
+  </application>
+</manifest>"#;
+    fs::write(&manifest, source).unwrap();
+    let expected = source.replace(
+        r#"a:name="rs.fission.runtime.FissionActivity""#,
+        r#"a:name="rs.fission.runtime.FissionActivity" a:theme="@style/FissionLaunchTheme""#,
+    );
+    for _ in 0..2 {
+        splash::apply_platform_splash_config(&dir, &project).unwrap();
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), expected);
+    }
+    let custom = expected.replace("@style/FissionLaunchTheme", "@style/CustomHost");
+    fs::write(&manifest, &custom).unwrap();
+    splash::apply_platform_splash_config(&dir, &project).unwrap();
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), custom);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn android_gradle_refresh_keeps_project_dependencies_and_custom_scripts() {
+    let dir = unique_dir("android-gradle-abi-upgrade");
+    let mut project = android_project();
+    project.native.modules.push(NativeModuleConfig {
+        name: "playback".to_owned(),
+        android: NativeAndroidModuleConfig {
+            source_dirs: vec!["native/android/java".to_owned()],
+            gradle_dependencies: vec!["androidx.media3:media3-exoplayer:1.6.1".to_owned()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    scaffold_android_bundle(&dir, &project, WritePolicy::Overwrite).unwrap();
+    let android = dir.join("platforms/android");
+    let gradle = android.join("app/build.gradle.kts");
+    let current = fs::read_to_string(&gradle).unwrap();
+    let legacy = current.replace(
+        r#"System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a""#,
+        r#""arm64-v8a""#,
+    );
+    assert_ne!(legacy, current);
+    let custom_filter =
+        "android.productFlavors.named(\"device\") { ndk.abiFilters += listOf(\"arm64-v8a\") }\n";
+    fs::write(&gradle, format!("{legacy}{custom_filter}")).unwrap();
+    let apk = android.join("package-apk.sh");
+    let custom = "#!/bin/bash\n# custom native-entry/Cargo.toml jniLibs/arm64-v8a\n";
+    fs::write(&apk, custom).unwrap();
+    let run = android.join("run-emulator.sh");
+    let custom_run =
+        "#!/bin/bash\n# --abi \"google_apis/arm64-v8a\"\n\"$ADB\" install -r \"$APK\"\n";
+    fs::write(&run, custom_run).unwrap();
+    for _ in 0..2 {
+        apply_native_module_config(&dir, &project).unwrap();
+        apply_mobile_run_script_hardening(&dir, &project).unwrap();
+        assert_eq!(fs::read_to_string(&apk).unwrap(), custom);
+        assert_eq!(fs::read_to_string(&run).unwrap(), custom_run);
+        assert_eq!(
+            fs::read_to_string(android.join("run-emulator.sh.fission-new")).unwrap(),
+            render_android_run_script(&project)
+        );
+        assert_eq!(
+            fs::read_to_string(android.join("package-apk.sh.fission-new")).unwrap(),
+            render_android_package_script(&project)
+        );
+        assert_eq!(
+            fs::read_to_string(&gradle).unwrap(),
+            format!("{current}{custom_filter}")
+        );
+        let modules = fs::read_to_string(android.join("native-modules.gradle")).unwrap();
+        assert!(modules.contains("androidx.media3:media3-exoplayer:1.6.1"));
+        assert!(modules.contains("native/android/java"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn android_scaffold_uses_game_activity_text_host() {
+    let dir = unique_dir("android-game-activity-scaffold");
+    let project = android_project();
 
     scaffold_android_bundle(&dir, &project, WritePolicy::Overwrite).unwrap();
 
@@ -291,7 +426,8 @@ fn android_scaffold_uses_game_activity_text_host() {
     assert!(activity.contains("descriptor.detachFd()"));
 
     let gradle = fs::read_to_string(dir.join("platforms/android/app/build.gradle.kts")).unwrap();
-    assert!(gradle.contains("abiFilters += listOf(\"arm64-v8a\")"));
+    assert!(gradle
+        .contains(r#"abiFilters += listOf(System.getenv("FISSION_ANDROID_ABI") ?: "arm64-v8a")"#));
     assert!(gradle.contains("org.jetbrains.kotlin:kotlin-bom:1.8.22"));
     assert!(gradle.contains("androidx.appcompat:appcompat:1.7.0"));
     assert!(gradle.contains("androidx.games:games-activity:4.4.0"));
@@ -326,8 +462,9 @@ fn android_scaffold_uses_game_activity_text_host() {
 
     for script in ["package-apk.sh", "package-aab.sh"] {
         let package = fs::read_to_string(dir.join("platforms/android").join(script)).unwrap();
-        assert!(package.contains("CXX_aarch64_linux_android"));
-        assert!(package.contains("aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang++"));
+        assert!(package.contains("aarch64-linux-android) FISSION_ANDROID_ABI=arm64-v8a"));
+        assert!(package.contains("x86_64-linux-android) FISSION_ANDROID_ABI=x86_64"));
+        assert!(package.contains("jniLibs/$FISSION_ANDROID_ABI"));
         assert!(package.contains("--manifest-path \"$SCRIPT_DIR/native-entry/Cargo.toml\""));
     }
 

@@ -493,15 +493,17 @@ pub use fission_shell_desktop::ApplicationMenuConfig;
     not(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))
 ))]
 pub use fission_shell_desktop::{
-    BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost, ClipboardHost, DesktopApp,
-    GeolocationHost, HapticHost, MemoryBarcodeScannerHost, MemoryBiometricHost,
-    MemoryBluetoothHost, MemoryCameraHost, MemoryClipboardHost, MemoryGeolocationHost,
-    MemoryHapticHost, MemoryMicrophoneHost, MemoryNfcHost, MemoryNotificationHost,
-    MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost, MicrophoneHost, NfcHost, NotificationHost,
-    PasskeyHost, UnsupportedBarcodeScannerHost, UnsupportedBiometricHost, UnsupportedBluetoothHost,
-    UnsupportedCameraHost, UnsupportedGeolocationHost, UnsupportedHapticHost,
-    UnsupportedMicrophoneHost, UnsupportedNfcHost, UnsupportedNotificationHost,
-    UnsupportedPasskeyHost, UnsupportedVolumeHost, UnsupportedWifiHost, VolumeHost, WifiHost,
+    AppCommandCall, AppCommandContext, AppCommandError, AppCommandHandle, AppCommandRequestId,
+    AppCommandResponder, BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost,
+    ClipboardHost, DesktopApp, GeolocationHost, HapticHost, MemoryBarcodeScannerHost,
+    MemoryBiometricHost, MemoryBluetoothHost, MemoryCameraHost, MemoryClipboardHost,
+    MemoryGeolocationHost, MemoryHapticHost, MemoryMicrophoneHost, MemoryNfcHost,
+    MemoryNotificationHost, MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost, MicrophoneHost,
+    NfcHost, NotificationHost, PasskeyHost, UnsupportedBarcodeScannerHost,
+    UnsupportedBiometricHost, UnsupportedBluetoothHost, UnsupportedCameraHost,
+    UnsupportedGeolocationHost, UnsupportedHapticHost, UnsupportedMicrophoneHost,
+    UnsupportedNfcHost, UnsupportedNotificationHost, UnsupportedPasskeyHost, UnsupportedVolumeHost,
+    UnsupportedWifiHost, VolumeHost, WifiHost,
 };
 #[cfg(all(
     feature = "desktop-tray",
@@ -827,16 +829,17 @@ pub mod prelude {
         not(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))
     ))]
     pub use fission_shell_desktop::{
-        BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost, ClipboardHost, DesktopApp,
-        GeolocationHost, HapticHost, MemoryBarcodeScannerHost, MemoryBiometricHost,
-        MemoryBluetoothHost, MemoryCameraHost, MemoryClipboardHost, MemoryGeolocationHost,
-        MemoryHapticHost, MemoryMicrophoneHost, MemoryNfcHost, MemoryNotificationHost,
-        MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost, MicrophoneHost, NfcHost,
-        NotificationHost, PasskeyHost, UnsupportedBarcodeScannerHost, UnsupportedBiometricHost,
-        UnsupportedBluetoothHost, UnsupportedCameraHost, UnsupportedGeolocationHost,
-        UnsupportedHapticHost, UnsupportedMicrophoneHost, UnsupportedNfcHost,
-        UnsupportedNotificationHost, UnsupportedPasskeyHost, UnsupportedVolumeHost,
-        UnsupportedWifiHost, VolumeHost, WifiHost,
+        AppCommandCall, AppCommandContext, AppCommandError, AppCommandHandle, AppCommandRequestId,
+        AppCommandResponder, BarcodeScannerHost, BiometricHost, BluetoothHost, CameraHost,
+        ClipboardHost, DesktopApp, GeolocationHost, HapticHost, MemoryBarcodeScannerHost,
+        MemoryBiometricHost, MemoryBluetoothHost, MemoryCameraHost, MemoryClipboardHost,
+        MemoryGeolocationHost, MemoryHapticHost, MemoryMicrophoneHost, MemoryNfcHost,
+        MemoryNotificationHost, MemoryPasskeyHost, MemoryVolumeHost, MemoryWifiHost,
+        MicrophoneHost, NfcHost, NotificationHost, PasskeyHost, UnsupportedBarcodeScannerHost,
+        UnsupportedBiometricHost, UnsupportedBluetoothHost, UnsupportedCameraHost,
+        UnsupportedGeolocationHost, UnsupportedHapticHost, UnsupportedMicrophoneHost,
+        UnsupportedNfcHost, UnsupportedNotificationHost, UnsupportedPasskeyHost,
+        UnsupportedVolumeHost, UnsupportedWifiHost, VolumeHost, WifiHost,
     };
     #[cfg(all(
         any(feature = "android", feature = "mobile", feature = "platform-shells"),

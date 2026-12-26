@@ -5,9 +5,9 @@ use fission::prelude::*;
 use fission::widgets::{Toast, ToastKind, ToastMotion};
 
 fission_component! {
-    pub(super) PolicyPreview<AnimationGalleryState> |_preview, state, cx| {} =>
-        PreviewShell(
-            if preview_active(state) {
+    pub(super) PolicyPreview<AnimationGalleryState>
+    |_preview, state, cx| {} => PreviewShell(
+        if preview_active(state) {
             Toast(
                 id: WidgetId::explicit("gallery.policy.toast"),
                 kind: ToastKind::Success,
@@ -19,9 +19,10 @@ fission_component! {
             Text(
                 "Use the playback control to run the real Toast widget under the selected policy.",
             )
-            .size(cx.view.env().theme.tokens.typography.font_size_xs)
-            .color(style::text_muted())
-        })
+                .size(cx.view.env().theme.tokens.typography.font_size_xs)
+                .color(style::text_muted())
+        },
+    )
 }
 
 fn policy_toast_motion(policy: MotionPolicy) -> Option<ToastMotion> {

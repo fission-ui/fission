@@ -350,6 +350,15 @@ fn immediate_timer_schedules_a_wake_when_the_shell_would_be_idle() {
         runtime_timer_wake_at(&runtime, last_frame_time),
         Some(last_frame_time)
     );
+    assert_eq!(
+        runtime.active_timer_deadlines().collect::<Vec<_>>(),
+        vec![(
+            "shell-idle-wake",
+            runtime.clock().current_time(),
+            1,
+            fission_core::TimerMissedTickPolicy::CatchUp,
+        )]
+    );
 }
 
 #[test]

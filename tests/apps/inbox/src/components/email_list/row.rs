@@ -6,19 +6,20 @@ use fission::widgets::divider::Orientation;
 const PREVIEW_CHARS: usize = 45;
 
 fission_component! {
-/// One thread in the list. Each interactive control is a sibling rather than
-/// nesting buttons, so selection, flagging and opening the thread remain
-/// independently keyboard- and pointer-accessible.
+    /// One thread in the list. Each interactive control is a sibling rather than
+    /// nesting buttons, so selection, flagging and opening the thread remain
+    /// independently keyboard- and pointer-accessible.
     pub(super) EmailRow<InboxState> {
         email: Email,
         path: String,
         compact: bool,
         last: bool,
-    } |row, state, cx| {
+    }
+
+    |row, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let selected = state.selected_emails.contains(&row.email.id);
-    } =>
-    VStack(
+    } => VStack(
         spacing: tokens.spacing.none,
         children: [
             Container(
@@ -65,32 +66,32 @@ fission_component! {
                                 state.navigate_to(row.path.clone());
                                 state.show_mobile_menu = false;
                                 if let Some(id) = state.selected_email_id {
-                                    if let Some(email) =
-                                        state.emails.iter_mut().find(|email| email.id == id)
-                                    {
+                                    if let Some(email) = state.emails.iter_mut().find(|email| email.id == id) {
                                         email.is_read = true;
                                     }
                                 }
                             },
-                            padding: [tokens.spacing.none, tokens.spacing.none, tokens.spacing.none, tokens.spacing.none],
+                            padding: [
+                                tokens.spacing.none,
+                                tokens.spacing.none,
+                                tokens.spacing.none,
+                                tokens.spacing.none,
+                            ],
                         )
-                        .flex_grow(1.0)
-                        .min_width(0.0)
-                        .semantics_identifier(format!("inbox.email.open.{}", row.email.id)),
-                        FlagButton(
-                            row.email.is_flagged,
-                            row.email.id,
-                        ),
+                            .flex_grow(1.0)
+                            .min_width(0.0)
+                            .semantics_identifier(format!("inbox.email.open.{}", row.email.id)),
+                        FlagButton(row.email.is_flagged, row.email.id,),
                     ],
                 ),
             )
-            .padding_all(tokens.spacing.xs)
-            .bg(if selected {
-                tokens.colors.primary_subtle
-            } else {
-                tokens.colors.surface
-            })
-            .flex_grow(1.0),
+                .padding_all(tokens.spacing.xs)
+                .bg(if selected {
+                    tokens.colors.primary_subtle
+                } else {
+                    tokens.colors.surface
+                })
+                .flex_grow(1.0),
             if !row.last {
                 Divider(orientation: Orientation::Horizontal)
             },
@@ -102,10 +103,11 @@ fission_component! {
     RowHeader<InboxState> {
         sender: String,
         date: String,
-    } |header, _state, cx| {
+    }
+
+    |header, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    HStack(
+    } => HStack(
         spacing: tokens.spacing.s,
         children: [
             Text(header.sender.clone()).size(tokens.typography.font_size_lg),
@@ -121,7 +123,9 @@ fission_component! {
     FlagButton<InboxState> {
         flagged: bool,
         email_id: usize,
-    } |flag, _state, cx| {
+    }
+
+    |flag, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let icon = if flag.flagged {
             material::toggle::star::regular()
@@ -129,12 +133,15 @@ fission_component! {
             material::toggle::star_border::regular()
         };
         let size = tokens.spacing.l + tokens.spacing.xs;
-    } =>
-    Button(
+    } => Button(
         variant: ButtonVariant::Ghost,
         child: Some(Widget::from(Icon::svg(icon).size(tokens.typography.font_size_lg))),
         on_press: |flag, state, _cx| {
-            if let Some(email) = state.emails.iter_mut().find(|email| email.id == flag.email_id) {
+            if let Some(email) = state
+                .emails
+                .iter_mut()
+                .find(|email| email.id == flag.email_id)
+            {
                 email.is_flagged = !email.is_flagged;
                 if email.is_flagged {
                     email.folders.insert(Folder::Starred);
@@ -159,10 +166,11 @@ fission_component! {
         hero_tag: String,
         subject: String,
         read: bool,
-    } |line, _state, cx| {
+    }
+
+    |line, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Hero(
+    } => Hero(
         tag: line.hero_tag.clone(),
         child: Text(
             content: TextContent::Literal(line.subject.clone()),
@@ -177,7 +185,11 @@ fission_component! {
 }
 
 fission_component! {
-    PreviewLine<InboxState> { preview: String } |line, _state, cx| {
+    PreviewLine<InboxState> {
+        preview: String,
+    }
+
+    |line, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let preview = if line.preview.chars().count() > PREVIEW_CHARS {
             let shortened: String = line.preview.chars().take(PREVIEW_CHARS).collect();
@@ -185,8 +197,7 @@ fission_component! {
         } else {
             line.preview.clone()
         };
-    } =>
-    Container(
+    } => Container(
         Text(
             content: TextContent::Literal(preview),
             font_size: tokens.typography.font_size_sm,
@@ -194,13 +205,16 @@ fission_component! {
             max_height: tokens.spacing.m,
         ),
     )
-    .flex_grow(1.0)
-    .flex_shrink(1.0)
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
 }
 
 fission_component! {
-    LabelTags<InboxState> { labels: Vec<String> } |tags, _state, cx| =>
-    Wrap(
+    LabelTags<InboxState> {
+        labels: Vec<String>,
+    }
+
+    |tags, _state, cx| => Wrap(
         direction: FlexDirection::Row,
         spacing: cx.view.env().theme.tokens.spacing.xs,
         children: [

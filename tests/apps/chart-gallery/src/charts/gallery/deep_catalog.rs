@@ -51,12 +51,20 @@ fission_component! {
         scale: f32,
         gallery_options: bool,
     }
+
     view(node, state, cx) {
         let live = node.gallery_options && node.meta.live();
         if live {
             let advance = cx.build.bind(NextSample, reduce_with!(next_sample));
             cx.build.with_resources(|resources| {
-                resources.timer(TimerResource::new(ResourceKey::new("chart-gallery.sample"), Duration::from_secs(1), ()).on_tick(advance));
+                resources.timer(
+                    TimerResource::new(
+                        ResourceKey::new("chart-gallery.sample"),
+                        Duration::from_secs(1),
+                        (),
+                    )
+                    .on_tick(advance),
+                );
             });
         }
         let seed = node.meta.seed + if live { state.sample } else { 0 };
@@ -76,8 +84,7 @@ fission_component! {
                 scene.into()
             }
             None => {
-                let mut chart =
-                    chart_for_kind(node.meta.kind, node.meta.title, seed, node.scale);
+                let mut chart = chart_for_kind(node.meta.kind, node.meta.title, seed, node.scale);
                 if let Some(width) = node.width {
                     chart = chart.width(width);
                 }

@@ -436,7 +436,11 @@ impl TextInputEditor {
 impl LowerWidget for TextInputEditor {
     fn lower_dyn(&self, cx: &mut LoweringContext<'_>) -> WidgetId {
         let input_id = crate::internal::lower_widget(&self.input_widget, cx);
-        debug_assert_eq!(input_id, self.id);
+        // A conflicting input was replaced by a diagnostic, not another
+        // editable field. Never attach this editor to the original owner.
+        if input_id != self.id {
+            return input_id;
+        }
         self.attach_runtime_config(cx);
         self.project_lowered_text(cx);
         input_id
@@ -688,7 +692,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "duplicate WidgetId")]
     fn two_editors_cannot_share_a_public_identity() {
         let id = WidgetId::explicit("editor.reused");
         let editor = TextInputEditor::new(id, TextInput::default());
@@ -698,6 +701,7 @@ mod tests {
         let mut lowering = LoweringContext::new(&env, &runtime, None, None);
         crate::internal::lower_widget(&widget, &mut lowering);
         crate::internal::lower_widget(&widget, &mut lowering);
+        assert!(lowering.try_into_ir().is_err());
     }
 
     #[test]

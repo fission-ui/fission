@@ -31,18 +31,16 @@ pub fn build_site() -> anyhow::Result<()> {
 fission_component! {
     #[derive(Clone)]
     Website<WebsiteState> {}
-
-    view(_website, state, _cx) =>
-        Scroll(
-            child: Some(
-                Router::<WebsiteState>::new()
-                    .with_path(state.path.clone())
-                    .route_component("/", SitePage::new(Page::Home))
-                    .route_component("/about/", SitePage::new(Page::About))
-                    .not_found(|| Text::new(design::message("not_found")))
-                    .into(),
-            ),
-        )
+    view(_website, state, _cx) => Scroll(
+        child: Some(
+            Router::<WebsiteState>::new()
+                .with_path(state.path.clone())
+                .route_component("/", SitePage::new(Page::Home))
+                .route_component("/about/", SitePage::new(Page::About))
+                .not_found(|| Text::new(design::message("not_found")))
+                .into(),
+        ),
+    )
 }
 
 #[cfg(target_arch = "wasm32")]

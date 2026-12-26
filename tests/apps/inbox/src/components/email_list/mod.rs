@@ -72,7 +72,11 @@ fn folder_path(folder: &Folder) -> String {
 }
 
 fission_component! {
-    pub EmailList<InboxState> { folder: String } |list, state, cx| {
+    pub EmailList<InboxState> {
+        folder: String,
+    }
+
+    |list, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let viewport = cx.view.viewport_size();
         let layout = ListLayout::for_viewport(viewport.width, viewport.height);
@@ -127,8 +131,7 @@ fission_component! {
         let pages: Vec<_> = (0..=total_pages)
             .map(|page| cx.bind(SetPage(page), reduce_with!(set_page)))
             .collect();
-    } =>
-    Container(
+    } => Container(
         VStack(
             spacing: tokens.spacing.s,
             children: [
@@ -143,22 +146,18 @@ fission_component! {
                 Container(
                     if emails.is_empty() {
                         EmptyState(
-                            icon: Some(
-                                Widget::from(
-                                    Icon::svg(material::content::inbox::regular())
-                                        .size(tokens.spacing.xxl)
-                                        .color(tokens.colors.text_primary)
-                                )
-                            ),
+                            icon: Some(Widget::from(
+                                Icon::svg(material::content::inbox::regular())
+                                    .size(tokens.spacing.xxl)
+                                    .color(tokens.colors.text_primary),
+                            )),
                             title: cx.tr("empty.no_emails"),
                             description: Some(cx.tr("empty.caught_up")),
                             action: Some(Button(child: Text(cx.tr("action.refresh")))),
                         )
                     } else {
                         LazyColumn(
-                            id: Some(WidgetId::explicit(&format!(
-                                "email_list_page_{current_page}"
-                            ))),
+                            id: Some(WidgetId::explicit(&format!("email_list_page_{current_page}"))),
                             children: [
                                 for (index, email) in page.iter().enumerate() {
                                     EmailRow(
@@ -174,25 +173,24 @@ fission_component! {
                         )
                     },
                 )
-                .flex_grow(1.0)
-                .min_height(0.0),
+                    .flex_grow(1.0)
+                    .min_height(0.0),
                 if !state.show_compose {
                     Center(
                         Pagination(
                             current_page: current_page,
                             total_pages: total_pages,
-                            on_change: Arc::new(move |page: usize| {
-                                pages[page.min(total_pages)].clone()
-                            }) as Arc<dyn Fn(usize) -> ActionEnvelope + Send + Sync>,
+                            on_change: Arc::new(move |page: usize| pages[page.min(total_pages)].clone())
+                                as Arc<dyn Fn(usize) -> ActionEnvelope + Send + Sync>,
                         ),
                     )
                 },
             ],
         ),
     )
-    .padding_all(tokens.spacing.s)
-    .flex_grow(1.0)
-    .bg(tokens.colors.background)
+        .padding_all(tokens.spacing.s)
+        .flex_grow(1.0)
+        .bg(tokens.colors.background)
 }
 
 #[cfg(test)]
@@ -218,7 +216,8 @@ mod tests {
     #[test]
     fn filter_mode_changes_list_contents() -> Result<()> {
         fission_component! {
-            Root<InboxState> |_root, _state, _cx| => EmailList("inbox".into())
+            Root<InboxState>
+            |_root, _state, _cx| => EmailList("inbox".into())
         }
         let mut h = TestHarness::new(InboxState::default()).with_root_widget(Root);
         h.pump()?;

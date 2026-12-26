@@ -6,6 +6,7 @@ This Cargo package installs the first-party `fission` command:
 - `fission add-target`
 - `fission doctor`
 - `fission devices`
+- `fission fmt`
 - `fission run`
 - `fission build`
 - `fission test`
@@ -75,7 +76,39 @@ fission devices --project-dir my-app
 fission devices --project-dir my-app --json
 ```
 
-Run and attach to app output/logs:
+### Format Rust and Compose
+
+Run `fission fmt` wherever you would run `cargo fmt`. Cargo selects packages,
+your toolchain's rustfmt formats Rust (including Rust inside `fission_component!`),
+and Fission formats the widget tree. Install rustfmt with
+`rustup component add rustfmt` if needed. No nightly compiler or app build is required.
+
+```sh
+fission fmt
+cargo fission fmt --all --check
+fission fmt --manifest-path my-app/Cargo.toml -p my-app
+fission fmt --file src/widgets/counter.rs
+```
+
+`--check` reports differences without writing files and returns a non-zero
+status when anything needs formatting. `--file` only formats the named file,
+without following its `mod` declarations. Use `#[rustfmt::skip]` on a component
+to leave it as written.
+
+For editors, `fission fmt --stdin --stdin-filepath src/lib.rs` reads an
+unsaved buffer on stdin and returns formatted Rust on stdout. The path supplies
+the edition and rustfmt settings. For rust-analyzer in VS Code:
+
+```json
+{
+  "rust-analyzer.rustfmt.overrideCommand": ["fission", "fmt", "--stdin"]
+}
+```
+
+Without a path, stdin mode uses the working directory. Pass `--edition 2024`
+if the buffer needs a different edition.
+
+### Run and attach to app output/logs
 
 ```sh
 fission run --project-dir my-app
@@ -120,6 +153,7 @@ For Android it also generates:
 
 - `platforms/android/AndroidManifest.xml`
 - `platforms/android/package-apk.sh`
+- `platforms/android/package-aab.sh`
 - `platforms/android/run-emulator.sh`
 - `platforms/android/test-emulator.sh`
 
@@ -132,6 +166,57 @@ For Web it also generates:
 - `platforms/web/test-browser.sh`
 
 The generated iOS bundle, Android package, and browser host page all use `assets/app-icon.png` as the default app icon seed.
+
+## Android emulators and devices
+
+On an x86_64 Linux host with the Android SDK, NDK and Gradle installed, add
+the Rust target and an x86_64 system image, then run the emulator smoke test:
+
+```sh
+rustup target add x86_64-linux-android
+sdkmanager "system-images;android-35;google_apis;x86_64"
+fission add-target android --project-dir .
+fission test --target android --headless --project-dir .
+```
+
+The emulator launcher uses the newest installed Google APIs image matching
+the host architecture. On ARM64, install `aarch64-linux-android` and the
+`arm64-v8a` image instead. Set `ANDROID_AVD_NAME` to reuse a named emulator.
+An explicit `ANDROID_SYSTEM_IMAGE` selects its own API, tag and ABI.
+If you also set `ANDROID_TARGET_TRIPLE`, the target must match that image.
+
+Standalone APK and AAB builds still target ARM64, even on an Intel host.
+To build an x86_64 APK without launching the emulator:
+
+```sh
+ANDROID_TARGET_TRIPLE=x86_64-linux-android fission build --target android --project-dir .
+```
+
+After upgrading the CLI, rerun `fission add-target android --project-dir .`
+to refresh unmodified generated scripts and the Android launch theme. If you
+customised the old scripts, compare any `.fission-new` files with your versions
+before building. If you edited `platforms/android/res/values/styles.xml`, make
+sure `FissionLaunchTheme` inherits from an AppCompat theme such as
+`Theme.AppCompat.NoActionBar`. Otherwise the APK can build and install but
+close before Android starts the Rust app.
+
+### Java sources and Gradle dependencies
+
+Declare native Android modules in `fission.toml`. For example:
+
+```toml
+[[native.modules]]
+name = "playback"
+
+[native.modules.android]
+source_dirs = ["native/android/java"]
+gradle_dependencies = ["androidx.media3:media3-exoplayer:1.6.1"]
+```
+
+Paths are relative to the project root. Both APK and AAB tasks apply the
+generated `platforms/android/native-modules.gradle`. The CLI regenerates this
+file from the manifest, so keep dependency and source-directory changes in
+`fission.toml`. The generated project already uses Google Maven and Maven Central.
 
 See also:
 

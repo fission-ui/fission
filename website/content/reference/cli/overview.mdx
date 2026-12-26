@@ -39,6 +39,7 @@ Fission exposes these public command-line interface entry points:
 | `fission add-capability <capabilities...>` | Declares host capabilities and updates generated platform config | Before using device features such as camera, microphone, NFC, Bluetooth, Wi-Fi, or geolocation |
 | `fission doctor [targets...]` | Checks local SDKs, browsers, emulators, and Rust targets | When setting up a machine or diagnosing a broken platform loop |
 | `fission devices` | Lists runnable desktop, browser, simulator, emulator, and device targets | Before choosing where to run the app |
+| `fission fmt` | Formats Rust and the widget trees in `fission_component!` | In your editor or before committing a change |
 | `fission run` | Builds and launches the app, attaching output or device logs by default | During normal development |
 | `fission build` | Builds a target without launching it | Before sharing an artifact with someone else |
 | `fission test` | Runs the generated platform smoke test | Before merging target-specific work |
@@ -324,6 +325,32 @@ fission devices [--project-dir <dir>] [--json]
 ```
 
 Lists launchable macOS, Windows, Linux, Web, Android, and iOS devices known to the command-line interface.
+
+### `fission fmt`
+
+If you've run `cargo fmt` and wondered why your view still looks the way you
+left it, the bit inside `fission_component!` is a macro. Rustfmt doesn't know
+what a Fission widget tree is. Run `fission fmt` instead. Cargo still decides
+which files belong to your app and rustfmt still formats the Rust, including
+your setup code and reducers. Fission handles the widget syntax.
+
+```sh
+fission fmt
+fission fmt -p my-app --manifest-path Cargo.toml
+fission fmt --file src/widgets/counter.rs
+fission fmt --all --check
+```
+
+Use `--check` in CI. It exits with a non-zero status if the source needs
+formatting and leaves your files alone. `--file` only touches the named file.
+If you want to keep a particular component laid out by hand, put
+`#[rustfmt::skip]` just above its macro invocation.
+
+Editors can pipe the current buffer to `fission fmt --stdin --stdin-filepath
+src/widgets/counter.rs` and replace it with stdout. The path tells Fission
+where to look for your edition and rustfmt settings. You can also use
+`cargo fission fmt`. Both commands need rustfmt, which you can install with
+`rustup component add rustfmt`.
 
 ### `fission run`
 

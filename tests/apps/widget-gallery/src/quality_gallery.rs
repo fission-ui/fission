@@ -92,12 +92,9 @@ fission_component! {
 
         let tokens = &cx.view.env().theme.tokens;
         let viewport_width = cx.view.viewport_size().width;
-        let compact = viewport_width.is_finite()
-            && viewport_width > 0.0
-            && viewport_width < MOBILE_BREAKPOINT;
-
-    } =>
-    if show_guided_flow {
+        let compact =
+            viewport_width.is_finite() && viewport_width > 0.0 && viewport_width < MOBILE_BREAKPOINT;
+    } => if show_guided_flow {
         guided_flow::GuidedFlowPage
     } else {
         Container(
@@ -114,13 +111,16 @@ fission_component! {
                 flex_shrink: 1.0_f32,
             ),
         )
-        .bg(tokens.colors.surface_sunken)
-        .min_height_length(Length::percent(100.0))
+            .bg(tokens.colors.surface_sunken)
+            .min_height_length(Length::percent(100.0))
     }
 }
 
 fission_component! {
-    QualityPage<crate::GalleryState> { compact: bool }
+    QualityPage<crate::GalleryState> {
+        compact: bool,
+    }
+
     view(page, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let outer_padding = if page.compact {
@@ -133,9 +133,8 @@ fission_component! {
         } else {
             tokens.spacing.m
         };
-
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: region_gap,
             children: [
                 QualityHeader(page.compact),
@@ -143,7 +142,8 @@ fission_component! {
                 QualityTabs(page.compact),
                 QualityFooter(page.compact),
             ],
-        ))
+        ),
+    )
         .width_length(Length::percent(100.0))
         .max_width_length(Length::points(DESKTOP_FRAME_WIDTH))
         .padding_all(outer_padding)

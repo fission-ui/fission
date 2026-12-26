@@ -166,77 +166,82 @@ impl Lower for Icon {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
 
-        let tokens = &cx.env.theme.tokens;
-        let color = self.color.unwrap_or(tokens.colors.text_primary);
-        let size = self.size.unwrap_or(24.0);
+        // An explicitly identified icon owns its private paint nodes too.
+        // Allocating them from the caller's scope can collide when that scope
+        // is re-entered for another independently identified icon.
+        cx.with_scope(id, |cx| {
+            let tokens = &cx.env.theme.tokens;
+            let color = self.color.unwrap_or(tokens.colors.text_primary);
+            let size = self.size.unwrap_or(24.0);
 
-        // Paint Op
-        let paint_op = match &self.source {
-            IconSource::Path(d) => PaintOp::DrawPath {
-                path: d.clone(),
-                fill: if self.stroke.is_some() {
-                    None
-                } else {
-                    Some(fission_ir::op::Fill::Solid(color))
-                },
-                stroke: self.stroke.clone(),
-                view_box: None,
-            },
-            IconSource::File(f) => {
-                let content = std::fs::read_to_string(f).unwrap_or_default();
-                PaintOp::DrawSvg {
-                    content,
+            // Paint Op
+            let paint_op = match &self.source {
+                IconSource::Path(d) => PaintOp::DrawPath {
+                    path: d.clone(),
                     fill: if self.stroke.is_some() {
                         None
                     } else {
                         Some(fission_ir::op::Fill::Solid(color))
                     },
                     stroke: self.stroke.clone(),
-                }
-            }
-            IconSource::SvgContent(c) => PaintOp::DrawSvg {
-                content: c.clone(),
-                fill: if self.stroke.is_some() {
-                    None
-                } else {
-                    Some(fission_ir::op::Fill::Solid(color))
+                    view_box: None,
                 },
-                stroke: self.stroke.clone(),
-            },
-        };
+                IconSource::File(f) => {
+                    let content = std::fs::read_to_string(f).unwrap_or_default();
+                    PaintOp::DrawSvg {
+                        content,
+                        fill: if self.stroke.is_some() {
+                            None
+                        } else {
+                            Some(fission_ir::op::Fill::Solid(color))
+                        },
+                        stroke: self.stroke.clone(),
+                    }
+                }
+                IconSource::SvgContent(c) => PaintOp::DrawSvg {
+                    content: c.clone(),
+                    fill: if self.stroke.is_some() {
+                        None
+                    } else {
+                        Some(fission_ir::op::Fill::Solid(color))
+                    },
+                    stroke: self.stroke.clone(),
+                },
+            };
 
-        let paint_id = IrBuilder::new(cx.next_node_id(), Op::Paint(paint_op)).build(cx);
+            let paint_id = IrBuilder::new(cx.next_node_id(), Op::Paint(paint_op)).build(cx);
 
-        let mut layout = IrBuilder::new(
-            id,
-            Op::Layout(LayoutOp::Box {
-                width: Some(size),
-                height: Some(size),
-                min_width: None,
-                max_width: None,
-                min_height: None,
-                max_height: None,
-                padding: [0.0; 4],
-                flex_grow: 0.0,
-                flex_shrink: 0.0,
-                aspect_ratio: None,
-            }),
-        );
-        layout.add_child(paint_id);
-        let layout_id = layout.build(cx);
+            let mut layout = IrBuilder::new(
+                id,
+                Op::Layout(LayoutOp::Box {
+                    width: Some(size),
+                    height: Some(size),
+                    min_width: None,
+                    max_width: None,
+                    min_height: None,
+                    max_height: None,
+                    padding: [0.0; 4],
+                    flex_grow: 0.0,
+                    flex_shrink: 0.0,
+                    aspect_ratio: None,
+                }),
+            );
+            layout.add_child(paint_id);
+            let layout_id = layout.build(cx);
 
-        let Some(label) = self.semantic_label.clone() else {
-            return layout_id;
-        };
-        let mut semantics = IrBuilder::new(
-            cx.next_node_id(),
-            Op::Semantics(Semantics {
-                role: Role::Image,
-                label: Some(label),
-                ..Default::default()
-            }),
-        );
-        semantics.add_child(layout_id);
-        semantics.build(cx)
+            let Some(label) = self.semantic_label.clone() else {
+                return layout_id;
+            };
+            let mut semantics = IrBuilder::new(
+                cx.next_node_id(),
+                Op::Semantics(Semantics {
+                    role: Role::Image,
+                    label: Some(label),
+                    ..Default::default()
+                }),
+            );
+            semantics.add_child(layout_id);
+            semantics.build(cx)
+        })
     }
 }

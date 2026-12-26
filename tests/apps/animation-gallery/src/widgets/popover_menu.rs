@@ -5,12 +5,14 @@ use fission::prelude::*;
 const MENU_WIDTH: f32 = 260.0;
 
 fission_component! {
-    pub(super) PopoverMenu<AnimationGalleryState> { close: ActionEnvelope }
+    pub(super) PopoverMenu<AnimationGalleryState> {
+        close: ActionEnvelope,
+    }
+
     view(menu, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.xs,
             children: [
                 Text("Invite teammate").size(tokens.typography.font_size_sm),
@@ -21,9 +23,10 @@ fission_component! {
                     child: Text("Close popover"),
                     on_press: menu.close.clone(),
                 )
-                .semantics_identifier("gallery.real.popover.close"),
+                    .semantics_identifier("gallery.real.popover.close"),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.s)
         .width(MENU_WIDTH)
         .border_radius(tokens.radii.large)

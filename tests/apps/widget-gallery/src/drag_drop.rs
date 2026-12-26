@@ -65,51 +65,52 @@ fission_component! {
     pub(crate) DragDropSection<GalleryState> {}
     view(_section, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        VStack(
-            spacing: tokens.spacing.m,
-            children: [
-                Row(
-                    gap: tokens.spacing.s,
-                    wrap: ir_op::FlexWrap::Wrap,
-                    children: [
-                        Button(
-                            variant: if state.drag_snap_preview {
-                                ButtonVariant::Filled
-                            } else {
-                                ButtonVariant::Outline
-                            },
-                            child: Text(if state.drag_snap_preview {
+    } => VStack(
+        spacing: tokens.spacing.m,
+        children: [
+            Row(
+                gap: tokens.spacing.s,
+                wrap: ir_op::FlexWrap::Wrap,
+                children: [
+                    Button(
+                        variant: if state.drag_snap_preview {
+                            ButtonVariant::Filled
+                        } else {
+                            ButtonVariant::Outline
+                        },
+                        child: Text(
+                            if state.drag_snap_preview {
                                 "Snap preview: on"
                             } else {
                                 "Snap preview: off"
-                            }),
-                            on_press: |_section, state, _cx| {
-                                state.drag_snap_preview = !state.drag_snap_preview;
                             },
-                        )
+                        ),
+                        on_press: |_section, state, _cx| {
+                            state.drag_snap_preview = !state.drag_snap_preview;
+                        },
+                    )
                         .semantics_identifier("gallery.drag.snap_preview"),
-                        Text(
-                            "The preview follows the pointer; snapping demonstrates grid-constrained drag UX.",
-                        )
+                    Text(
+                        "The preview follows the pointer; snapping demonstrates grid-constrained drag UX.",
+                    )
                         .size(tokens.typography.body_medium_size)
                         .color(tokens.colors.text_secondary),
-                    ],
-                ),
-                Grid(
-                    columns: vec![GridTrack::auto_fit(GridTrack::minmax(
-                        GridTrack::Points(DROP_PANEL_MIN_WIDTH),
-                        GridTrack::Fr(1.0),
-                    ))],
-                    rows: vec![GridTrack::Auto],
-                    column_gap: tokens.spacing.m,
-                    row_gap: tokens.spacing.m,
-                    children: [
-                        LaneDropzone("Backlog", "Backlog".to_string(), state.drag_backlog.clone()),
-                        LaneDropzone("Done", "Done".to_string(), state.drag_done.clone()),
-                        DragAuxiliaryColumn(),
-                    ],
-                ),
-            ],
-        )
+                ],
+            ),
+            Grid(
+                columns: vec![GridTrack::auto_fit(GridTrack::minmax(
+                    GridTrack::Points(DROP_PANEL_MIN_WIDTH),
+                    GridTrack::Fr(1.0),
+                ))],
+                rows: vec![GridTrack::Auto],
+                column_gap: tokens.spacing.m,
+                row_gap: tokens.spacing.m,
+                children: [
+                    LaneDropzone("Backlog", "Backlog".to_string(), state.drag_backlog.clone()),
+                    LaneDropzone("Done", "Done".to_string(), state.drag_done.clone()),
+                    DragAuxiliaryColumn(),
+                ],
+            ),
+        ],
+    )
 }

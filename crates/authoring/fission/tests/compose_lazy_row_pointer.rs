@@ -19,33 +19,41 @@ impl GlobalState for Tree {}
 
 fission_component! {
     Folder<Tree> {
-        props { name: String, depth: usize }
+        props {
+            name: String,
+            depth: usize,
+        }
     }
-    view(row, state, cx) =>
-        GestureDetector(
-            on_secondary_click: reduce { state.menus.push(row.name.clone()); },
-            child: Tooltip(
-                id: WidgetId::explicit(&format!("tip:{}", row.name)),
-                text: format!("Toggle folder {}", row.name),
-                child: Button(
-                    variant: ButtonVariant::Ghost,
-                    semantics: Semantics {
-                        role: Role::TreeItem,
-                        label: Some(row.name.clone()),
-                        expanded: Some(state.opened.contains(&row.name)),
-                        focusable: true,
-                        ..Default::default()
-                    },
-                    child: Text(row.name.clone()),
-                    width: 98.0,
-                    height: 24.0,
-                    padding: [2.0 + row.depth as f32 * 16.0, 2.0, 2.0, 2.0],
-                    motion: Some(ButtonMotion::None),
-                    on_press: reduce { state.opened.push(row.name.clone()); },
-                )
+
+    view(row, state, cx) => GestureDetector(
+        on_secondary_click: reduce { state.menus.push(row.name.clone()); },
+        child: Tooltip(
+            id: WidgetId::explicit(&format!("tip:{}", row.name)),
+            text: format!("Toggle folder {}", row.name),
+            child: Button(
+                variant: ButtonVariant::Ghost,
+                semantics: Semantics {
+                    role: Role::TreeItem,
+                    label: Some(row.name.clone()),
+                    expanded: Some(state.opened.contains(&row.name)),
+                    focusable: true,
+                    ..Default::default()
+                },
+                child: Text(row.name.clone()),
+                width: 98.0,
+                height: 24.0,
+                padding: [
+                    2.0 + row.depth as f32 * 16.0,
+                    2.0,
+                    2.0,
+                    2.0,
+                ],
+                motion: Some(ButtonMotion::None),
+                on_press: reduce { state.opened.push(row.name.clone()); },
+            )
                 .semantics_identifier(row.name.clone()),
-            ),
-        )
+        ),
+    )
 }
 
 struct Metrics;

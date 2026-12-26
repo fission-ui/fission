@@ -26,7 +26,8 @@ fn line_color(trimmed: &str, palette: &EditorPalette) -> Color {
 }
 
 fission_component! {
-    pub Minimap<EditorState> |_minimap, state, cx| {
+    pub Minimap<EditorState>
+    |_minimap, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
         let buffer = state.active_buffer().map(|(_, buffer)| buffer);
@@ -49,15 +50,17 @@ fission_component! {
         } else {
             1
         };
-    } =>
-    if lines.is_empty() {
+    } => if lines.is_empty() {
         Spacer()
     } else {
         Container(
             VStack(
                 spacing: tokens.spacing.none,
                 children: [
-                    for (index, line) in lines.iter().enumerate().filter(|(index, _)| step == 1 || index % step == 0) {
+                    for (index, line) in lines
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, _)| step == 1 || index % step == 0) {
                         MinimapBar(
                             line.clone(),
                             scale,
@@ -68,10 +71,10 @@ fission_component! {
                 ],
             ),
         )
-        .width(MINIMAP_WIDTH)
-        .bg(palette.minimap_bg)
-        .padding_all(tokens.spacing.xs)
-        .flex_shrink(0.0)
+            .width(MINIMAP_WIDTH)
+            .bg(palette.minimap_bg)
+            .padding_all(tokens.spacing.xs)
+            .flex_shrink(0.0)
     }
 }
 
@@ -80,18 +83,20 @@ fission_component! {
         line: String,
         height: f32,
         visible: bool,
-    } |bar, _state, cx| {
+    }
+
+    |bar, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let trimmed = bar.line.trim();
         let width = (trimmed.len() as f32 * MINIMAP_CHARACTER_WIDTH_FACTOR)
             .clamp(MINIMAP_MIN_BAR_WIDTH, MINIMAP_MAX_BAR_WIDTH);
-    } =>
-    Container(
-        Container(Spacer())
-            .width(width)
-            .height(bar.height)
-            .bg(line_color(trimmed, &palette)),
+    } => Container(
+        Container(Spacer()).width(width).height(bar.height).bg(line_color(trimmed, &palette)),
     )
-    .height(bar.height)
-    .bg(if bar.visible { palette.minimap_viewport } else { palette.transparent })
+        .height(bar.height)
+        .bg(if bar.visible {
+            palette.minimap_viewport
+        } else {
+            palette.transparent
+        })
 }

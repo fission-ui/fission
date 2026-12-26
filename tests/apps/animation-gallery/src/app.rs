@@ -7,9 +7,7 @@ use fission::DesktopApp;
 
 fission_component! {
     pub AnimationGalleryApp<AnimationGalleryState>
-    view(_app, _state, _cx) =>
-    Container(AppShell())
-    .bg(style::background())
+    view(_app, _state, _cx) => Container(AppShell()).bg(style::background())
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]

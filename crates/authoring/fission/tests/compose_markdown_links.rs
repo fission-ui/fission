@@ -24,14 +24,20 @@ impl GlobalState for Docs {}
 
 fission_component! {
     Hover<Docs> {
-        props { editor: u32, markdown: String }
+        props {
+            editor: u32,
+            markdown: String,
+        }
     }
-    view(hover, state, cx) =>
-        MarkdownContent(hover.markdown.clone(), on_link: reduce {
+
+    view(hover, state, cx) => MarkdownContent(
+        hover.markdown.clone(),
+        on_link: reduce {
             let (_, event) = MarkdownLinkActivated::from_action_input(cx.input)
                 .expect("destination of the activated link");
             state.opened.push((hover.editor, event.hyperlink.href));
-        })
+        },
+    )
 }
 
 // Keep font metrics deterministic while exercising real annotation ranges,

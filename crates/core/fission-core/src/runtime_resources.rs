@@ -136,17 +136,33 @@ impl Runtime {
     /// Shells use this to wake when a timer is due, even when the app has no
     /// animations or other work that would otherwise request another frame.
     pub fn next_timer_deadline(&self) -> Option<CurrentTime> {
+        self.active_timer_deadlines()
+            .map(|(_, deadline, _, _)| deadline)
+            .min()
+    }
+
+    /// Scheduling metadata for shell frame traces. Never expose the payload.
+    #[doc(hidden)]
+    pub fn active_timer_deadlines(
+        &self,
+    ) -> impl Iterator<Item = (&str, CurrentTime, u64, TimerMissedTickPolicy)> {
         self.active_resources
-            .values()
-            .filter_map(|resource| match &resource.kind {
+            .iter()
+            .filter_map(|(key, resource)| match &resource.kind {
                 ActiveResourceKind::Timer {
                     on_tick: Some(_),
                     next_fire_at,
+                    interval_ms,
+                    missed_tick_policy,
                     ..
-                } => Some(*next_fire_at),
+                } => Some((
+                    key.as_str(),
+                    *next_fire_at,
+                    *interval_ms,
+                    *missed_tick_policy,
+                )),
                 _ => None,
             })
-            .min()
     }
 
     pub fn is_resource_current(&self, resource: &ResourceExecutionContext) -> bool {

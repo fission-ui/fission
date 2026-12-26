@@ -1,0 +1,11 @@
+[package]
+name = "fission-compose-syntax"
+version = "0.16.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/fission-ui/fission"
+description = "Shared parser for Fission Compose components"
+
+[dependencies]
+proc-macro2 = "1"
+syn = { version = "2", features = ["full"] }

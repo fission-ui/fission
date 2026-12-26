@@ -61,14 +61,37 @@ fission run --target android --project-dir tests/apps/mobile-smoke
 
 ## Learning path
 
-Read [`src/lib.rs`](src/lib.rs) first. It starts the shared Compose tree and
-registers the document-reading job on the normal shell async host. The tap
-counter and image remain basic input/rendering checks.
+Read [`src/lib.rs`](src/lib.rs) first. Both shells dispatch `StartProbe` with
+`with_startup_action`. Its [reducer](src/startup.rs) queues a background check
+of the bundled PNG. Only the successful callback reveals the image probe and
+logo. No animation, timer or input should be needed to get there.
+
+## Check Android after an accessibility service disconnects
+
+Run `platforms/android/test-emulator.sh` first. Leave the counter and **Tap**
+button visible in the foreground. Use an emulator without a persistent
+accessibility service, with the SDK's `platform-tools` on your path. Substitute
+the serial shown by `adb devices`:
+
+```bash
+python3 tests/apps/mobile-smoke/platforms/android/test_accessibility.py --serial emulator-5554
+```
+
+UI Automator briefly enables accessibility to read the view hierarchy. Once it
+exits, the next tap changes the counter while no service is listening. The app
+must stay alive and a second inspection must expose the new count. The check
+repeats the cycle, comparing the Android hierarchy, LiveTest text and process ID.
+It uses the existing forwarded port (`FISSION_TEST_CONTROL_PORT`, default
+`48761`) and does not change accessibility settings.
 
 ## Verify the iOS window is actually visible
 
-The simulator health check can pass while UIKit displays a black screen. Run
-the fixture on a Mac with a scene-enabled SDK, using the same Fission CLI and
+The simulator health check can pass while UIKit displays only the background.
+`test-sim.sh` reads the last layout through LiveTest's `GetTree` and requires
+visible bounds for `mobile-smoke.startup.ready`. It never pumps a frame or
+sends input. Keep the simulator screenshot check too: layout alone does not
+prove that UIKit presented the pixels. Run the fixture on a Mac with a
+scene-enabled SDK, using the same Fission CLI and
 checkout as the app. Check that the lock contains the scene-aware
 `fission-winit` (`0.30.13-fission.8` or later). A scene manifest alone does not
 fix a host still using `fission.7`.
@@ -81,13 +104,24 @@ cargo tree --locked -p mobile-smoke --target aarch64-apple-ios-sim -i fission-wi
 xcrun simctl io "$IOS_SIM_DEVICE_ID" screenshot "$CARGO_TARGET_DIR/ios-launch.png"
 ```
 
-Replace both placeholders before running these commands. In the simulator,
+Replace both placeholders before running these commands. Take the first
+screenshot before tapping, resizing or rotating the simulator. In the simulator,
 check that the logo, counter and button are visible. Tap the button once,
 go to the Home Screen, then reopen the app without terminating it.
 The counter should still show 1 and tapping again
 should change it to 2. Capture the resumed screen with the same `simctl io`
 command and a different filename. Repeat on the previous supported runtime.
-Use a fixture with a text field to qualify keyboard focus separately.
+
+For an automated focus check, run
+`./tests/apps/mobile-smoke/platforms/ios/test-sim.sh --focus-input`. It first
+requires the same unassisted startup, then taps the label field through
+LiveTest, waits for focus and verifies the value after typing.
+
+On a fresh debug launch with the software keyboard enabled, tap **Label**
+(`mobile-smoke.label`). Type `Hello`, dismiss the keyboard, focus the field
+again and append ` 2`. Check that the value is `Hello 2` and that the counter
+still responds. Use the simulator keyboard for this check: setting text through
+LiveTest alone does not exercise UIKit's keyboard configuration on focus.
 
 ## Native document and print qualification
 

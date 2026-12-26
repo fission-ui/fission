@@ -16,15 +16,29 @@ fission_component! {
             Text(cx.view.tr("quote.title")).size(tokens.typography.heading1_size),
             Text(cx.view.tr("quote.base")),
             Text(format!("{}: {}", cx.view.tr("quote.pages"), p)),
-            Row(gap: tokens.spacing.m, children: [
-                if p > 1 { Link::to(cx.view.tr("page.remove"), link(p - 1, s)) },
-                if p < 99 { Link::to(cx.view.tr("page.add"), link(p + 1, s)) },
-            ]),
+            Row(
+                gap: tokens.spacing.m,
+                children: [
+                    if p > 1 {
+                        Link::to(cx.view.tr("page.remove"), link(p - 1, s))
+                    },
+                    if p < 99 {
+                        Link::to(cx.view.tr("page.add"), link(p + 1, s))
+                    },
+                ],
+            ),
             Text(format!("{}: {}", cx.view.tr("quote.screens"), s)),
-            Row(gap: tokens.spacing.m, children: [
-                if s > 1 { Link::to(cx.view.tr("screen.remove"), link(p, s - 1)) },
-                if s < 99 { Link::to(cx.view.tr("screen.add"), link(p, s + 1)) },
-            ]),
+            Row(
+                gap: tokens.spacing.m,
+                children: [
+                    if s > 1 {
+                        Link::to(cx.view.tr("screen.remove"), link(p, s - 1))
+                    },
+                    if s < 99 {
+                        Link::to(cx.view.tr("screen.add"), link(p, s + 1))
+                    },
+                ],
+            ),
             Text(pounds(state.total())).size(tokens.typography.heading1_size),
             Link::to(cx.view.tr("edit.reset"), "/"),
         ],

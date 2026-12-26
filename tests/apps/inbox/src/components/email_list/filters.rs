@@ -5,8 +5,9 @@ use fission::prelude::*;
 use std::sync::Arc;
 
 fission_component! {
-/// The filters button and the date and size filters it reveals.
-    pub(super) AdvancedFilters<InboxState> |_filters, state, cx| {
+    /// The filters button and the date and size filters it reveals.
+    pub(super) AdvancedFilters<InboxState>
+    |_filters, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let date_action = cx.bind(SetDateFilter(None, None), reduce_with!(set_date_filter));
         let caption = |key: &str| {
@@ -14,27 +15,25 @@ fission_component! {
                 .size(tokens.typography.font_size_xs)
                 .color(tokens.colors.text_secondary)
         };
-    } =>
-        Popover(
-            id: WidgetId::explicit("advanced_filters"),
-            is_open: state.show_advanced_filters,
-            on_close: |_filters, state, _cx| state.show_advanced_filters = false,
-            trigger: Button(
-                variant: ButtonVariant::Outline,
-                child: HStack(
-                        spacing: tokens.spacing.xs,
-                        children: [
-                            Icon::svg(material::content::filter_list::regular())
-                                .size(tokens.typography.font_size_lg),
-                            Text(TextContent::Key("header.filters".into())),
-                        ],
-                ),
-                on_press: |_filters, state, _cx| {
-                    state.show_advanced_filters = !state.show_advanced_filters;
-                },
+    } => Popover(
+        id: WidgetId::explicit("advanced_filters"),
+        is_open: state.show_advanced_filters,
+        on_close: |_filters, state, _cx| state.show_advanced_filters = false,
+        trigger: Button(
+            variant: ButtonVariant::Outline,
+            child: HStack(
+                spacing: tokens.spacing.xs,
+                children: [
+                    Icon::svg(material::content::filter_list::regular()).size(tokens.typography.font_size_lg),
+                    Text(TextContent::Key("header.filters".into())),
+                ],
             ),
-            content: Container(
-                VStack(
+            on_press: |_filters, state, _cx| {
+                state.show_advanced_filters = !state.show_advanced_filters;
+            },
+        ),
+        content: Container(
+            VStack(
                 spacing: tokens.spacing.m,
                 children: [
                     caption("filter.date_range"),
@@ -45,13 +44,12 @@ fission_component! {
                         end: state.date_filter.1,
                         is_start_open: state.date_filter_start_open,
                         is_end_open: state.date_filter_end_open,
-                        on_change: Arc::new(move |start, end| {
-                            date_action.with_action(&SetDateFilter(start, end))
-                        }) as Arc<
-                            dyn Fn(Option<chrono::NaiveDate>, Option<chrono::NaiveDate>) -> ActionEnvelope
-                                + Send
-                                + Sync,
-                        >,
+                        on_change: Arc::new(move |start, end| date_action.with_action(&SetDateFilter(start, end)))
+                            as Arc<
+                                dyn Fn(Option<chrono::NaiveDate>, Option<chrono::NaiveDate>) -> ActionEnvelope
+                                    + Send
+                                    + Sync,
+                            >,
                         on_toggle_start: |_filters, state, _cx| {
                             state.date_filter_start_open = !state.date_filter_start_open;
                             state.date_filter_end_open = false;
@@ -84,8 +82,8 @@ fission_component! {
                         },
                     ),
                 ],
-                ),
-            )
+            ),
+        )
             .width_length(Length::clamp(
                 Length::points(240.0),
                 Length::percent(34.0),
@@ -102,5 +100,5 @@ fission_component! {
                 blur_radius: tokens.spacing.s,
                 offset: (0.0, tokens.spacing.xs),
             })),
-        )
+    )
 }

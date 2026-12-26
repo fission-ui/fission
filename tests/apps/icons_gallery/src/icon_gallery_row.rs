@@ -8,23 +8,24 @@ fission_component! {
         index: usize,
         label: String,
         icon: fn() -> &'static str,
-    } |item, _state, cx| {
+    }
+
+    |item, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Row(
-                gap: tokens.spacing.m,
-                align_items: AlignItems::Center,
-                children: [
-                    Icon::svg((item.icon)())
-                        .size(ICON_SIZE)
-                        .color(tokens.colors.text_primary),
-                    Text(item.label.clone())
-                        .size(tokens.typography.font_size_sm)
-                        .color(tokens.colors.text_secondary),
-                ],
-            ),
-        )
+    } => Container(
+        Row(
+            gap: tokens.spacing.m,
+            align_items: AlignItems::Center,
+            children: [
+                Icon::svg((item.icon)())
+                    .size(ICON_SIZE)
+                    .color(tokens.colors.text_primary),
+                Text(item.label.clone())
+                    .size(tokens.typography.font_size_sm)
+                    .color(tokens.colors.text_secondary),
+            ],
+        ),
+    )
         .width_length(Length::percent(100.0))
         .height(ICON_ROW_HEIGHT)
         .padding_all(tokens.spacing.s)

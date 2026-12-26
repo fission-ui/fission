@@ -22,6 +22,5 @@ fission_component! {
             )
             .route("/settings", SettingsPage::new)
             .not_found(NotFound::new);
-    } =>
-    router
+    } => router
 }

@@ -28,6 +28,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Compose and tooltip identities** - Give controls their own Compose node ID
+  while they convert to widgets, so sibling controls don't register anchors
+  or motion under their parent's ID. Preserve both `id:` and `.id(...)`.
+  Tooltips honour explicit IDs and allocate separate, stable trigger and
+  portal identities when no ID is supplied. A repeated Compose key now shows
+  the same local diagnostic as a duplicate widget ID, before the rejected
+  component can register actions or overlays.
+
+- **Icon identity scopes** - Allocate an icon's private paint nodes from its
+  own stable identity, avoiding collisions between independently identified
+  icons when their caller's lowering scope is re-entered.
+
+- **Duplicate widget identities** - Keep the original widget, its parent and
+  siblings working. Only the conflicting widget is replaced with a red error
+  icon, including in release builds. Hover or keyboard-focus the icon to see
+  the duplicate ID and nearby control labels. Terminal renders `[!]` in the
+  same slot. The log includes the widget path without reading text-input
+  values. Static site and SSR rendering still return a lowering error, and
+  browser islands report it through their error bridge. Custom hosts can use
+  `LoweringContext::try_into_ir()` to reject invalid trees explicitly.
+
 - **Desktop title-bar input** - Preserve native navigation keys and literal
   Space activation, keep button capture stable when the focus ring changes,
   and avoid starting a window drag from a child control's expanded hit area.

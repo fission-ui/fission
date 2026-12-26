@@ -3,7 +3,12 @@ use fission::prelude::*;
 
 fission_component! {
     #[derive(Default)]
-    pub ShowcaseGrid<GalleryState> { children: Vec<Widget>, min_track_width: f32, single_column: bool }
+    pub ShowcaseGrid<GalleryState> {
+        children: Vec<Widget>,
+        min_track_width: f32,
+        single_column: bool,
+    }
+
     view(grid, _state, cx) {
         let spacing = &cx.view.env().theme.tokens.spacing;
         let columns = if grid.single_column {
@@ -14,14 +19,13 @@ fission_component! {
                 GridTrack::Fr(1.0),
             ))]
         };
-    } =>
-        Grid(
-            columns: columns,
-            rows: vec![GridTrack::Auto],
-            column_gap: spacing.l,
-            row_gap: spacing.l,
-            children: grid.children,
-        )
+    } => Grid(
+        columns: columns,
+        rows: vec![GridTrack::Auto],
+        column_gap: spacing.l,
+        row_gap: spacing.l,
+        children: grid.children,
+    )
 }
 
 impl ShowcaseGrid {

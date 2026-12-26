@@ -14,7 +14,10 @@ pub const SUMMARY: WidgetSummary = WidgetSummary {
     tint: style::Tint::Success,
 };
 
-fission_component! { pub CheckboxPage<AnimationGalleryState> {} |_page, _state, _cx| {} => WidgetPage(case(), CheckboxPreview()) }
+fission_component! {
+    pub CheckboxPage<AnimationGalleryState> {}
+    |_page, _state, _cx| {} => WidgetPage(case(), CheckboxPreview())
+}
 
 fn case() -> GalleryCase {
     GalleryCase {

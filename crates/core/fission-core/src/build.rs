@@ -14,6 +14,9 @@ struct BuildScope {
     view: *const (),
     resources: *mut crate::registry::ResourceRegistry,
     motion_declarations: *mut Vec<crate::motion::MotionDeclaration>,
+    /// Only the immediately preceding registration is needed for the typical
+    /// convert-then-assign-ID path. Never carry it across build passes.
+    last_motion_owner: Option<crate::WidgetId>,
     video_nodes: *mut Vec<crate::registry::VideoRegistration>,
     web_nodes: *mut Vec<crate::registry::WebRegistration>,
     portals: *mut Vec<crate::registry::PortalEntry>,
@@ -25,11 +28,17 @@ struct BuildScope {
     layout: Option<*const crate::LayoutSnapshot>,
     local_state_ordinals: HashMap<(crate::WidgetId, &'static str, &'static str), usize>,
     local_state_seen: HashSet<crate::state::LocalStateKey>,
-    widget_id_stack: Vec<crate::WidgetId>,
+    widget_id_stack: Vec<WidgetOwner>,
     identity_stack: Vec<crate::WidgetId>,
     /// Next implicit identity ordinal for each parent identity and widget kind.
     implicit_widget_seq: HashMap<(u128, u32, u128), u32>,
     providers: HashMap<TypeId, Vec<Box<dyn Any + Send + Sync>>>,
+}
+
+#[derive(Clone, Copy)]
+struct WidgetOwner {
+    id: crate::WidgetId,
+    conversion: Option<&'static str>,
 }
 
 thread_local! {
@@ -92,6 +101,7 @@ where
             view: (view as *const View<'_, S>).cast::<()>(),
             resources: &mut ctx.resources,
             motion_declarations: &mut ctx.motion_declarations,
+            last_motion_owner: None,
             video_nodes: &mut ctx.video_nodes,
             web_nodes: &mut ctx.web_nodes,
             portals: &mut ctx.portals,
@@ -178,7 +188,7 @@ where
             .last()
             .copied()
             .unwrap_or_else(crate::WidgetId::app_root);
-        if scope.widget_id_stack.last().copied() == Some(identity)
+        if scope.widget_id_stack.last().map(|owner| owner.id) == Some(identity)
             && scope.identity_stack.len() > 1
         {
             let parent = scope.identity_stack[scope.identity_stack.len() - 2];
@@ -210,11 +220,31 @@ where
 }
 
 pub fn with_widget_id<R>(id: crate::WidgetId, f: impl FnOnce() -> R) -> R {
+    with_owner(
+        WidgetOwner {
+            id,
+            conversion: None,
+        },
+        f,
+    )
+}
+
+pub(crate) fn with_widget_conversion<W, R>(id: crate::WidgetId, f: impl FnOnce() -> R) -> R {
+    with_owner(
+        WidgetOwner {
+            id,
+            conversion: Some(type_name::<W>()),
+        },
+        f,
+    )
+}
+
+fn with_owner<R>(owner: WidgetOwner, f: impl FnOnce() -> R) -> R {
     let pushed = BUILD_SCOPES.with(|scopes| {
         let mut scopes = scopes.borrow_mut();
         if let Some(scope) = scopes.last_mut() {
-            scope.widget_id_stack.push(id);
-            scope.identity_stack.push(id);
+            scope.widget_id_stack.push(owner);
+            scope.identity_stack.push(owner.id);
             true
         } else {
             false
@@ -253,7 +283,7 @@ pub fn without_widget_id<R>(f: impl FnOnce() -> R) -> R {
             .map(|scope| std::mem::take(&mut scope.widget_id_stack))
     });
 
-    struct RestoreGuard(Option<Vec<crate::WidgetId>>);
+    struct RestoreGuard(Option<Vec<WidgetOwner>>);
     impl Drop for RestoreGuard {
         fn drop(&mut self) {
             if let Some(saved) = self.0.take() {
@@ -321,13 +351,30 @@ pub fn collection_scope(file: &str, line: u32, column: u32) -> crate::WidgetId {
     crate::WidgetId::scoped_location(parent.as_u128(), file, line, column)
 }
 
-pub fn current_widget_id() -> Option<crate::WidgetId> {
+// An implicit child scope (Compose component, slot, responsive branch or
+// widgets! element) is structurally nested, not another owner of this ID.
+fn current_owner() -> Option<WidgetOwner> {
     BUILD_SCOPES.with(|scopes| {
-        scopes
-            .borrow()
-            .last()
-            .and_then(|scope| scope.widget_id_stack.last().copied())
+        let scopes = scopes.borrow();
+        let scope = scopes.last()?;
+        let owner = *scope.widget_id_stack.last()?;
+        (scope.identity_stack.last() == Some(&owner.id)).then_some(owner)
     })
+}
+
+pub fn current_widget_id() -> Option<crate::WidgetId> {
+    current_owner().map(|owner| owner.id)
+}
+
+/// Only the root control being converted may bind its motion to the final ID.
+/// A calendar's buttons, for example, are inside its conversion but are not
+/// the calendar. The type name is local to this call, never a persistent key;
+/// WidgetIdExt also supports borrowed values which have no static TypeId.
+#[doc(hidden)]
+pub fn converting_widget_id<W>() -> Option<crate::WidgetId> {
+    current_owner()
+        .filter(|owner| owner.conversion == Some(type_name::<W>()))
+        .map(|owner| owner.id)
 }
 
 /// Allocates the next deterministic identity for a composed widget in the
@@ -541,18 +588,32 @@ pub fn try_register_motion(declaration: crate::motion::MotionDeclaration) {
     }
 }
 
-pub(crate) fn try_remove_motion_declarations(id: crate::WidgetId) {
-    let motion_declarations = BUILD_SCOPES.with(|scopes| {
-        scopes
-            .borrow()
-            .last()
-            .map(|scope| scope.motion_declarations)
-    });
-    if let Some(motion_declarations) = motion_declarations {
-        unsafe {
-            (*motion_declarations).retain(|declaration| declaration.id != id);
+/// Returns whether a control needs to emit its motion declarations. A widget
+/// converted before this pass still needs registration, even if its ID matches.
+pub(crate) fn begin_motion_registration(
+    id: crate::WidgetId,
+    previous: Option<crate::WidgetId>,
+    previous_part: Option<crate::WidgetId>,
+) -> bool {
+    BUILD_SCOPES.with(|scopes| {
+        let mut scopes = scopes.borrow_mut();
+        let Some(scope) = scopes.last_mut() else {
+            return false;
+        };
+        if previous == Some(id) && scope.last_motion_owner == Some(id) {
+            return false;
         }
-    }
+        scope.last_motion_owner = Some(id);
+        if let Some(previous) = previous {
+            // SAFETY: the active build owns this vector for the scope's lifetime.
+            unsafe {
+                (*scope.motion_declarations).retain(|declaration| {
+                    declaration.id != previous && Some(declaration.id) != previous_part
+                });
+            }
+        }
+        true
+    })
 }
 
 pub fn try_current_runtime_state() -> Option<&'static crate::RuntimeState> {

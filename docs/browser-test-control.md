@@ -155,6 +155,24 @@ FISSION_RESIZE_WEBGPU_URL=http://127.0.0.1:8123/?fission_renderer=webgpu-vello \
   -- --ignored --nocapture
 ```
 
+The visual-review regression starts a fresh browser at 390 × 900. After the
+first frame it runs `Pump` and `GetTree` and captures the composited page, just
+like `fission test --target web --visual-review`. LiveTest trace messages do
+not consume the review's error budget. Console errors, failed assertions,
+exceptions and failed network requests still count.
+
+On headless Linux hosts where Chromium's default WebGPU profile stalls after
+the first frame, select the same SwiftShader Vulkan profile as the browser CI
+job. This still exercises WebGPU. The profile also applies to the CLI.
+
+```sh
+FISSION_CHROME_WEBGPU_PROFILE=swiftshader-vulkan \
+FISSION_RESIZE_WEBGPU_URL=http://127.0.0.1:8123/?fission_renderer=webgpu-vello \
+  cargo test -p fission-test-driver --test browser_resize \
+  webgpu_visual_review_pumps_and_captures_the_first_viewport \
+  -- --ignored --exact --nocapture
+```
+
 The reload regression verifies that a WebGPU page commits a replacement
 document, recreates the LiveTest bridge, initializes WebGPU again, and renders
 after `window.location.reload()`:

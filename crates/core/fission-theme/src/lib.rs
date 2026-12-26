@@ -1550,17 +1550,21 @@ impl ButtonTheme {
     }
 
     pub fn hierarchy_style(&self, hierarchy: ButtonHierarchy) -> ComponentStateStyles {
+        self.hierarchy_styles(hierarchy)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn hierarchy_styles(&self, hierarchy: ButtonHierarchy) -> Option<&ComponentStateStyles> {
         self.hierarchies
             .iter()
             .find(|(candidate, _)| *candidate == hierarchy)
-            .map(|(_, styles)| styles.clone())
             .or_else(|| {
                 self.hierarchies
                     .iter()
                     .find(|(candidate, _)| *candidate == ButtonHierarchy::Primary)
-                    .map(|(_, styles)| styles.clone())
             })
-            .unwrap_or_default()
+            .map(|(_, styles)| styles)
     }
 
     pub fn resolve(
@@ -1581,8 +1585,13 @@ impl ButtonTheme {
             transition: self.transition.clone(),
             ..ResolvedComponentStyle::default()
         };
-        base.merge(&self.size_style(size))
-            .merge(&self.hierarchy_style(hierarchy).resolve(state))
+        // Resolve just the requested state. Cloning the whole hierarchy here
+        // copies every other state's fills, shadows and fonts for each lookup.
+        let base = base.merge(&self.size_style(size));
+        match self.hierarchy_styles(hierarchy) {
+            Some(styles) => base.merge(&styles.resolve(state)),
+            None => base,
+        }
     }
 }
 

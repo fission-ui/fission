@@ -23,7 +23,6 @@ fn shadow(color: Color, inset: bool) -> BoxShadow {
 }
 
 #[test]
-#[should_panic(expected = "duplicate WidgetId")]
 fn lowering_rejects_duplicate_explicit_ids_across_responsive_branches() {
     let duplicate = WidgetId::explicit("duplicate.responsive.child");
     let branch = Container {
@@ -32,7 +31,16 @@ fn lowering_rejects_duplicate_explicit_ids_across_responsive_branches() {
         ..Default::default()
     };
 
-    let _ = lower(Responsive::new(branch.clone()).case(ResponsiveCase::max_width(600.0, branch)));
+    let widget = Responsive::new(branch.clone()).case(ResponsiveCase::max_width(600.0, branch));
+    let env = Env::default();
+    let runtime = RuntimeState::default();
+    let mut context = fission_core::internal::LoweringContext::new(&env, &runtime, None, None);
+    let root = fission_core::internal::lower_widget(&widget.into(), &mut context);
+    context.set_root(root);
+    let error = context
+        .try_into_ir()
+        .expect_err("duplicate branch identity");
+    assert!(error.to_string().contains("duplicate WidgetId"));
 }
 
 #[test]

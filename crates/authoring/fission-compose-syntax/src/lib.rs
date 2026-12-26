@@ -1,3 +1,6 @@
+//! The Compose component grammar, shared by macro expansion and the Fission
+//! formatter. This crate parses authored syntax without expanding it.
+
 use syn::{
     parse::{Parse, ParseStream},
     punctuated::Punctuated,

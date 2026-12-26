@@ -1,3 +1,4 @@
+mod android;
 pub mod doctor;
 pub mod review;
 pub mod serving;
@@ -342,7 +343,7 @@ fn build_app_internal(
             run_status(&mut command, "iOS build")
         }
         Target::Android => {
-            let apk = package_android(&options.project_dir, options.release)?;
+            let apk = package_android(&options.project_dir, options.release, None)?;
             println!("{}", apk.display());
             Ok(())
         }
@@ -1044,7 +1045,10 @@ fn run_android(project: &FissionProject, options: &RunOptions, device: &Device) 
         }
         run_status(&mut command, "Android emulator launch")?;
         if !options.detach {
-            let serial = first_android_serial().unwrap_or_else(|| "emulator-5554".to_string());
+            let serial = android::emulator_serial(
+                &adb_path()?,
+                device.id.trim_start_matches("android-avd:"),
+            )?;
             let running = Device {
                 id: serial,
                 kind: "android-emulator".to_string(),
@@ -1055,8 +1059,13 @@ fn run_android(project: &FissionProject, options: &RunOptions, device: &Device) 
         return Ok(());
     }
 
-    let apk = package_android(&options.project_dir, options.release)?;
     let adb = adb_path()?;
+    let target = if device.kind == "android-emulator" {
+        Some(android::emulator_target(&adb, &device.id)?)
+    } else {
+        None
+    };
+    let apk = package_android(&options.project_dir, options.release, target)?;
     run_status(
         Command::new(&adb)
             .arg("-s")
@@ -1429,11 +1438,14 @@ fn ensure_web_cargo_feature_target(
     Ok(())
 }
 
-fn package_android(project_dir: &Path, release: bool) -> Result<PathBuf> {
+fn package_android(project_dir: &Path, release: bool, target: Option<&str>) -> Result<PathBuf> {
     fission_command_core::prepare_android_capability_helper(project_dir)?;
     let script = project_dir.join("platforms/android/package-apk.sh");
     let mut command = command_for_script(&script)?;
     command.current_dir(project_dir);
+    if let Some(target) = target {
+        command.env("ANDROID_TARGET_TRIPLE", target);
+    }
     if release {
         command.env("ANDROID_PROFILE", "release");
     }
@@ -2329,23 +2341,6 @@ fn wait_for_android_pid(
         std::thread::sleep(Duration::from_millis(500));
     }
     bail!("timed out waiting for Android process `{app_id}` on {serial}")
-}
-
-fn first_android_serial() -> Option<String> {
-    let adb = adb_path().ok()?;
-    let output = Command::new(adb).arg("devices").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .skip(1)
-        .find_map(|line| {
-            let mut parts = line.split_whitespace();
-            let serial = parts.next()?;
-            let status = parts.next()?;
-            (status == "device").then(|| serial.to_string())
-        })
 }
 
 fn adb_path() -> Result<PathBuf> {

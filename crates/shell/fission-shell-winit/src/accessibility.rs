@@ -4,12 +4,16 @@ mod imp {
     use std::sync::{Arc, Mutex};
 
     use crate::accessibility_adapter::Adapter;
+    #[cfg(not(target_os = "android"))]
+    use accesskit::Tree;
+    #[cfg(target_os = "android")]
+    use accesskit::TreeInfo as Tree;
     use accesskit::{
         Action, ActionData, ActionHandler, ActionRequest, ActivationHandler,
         AriaCurrent as AccessAriaCurrent, DeactivationHandler, HasPopup as AccessHasPopup,
         Invalid as AccessInvalid, Live, Node, NodeId, Orientation as AccessOrientation, Rect,
         Role as AccessRole, TextDirection as AccessTextDirection, TextPosition, TextSelection,
-        Toggled, Tree, TreeId, TreeUpdate,
+        Toggled, TreeId, TreeUpdate,
     };
     #[cfg(test)]
     use fission_core::event::ImeEvent;

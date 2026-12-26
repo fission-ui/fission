@@ -7,7 +7,11 @@ use fission::charts::{
 use fission::prelude::*;
 
 fission_component! {
-    pub(super) CoordinateChart<GalleryState> { chart: usize, scale: f32 }
+    pub(super) CoordinateChart<GalleryState> {
+        chart: usize,
+        scale: f32,
+    }
+
     view(selection, _state, _cx) {} => (|| -> Widget {
         let chart = selection.chart;
         let s = selection.scale;

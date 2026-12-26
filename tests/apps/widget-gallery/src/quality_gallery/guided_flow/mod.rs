@@ -18,37 +18,43 @@ use workflow::GuidedWorkflow;
 
 fission_component! {
     pub(super) GuidedFlowPage<()> {}
-    view(_page, _state, _cx) {} => Container(Row(
+    view(_page, _state, _cx) {} => Container(
+        Row(
             gap: 0.0_f32,
             align_items: fission::op::AlignItems::Stretch,
             children: [
                 GuidedSidebar(),
-                Container(Column(
-                    gap: 0.0_f32,
-                    children: [
-                        GuidedTopbar(),
-                        Row(
-                            gap: 0.0_f32,
-                            align_items: fission::op::AlignItems::Stretch,
-                            flex_grow: 1.0_f32,
-                            flex_shrink: 1.0_f32,
-                            children: [
-                                Container(Scroll(
-                                    direction: FlexDirection::Column,
-                                    child: GuidedWorkflow(),
-                                    show_scrollbar: false,
-                                    flex_grow: 1.0_f32,
-                                    flex_shrink: 1.0_f32,
-                                ))
-                                .flex_grow(1.0),
-                                GuidedAssistant(),
-                            ],
-                        ),
-                    ],
-                ))
-                .flex_grow(1.0),
+                Container(
+                    Column(
+                        gap: 0.0_f32,
+                        children: [
+                            GuidedTopbar(),
+                            Row(
+                                gap: 0.0_f32,
+                                align_items: fission::op::AlignItems::Stretch,
+                                flex_grow: 1.0_f32,
+                                flex_shrink: 1.0_f32,
+                                children: [
+                                    Container(
+                                        Scroll(
+                                            direction: FlexDirection::Column,
+                                            child: GuidedWorkflow(),
+                                            show_scrollbar: false,
+                                            flex_grow: 1.0_f32,
+                                            flex_shrink: 1.0_f32,
+                                        ),
+                                    )
+                                        .flex_grow(1.0),
+                                    GuidedAssistant(),
+                                ],
+                            ),
+                        ],
+                    ),
+                )
+                    .flex_grow(1.0),
             ],
-        ))
+        ),
+    )
         .bg(Color::WHITE)
         .width_length(Length::percent(100.0))
         .height_length(Length::percent(100.0))

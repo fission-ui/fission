@@ -107,18 +107,13 @@ fission_component! {
         let host_input = cx.build.bind(
             GameHostInput::FocusLost,
             host_input
-                as fn(
-                    &mut QualificationState,
-                    GameHostInput,
-                    &mut ReducerContext<QualificationState>,
-                ),
+                as fn(&mut QualificationState, GameHostInput, &mut ReducerContext<QualificationState>),
         );
         let game = state.runtime.state();
         let scene = Scene2D::new(state.scene.clone())
             .width(VIEWPORT_SIZE.x)
             .height(VIEWPORT_SIZE.y);
-    } =>
-    QualificationGameRegion(
+    } => QualificationGameRegion(
         Container(
             Column(
                 gap: tokens.spacing.m,
@@ -127,11 +122,17 @@ fission_component! {
                         .size(tokens.typography.heading1_size)
                         .color(tokens.colors.text_primary),
                     if let Some(error) = &game.last_error {
-                        Text(error.clone()).size(tokens.typography.body_medium_size).color(tokens.colors.error)
+                        Text(error.clone())
+                            .size(tokens.typography.body_medium_size)
+                            .color(tokens.colors.error)
                     } else if game.beacon_collected {
-                        Text(TextContent::Key("game.success".into())).size(tokens.typography.body_medium_size).color(tokens.colors.success)
+                        Text(TextContent::Key("game.success".into()))
+                            .size(tokens.typography.body_medium_size)
+                            .color(tokens.colors.success)
                     } else {
-                        Text(TextContent::Key("game.ready".into())).size(tokens.typography.body_medium_size).color(tokens.colors.text_secondary)
+                        Text(TextContent::Key("game.ready".into()))
+                            .size(tokens.typography.body_medium_size)
+                            .color(tokens.colors.text_secondary)
                     },
                     SemanticsRegion(
                         Container(scene)
@@ -140,7 +141,7 @@ fission_component! {
                             .border(tokens.colors.border, 1.0)
                             .clip_overflow(true),
                     )
-                    .identifier("scene2d-qualification.viewport"),
+                        .identifier("scene2d-qualification.viewport"),
                     Row(
                         gap: tokens.spacing.s,
                         children: [
@@ -152,7 +153,7 @@ fission_component! {
                                 child: Text(TextContent::Key("game.restart".into())),
                                 on_press: reset,
                             )
-                            .semantics_identifier("beacon-run.restart"),
+                                .semantics_identifier("beacon-run.restart"),
                         ],
                     ),
                     Text(TextContent::Key("game.controls_help".into()))
@@ -161,8 +162,8 @@ fission_component! {
                 ],
             ),
         )
-        .padding_all(tokens.spacing.xl)
-        .bg(tokens.colors.background),
+            .padding_all(tokens.spacing.xl)
+            .bg(tokens.colors.background),
         host_input,
     )
 }
@@ -171,9 +172,10 @@ fission_component! {
     QualificationGameRegion<QualificationState> {
         child: Widget,
         action: ActionEnvelope,
-    } |region, _state, _cx| {} =>
-        GameInputRegion::for_game::<QualificationGame>(region.child.clone(), region.action.clone())
-            .semantics_identifier("beacon-run.game-input")
+    }
+
+    |region, _state, _cx| {} => GameInputRegion::for_game::<QualificationGame>(region.child.clone(), region.action.clone())
+        .semantics_identifier("beacon-run.game-input")
 }
 
 pub(crate) fn create_env() -> anyhow::Result<Env> {
@@ -196,10 +198,11 @@ fission_component! {
         label: &'static str,
         direction: Direction,
         action: ActionEnvelope,
-    } |button, _state, _cx| {} =>
-    Button(
+    }
+
+    |button, _state, _cx| {} => Button(
         on_press: button.action.with_action(&MovePlayer(button.direction)),
         child: Text(button.label).size(20.0_f32),
     )
-    .semantics_identifier(format!("beacon-run.move-{:?}", button.direction).to_lowercase())
+        .semantics_identifier(format!("beacon-run.move-{:?}", button.direction).to_lowercase())
 }

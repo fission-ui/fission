@@ -14,9 +14,8 @@ fission_component! {
             .and_then(|slug| data::card_by_slug(slug))
             .map(|card| format!("Last added: {}", card.name))
             .unwrap_or_else(|| "Choose a card to exercise signed server actions.".to_string());
-
-    } =>
-        Container(Row(
+    } => Container(
+        Row(
             gap: tokens.spacing.s,
             wrap: ir_op::FlexWrap::Wrap,
             align_items: ir_op::AlignItems::Center,
@@ -36,7 +35,8 @@ fission_component! {
                     .line_height(typography.font_size_sm * typography.line_height_snug)
                     .color(tokens.colors.text_link),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.s)
         .border(tokens.colors.primary.with_alpha(120), 1.0)
         .border_radius(tokens.radii.xl)

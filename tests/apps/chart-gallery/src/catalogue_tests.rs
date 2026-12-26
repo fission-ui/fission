@@ -2,10 +2,34 @@
 //! never be enough to make an otherwise blank chart pass this test.
 use crate::charts::{SelectedChart, CATEGORIES, DEEP_CATEGORIES, DEEP_CATEGORY_OFFSET};
 use crate::state::GalleryState;
+use fission::charts::{Chart, ChartInteraction};
 use fission::layout::LayoutSize;
+use fission::prelude::{fission_component, Column, WidgetId};
 use fission::render::{Color, Fill};
 use fission_test::prelude::*;
 use std::collections::HashSet;
+
+fission_component! {
+    DashboardCharts<()>
+    view(_charts, _state, _cx) => Column(
+        children: [
+            Chart(interaction: ChartInteraction::new().enabled(true), height: Some(200.0)),
+            Chart(interaction: ChartInteraction::new().enabled(true), height: Some(200.0))
+                .id(WidgetId::explicit("daily-generation")),
+        ],
+    )
+}
+
+#[test]
+fn compose_charts_keep_interaction_sources_separate_from_layout_wrappers() {
+    let mut app = TestHarness::new_with_mock_measurer(()).with_root_widget(DashboardCharts::new());
+    app.pump().expect("dashboard");
+    let ir = app.last_ir.as_ref().unwrap();
+    assert_eq!(ir.custom_render_objects.len(), 2);
+    assert!(ir
+        .custom_render_objects
+        .contains_key(&WidgetId::explicit("daily-generation")));
+}
 
 #[test]
 fn browsing_another_group_only_materializes_its_rows_and_keeps_the_plot() {
@@ -164,7 +188,7 @@ fn every_gallery_entry_draws_a_series_or_sized_scene() {
 
 #[test]
 fn empty_axes_title_and_background_are_not_data() {
-    use fission::charts::{Axis, Chart};
+    use fission::charts::Axis;
     let mut harness = TestHarness::new_with_mock_measurer(GalleryState::default())
         .with_root_widget(
             Chart::new()

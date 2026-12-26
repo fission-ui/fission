@@ -9,7 +9,9 @@ fission_component! {
         let completed = state.completed_count();
         let total = state.items.len();
         let progress = completed as f32 / total.max(1) as f32;
-        let summary = cx.view.tr("todo.progress")
+        let summary = cx
+            .view
+            .tr("todo.progress")
             .replace("{done}", &completed.to_string())
             .replace("{total}", &total.to_string());
     } => Column(
@@ -24,8 +26,10 @@ fission_component! {
                 ProgressBar(value: progress, label: summary.clone())
             }
             if total > 0 {
-                Text(summary).family(typography.font_family_serif.clone()).color(tokens.colors.text_secondary)
-            }
+                Text(summary)
+                    .family(typography.font_family_serif.clone())
+                    .color(tokens.colors.text_secondary)
+            },
         ],
     )
 }

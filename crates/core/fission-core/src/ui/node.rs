@@ -372,6 +372,11 @@ impl Widget {
     /// large `WidgetKind` match frame. This matters on Wasm, where deeply
     /// composed production trees have a materially smaller native stack.
     fn set_id_in_place(&mut self, id: WidgetId) {
+        // A custom lowerer may already own the requested ID. Giving an
+        // Identified wrapper the same ID would make its child a duplicate.
+        if matches!(&*self.kind, WidgetKind::Custom(_)) && self.declared_id() == Some(id) {
+            return;
+        }
         if matches!(
             self.kind.as_ref(),
             WidgetKind::ActionScope(_) | WidgetKind::Custom(_)
@@ -405,13 +410,7 @@ impl Widget {
             WidgetKind::Transform(widget) => widget.id = Some(id),
             #[cfg(feature = "interactive-canvas")]
             WidgetKind::InteractiveViewer(widget) => widget.id = Some(id),
-            WidgetKind::Button(widget) => {
-                if let Some(previous_id) = widget.id {
-                    crate::build::try_remove_motion_declarations(previous_id);
-                }
-                widget.id = Some(id);
-                widget.register_motion_declarations(id);
-            }
+            WidgetKind::Button(widget) => widget.bind_motion(id, widget.id),
             WidgetKind::Pressable(widget) => widget.id = Some(id),
             WidgetKind::TextInput(widget) => widget.id = Some(id),
             WidgetKind::Scroll(widget) => widget.id = Some(id),
@@ -872,8 +871,15 @@ pub trait WidgetIdExt: Into<Widget> + Sized {
         I: Into<WidgetId>,
     {
         let id = id.into();
-        crate::build::with_widget_id(id, || {
+        crate::build::with_widget_conversion::<Self, _>(id, || {
             let widget: Widget = self.into();
+            // Pressable binds the interaction ID before adding motion/ripple
+            // layers. Their IDs belong to the animation tracks, not the button.
+            if matches!(&*widget.kind, WidgetKind::Composite(_))
+                && crate::build::converting_widget_id::<Pressable>() == Some(id)
+            {
+                return widget;
+            }
             widget.with_id(id)
         })
     }
@@ -883,6 +889,10 @@ impl<T> WidgetIdExt for T where T: Into<Widget> {}
 
 impl Widget {
     pub(crate) fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
+        cx.lower_at_boundary(self)
+    }
+
+    pub(crate) fn lower_inner(&self, cx: &mut LoweringContext) -> WidgetId {
         let has_form_field_context =
             self.form_field_relationships.is_some() && retained_form_control_count(self) == 1;
         if let Some(relationships) = self
@@ -969,7 +979,7 @@ impl Widget {
                 if let Some(render_obj) = &w.render_object {
                     let holder = crate::ui::custom_render::RenderObjectHolder(render_obj.clone());
                     let erased: fission_ir::AnyRenderObject = Arc::new(holder);
-                    cx.ir.custom_render_objects.insert(node_id, erased);
+                    cx.set_render_object(node_id, erased);
                 }
 
                 node_id
@@ -978,10 +988,71 @@ impl Widget {
         if has_form_field_context {
             cx.pop_form_field_context();
         }
-        if let Some(relationships) = &self.form_field_relationships {
-            apply_form_field_relationships(&mut cx.ir, root, relationships);
+        if !cx.widget_failed() {
+            if let Some(relationships) = &self.form_field_relationships {
+                apply_form_field_relationships(&mut cx.ir, root, relationships);
+            }
         }
         root
+    }
+
+    pub(crate) fn lowering_error_context(&self, env: &crate::Env) -> (String, String) {
+        use std::fmt::Write;
+        let mut description = self.kind_name().to_owned();
+        if let Some(id) = self.declared_id() {
+            let _ = write!(description, " id={id}");
+        }
+        let (identifier, label) = match self.kind.as_ref() {
+            WidgetKind::Button(button) => {
+                let identifier = button
+                    .semantics
+                    .as_ref()
+                    .and_then(|sem| sem.identifier.clone());
+                let label = button
+                    .semantics
+                    .as_ref()
+                    .and_then(|sem| sem.label.clone())
+                    .or_else(|| {
+                        button
+                            .icon_content
+                            .as_ref()
+                            .map(|content| content.accessible_label.resolve(env))
+                    })
+                    .or_else(|| {
+                        button
+                            .content
+                            .as_ref()
+                            .map(|content| content.label.resolve(env))
+                    })
+                    .or_else(|| {
+                        button
+                            .child
+                            .as_ref()
+                            .and_then(Widget::as_text)
+                            .map(|text| text.content.resolve(env))
+                    });
+                (identifier, label)
+            }
+            WidgetKind::SemanticsRegion(region) => {
+                (region.identifier.clone(), region.label.clone())
+            }
+            WidgetKind::Custom(widget) => (None, Some(widget.debug_tag.clone())),
+            // Text and input values may be private. IDs and widget kinds are
+            // sufficient context for these nodes; never inspect their values.
+            _ => (None, None),
+        };
+        let mut caption = self.kind_name().to_owned();
+        if let Some(label) = label {
+            let label: String = label.chars().take(160).collect();
+            let _ = write!(description, " label={label:?}");
+            let _ = write!(caption, " {label:?}");
+        }
+        if let Some(identifier) = identifier {
+            let identifier: String = identifier.chars().take(160).collect();
+            let _ = write!(description, " identifier={identifier:?}");
+            let _ = write!(caption, "\n{}", identifier.escape_debug());
+        }
+        (description, caption)
     }
 }
 
@@ -1092,18 +1163,17 @@ impl From<InteractiveViewer> for Widget {
 }
 impl From<Button> for Widget {
     fn from(mut w: Button) -> Self {
-        let current_widget_id = crate::build::current_widget_id();
-        let inherited_root_id = crate::build::current_identity()
-            .filter(|identity| Some(*identity) == current_widget_id);
-        let button_id = w.id.or(inherited_root_id).or_else(|| {
-            crate::build::next_implicit_widget_id_for(Button::MOTION_SALT, w.on_press.as_ref())
-        });
+        let button_id = w
+            .id
+            .or_else(crate::build::converting_widget_id::<Button>)
+            .or_else(|| {
+                crate::build::next_implicit_widget_id_for(Button::MOTION_SALT, w.on_press.as_ref())
+            });
         let Some(button_id) = button_id else {
             // Implicit identities and motion declarations are build-scoped.
             return Self::from_kind(WidgetKind::Button(w));
         };
-        w.id = Some(button_id);
-        w.register_motion_declarations(button_id);
+        w.bind_motion(button_id, None);
         Self::from_kind(WidgetKind::Button(w))
     }
 }
@@ -1205,21 +1275,19 @@ impl From<Responsive> for Widget {
         Self::from_kind(WidgetKind::Responsive(w))
     }
 }
-/// The identity a toggle's motion is tracked under: its explicit id, the
-/// identity its build scope gives it, or an implicit one. `None` outside a build.
-fn toggle_motion_id(
+/// Bind to the control being converted, never a containing widget's identity.
+fn toggle_motion_id<T>(
     explicit: Option<WidgetId>,
     implicit: impl FnOnce() -> Option<WidgetId>,
 ) -> Option<WidgetId> {
-    let current_widget_id = crate::build::current_widget_id();
-    let inherited =
-        crate::build::current_identity().filter(|identity| Some(*identity) == current_widget_id);
-    explicit.or(inherited).or_else(implicit)
+    explicit
+        .or_else(crate::build::converting_widget_id::<T>)
+        .or_else(implicit)
 }
 
 impl From<Checkbox> for Widget {
     fn from(mut w: Checkbox) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Checkbox>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x70C4_EC01, w.on_toggle.as_ref())
         }) {
             w.id = Some(id);
@@ -1230,7 +1298,7 @@ impl From<Checkbox> for Widget {
 }
 impl From<Switch> for Widget {
     fn from(mut w: Switch) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Switch>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x7057_1C01, w.on_toggle.as_ref())
         }) {
             w.id = Some(id);
@@ -1241,7 +1309,7 @@ impl From<Switch> for Widget {
 }
 impl From<Radio> for Widget {
     fn from(mut w: Radio) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Radio>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x70AD_1001, w.on_select.as_ref())
         }) {
             w.id = Some(id);

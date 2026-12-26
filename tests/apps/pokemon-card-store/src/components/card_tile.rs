@@ -5,7 +5,10 @@ use crate::data::Card;
 use fission::prelude::*;
 
 fission_component! {
-    pub CardTile<StoreState> { card: Card }
+    pub CardTile<StoreState> {
+        card: Card,
+    }
+
     view(tile, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
@@ -14,9 +17,8 @@ fission_component! {
             AddToCart(tile.card.slug.to_string()),
             reduce_with!(on_add_to_cart),
         );
-
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 CardArt(tile.card.clone()),
@@ -60,17 +62,16 @@ fission_component! {
                             .color(accent)
                             .semantics_identifier(format!("site-route:/cards/{}/", tile.card.slug)),
                         Spacer(flex_grow: 1.0),
-                        Button(
-                            variant: ButtonVariant::Outline,
-                            child: Text("Add"),
-                            on_press: add,
-                        )
-                        .semantics_identifier(format!("pokemon-card-store.add.{}", tile.card.slug)),
+                        Button(variant: ButtonVariant::Outline, child: Text("Add"), on_press: add,)
+                            .semantics_identifier(
+                                format!("pokemon-card-store.add.{}", tile.card.slug)
+                            ),
                     ],
                     align_items: ir_op::AlignItems::Center,
                 ),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.m)
         .border(accent.with_alpha(90), 1.0)
         .border_radius(tokens.radii.xxl)

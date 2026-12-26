@@ -6,10 +6,10 @@ use fission::prelude::*;
 const COMPACT_EDITOR_BREAKPOINT: f32 = 720.0;
 
 fission_component! {
-    pub(crate) EditorWorkspace<EditorState> |_workspace, _state, cx| =>
-        if cx.view.viewport_size().width < COMPACT_EDITOR_BREAKPOINT {
-            CompactEditorLayout()
-        } else {
-            DesktopEditorLayout()
-        }
+    pub(crate) EditorWorkspace<EditorState>
+    |_workspace, _state, cx| => if cx.view.viewport_size().width < COMPACT_EDITOR_BREAKPOINT {
+        CompactEditorLayout()
+    } else {
+        DesktopEditorLayout()
+    }
 }

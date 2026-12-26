@@ -7,42 +7,55 @@ use std::ops::ControlFlow;
 
 fission_component! {
     CounterMetric<()> {
-        props { label: &'static str }
-        state { count: u32 = 0 }
+        props {
+            label: &'static str,
+        }
+
+        state {
+            count: u32 = 0,
+        }
     }
-    view(metric, _state, _cx) =>
-        Button(
-            child: Text(format!("{}: {}", metric.label, metric.count)),
-            on_press: reduce { metric.count += 1; },
-        )
+
+    view(metric, _state, _cx) => Button(
+        child: Text(format!("{}: {}", metric.label, metric.count)),
+        on_press: reduce { metric.count += 1; },
+    )
 }
 
 fission_component! {
     MetricGrid<()> {
-        props { children: Vec<Widget> }
+        props {
+            children: Vec<Widget>,
+        }
     }
+
     view(grid, _state, _cx) => Column(children: grid.children)
 }
 
 fission_component! {
     FixedMetrics<()>
-    view(_metrics, _state, _cx) =>
-        MetricGrid([
+    view(_metrics, _state, _cx) => MetricGrid(
+        [
             CounterMetric("Site", key: "site"),
             CounterMetric("Asset", key: "asset"),
-        ])
+        ],
+    )
 }
 
 fission_component! {
     DynamicMetrics<()> {
-        props { items: Vec<(&'static str, &'static str)> }
+        props {
+            items: Vec<(&'static str, &'static str)>,
+        }
     }
-    view(metrics, _state, _cx) =>
-        MetricGrid([
+
+    view(metrics, _state, _cx) => MetricGrid(
+        [
             for (id, label) in metrics.items.iter() {
                 CounterMetric(*label, key: *id)
             },
-        ])
+        ],
+    )
 }
 
 fn build_metrics(

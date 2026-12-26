@@ -10,37 +10,36 @@ fission_component! {
         detail: Option<String>,
         kind: String,
         selected: bool,
-    } |item, _state, cx| {
+    }
+
+    |item, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
         let detail = item
             .detail
             .as_ref()
             .map(|value| value.chars().take(30).collect::<String>());
-    } =>
-        Container(
-            Button(
+    } => Container(
+        Button(
             variant: ButtonVariant::Ghost,
             content_align: ButtonContentAlign::Start,
             child: HStack(
-                    spacing: tokens.spacing.s,
-                    children: [
-                        Container(
-                            Text::new(kind_label(&item.kind))
-                                .size(tokens.typography.font_size_xs)
-                                .color(kind_color(&item.kind, &palette)),
-                        )
-                        .width(COMPLETION_KIND_WIDTH),
-                        Text(item.label.clone())
+                spacing: tokens.spacing.s,
+                children: [
+                    Container(
+                        Text::new(kind_label(&item.kind))
                             .size(tokens.typography.font_size_xs)
-                            .color(palette.bright_text),
-                        Spacer(flex_grow: 1.0),
-                        if let Some(detail) = detail {
-                            Text(detail)
-                                    .size(tokens.typography.font_size_xs)
-                                    .color(palette.dim_text)
-                        },
-                    ],
+                            .color(kind_color(&item.kind, &palette)),
+                    )
+                        .width(COMPLETION_KIND_WIDTH),
+                    Text(item.label.clone())
+                        .size(tokens.typography.font_size_xs)
+                        .color(palette.bright_text),
+                    Spacer(flex_grow: 1.0),
+                    if let Some(detail) = detail {
+                        Text(detail).size(tokens.typography.font_size_xs).color(palette.dim_text)
+                    },
+                ],
             ),
             on_press: |item, state, _cx| state.select_completion(item.index),
             height: COMPLETION_ITEM_HEIGHT,
@@ -50,8 +49,9 @@ fission_component! {
                 tokens.spacing.xs,
                 tokens.spacing.xs,
             ],
-            ).semantics_identifier(format!("editor.completion.{}", item.index)),
         )
+            .semantics_identifier(format!("editor.completion.{}", item.index)),
+    )
         .bg(if item.selected {
             palette.completion_selected_bg
         } else {

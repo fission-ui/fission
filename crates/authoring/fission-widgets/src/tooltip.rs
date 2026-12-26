@@ -8,6 +8,8 @@ use fission_core::{WidgetId, WidgetIdExt};
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
 
+const IMPLICIT_TOOLTIP_ID_SALT: u32 = 0x5454_4950;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// Optional motion presets owned by [`Tooltip`].
 ///
@@ -151,7 +153,8 @@ impl TooltipMotionPlan {
 /// * `is_visible` - Force the tooltip visible regardless of hover state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tooltip {
-    /// Stable identity used for hover state and overlay anchoring.
+    /// Stable identity used for hover state and overlay anchoring. The default
+    /// zero value requests an automatic identity in the active build scope.
     pub id: WidgetId,
     /// Trigger content over which the tooltip is anchored.
     pub child: Widget,
@@ -177,11 +180,15 @@ impl Default for Tooltip {
 }
 
 impl From<Tooltip> for Widget {
-    fn from(component: Tooltip) -> Self {
+    fn from(mut component: Tooltip) -> Self {
         let (ctx, view) = fission_core::build::current::<()>();
-        let mut component = component;
-        if let Some(id) = fission_core::build::current_widget_id() {
-            component.id = id;
+        // An enclosing ID scopes the tooltip; it doesn't identify every
+        // tooltip built in that scope. Only allocate for the default sentinel.
+        if component.id.as_u128() == 0 {
+            if let Some(id) = fission_core::build::next_implicit_widget_id(IMPLICIT_TOOLTIP_ID_SALT)
+            {
+                component.id = id;
+            }
         }
         let this = &component;
 

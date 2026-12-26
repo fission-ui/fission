@@ -8,10 +8,10 @@ fission_component! {
             label_key: &'static str,
         }
     }
+
     view(benefit, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    SemanticsRegion(
+    } => SemanticsRegion(
         identifier: Some(benefit.label_key.to_string()),
         child: Row(
             gap: tokens.spacing.m,

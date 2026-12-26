@@ -12,26 +12,26 @@ use matrix_card::MatrixCard;
 use overview_grid::OverviewGrid;
 
 fission_component! {
-    pub OverviewPage<AnimationGalleryState> |_page, _state, cx| {
+    pub OverviewPage<AnimationGalleryState>
+    |_page, _state, cx| {
         let spacing = &cx.view.env().theme.tokens.spacing;
-    } =>
-        Column(
-            gap: spacing.m,
-            children: [
-                PageHeader(
-                    "Overview".to_string(),
-                    "A calm workbench for real widget motion, property inspection, composition, policy, and tests.".to_string(),
-                ),
-                HeroPanel(),
-                OverviewGrid(),
-                MatrixCard("All animated widgets", WIDGET_MATRIX),
-                MatrixCard("Motion properties", PROPERTY_MATRIX),
-                PageNote(
-                    "Core idea".to_string(),
-                    "Animated UI in Fission is explicit, deterministic, inspectable, and optional. Common behaviour is selected ergonomically; everything lowers to MotionExpr and can be tested.".to_string(),
-                ),
-            ],
-        )
+    } => Column(
+        gap: spacing.m,
+        children: [
+            PageHeader(
+                "Overview".to_string(),
+                "A calm workbench for real widget motion, property inspection, composition, policy, and tests.".to_string(),
+            ),
+            HeroPanel(),
+            OverviewGrid(),
+            MatrixCard("All animated widgets", WIDGET_MATRIX),
+            MatrixCard("Motion properties", PROPERTY_MATRIX),
+            PageNote(
+                "Core idea".to_string(),
+                "Animated UI in Fission is explicit, deterministic, inspectable, and optional. Common behaviour is selected ergonomically; everything lowers to MotionExpr and can be tested.".to_string(),
+            ),
+        ],
+    )
 }
 
 const WIDGET_MATRIX: &str = r#"Widget      None  Default  Composition  Native  Reduced  Disabled  Tests

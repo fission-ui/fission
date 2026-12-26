@@ -15,8 +15,16 @@ fission_component! {
             Text(cx.view.tr("quote.base")),
             Text(format!("{}: {}", cx.view.tr("quote.pages"), state.pages)),
             Text(format!("{}: {}", cx.view.tr("quote.screens"), state.screens)),
-            Text(format!("{}: {}", cx.view.tr("price.original"), pounds(state.total()))),
-            Text(format!("{}: {}", cx.view.tr("price.signin"), pounds(with_sign_in.total()))),
+            Text(format!(
+                "{}: {}",
+                cx.view.tr("price.original"),
+                pounds(state.total())
+            )),
+            Text(format!(
+                "{}: {}",
+                cx.view.tr("price.signin"),
+                pounds(with_sign_in.total())
+            )),
         ],
     )
 }

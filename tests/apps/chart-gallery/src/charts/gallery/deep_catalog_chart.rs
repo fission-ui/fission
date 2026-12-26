@@ -5,7 +5,12 @@ use crate::state::GalleryState;
 use fission::prelude::*;
 
 fission_component! {
-    pub(crate) DeepCatalogChart<GalleryState> { absolute_category: usize, chart: usize, scale: f32 }
+    pub(crate) DeepCatalogChart<GalleryState> {
+        absolute_category: usize,
+        chart: usize,
+        scale: f32,
+    }
+
     view(selection, _state, cx) {} => (|| -> Widget {
         let Some(meta) = chart_at(selection.absolute_category, selection.chart) else {
             return ChartSelectionEmpty::new().into();

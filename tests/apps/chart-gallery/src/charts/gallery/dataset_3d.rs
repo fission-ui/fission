@@ -9,7 +9,11 @@ use fission::three_d::{Point3D, Primitive3D, Scene3D};
 pub(super) mod scenarios;
 
 fission_component! {
-    pub(super) Dataset3dChart<GalleryState> { chart: usize, scale: f32 }
+    pub(super) Dataset3dChart<GalleryState> {
+        chart: usize,
+        scale: f32,
+    }
+
     view(selection, _state, cx) {} => (|| -> Widget {
         let chart = selection.chart;
         let s = selection.scale;

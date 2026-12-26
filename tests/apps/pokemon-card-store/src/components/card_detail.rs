@@ -7,7 +7,10 @@ use crate::data::Card;
 use fission::prelude::*;
 
 fission_component! {
-    pub CardDetail<StoreState> { card: Card }
+    pub CardDetail<StoreState> {
+        card: Card,
+    }
+
     view(detail, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
@@ -16,18 +19,17 @@ fission_component! {
             AddToCart(detail.card.slug.to_string()),
             reduce_with!(on_add_to_cart),
         );
-
-    } =>
-        Column(
-            gap: tokens.spacing.l,
-            children: [
-                Text::new("Card details")
-                    .size(typography.font_size_base)
-                    .line_height(typography.font_size_base * typography.line_height_snug)
-                    .weight(typography.font_weight_bold)
-                    .color(accent)
-                    .semantics_identifier("site-route:/"),
-                Container(Grid(
+    } => Column(
+        gap: tokens.spacing.l,
+        children: [
+            Text::new("Card details")
+                .size(typography.font_size_base)
+                .line_height(typography.font_size_base * typography.line_height_snug)
+                .weight(typography.font_weight_bold)
+                .color(accent)
+                .semantics_identifier("site-route:/"),
+            Container(
+                Grid(
                     columns: vec![GridTrack::auto_fit(GridTrack::minmax(
                         GridTrack::Points(DETAIL_ART_WIDTH),
                         GridTrack::Fr(1.0),
@@ -42,9 +44,7 @@ fission_component! {
                             children: [
                                 Text::new(detail.card.name)
                                     .size(typography.heading1_size)
-                                    .line_height(
-                                        typography.heading1_size * typography.line_height_heading
-                                    )
+                                    .line_height(typography.heading1_size * typography.line_height_heading)
                                     .weight(typography.font_weight_bold)
                                     .color(tokens.colors.text_primary),
                                 Text::new(format!(
@@ -52,25 +52,19 @@ fission_component! {
                                     detail.card.set, detail.card.rarity, detail.card.type_line
                                 ))
                                 .size(typography.body_large_size)
-                                .line_height(
-                                    typography.body_large_size * typography.line_height_snug
-                                )
+                                .line_height(typography.body_large_size * typography.line_height_snug)
                                 .weight(typography.font_weight_bold)
                                 .color(accent),
                                 Text::new(detail.card.description)
                                     .size(typography.body_large_size)
-                                    .line_height(
-                                        typography.body_large_size * typography.line_height_normal
-                                    )
+                                    .line_height(typography.body_large_size * typography.line_height_normal)
                                     .color(tokens.colors.text_secondary),
                                 Text::new(format!(
                                     "GBP {:.2} - {} currently in stock",
                                     detail.card.price, detail.card.stock
                                 ))
                                 .size(typography.font_size_xl)
-                                .line_height(
-                                    typography.font_size_xl * typography.line_height_heading
-                                )
+                                .line_height(typography.font_size_xl * typography.line_height_heading)
                                 .weight(typography.font_weight_bold)
                                 .color(tokens.colors.text_primary),
                                 Button(
@@ -78,19 +72,19 @@ fission_component! {
                                     child: Text("Add this card to basket"),
                                     on_press: add,
                                 )
-                                .semantics_identifier(format!(
-                                    "pokemon-card-store.add.{}",
-                                    detail.card.slug
-                                )),
+                                    .semantics_identifier(
+                                        format!("pokemon-card-store.add.{}", detail.card.slug)
+                                    ),
                                 CartSummary(),
                             ],
                         ),
                     ],
-                ))
+                ),
+            )
                 .padding_all(tokens.spacing.l)
                 .border(accent.with_alpha(120), 1.0)
                 .border_radius(tokens.radii.xxl)
                 .bg(tokens.colors.surface),
-            ],
-        )
+        ],
+    )
 }

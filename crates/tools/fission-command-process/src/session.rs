@@ -148,7 +148,7 @@ pub fn run_captured(
     command: &mut Command,
     label: &str,
     timeout: Duration,
-    mut cancelled: impl FnMut() -> bool,
+    cancelled: impl FnMut() -> bool,
 ) -> Result<String> {
     run_captured_with_output(command, label, timeout, false, cancelled)
 }

@@ -964,6 +964,13 @@ impl BrowserController {
     }
 
     fn fail_on_browser_errors(&mut self) -> Result<()> {
+        // A lost rendering device can leave a frame barrier pending indefinitely.
+        // Surface it while polling, not as a later generic CDP deadline.
+        if self.require_frame {
+            if let Some(review) = &self.client.review_events {
+                review.check_renderer()?;
+            }
+        }
         if self.client.errors.is_empty() {
             Ok(())
         } else {
@@ -1493,11 +1500,10 @@ struct CdpClient {
     backlog: VecDeque<Value>,
     errors: Vec<String>,
     operation_deadline: CdpOperationDeadline,
-    review_events: Vec<Value>,
+    review_events: Option<review::ReviewEvents>,
     web_test_trace: VecDeque<String>,
     web_text_input_trace: VecDeque<String>,
     webgpu_queue_trace: VecDeque<String>,
-    report_only: bool,
     network_requests: HashSet<String>,
     network_last_activity: Instant,
     main_frame_navigation_count: u64,
@@ -1565,11 +1571,10 @@ impl CdpClient {
             backlog: VecDeque::new(),
             errors: Vec::new(),
             operation_deadline: CdpOperationDeadline::default(),
-            review_events: Vec::new(),
+            review_events: None,
             web_test_trace: VecDeque::new(),
             web_text_input_trace: VecDeque::new(),
             webgpu_queue_trace: VecDeque::new(),
-            report_only: false,
             network_requests: HashSet::new(),
             network_last_activity: Instant::now(),
             main_frame_navigation_count: 0,
@@ -1703,21 +1708,6 @@ impl CdpClient {
             }
             _ => {}
         }
-        if self.review_events.len() < 512
-            && matches!(
-                message.get("method").and_then(Value::as_str),
-                Some(
-                    "Network.requestWillBeSent"
-                        | "Network.responseReceived"
-                        | "Network.loadingFailed"
-                        | "Runtime.exceptionThrown"
-                        | "Runtime.consoleAPICalled"
-                        | "Log.entryAdded"
-                )
-            )
-        {
-            self.review_events.push(message.clone());
-        }
         if method == Some("Runtime.consoleAPICalled") {
             if let Some(trace) = message
                 .pointer("/params/args/0/value")
@@ -1748,7 +1738,8 @@ impl CdpClient {
         }
         // Review attributes all errors to its typed per-case observations.
         // Optional resource timing must not abort semantic bridge operations.
-        if self.report_only {
+        if let Some(review) = &mut self.review_events {
+            review.record(message);
             return;
         }
 

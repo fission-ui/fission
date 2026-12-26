@@ -36,8 +36,11 @@ where
     S: Into<OsString> + Clone,
 {
     let mut argv: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if fission_command_fmt::is_rustfmt_adapter() {
+        return fission_command_fmt::run_adapter(&argv[1..]);
+    }
     if let Some(bin) = argv.first() {
-        if let Some(name) = Path::new(bin).file_name().and_then(|value| value.to_str()) {
+        if let Some(name) = Path::new(bin).file_stem().and_then(|value| value.to_str()) {
             if name == "cargo-fission" {
                 argv[0] = OsString::from("fission");
                 if argv.get(1).and_then(|value| value.to_str()) == Some("fission") {
@@ -49,6 +52,7 @@ where
     let cli = Cli::parse_from(argv.clone());
     warn_for_alpha_features(&cli.command);
     match cli.command {
+        Command::Fmt(options) => fission_command_fmt::run(options),
         Command::TestVisualCase {
             url,
             mount_url,

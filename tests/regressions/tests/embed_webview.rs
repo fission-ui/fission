@@ -18,15 +18,12 @@ fission_component! {
     pub WebViewEmbedApp<WebViewEmbedState>
     view(_app, _state, cx) {
         let colours = &cx.view.env().theme.tokens.colors;
-    } =>
-    Container(
+    } => Container(
         Column(
             gap: 16.0,
             children: [
                 Text("WebView embed").size(28.0),
-                Text("A bounded host-backed web surface.")
-                    .size(14.0)
-                    .color(colours.text_secondary),
+                Text("A bounded host-backed web surface.").size(14.0).color(colours.text_secondary),
                 Container(
                     WebView(
                         WidgetId::explicit("embed-webview.demo"),
@@ -37,17 +34,77 @@ fission_component! {
                         height: Some(270.0),
                     ),
                 )
-                .width(480.0)
-                .height(270.0)
-                .border(colours.border, 1.0),
+                    .width(480.0)
+                    .height(270.0)
+                    .border(colours.border, 1.0),
             ],
         ),
     )
-    .padding_all(32.0)
+        .padding_all(32.0)
 }
 
 use fission_test::prelude::DisplayOp;
 use fission_test::TestHarness;
+
+#[derive(Clone)]
+struct SiblingBrowsers;
+
+impl From<SiblingBrowsers> for Widget {
+    fn from(_: SiblingBrowsers) -> Self {
+        let public_id = WidgetId::explicit("browser.explicit");
+        let anonymous = |url| WebView {
+            width: Some(140.0),
+            height: Some(80.0),
+            ..WebView::new(WidgetId::from_u128(0), url)
+        };
+        let named = WebView {
+            id: public_id,
+            ..anonymous("data:text/html,named")
+        };
+        fission_core::build::with_widget_id(WidgetId::explicit("browser.parent"), || {
+            Column {
+                children: vec![
+                    named.id(public_id),
+                    anonymous("data:text/html,left").into(),
+                    anonymous("data:text/html,right").into(),
+                ],
+                ..Default::default()
+            }
+            .into()
+        })
+    }
+}
+
+#[test]
+fn shared_scope_keeps_three_distinct_browser_surfaces_across_rebuilds() -> anyhow::Result<()> {
+    let mut harness = TestHarness::new(WebViewEmbedState).with_root_widget(SiblingBrowsers);
+    harness.pump()?;
+    let states = &harness.runtime.runtime_state.web.states;
+    assert_eq!(states.len(), 3);
+    assert_eq!(
+        states[&WidgetId::explicit("browser.explicit")].url,
+        "data:text/html,named"
+    );
+    let registered: Vec<_> = states
+        .iter()
+        .map(|(id, state)| (*id, state.url.clone()))
+        .collect();
+    harness.env.viewport_size = fission::layout::LayoutSize::new(900.0, 720.0);
+    harness.pump()?;
+    for (id, url) in registered {
+        assert_ne!(id.as_u128(), 0);
+        assert_eq!(harness.runtime.runtime_state.web.states[&id].url, url);
+    }
+    let list = harness.get_last_display_list().expect("display list");
+    assert_eq!(
+        list.ops
+            .iter()
+            .filter(|op| matches!(op, DisplayOp::DrawSurface { .. }))
+            .count(),
+        3
+    );
+    Ok(())
+}
 
 #[test]
 fn webview_example_renders_a_surface_embed_and_syncs_web_state() {

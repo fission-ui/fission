@@ -9,38 +9,36 @@ use fission::widgets::{Modal, ModalAction, ModalMotion};
 const MODAL_WIDTH: f32 = 400.0;
 
 fission_component! {
-    pub(super) CompositionPreview<AnimationGalleryState> |_preview, state, cx| {
+    pub(super) CompositionPreview<AnimationGalleryState>
+    |_preview, state, cx| {
         let close = cx.bind(ResetTimeline, reduce_with!(reset_timeline));
-    } =>
-        PreviewShell(
-            Column(
-                gap: cx.view.env().theme.tokens.spacing.s,
-                children: [
-                    Text(
-                        "Real Modal widget using the ordered expression. Use playback to open it.",
-                    )
+    } => PreviewShell(
+        Column(
+            gap: cx.view.env().theme.tokens.spacing.s,
+            children: [
+                Text("Real Modal widget using the ordered expression. Use playback to open it.",)
                     .size(cx.view.env().theme.tokens.typography.font_size_sm)
                     .color(style::text_muted()),
-                    Modal(
-                        id: WidgetId::explicit("gallery.composition.modal"),
-                        title: "Composed motion".to_string(),
-                        content: Text("This modal is using the selected composition."),
-                        is_open: preview_active(state),
-                        on_dismiss: close.clone(),
-                        close_semantics_identifier: "gallery.composition.modal.close".to_string(),
-                        surface_semantics_identifier: "gallery.composition.modal".to_string(),
-                        actions: vec![ModalAction {
-                            label: "Close".into(),
-                            on_press: Some(close.clone()),
-                            is_primary: true,
-                            semantics_identifier: Some("gallery.composition.modal.done".into()),
-                        }],
-                        width: MODAL_WIDTH,
-                        motion: composed_modal_motion(state),
-                    ),
-                ],
-            ),
-        )
+                Modal(
+                    id: WidgetId::explicit("gallery.composition.modal"),
+                    title: "Composed motion".to_string(),
+                    content: Text("This modal is using the selected composition."),
+                    is_open: preview_active(state),
+                    on_dismiss: close.clone(),
+                    close_semantics_identifier: "gallery.composition.modal.close".to_string(),
+                    surface_semantics_identifier: "gallery.composition.modal".to_string(),
+                    actions: vec![ModalAction {
+                        label: "Close".into(),
+                        on_press: Some(close.clone()),
+                        is_primary: true,
+                        semantics_identifier: Some("gallery.composition.modal.done".into()),
+                    }],
+                    width: MODAL_WIDTH,
+                    motion: composed_modal_motion(state),
+                ),
+            ],
+        ),
+    )
 }
 
 fn composed_modal_motion(state: &AnimationGalleryState) -> Option<ModalMotion> {

@@ -14,28 +14,24 @@ fission_component! {
         } else {
             state.scrub_ms as f32 / 300.0
         };
-    } =>
-        PreviewShell(
-            Accordion(
-                items: vec![AccordionItem {
-                    title: "Motion details".into(),
-                    content: Text::new(
-                        "Panel height, opacity, and indicator rotation are inspectable.",
-                    )
-                    .into(),
-                    is_expanded: progress > 0.2,
-                    on_toggle: Some(cx.bind(TogglePlay, reduce_with!(toggle_play))),
-                }],
-                motion: match state.motion {
-                    MotionChoice::None => None,
-                    MotionChoice::Composition => Some(
-                        compose_accordion_motion(current_composition_atoms(state))
-                            .unwrap_or(AccordionMotion::Default),
-                    ),
-                    _ => Some(AccordionMotion::Default),
-                },
-            ),
-        )
+    } => PreviewShell(
+        Accordion(
+            items: vec![AccordionItem {
+                title: "Motion details".into(),
+                content: Text::new("Panel height, opacity, and indicator rotation are inspectable.").into(),
+                is_expanded: progress > 0.2,
+                on_toggle: Some(cx.bind(TogglePlay, reduce_with!(toggle_play))),
+            }],
+            motion: match state.motion {
+                MotionChoice::None => None,
+                MotionChoice::Composition => Some(
+                    compose_accordion_motion(current_composition_atoms(state))
+                        .unwrap_or(AccordionMotion::Default),
+                ),
+                _ => Some(AccordionMotion::Default),
+            },
+        ),
+    )
 }
 
 fn compose_accordion_motion(atoms: &[MotionAtom]) -> Option<AccordionMotion> {

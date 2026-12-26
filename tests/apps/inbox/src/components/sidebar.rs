@@ -18,10 +18,10 @@ const FOLDERS: [(Folder, &str, &str); 5] = [
 const LABELS: [&str; 4] = ["Work", "Personal", "Travel", "Receipts"];
 
 fission_component! {
-    pub Sidebar<InboxState> |_sidebar, state, cx| {
+    pub Sidebar<InboxState>
+    |_sidebar, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Container(
+    } => Container(
         Scroll(
             direction: FlexDirection::Column,
             show_scrollbar: true,
@@ -42,12 +42,9 @@ fission_component! {
                             content: TextContent::Key("button.compose".into()),
                             color: tokens.colors.on_primary,
                         ),
-                        on_press: cx.bind(
-                            SetComposeOpen(true),
-                            reduce_with!(set_compose_open),
-                        ),
+                        on_press: cx.bind(SetComposeOpen(true), reduce_with!(set_compose_open)),
                     )
-                    .width_length(Length::percent(100.0)),
+                        .width_length(Length::percent(100.0)),
                     TreeView(
                         selected_id: Some(state.selected_folder.to_string().to_lowercase()),
                         expanded_ids: state.expanded_folders.clone(),
@@ -59,10 +56,7 @@ fission_component! {
                                 icon: None,
                                 children: vec![],
                                 on_toggle: None,
-                                on_select: Some(cx.bind(
-                                    SelectFolder(folder.clone()),
-                                    reduce_with!(select_folder),
-                                )),
+                                on_select: Some(cx.bind(SelectFolder(folder.clone()), reduce_with!(select_folder))),
                             })
                             .collect::<Vec<_>>(),
                     ),
@@ -81,50 +75,48 @@ fission_component! {
                     Divider(orientation: Orientation::Horizontal),
                     NavLink(
                         "nav.contacts",
-                        cx.bind(
-                            SetContactsOpen(true),
-                            reduce_with!(set_contacts_open),
-                        ),
+                        cx.bind(SetContactsOpen(true), reduce_with!(set_contacts_open)),
                     ),
                     NavLink(
                         "nav.settings",
-                        cx.bind(
-                            SetSettingsOpen(true),
-                            reduce_with!(set_settings_open),
-                        ),
+                        cx.bind(SetSettingsOpen(true), reduce_with!(set_settings_open)),
                     ),
                 ],
             ),
         ),
     )
-    .bg(tokens.colors.surface)
-    .padding_all(tokens.spacing.s)
+        .bg(tokens.colors.surface)
+        .padding_all(tokens.spacing.s)
 }
 
 fission_component! {
-    LabelFilterTag<InboxState> { label: String } |tag, state, _cx| =>
-        Tag(
-            label: tag.label.to_string(),
-            selected: state.label_filter.as_deref() == Some(tag.label.as_str()),
-            on_press: |tag, state, _cx| {
-                state.label_filter = (state.label_filter.as_deref() != Some(tag.label.as_str()))
-                    .then(|| tag.label.clone());
-                state.page = 1;
-            },
-        )
+    LabelFilterTag<InboxState> {
+        label: String,
+    }
+
+    |tag, state, _cx| => Tag(
+        label: tag.label.to_string(),
+        selected: state.label_filter.as_deref() == Some(tag.label.as_str()),
+        on_press: |tag, state, _cx| {
+            state.label_filter =
+                (state.label_filter.as_deref() != Some(tag.label.as_str())).then(|| tag.label.clone());
+            state.page = 1;
+        },
+    )
 }
 
 fission_component! {
     NavLink<InboxState> {
         label_key: &'static str,
         on_press: ActionEnvelope,
-    } |link, _state, cx| =>
-    Button(
+    }
+
+    |link, _state, cx| => Button(
         variant: ButtonVariant::Ghost,
         child: Text(cx.tr(link.label_key))
             .size(cx.view.env().theme.tokens.typography.font_size_base),
         content_align: ButtonContentAlign::Start,
         on_press: link.on_press.clone(),
     )
-    .width_length(Length::percent(100.0))
+        .width_length(Length::percent(100.0))
 }

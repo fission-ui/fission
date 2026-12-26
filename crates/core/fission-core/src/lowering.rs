@@ -7,6 +7,9 @@ use fission_layout::{LayoutInputNode, LayoutSnapshot, TextMeasurer};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+mod recovery;
+pub use recovery::{rejected_identity, LoweringError};
+
 pub struct LoweringContext<'a> {
     pub(crate) env: &'a Env,
     pub(crate) runtime_state: &'a RuntimeState,
@@ -17,6 +20,7 @@ pub struct LoweringContext<'a> {
     form_field_stack: Vec<FormFieldContext>,
     text_input_scroll_dependencies: HashSet<WidgetId>,
     global_seq: u32,
+    recovery: recovery::Recovery,
 }
 
 /// Form-field state made available while the retained control subtree lowers.
@@ -49,6 +53,7 @@ impl<'a> LoweringContext<'a> {
             form_field_stack: Vec::new(),
             text_input_scroll_dependencies: HashSet::new(),
             global_seq: 0,
+            recovery: recovery::Recovery::default(),
         }
     }
 
@@ -69,7 +74,9 @@ impl<'a> LoweringContext<'a> {
     /// this dependency during composition. Custom lowering implementations can
     /// call this directly when they create offset-dependent children.
     pub fn mark_scroll_build_dependency(&mut self, node_id: WidgetId) {
-        self.ir.scroll_build_dependencies.insert(node_id);
+        if !self.widget_failed() {
+            self.ir.scroll_build_dependencies.insert(node_id);
+        }
     }
 
     /// Marks a public TextInput ID whose internal scroll position affects the
@@ -80,7 +87,7 @@ impl<'a> LoweringContext<'a> {
     }
 
     pub(crate) fn take_text_input_scroll_dependency(&mut self, input_id: WidgetId) -> bool {
-        self.text_input_scroll_dependencies.remove(&input_id)
+        !self.widget_failed() && self.text_input_scroll_dependencies.remove(&input_id)
     }
 
     /// Marks a text input as safe for shells to update directly from retained
@@ -105,6 +112,8 @@ impl<'a> LoweringContext<'a> {
     ///
     /// Nodes are added through [`IrBuilder`], never by editing this directly,
     /// so every node gets the structural hash diffing relies on.
+    /// This is unfinished output: use [`Self::try_into_ir`] or [`Self::into_ir`]
+    /// before rendering it so a recorded identity conflict cannot escape.
     pub fn ir(&self) -> &CoreIR {
         &self.ir
     }
@@ -112,7 +121,9 @@ impl<'a> LoweringContext<'a> {
     /// Attaches a render object to `node` for the controller or renderer that
     /// reads it.
     pub fn set_render_object(&mut self, node: WidgetId, object: fission_ir::AnyRenderObject) {
-        self.ir.custom_render_objects.insert(node, object);
+        if self.recovery.pending.is_none() {
+            self.ir.custom_render_objects.insert(node, object);
+        }
     }
 
     /// Marks `root` as the root of the lowered tree.
@@ -120,9 +131,22 @@ impl<'a> LoweringContext<'a> {
         self.ir.set_root(root);
     }
 
-    /// Finishes lowering and returns the IR.
-    pub fn into_ir(self) -> CoreIR {
+    /// Finishes lowering. A conflicting widget becomes a local diagnostic
+    /// marker. The original owner, its state and unrelated widgets stay intact.
+    ///
+    /// Hosts which must reject invalid output (for example a static-site build)
+    /// should use [`Self::try_into_ir`] instead.
+    pub fn into_ir(mut self) -> CoreIR {
+        self.finish_diagnostics();
         self.ir
+    }
+
+    /// Finishes lowering without publishing a tree with conflicting identities.
+    pub fn try_into_ir(self) -> Result<CoreIR, LoweringError> {
+        match self.recovery.first_error() {
+            Some(error) => Err(error),
+            None => Ok(self.ir),
+        }
     }
 
     /// Runs `lower` inside an identity scope rooted at `node_id`, then restores
@@ -172,6 +196,7 @@ impl<'a> LoweringContext<'a> {
                 &mut self.text_input_scroll_dependencies,
             ),
             global_seq: self.global_seq,
+            recovery: std::mem::take(&mut self.recovery),
         };
         // `lower` is application/widget code and can panic. Restore the parent
         // context before carrying that panic on; otherwise a caller that catches
@@ -182,6 +207,7 @@ impl<'a> LoweringContext<'a> {
         self.form_field_stack = scoped.form_field_stack;
         self.text_input_scroll_dependencies = scoped.text_input_scroll_dependencies;
         self.global_seq = scoped.global_seq;
+        self.recovery = scoped.recovery;
         match result {
             Ok(result) => result,
             Err(payload) => std::panic::resume_unwind(payload),
@@ -251,10 +277,12 @@ impl<'a> LoweringContext<'a> {
         children: Vec<WidgetId>,
     ) -> WidgetId {
         use std::hash::{Hash, Hasher};
-        assert!(
-            !self.ir.nodes.contains_key(&node_id),
-            "duplicate WidgetId {node_id}; every lowered widget must have a unique identity"
-        );
+        if self.recovery.pending.is_some() {
+            return node_id;
+        }
+        if let Some(existing_kind) = self.existing_node_kind(node_id) {
+            return self.identity_conflict(node_id, existing_kind, &op);
+        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         op.hash(&mut hasher);
         composite.hash(&mut hasher);
@@ -270,6 +298,7 @@ impl<'a> LoweringContext<'a> {
 
         self.ir
             .add_node_with_composite(node_id, op, composite, children);
+        self.recovery.inserted.push(node_id);
 
         if let Some(node) = self.ir.nodes.get_mut(&node_id) {
             node.hash = hash;
@@ -313,8 +342,7 @@ impl IrBuilder {
 
     pub fn build(mut self, cx: &mut LoweringContext) -> WidgetId {
         crate::accessible_names::name_from_content(&cx.ir, &mut self.op, &self.children);
-        cx.insert_node_with_composite(self.node_id, self.op, self.composite, self.children);
-        self.node_id
+        cx.insert_node_with_composite(self.node_id, self.op, self.composite, self.children)
     }
 }
 

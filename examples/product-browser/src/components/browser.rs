@@ -49,34 +49,53 @@ fission_component! {
         });
 
         let compact = cx.view.viewport_size().width < 720.0;
-        let inset = if compact { tokens.spacing.m } else { tokens.spacing.xl };
+        let inset = if compact {
+            tokens.spacing.m
+        } else {
+            tokens.spacing.xl
+        };
         let width = (cx.view.viewport_size().width - 2.0 * inset).clamp(1.0, MAX_WIDTH);
-    } => Container(Column(
-        align_items: ir_op::AlignItems::Center,
-        children: [
-            Container(
-                if let Some(product) = state.selected_product() {
-                    ProductDetail(product, width)
-                } else {
-                    Column(gap: tokens.spacing.m, children: [
-                        MarketHeader(compact, refresh_products.clone()),
-                        Categories(compact, width),
-                        Container(RefreshIndicator(
-                            ProductResults(width, refresh_products.clone()),
-                            id: WidgetId::explicit("product-browser.refresh"),
-                            status: state.refresh_status,
-                            pulled_extent: state.pulled_extent,
-                            trigger_distance: REFRESH_TRIGGER,
-                            displacement: 64.0,
-                            on_pull_start: pull_started,
-                            on_pull_update: pull_updated,
-                            on_pull_cancel: pull_canceled,
-                            on_refresh: refresh_products,
-                        )).flex_grow(1.0).flex_shrink(1.0),
-                    ])
-                }
-            ).width_length(Length::percent(100.0)).max_width(MAX_WIDTH).flex_grow(1.0)
-        ],
-    )).height_length(Length::percent(100.0)).width_length(Length::percent(100.0))
-        .bg(tokens.colors.background).padding_all(inset)
+    } => Container(
+        Column(
+            align_items: ir_op::AlignItems::Center,
+            children: [
+                Container(
+                    if let Some(product) = state.selected_product() {
+                        ProductDetail(product, width)
+                    } else {
+                        Column(
+                            gap: tokens.spacing.m,
+                            children: [
+                                MarketHeader(compact, refresh_products.clone()),
+                                Categories(compact, width),
+                                Container(
+                                    RefreshIndicator(
+                                        ProductResults(width, refresh_products.clone()),
+                                        id: WidgetId::explicit("product-browser.refresh"),
+                                        status: state.refresh_status,
+                                        pulled_extent: state.pulled_extent,
+                                        trigger_distance: REFRESH_TRIGGER,
+                                        displacement: 64.0,
+                                        on_pull_start: pull_started,
+                                        on_pull_update: pull_updated,
+                                        on_pull_cancel: pull_canceled,
+                                        on_refresh: refresh_products,
+                                    ),
+                                )
+                                    .flex_grow(1.0)
+                                    .flex_shrink(1.0),
+                            ],
+                        )
+                    },
+                )
+                    .width_length(Length::percent(100.0))
+                    .max_width(MAX_WIDTH)
+                    .flex_grow(1.0),
+            ],
+        ),
+    )
+        .height_length(Length::percent(100.0))
+        .width_length(Length::percent(100.0))
+        .bg(tokens.colors.background)
+        .padding_all(inset)
 }

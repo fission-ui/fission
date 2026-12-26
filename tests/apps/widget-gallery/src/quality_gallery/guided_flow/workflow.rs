@@ -4,7 +4,8 @@ use fission::prelude::*;
 
 fission_component! {
     pub(super) GuidedWorkflow<()> {}
-    view(_workflow, _state, _cx) {} => Container(Column(
+    view(_workflow, _state, _cx) {} => Container(
+        Column(
             gap: 0.0_f32,
             children: [
                 Text("Customer feedback triage")
@@ -33,7 +34,8 @@ fission_component! {
                         .leading_icon(Icon::svg(material::content::add::regular())),
                 ),
             ],
-        ))
+        ),
+    )
         .padding([29.0, 22.0, 22.0, 16.0])
         .min_width(720.0)
 }
@@ -43,7 +45,8 @@ fission_component! {
     view(_tabs, _state, _cx) {
         let root_id = WidgetId::explicit("quality-gallery.guided.tabs");
         let list_id = WidgetId::derived(root_id.as_u128(), &[1]);
-    } => Container(Column(
+    } => Container(
+        Column(
             gap: 0.0_f32,
             children: [
                 Row(
@@ -64,24 +67,22 @@ fission_component! {
                         Button(
                             variant: ButtonVariant::Outline,
                             size: ComponentSize::Md,
-                            content: ButtonContent::new("Add agent")
-                                .leading_icon(Icon::svg(material::content::add::regular()),),
+                            content: ButtonContent::new("Add agent").leading_icon(Icon::svg(material::content::add::regular())),
                         ),
                         Button(
                             variant: ButtonVariant::Outline,
                             size: ComponentSize::Md,
-                            child: Some(
-                                Icon::svg(material::navigation::more_horiz::regular())
-                                    .size(18.0)
-                                    .color(INK)
-                                    .into()
-                            ),
+                            child: Some(Icon::svg(material::navigation::more_horiz::regular())
+                                .size(18.0)
+                                .color(INK)
+                                .into()),
                         ),
                     ],
                 ),
                 Divider::default(),
             ],
-        ))
+        ),
+    )
         .height(50.0)
 }
 

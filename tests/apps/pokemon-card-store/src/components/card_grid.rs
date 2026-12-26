@@ -7,18 +7,20 @@ use crate::data::{CatalogResponse, StoreError};
 use fission::prelude::*;
 
 fission_component! {
-    #[derive(Clone)] pub CardGrid<StoreState> {
+    #[derive(Clone)]
+    pub CardGrid<StoreState> {
         snapshot: AsyncSnapshot<CatalogResponse, StoreError>,
-    } |component, _state, cx| {
+    }
+
+    |component, _state, cx| {
         let catalog = component.snapshot.data();
         let spacing = &cx.view.env().theme.tokens.spacing;
-    } =>
-        if let Some(catalog) = catalog {
-            Column(
-                gap: spacing.m,
-                children: [
-                    CatalogSectionTitle(),
-                    Grid(
+    } => if let Some(catalog) = catalog {
+        Column(
+            gap: spacing.m,
+            children: [
+                CatalogSectionTitle(),
+                Grid(
                     columns: vec![GridTrack::auto_fit(GridTrack::minmax(
                         GridTrack::Points(CARD_GRID_MIN_WIDTH),
                         GridTrack::Fr(1.0),
@@ -31,15 +33,14 @@ fission_component! {
                             .cards
                             .iter()
                             .filter_map(|summary| crate::data::card_by_slug(&summary.slug))
-                            .cloned()
-                        {
+                            .cloned() {
                             CardTile(card.clone(), key: card.slug)
                         },
                     ],
                 ),
             ],
         )
-        } else {
-            CatalogStatus(component.snapshot.clone())
-        }
+    } else {
+        CatalogStatus(component.snapshot.clone())
+    }
 }

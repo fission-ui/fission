@@ -4,11 +4,11 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-    pub(crate) Breadcrumb<EditorState> |_breadcrumb, state, cx| {
+    pub(crate) Breadcrumb<EditorState>
+    |_breadcrumb, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    if state.open_tabs.is_empty() || state.breadcrumb_path.is_empty() {
+    } => if state.open_tabs.is_empty() || state.breadcrumb_path.is_empty() {
         Spacer(height: 0.0)
     } else {
         Container(
@@ -21,10 +21,10 @@ fission_component! {
                 ],
             ),
         )
-        .height(BREADCRUMB_HEIGHT)
-        .padding_all(tokens.spacing.xs)
-        .bg(palette.surface_bg)
-        .flex_shrink(0.0)
+            .height(BREADCRUMB_HEIGHT)
+            .padding_all(tokens.spacing.xs)
+            .bg(palette.surface_bg)
+            .flex_shrink(0.0)
     }
 }
 
@@ -32,16 +32,15 @@ fission_component! {
     BreadcrumbSegment<EditorState> {
         index: usize,
         segment: String,
-    } |segment, _state, cx| {
+    }
+
+    |segment, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Row(
+    } => Row(
         children: [
             if segment.index > 0 {
-                Text(" > ")
-                    .size(tokens.typography.font_size_xs)
-                    .color(palette.dim_text)
+                Text(" > ").size(tokens.typography.font_size_xs).color(palette.dim_text)
             },
             Text(segment.segment.clone())
                 .size(tokens.typography.font_size_xs)

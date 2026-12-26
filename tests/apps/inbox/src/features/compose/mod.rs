@@ -8,26 +8,26 @@ use fields::{AttachmentField, MessageField, RecipientField, ScheduleFields, Subj
 use fission::prelude::*;
 
 fission_component! {
-    pub ComposeModal<InboxState> |_modal, _state, cx| {
+    pub ComposeModal<InboxState>
+    |_modal, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let modal_width =
             (cx.view.viewport_size().width.max(0.0) - tokens.spacing.xxl).clamp(320.0, 760.0);
         let field_width = (modal_width - tokens.spacing.xxxl + tokens.spacing.s).max(240.0);
         let close = || cx.bind(SetComposeOpen(false), reduce_with!(set_compose_open));
-    } =>
-        Modal(
-            id: WidgetId::explicit("compose_modal"),
-            title: cx.tr("compose.title"),
-            is_open: true,
-            on_dismiss: close(),
-            backdrop_semantics_identifier: Some("inbox.compose.backdrop".into()),
-            close_semantics_identifier: Some("inbox.compose.close".into()),
-            surface_semantics_identifier: Some("inbox.compose.surface".into()),
-            width: modal_width,
-            content: FocusScope(
-                is_barrier: true,
-                children: [
-                    Dropzone(
+    } => Modal(
+        id: WidgetId::explicit("compose_modal"),
+        title: cx.tr("compose.title"),
+        is_open: true,
+        on_dismiss: close(),
+        backdrop_semantics_identifier: Some("inbox.compose.backdrop".into()),
+        close_semantics_identifier: Some("inbox.compose.close".into()),
+        surface_semantics_identifier: Some("inbox.compose.surface".into()),
+        width: modal_width,
+        content: FocusScope(
+            is_barrier: true,
+            children: [
+                Dropzone(
                     child: VStack(
                         spacing: tokens.spacing.s,
                         children: [
@@ -43,25 +43,25 @@ fission_component! {
                             state.compose_attachments.extend(paths.iter().cloned());
                         }
                     },
-                    ),
-                ],
-            ),
-            actions: vec![
-                ModalAction {
-                    label: cx.tr("compose.cancel"),
-                    is_primary: false,
-                    on_press: Some(cx.bind(DiscardCompose, reduce_with!(discard_compose))),
-                    semantics_identifier: Some("inbox.compose.cancel".into()),
-                },
-                ModalAction {
-                    label: cx.tr("compose.send"),
-                    is_primary: true,
-                    on_press: Some(cx.bind(SendCompose, reduce_with!(send_compose))),
-                    semantics_identifier: Some("inbox.compose.send".into()),
-                },
+                ),
             ],
-            motion: ModalMotion::Default,
-        )
+        ),
+        actions: vec![
+            ModalAction {
+                label: cx.tr("compose.cancel"),
+                is_primary: false,
+                on_press: Some(cx.bind(DiscardCompose, reduce_with!(discard_compose))),
+                semantics_identifier: Some("inbox.compose.cancel".into()),
+            },
+            ModalAction {
+                label: cx.tr("compose.send"),
+                is_primary: true,
+                on_press: Some(cx.bind(SendCompose, reduce_with!(send_compose))),
+                semantics_identifier: Some("inbox.compose.send".into()),
+            },
+        ],
+        motion: ModalMotion::Default,
+    )
 }
 
 #[cfg(test)]

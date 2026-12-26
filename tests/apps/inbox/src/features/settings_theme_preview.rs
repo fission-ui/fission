@@ -18,7 +18,9 @@ fission_component! {
         background: Color,
         accent: Color,
         is_active: bool,
-    } |preview, _state, cx| {
+    }
+
+    |preview, _state, cx| {
         let active_label = cx.tr("settings.theme.active");
         let tokens = &cx.view.env().theme.tokens;
         let (sin, cos) = PREVIEW_ICON_ROTATION_RADIANS.sin_cos();
@@ -26,39 +28,38 @@ fission_component! {
             cos, -sin, 0.0, 0.0, sin, cos, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
         let identifier = format!("inbox.settings.theme.{}", preview.theme_name.to_lowercase());
-    } =>
-        Pressable(
-            Clip(
+    } => Pressable(
+        Clip(
             path: Some(format!("inset(0px round {}px)", tokens.radii.large)),
             child: Container(
                 ZStack(
-                children: [
-                    Container(Spacer())
-                        .size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
-                        .bg(preview.background),
-                    Positioned(
-                        top: Some(tokens.spacing.s),
-                        right: Some(tokens.spacing.s),
-                        child: if preview.is_active {
-                            Badge(text: active_label)
-                        },
-                    ),
-                    Positioned(
-                        left: Some(tokens.spacing.s),
-                        bottom: Some(tokens.spacing.s),
-                        child: Transform(
+                    children: [
+                        Container(Spacer())
+                            .size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
+                            .bg(preview.background),
+                        Positioned(
+                            top: Some(tokens.spacing.s),
+                            right: Some(tokens.spacing.s),
+                            child: if preview.is_active {
+                                Badge(text: active_label)
+                            },
+                        ),
+                        Positioned(
+                            left: Some(tokens.spacing.s),
+                            bottom: Some(tokens.spacing.s),
+                            child: Transform(
                                 Icon::svg(material::action::check_circle::regular())
                                     .size(PREVIEW_ICON_SIZE)
                                     .color(preview.accent),
                                 rotation,
+                            ),
                         ),
-                    ),
-                ],
+                    ],
                 ),
             )
-            .size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
-            ),
-        )
+                .size(PREVIEW_WIDTH, PREVIEW_HEIGHT),
+        ),
+    )
         .id(WidgetId::explicit(&identifier))
         .semantics_identifier(identifier)
         .label(format!("Use {} theme", preview.theme_name))

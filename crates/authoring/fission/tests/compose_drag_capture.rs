@@ -32,42 +32,49 @@ fission_component! {
         split: Split,
         extent: f32,
         identifier: String,
-    } |divider, _state, _cx| {
+    }
+
+    |divider, _state, _cx| {
         let horizontal = divider.split == Split::Panes;
         let width = if horizontal { HANDLE_WIDTH } else { VIEW_WIDTH };
-        let height = if horizontal { PANE_HEIGHT } else { HANDLE_WIDTH };
-    } =>
-        SemanticsRegion(
-            child: Some(
-                Container(
-                    GestureDetector(
-                        id: Some(WidgetId::explicit(&format!("{}.gesture", divider.identifier))),
-                        on_drag_update: |handle, state, cx| {
-                            if let Some((_, _, dx, dy)) = cx.input.as_pointer() {
-                                let delta = if handle.split == Split::Panes { dx } else { dy };
-                                state.events.push((handle.split, handle.extent, delta));
-                                if handle.split == Split::Panes {
-                                    state.extra_width += delta;
-                                }
+        let height = if horizontal {
+            PANE_HEIGHT
+        } else {
+            HANDLE_WIDTH
+        };
+    } => SemanticsRegion(
+        child: Some(
+            Container(
+                GestureDetector(
+                    id: Some(WidgetId::explicit(&format!("{}.gesture", divider.identifier))),
+                    on_drag_update: |handle, state, cx| {
+                        if let Some((_, _, dx, dy)) = cx.input.as_pointer() {
+                            let delta = if handle.split == Split::Panes { dx } else { dy };
+                            state.events.push((handle.split, handle.extent, delta));
+                            if handle.split == Split::Panes {
+                                state.extra_width += delta;
                             }
-                        },
-                        child: Container(Center(
+                        }
+                    },
+                    child: Container(
+                        Center(
                             Container(Spacer())
                                 .width(if horizontal { 1.0 } else { VIEW_WIDTH })
                                 .height(if horizontal { PANE_HEIGHT } else { 1.0 })
                                 .bg(Color::BLUE),
-                        ))
-                            .width(width)
-                            .height(height)
-                            .bg(Color::TRANSPARENT),
+                        ),
                     )
-                    .semantics_identifier(format!("{}.drag", divider.identifier)),
+                        .width(width)
+                        .height(height)
+                        .bg(Color::TRANSPARENT),
                 )
+                    .semantics_identifier(format!("{}.drag", divider.identifier)),
+            )
                 .width(width)
                 .height(height)
                 .flex_shrink(0.0),
-            ),
-        )
+        ),
+    )
         .identifier(divider.identifier.clone())
         .role(Role::Separator)
         .orientation(if horizontal {
@@ -79,25 +86,22 @@ fission_component! {
 }
 
 fission_component! {
-    SplitView<SplitState> |_split, state, _cx| =>
-        Column(
-            children: [
-                Row(
-                    children: [
-                        Container(Spacer(), id: first_pane())
-                            .width(FIRST_WIDTH + state.extra_width)
-                            .height(PANE_HEIGHT)
-                            .bg(Color::WHITE),
-                        Divider(Split::Panes, VIEW_WIDTH, "split.panes".into(), key: "size-panes"),
-                        Container(Spacer())
-                            .height(PANE_HEIGHT)
-                            .flex_grow(1.0)
-                            .bg(Color::WHITE),
-                    ],
-                ),
-                Divider(Split::Footer, PANE_HEIGHT, "split.footer".into(), key: "size-footer"),
-            ],
-        )
+    SplitView<SplitState>
+    |_split, state, _cx| => Column(
+        children: [
+            Row(
+                children: [
+                    Container(Spacer(), id: first_pane())
+                        .width(FIRST_WIDTH + state.extra_width)
+                        .height(PANE_HEIGHT)
+                        .bg(Color::WHITE),
+                    Divider(Split::Panes, VIEW_WIDTH, "split.panes".into(), key: "size-panes"),
+                    Container(Spacer()).height(PANE_HEIGHT).flex_grow(1.0).bg(Color::WHITE),
+                ],
+            ),
+            Divider(Split::Footer, PANE_HEIGHT, "split.footer".into(), key: "size-footer"),
+        ],
+    )
 }
 
 fn first_pane() -> WidgetId {

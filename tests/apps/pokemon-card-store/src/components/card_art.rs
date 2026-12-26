@@ -5,12 +5,15 @@ use crate::data::Card;
 use fission::prelude::*;
 
 fission_component! {
-    pub CardArt<StoreState> { card: Card }
+    pub CardArt<StoreState> {
+        card: Card,
+    }
+
     view(art, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 Text::new(art.card.type_line)
@@ -25,7 +28,8 @@ fission_component! {
                     .weight(typography.font_weight_bold)
                     .color(tokens.colors.surface),
             ],
-        ))
+        ),
+    )
         .height_length(Length::points(CARD_ART_HEIGHT))
         .padding_all(tokens.spacing.m)
         .border_radius(tokens.radii.xl)

@@ -502,7 +502,7 @@ fn toggle_page_picker(state: &mut GalleryState) {
 const PAGE_PICKER_MAX_HEIGHT: f32 = 480.0;
 
 fission_component! {
-/// Every page in a picker, which stands in for the sidebar on narrow screens.
+    /// Every page in a picker, which stands in for the sidebar on narrow screens.
     pub(crate) PagePicker<GalleryState> {}
     view(_picker, state, cx) {
         use fission::widgets::{
@@ -528,137 +528,151 @@ fission_component! {
             ..SelectTrigger::new(open.title())
         };
         let max_height = (viewport.height * 0.6).min(PAGE_PICKER_MAX_HEIGHT);
-
-    } =>
-        SelectLayout(
-            WidgetId::explicit("gallery.page_picker"),
-            trigger,
-            SelectContent::new(entries).max_height(max_height),
-            is_open: state.page_picker_open,
-            on_toggle: with_reducer!(cx.build, TogglePagePicker, toggle_page_picker),
-            // The picker spans the bar, less the bar's side padding.
-            width: Some((viewport.width - 2.0 * tokens.spacing.l).max(0.0)),
-        )
+    } => SelectLayout(
+        WidgetId::explicit("gallery.page_picker"),
+        trigger,
+        SelectContent::new(entries).max_height(max_height),
+        is_open: state.page_picker_open,
+        on_toggle: with_reducer!(cx.build, TogglePagePicker, toggle_page_picker),
+        // The picker spans the bar, less the bar's side padding.
+        width: Some((viewport.width - 2.0 * tokens.spacing.l).max(0.0)),
+    )
 }
 
 fission_component! {
-/// Every page, grouped, with the open one highlighted.
+    /// Every page, grouped, with the open one highlighted.
     pub(crate) Sidebar<GalleryState> {}
     view(_sidebar, state, cx) {
         let tokens = cx.view.env().theme.tokens.clone();
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             children: [
                 Scroll(
                     id: WidgetId::explicit("gallery.components.scroll"),
                     direction: FlexDirection::Column,
-                    child: Container(Column(
-                        gap: tokens.spacing.xxs,
-                        children: [
-                            for (index, (group, pages)) in GROUPS.iter().enumerate() {
-                                SidebarGroup(index, *group, *pages, key: *group)
-                            },
-                        ],
-                    )).padding_all(tokens.spacing.m),
+                    child: Container(
+                        Column(
+                            gap: tokens.spacing.xxs,
+                            children: [
+                                for (index, (group, pages)) in GROUPS.iter().enumerate() {
+                                    SidebarGroup(index, *group, *pages, key: *group)
+                                },
+                            ],
+                        ),
+                    )
+                        .padding_all(tokens.spacing.m),
                     show_scrollbar: true,
                     flex_grow: 1.0_f32,
                     flex_shrink: 1.0_f32,
-                ).semantic_label("Components"),
+                )
+                    .semantic_label("Components"),
             ],
             flex_grow: 1.0_f32,
             flex_shrink: 1.0_f32,
-        ))
+        ),
+    )
         .width(SIDEBAR_WIDTH)
         .flex_shrink(0.0)
         .bg(tokens.colors.surface)
 }
 
 fission_component! {
-    SidebarGroup<GalleryState> { index: usize, title: &'static str, pages: &'static [GalleryPage] }
+    SidebarGroup<GalleryState> {
+        index: usize,
+        title: &'static str,
+        pages: &'static [GalleryPage],
+    }
+
     view(group, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Column(
-            gap: tokens.spacing.xxs,
-            children: [
-                if group.index > 0 { Spacer(height: tokens.spacing.m) },
-                Container(
-                    Text(group.title)
-                        .size(typography.font_size_xs)
-                        .weight(typography.font_weight_medium)
-                        .color(tokens.colors.text_muted),
-                ).padding_lengths(Length::symmetric(
+    } => Column(
+        gap: tokens.spacing.xxs,
+        children: [
+            if group.index > 0 {
+                Spacer(height: tokens.spacing.m)
+            },
+            Container(
+                Text(group.title)
+                    .size(typography.font_size_xs)
+                    .weight(typography.font_weight_medium)
+                    .color(tokens.colors.text_muted),
+            )
+                .padding_lengths(Length::symmetric(
                     Length::points(tokens.spacing.s),
                     Length::points(tokens.spacing.xs),
                 )),
-                for page in group.pages.iter().copied() {
-                    SidebarPageButton(page, key: page.slug())
-                },
-            ],
-        )
+            for page in group.pages.iter().copied() {
+                SidebarPageButton(page, key: page.slug())
+            },
+        ],
+    )
 }
 
 fission_component! {
-    SidebarPageButton<GalleryState> { page: GalleryPage }
+    SidebarPageButton<GalleryState> {
+        page: GalleryPage,
+    }
+
     view(button, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
         let is_open = button.page == state.page;
-    } =>
-        Button(
-            variant: ButtonVariant::Ghost,
-            size: ComponentSize::Sm,
-            content_align: ButtonContentAlign::Start,
-            child: Text(button.page.title()),
-            on_press: with_reducer!(cx.build, SelectPage(button.page), select_page),
-            style: ButtonStyleOverride {
-                background_fill: is_open.then(|| Fill::Solid(tokens.colors.primary_subtle)),
-                text_color: Some(if is_open { tokens.colors.text_primary } else { tokens.colors.text_secondary }),
-                font_weight: is_open.then_some(typography.font_weight_semibold),
-                ..Default::default()
-            },
-        )
+    } => Button(
+        variant: ButtonVariant::Ghost,
+        size: ComponentSize::Sm,
+        content_align: ButtonContentAlign::Start,
+        child: Text(button.page.title()),
+        on_press: with_reducer!(cx.build, SelectPage(button.page), select_page),
+        style: ButtonStyleOverride {
+            background_fill: is_open.then(|| Fill::Solid(tokens.colors.primary_subtle)),
+            text_color: Some(if is_open {
+                tokens.colors.text_primary
+            } else {
+                tokens.colors.text_secondary
+            }),
+            font_weight: is_open.then_some(typography.font_weight_semibold),
+            ..Default::default()
+        },
+    )
         .semantics_identifier(format!("gallery.nav.{}", button.page.slug()))
         .width_length(Length::percent(100.0))
 }
 
 fission_component! {
-/// The open page: its heading, what it is for, and its examples.
+    /// The open page: its heading, what it is for, and its examples.
     pub(crate) PageView<GalleryState> {}
     view(_component, state, cx) {
         let page = state.page;
         let tokens = cx.view.env().theme.tokens.clone();
         let typography = &tokens.typography;
-
-    } =>
-        Column(
-            gap: tokens.spacing.l,
-            children: [
-                Column(
-                    gap: tokens.spacing.xs,
-                    children: [
-                        Text(page.title())
-                            .size(typography.heading2_size)
-                            .line_height(typography.heading2_size * typography.line_height_heading)
-                            .weight(typography.font_weight_semibold)
-                            .color(tokens.colors.text_primary),
-                        Text(page.description())
-                            .size(typography.body_large_size)
-                            .color(tokens.colors.text_secondary)
-                            .wrap(true),
-                    ],
-                ),
-                if page.framed() {
-                    Container(Column(gap: tokens.spacing.l, children: page.demos()))
-                        .width_length(Length::percent(100.0))
-                        .padding_all(tokens.spacing.xl)
-                        .bg(tokens.colors.card())
-                        .border(tokens.colors.border, tokens.sizing.border_hairline)
-                        .border_radius(tokens.radii.large)
-                } else {
-                    Column(gap: tokens.spacing.l, children: page.demos())
-                },
-            ],
-        )
+    } => Column(
+        gap: tokens.spacing.l,
+        children: [
+            Column(
+                gap: tokens.spacing.xs,
+                children: [
+                    Text(page.title())
+                        .size(typography.heading2_size)
+                        .line_height(typography.heading2_size * typography.line_height_heading)
+                        .weight(typography.font_weight_semibold)
+                        .color(tokens.colors.text_primary),
+                    Text(page.description())
+                        .size(typography.body_large_size)
+                        .color(tokens.colors.text_secondary)
+                        .wrap(true),
+                ],
+            ),
+            if page.framed() {
+                Container(Column(gap: tokens.spacing.l, children: page.demos()))
+                    .width_length(Length::percent(100.0))
+                    .padding_all(tokens.spacing.xl)
+                    .bg(tokens.colors.card())
+                    .border(tokens.colors.border, tokens.sizing.border_hairline)
+                    .border_radius(tokens.radii.large)
+            } else {
+                Column(gap: tokens.spacing.l, children: page.demos())
+            },
+        ],
+    )
 }

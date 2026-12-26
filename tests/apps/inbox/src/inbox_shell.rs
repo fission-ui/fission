@@ -11,11 +11,11 @@ const RIGHT_SIDEBAR_MIN_WIDTH: f32 = 232.0;
 const RIGHT_SIDEBAR_MAX_WIDTH: f32 = 288.0;
 
 fission_component! {
-    pub(crate) InboxShell<InboxState> |_shell, _state, cx| {
+    pub(crate) InboxShell<InboxState>
+    |_shell, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let width = cx.view.viewport_size().width;
-    } =>
-    Container(
+    } => Container(
         SafeArea(
             child: if width < COMPACT_BREAKPOINT {
                 InboxRouter()
@@ -28,9 +28,7 @@ fission_component! {
                     second: Row(
                         align_items: AlignItems::Stretch,
                         children: [
-                            Container(InboxRouter())
-                                .flex_grow(1.0)
-                                .min_width(0.0),
+                            Container(InboxRouter()).flex_grow(1.0).min_width(0.0),
                             if width >= RIGHT_SIDEBAR_BREAKPOINT {
                                 Container(RightSidebar())
                                     .width_length(Length::clamp(
@@ -46,6 +44,6 @@ fission_component! {
             },
         ),
     )
-    .bg(tokens.colors.background)
-    .flex_grow(1.0)
+        .bg(tokens.colors.background)
+        .flex_grow(1.0)
 }

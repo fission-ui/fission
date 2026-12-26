@@ -4,10 +4,26 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 TARGET="${ANDROID_TARGET_TRIPLE:-aarch64-linux-android}"
+case "$TARGET" in
+  aarch64-linux-android) FISSION_ANDROID_ABI=arm64-v8a ;;
+  x86_64-linux-android) FISSION_ANDROID_ABI=x86_64 ;;
+  *)
+    printf 'Unsupported ANDROID_TARGET_TRIPLE: %s. Use aarch64-linux-android or x86_64-linux-android.\n' "$TARGET" >&2
+    exit 1
+    ;;
+esac
+export FISSION_ANDROID_ABI
 PACKAGE_NAME="mobile-smoke"
 LIB_NAME="mobile_smoke"
 PROFILE="${ANDROID_PROFILE:-debug}"
-ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$ANDROID_HOME" ]]; then
+  case "$(uname -s)" in
+    Darwin) ANDROID_HOME="$HOME/Library/Android/sdk" ;;
+    *) ANDROID_HOME="$HOME/Android/Sdk" ;;
+  esac
+fi
+export ANDROID_HOME
 ANDROID_MIN_API_LEVEL="${ANDROID_MIN_API_LEVEL:-${ANDROID_API_LEVEL:-24}}"
 
 find_android_ndk() {
@@ -63,13 +79,18 @@ fi
 
 ANDROID_NDK=$(find_android_ndk)
 ANDROID_TOOLCHAIN="${ANDROID_TOOLCHAIN:-$(detect_android_toolchain)}"
-CC_aarch64_linux_android="${CC_aarch64_linux_android:-$ANDROID_TOOLCHAIN/aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang}"
-CXX_aarch64_linux_android="${CXX_aarch64_linux_android:-$ANDROID_TOOLCHAIN/aarch64-linux-android${ANDROID_MIN_API_LEVEL}-clang++}"
-AR_aarch64_linux_android="${AR_aarch64_linux_android:-$ANDROID_TOOLCHAIN/llvm-ar}"
-CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER:-$CC_aarch64_linux_android}"
-CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${CARGO_TARGET_AARCH64_LINUX_ANDROID_AR:-$AR_aarch64_linux_android}"
-export ANDROID_HOME ANDROID_NDK ANDROID_MIN_API_LEVEL ANDROID_TARGET_API_LEVEL ANDROID_TOOLCHAIN CC_aarch64_linux_android CXX_aarch64_linux_android AR_aarch64_linux_android
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER CARGO_TARGET_AARCH64_LINUX_ANDROID_AR
+export ANDROID_NDK ANDROID_MIN_API_LEVEL ANDROID_TARGET_API_LEVEL ANDROID_TOOLCHAIN
+
+# Configure cc-rs and Cargo for the same target, preserving per-target overrides.
+CC_VAR="CC_${TARGET//-/_}"
+CXX_VAR="CXX_${TARGET//-/_}"
+AR_VAR="AR_${TARGET//-/_}"
+CARGO_PREFIX="CARGO_TARGET_$(printf '%s' "${TARGET//-/_}" | tr '[:lower:]' '[:upper:]')"
+LINKER_VAR="${CARGO_PREFIX}_LINKER"
+CARGO_AR_VAR="${CARGO_PREFIX}_AR"
+CLANG="$ANDROID_TOOLCHAIN/${TARGET}${ANDROID_MIN_API_LEVEL}-clang"
+export "$CC_VAR=${!CC_VAR:-$CLANG}" "$CXX_VAR=${!CXX_VAR:-$CLANG++}" "$AR_VAR=${!AR_VAR:-$ANDROID_TOOLCHAIN/llvm-ar}"
+export "$LINKER_VAR=${!LINKER_VAR:-${!CC_VAR}}" "$CARGO_AR_VAR=${!CARGO_AR_VAR:-${!AR_VAR}}"
 
 if [[ -n "${FISSION_GRADLE:-}" ]]; then
   read -r -a GRADLE_CMD <<< "$FISSION_GRADLE"
@@ -136,7 +157,7 @@ PYBASE64
   fi
 fi
 
-cargo "${BUILD_ARGS[@]}"
+cargo "${BUILD_ARGS[@]}" >&2
 TARGET_DIR=$(python3 - <<'PY' "$PROJECT_DIR/Cargo.toml"
 import json
 import subprocess
@@ -153,7 +174,7 @@ PY
 )
 
 SO_PATH="$TARGET_DIR/$TARGET/$ARTIFACT_DIR/lib$LIB_NAME.so"
-JNI_DIR="$SCRIPT_DIR/app/src/main/jniLibs/arm64-v8a"
+JNI_DIR="$SCRIPT_DIR/app/src/main/jniLibs/$FISSION_ANDROID_ABI"
 GENERATED_RES_DIR="$SCRIPT_DIR/app/src/main/res/drawable-nodpi"
 mkdir -p "$JNI_DIR" "$GENERATED_RES_DIR"
 cp "$SO_PATH" "$JNI_DIR/lib$LIB_NAME.so"
@@ -170,7 +191,7 @@ if (( ${#SPLASH_IMAGES[@]} == 0 )); then
 fi
 shopt -u nullglob
 
-"${GRADLE_CMD[@]}" -p "$SCRIPT_DIR" ":app:assemble$GRADLE_VARIANT"
+"${GRADLE_CMD[@]}" -p "$SCRIPT_DIR" ":app:assemble$GRADLE_VARIANT" >&2
 
 APK="$SCRIPT_DIR/app/build/outputs/apk/$GRADLE_OUTPUT_DIR/app-$GRADLE_OUTPUT_DIR.apk"
 if [[ ! -f "$APK" ]]; then

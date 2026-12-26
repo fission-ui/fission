@@ -1,0 +1,26 @@
+name: Formatting
+
+on:
+  push:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Fission fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check all tracked Rust and Compose sources
+        run: cargo fmt-repo --check
+      - name: Test formatter and partial staging
+        run: cargo test --locked -p fission-command-fmt --lib --example repo_fmt

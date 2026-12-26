@@ -10,16 +10,17 @@ pub(crate) enum FlyoutDismiss {
 }
 
 fission_component! {
-/// A full-window layer holding `child` at `left`, `top`. A tap anywhere else
-/// dispatches `on_dismiss`.
+    /// A full-window layer holding `child` at `left`, `top`. A tap anywhere else
+    /// dispatches `on_dismiss`.
     pub(crate) FlyoutOverlay<EditorState> {
         dismiss: FlyoutDismiss,
         backdrop: Color,
         left: f32,
         top: f32,
         child: Widget,
-    } |overlay, _state, _cx| =>
-    FillParent(
+    }
+
+    |overlay, _state, _cx| => FillParent(
         ZStack(
             children: [
                 FillParent(
@@ -32,9 +33,7 @@ fission_component! {
                             }
                             FlyoutDismiss::Completions => state.close_completions(),
                         },
-                        child: Container(Spacer())
-                            .bg(overlay.backdrop)
-                            .flex_grow(1.0),
+                        child: Container(Spacer()).bg(overlay.backdrop).flex_grow(1.0),
                     ),
                 ),
                 Positioned(
@@ -48,13 +47,16 @@ fission_component! {
 }
 
 fission_component! {
-/// Stretches its child over every edge of the parent.
-    pub(crate) FillParent<()> { child: Widget } |fill, _state, _cx| =>
-        Positioned(
-            left: Some(0.0),
-            right: Some(0.0),
-            top: Some(0.0),
-            bottom: Some(0.0),
-            child: fill.child.clone(),
-        )
+    /// Stretches its child over every edge of the parent.
+    pub(crate) FillParent<()> {
+        child: Widget,
+    }
+
+    |fill, _state, _cx| => Positioned(
+        left: Some(0.0),
+        right: Some(0.0),
+        top: Some(0.0),
+        bottom: Some(0.0),
+        child: fill.child.clone(),
+    )
 }
