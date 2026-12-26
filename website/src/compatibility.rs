@@ -18,13 +18,17 @@ pub fn legacy_routes() -> impl Iterator<Item = &'static str> {
 
 fission_component! {
     RedirectPage<DocsState> {
-        props { destination: String, title: String }
+        props {
+            destination: String,
+            title: String,
+        }
     }
-    view(page, _state, _cx) =>
-        ProtectedRoute::new(
-            RouteRedirect::replace(page.destination.clone()).into(),
-            Spacer::default(),
-        ).pending(Link::to(page.title.clone(), page.destination.clone()))
+
+    view(page, _state, _cx) => ProtectedRoute::new(
+        RouteRedirect::replace(page.destination.clone()).into(),
+        Spacer::default(),
+    )
+    .pending(Link::to(page.title.clone(), page.destination.clone()))
 }
 
 /// Register aliases through the existing route-outcome API. Static output gets

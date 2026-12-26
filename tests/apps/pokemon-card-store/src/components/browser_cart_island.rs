@@ -7,16 +7,14 @@ fission_component! {
     view(_island, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        SemanticsRegion(
-            Container(Column(
+    } => SemanticsRegion(
+        Container(
+            Column(
                 gap: tokens.spacing.s,
                 children: [
                     Text::new("Island booting")
                         .size(typography.font_size_sm)
-                        .line_height(
-                            typography.font_size_sm * typography.line_height_snug
-                        )
+                        .line_height(typography.font_size_sm * typography.line_height_snug)
                         .weight(typography.font_weight_bold)
                         .color(tokens.colors.warning)
                         .semantics_identifier("island-status:cart-drawer"),
@@ -28,7 +26,8 @@ fission_component! {
                         )
                         .color(tokens.colors.text_secondary),
                 ],
-            ))
+            ),
+        )
             .width_length(Length::min(vec![
                 Length::percent(100.0),
                 Length::points(CART_ISLAND_WIDTH),
@@ -37,7 +36,7 @@ fission_component! {
             .border(tokens.colors.warning.with_alpha(130), 1.0)
             .border_radius(tokens.radii.xxl)
             .bg(tokens.colors.surface_raised),
-        )
+    )
         .identifier("cart-drawer")
         .id(WidgetId::explicit("cart-drawer"))
 }

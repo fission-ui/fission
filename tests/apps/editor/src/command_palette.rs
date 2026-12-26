@@ -9,8 +9,9 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-/// A VS Code-style command list that drops from the top of the window.
-    pub CommandPalette<EditorState> |_palette, state, cx| {
+    /// A VS Code-style command list that drops from the top of the window.
+    pub CommandPalette<EditorState>
+    |_palette, state, cx| {
         if state.show_command_palette {
             cx.register_portal_with_layer(
                 PortalLayer::Modal,
@@ -18,16 +19,15 @@ fission_component! {
                 CommandPaletteOverlay::new().into(),
             );
         }
-    } =>
-    Spacer(height: 0.0)
+    } => Spacer(height: 0.0)
 }
 
 fission_component! {
-    CommandPaletteOverlay<EditorState> |_overlay, _state, cx| {
+    CommandPaletteOverlay<EditorState>
+    |_overlay, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    FillParent(
+    } => FillParent(
         Container(
             ZStack(
                 children: [
@@ -37,9 +37,7 @@ fission_component! {
                                 state.show_command_palette = false;
                                 state.command_query.clear();
                             },
-                            child: Container(Spacer())
-                                .bg(palette.modal_backdrop)
-                                .flex_grow(1.0),
+                            child: Container(Spacer()).bg(palette.modal_backdrop).flex_grow(1.0),
                         ),
                     ),
                     Positioned(
@@ -50,13 +48,15 @@ fission_component! {
                     ),
                 ],
             ),
-        ).flex_grow(1.0),
+        )
+            .flex_grow(1.0),
     )
 }
 
 fission_component! {
-/// The query field and the commands matching it.
-    CommandPaletteDropdown<EditorState> |_dropdown, state, cx| {
+    /// The query field and the commands matching it.
+    CommandPaletteDropdown<EditorState>
+    |_dropdown, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
         let query = state.command_query.to_lowercase();
@@ -65,42 +65,45 @@ fission_component! {
             .clamp(COMMAND_PALETTE_MIN_WIDTH, COMMAND_PALETTE_MAX_WIDTH);
         let results_height = (viewport.height - COMMAND_PALETTE_VERTICAL_RESERVE)
             .clamp(COMMAND_RESULTS_MIN_HEIGHT, COMMAND_RESULTS_MAX_HEIGHT);
-    } =>
-        Container(
-            VStack(
+    } => Container(
+        VStack(
             spacing: tokens.spacing.none,
             children: [
                 Container(
                     TextInput(
-                    id: Some(WidgetId::explicit("editor_command_palette_input")),
-                    placeholder: Some("Type a command...".into()),
-                    bind: state.command_query,
+                        id: Some(WidgetId::explicit("editor_command_palette_input")),
+                        placeholder: Some("Type a command...".into()),
+                        bind: state.command_query,
                     ),
-                ).padding_all(tokens.spacing.s),
+                )
+                    .padding_all(tokens.spacing.s),
                 Container(
                     Scroll(
-                    direction: FlexDirection::Column,
-                    child: VStack(
-                        spacing: tokens.spacing.none,
-                        children: [
-                            for command in PALETTE_COMMANDS.iter().filter(|command| command.matches(&query)) {
-                                CommandPaletteItem(
-                                    command.label(),
-                                    command.description(),
-                                    cx.bind(RunCommand(*command), reduce_with!(on_run_command)),
-                                    key: command.label(),
-                                )
-                            },
-                        ],
+                        direction: FlexDirection::Column,
+                        child: VStack(
+                            spacing: tokens.spacing.none,
+                            children: [
+                                for command in PALETTE_COMMANDS
+                                    .iter()
+                                    .filter(|command| command.matches(&query)) {
+                                    CommandPaletteItem(
+                                        command.label(),
+                                        command.description(),
+                                        cx.bind(RunCommand(*command), reduce_with!(on_run_command)),
+                                        key: command.label(),
+                                    )
+                                },
+                            ],
+                        ),
+                        height: results_height,
+                        show_scrollbar: true,
                     ),
-                    height: results_height,
-                    show_scrollbar: true,
-                    ),
-                ).padding_all(tokens.spacing.xs),
+                )
+                    .padding_all(tokens.spacing.xs),
             ],
-            ),
-            shadow: tokens.elevations.level3.clone(),
-        )
+        ),
+        shadow: tokens.elevations.level3.clone(),
+    )
         .width(width)
         .bg(palette.flyout_bg)
         .border(palette.flyout_border, 1.0)

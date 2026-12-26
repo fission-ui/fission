@@ -5,9 +5,15 @@ fission_component! {
     pub(super) ThemeSwitch<TodoState>
     view(_switch, state, cx) {
         let (icon, label) = if state.theme_mode == DesignMode::Light {
-            (material::device::dark_mode::outlined(), cx.view.tr("todo.theme.dark"))
+            (
+                material::device::dark_mode::outlined(),
+                cx.view.tr("todo.theme.dark"),
+            )
         } else {
-            (material::device::light_mode::outlined(), cx.view.tr("todo.theme.light"))
+            (
+                material::device::light_mode::outlined(),
+                cx.view.tr("todo.theme.light"),
+            )
         };
     } => Button(
         variant: ButtonVariant::Ghost,
@@ -20,5 +26,6 @@ fission_component! {
                 DesignMode::Light
             };
         },
-    ).semantics_identifier("todo.theme")
+    )
+        .semantics_identifier("todo.theme")
 }

@@ -52,13 +52,16 @@ fn print_sample_pdf_failed(state: &mut CounterState, ctx: &mut ReducerContext<Co
 }
 
 fission_component! {
-/// Exercises the browser print capability with real PDF bytes. The browser
-/// test intercepts only the final native dialog so the popup/load contract can
-/// be checked without requiring a human to dismiss Chrome UI.
+    /// Exercises the browser print capability with real PDF bytes. The browser
+    /// test intercepts only the final native dialog so the popup/load contract can
+    /// be checked without requiring a human to dismiss Chrome UI.
     pub PdfPrintProbe<CounterState>
     view(_probe, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let status = state.print_status.clone().unwrap_or_else(|| "Ready to print a two-page PDF".into());
+        let status = state
+            .print_status
+            .clone()
+            .unwrap_or_else(|| "Ready to print a two-page PDF".into());
     } => Column(
         gap: tokens.spacing.xs,
         children: [
@@ -67,7 +70,8 @@ fission_component! {
                 key: "print-pdf",
                 disabled: state.print_pending,
                 on_press: with_reducer!(cx.build, PrintSamplePdf, print_sample_pdf),
-            ).semantics_identifier("web-smoke.print-pdf"),
+            )
+                .semantics_identifier("web-smoke.print-pdf"),
             Text(status).semantics_identifier("web-smoke.print-status"),
         ],
     )

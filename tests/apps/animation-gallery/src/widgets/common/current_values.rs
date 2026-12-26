@@ -12,16 +12,17 @@ fission_component! {
         let opacity_value = format!("{:.2}", 0.35 + 0.65 * progress);
         let scale_value = format!("{:.2}", 0.96 + 0.04 * progress);
         let translation_value = format!("{}px", (-24.0 + 24.0 * progress).round() as i32);
-    } =>
-        Column(
-            gap: tokens.spacing.xs,
-            children: [
-                Text("Current Values").size(tokens.typography.font_size_sm).color(style::text_primary()),
-                LabelValue("t(progress)".to_string(), progress_value),
-                LabelValue("opacity".to_string(), opacity_value),
-                LabelValue("scale".to_string(), scale_value),
-                LabelValue("translateY".to_string(), translation_value),
-                LabelValue("policy".to_string(), policy_label(state.policy).to_string()),
-            ],
-        )
+    } => Column(
+        gap: tokens.spacing.xs,
+        children: [
+            Text("Current Values")
+                .size(tokens.typography.font_size_sm)
+                .color(style::text_primary()),
+            LabelValue("t(progress)".to_string(), progress_value),
+            LabelValue("opacity".to_string(), opacity_value),
+            LabelValue("scale".to_string(), scale_value),
+            LabelValue("translateY".to_string(), translation_value),
+            LabelValue("policy".to_string(), policy_label(state.policy).to_string()),
+        ],
+    )
 }

@@ -10,13 +10,12 @@ use fission::prelude::*;
 fission_component! {
     #[derive(Clone, Copy)]
     pub ActiveInspectorPanel<FieldInspectorState> {}
-    view(_panel, state, _cx) {} =>
-        match state.panel {
-            InspectorPanel::Overview => OverviewPanel(),
-            InspectorPanel::Verify => VerifyPanel(),
-            InspectorPanel::Evidence => EvidencePanel(),
-            InspectorPanel::Sensors => SensorsPanel(),
-            InspectorPanel::Security => SecurityPanel(),
-            InspectorPanel::Review => ReviewPanel(),
-        }
+    view(_panel, state, _cx) {} => match state.panel {
+        InspectorPanel::Overview => OverviewPanel(),
+        InspectorPanel::Verify => VerifyPanel(),
+        InspectorPanel::Evidence => EvidencePanel(),
+        InspectorPanel::Sensors => SensorsPanel(),
+        InspectorPanel::Security => SecurityPanel(),
+        InspectorPanel::Review => ReviewPanel(),
+    }
 }

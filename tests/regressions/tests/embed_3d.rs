@@ -23,8 +23,7 @@ fission_component! {
                     a: 255,
                 },
             });
-    } =>
-    Container(
+    } => Container(
         Column(
             gap: 16.0,
             children: [
@@ -32,14 +31,11 @@ fission_component! {
                 Text("A bounded 3D scene composed inside normal UI layout.")
                     .size(14.0)
                     .color(colours.text_secondary),
-                Container(scene)
-                    .width(480.0)
-                    .height(270.0)
-                    .border(colours.border, 1.0),
+                Container(scene).width(480.0).height(270.0).border(colours.border, 1.0),
             ],
         ),
     )
-    .padding_all(32.0)
+        .padding_all(32.0)
 }
 
 use fission_test::prelude::DisplayOp;
@@ -66,15 +62,22 @@ fn scene_3d_example_renders_a_custom_surface_embed() {
 fission_component! {
     TwinScenes<Scene3DEmbedState>
     view(_scenes, _state, _cx) {
-        let scene = Scene3D::new().height(104.0).add_primitive(Primitive3D::Sphere {
-            center: Point3D::new(0.0, 0.0, 0.0),
-            radius: 1.0,
-            color: Color::WHITE,
-        });
-    } => Container(Column(children: [
-        Container(scene.clone()).width_length(Length::percent(75.0)),
-        Container(scene).width_length(Length::percent(50.0)),
-    ])).width_length(Length::percent(100.0))
+        let scene = Scene3D::new()
+            .height(104.0)
+            .add_primitive(Primitive3D::Sphere {
+                center: Point3D::new(0.0, 0.0, 0.0),
+                radius: 1.0,
+                color: Color::WHITE,
+            });
+    } => Container(
+        Column(
+            children: [
+                Container(scene.clone()).width_length(Length::percent(75.0)),
+                Container(scene).width_length(Length::percent(50.0)),
+            ],
+        ),
+    )
+        .width_length(Length::percent(100.0))
 }
 
 #[test]

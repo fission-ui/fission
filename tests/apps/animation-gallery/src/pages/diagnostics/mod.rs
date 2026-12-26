@@ -9,18 +9,18 @@ use crate::ui::*;
 use fission::prelude::*;
 
 fission_component! {
-    pub DiagnosticsPage<AnimationGalleryState> { path: String } |page, _state, cx| {
+    pub DiagnosticsPage<AnimationGalleryState> {
+        path: String,
+    }
+
+    |page, _state, cx| {
         let diagnostics = diagnostics_case(&page.path);
         let gallery = gallery_case(diagnostics);
-    } =>
-        Column(
-            gap: cx.view.env().theme.tokens.spacing.m,
-            children: [
-                PageHeader(
-                    diagnostics.title.to_string(),
-                    diagnostics.subtitle.to_string(),
-                ),
-                DiagnosticsWorkspace(diagnostics, gallery),
-            ],
-        )
+    } => Column(
+        gap: cx.view.env().theme.tokens.spacing.m,
+        children: [
+            PageHeader(diagnostics.title.to_string(), diagnostics.subtitle.to_string(),),
+            DiagnosticsWorkspace(diagnostics, gallery),
+        ],
+    )
 }

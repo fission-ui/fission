@@ -77,85 +77,68 @@ fission_component! {
             );
             move |colour: Color| action.with_action(&SetGalleryColour(colour))
         });
-
-    } =>
-        VStack(
-            spacing: tokens.spacing.m,
-            children: [
-                HStack(
-                    spacing: tokens.spacing.s,
-                    children: [
-                        Container(Text(""))
-                            .size(COLOUR_PREVIEW_SIZE, COLOUR_PREVIEW_SIZE)
-                            .bg(state.colour_value)
-                            .border(tokens.colors.border, BORDER_WIDTH)
-                            .border_radius(tokens.radii.small),
-                        Text(format!(
-                            "Current {}",
-                            gallery_hex_string(state.colour_value)
-                        ))
+    } => VStack(
+        spacing: tokens.spacing.m,
+        children: [
+            HStack(
+                spacing: tokens.spacing.s,
+                children: [
+                    Container(Text(""))
+                        .size(COLOUR_PREVIEW_SIZE, COLOUR_PREVIEW_SIZE)
+                        .bg(state.colour_value)
+                        .border(tokens.colors.border, BORDER_WIDTH)
+                        .border_radius(tokens.radii.small),
+                    Text(format!("Current {}", gallery_hex_string(state.colour_value)))
                         .color(tokens.colors.text_secondary),
-                    ],
-                ),
-                Wrap(
-                    direction: FlexDirection::Row,
-                    spacing: tokens.spacing.xs,
-                    run_spacing: None,
-                    children: [
-                        for (index, (label, _)) in variants.iter().enumerate() {
-                            Button(
-                                key: *label,
-                                variant: if index == state.colour_variant {
-                                    ButtonVariant::Filled
-                                } else {
-                                    ButtonVariant::Outline
-                                },
-                                child: Text(*label),
-                                on_press: with_reducer!(
-                                    cx.build,
-                                    SetColourVariant(index),
-                                    set_colour_variant
-                                ),
-                            )
+                ],
+            ),
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.xs,
+                run_spacing: None,
+                children: [
+                    for (index, (label, _)) in variants.iter().enumerate() {
+                        Button(
+                            key: *label,
+                            variant: if index == state.colour_variant {
+                                ButtonVariant::Filled
+                            } else {
+                                ButtonVariant::Outline
+                            },
+                            child: Text(*label),
+                            on_press: with_reducer!(cx.build, SetColourVariant(index), set_colour_variant),
+                        )
                             .semantics_identifier(format!("gallery.colour.variant.{label}"))
-                        },
-                    ],
+                    },
+                ],
+            ),
+            ColourPicker(
+                id: WidgetId::explicit("gallery_colour_picker"),
+                semantics_identifier: "gallery.colour".to_string(),
+                value: state.colour_value,
+                variant: active_variant,
+                recent: recent_colours(),
+                on_change: colour_change,
+                on_hue_change: with_reducer!(cx.build, SetGalleryColourHue(0.0), set_gallery_colour_hue),
+                on_saturation_change: with_reducer!(
+                    cx.build,
+                    SetGalleryColourSaturation(0.0),
+                    set_gallery_colour_saturation
                 ),
-                ColourPicker(
-                    id: WidgetId::explicit("gallery_colour_picker"),
-                    semantics_identifier: "gallery.colour".to_string(),
-                    value: state.colour_value,
-                    variant: active_variant,
-                    recent: recent_colours(),
-                    on_change: colour_change,
-                    on_hue_change: with_reducer!(
-                        cx.build,
-                        SetGalleryColourHue(0.0),
-                        set_gallery_colour_hue
-                    ),
-                    on_saturation_change: with_reducer!(
-                        cx.build,
-                        SetGalleryColourSaturation(0.0),
-                        set_gallery_colour_saturation
-                    ),
-                    on_value_change: with_reducer!(
-                        cx.build,
-                        SetGalleryColourValue(0.0),
-                        set_gallery_colour_value
-                    ),
-                    on_alpha_change: with_reducer!(
-                        cx.build,
-                        SetGalleryColourAlpha(1.0),
-                        set_gallery_colour_alpha
-                    ),
-                    on_hex_input: with_reducer!(
-                        cx.build,
-                        SetGalleryColourHex,
-                        set_gallery_colour_hex
-                    ),
+                on_value_change: with_reducer!(
+                    cx.build,
+                    SetGalleryColourValue(0.0),
+                    set_gallery_colour_value
                 ),
-            ],
-        )
+                on_alpha_change: with_reducer!(
+                    cx.build,
+                    SetGalleryColourAlpha(1.0),
+                    set_gallery_colour_alpha
+                ),
+                on_hex_input: with_reducer!(cx.build, SetGalleryColourHex, set_gallery_colour_hex),
+            ),
+        ],
+    )
 }
 
 fn colour_variants() -> &'static [(&'static str, ColourPickerVariant)] {

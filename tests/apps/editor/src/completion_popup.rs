@@ -12,9 +12,10 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-/// Completion suggestions shown just below the caret and kept inside the
-/// window. A tap anywhere else closes them.
-    pub CompletionPopup<EditorState> |_popup, state, cx| {
+    /// Completion suggestions shown just below the caret and kept inside the
+    /// window. A tap anywhere else closes them.
+    pub CompletionPopup<EditorState>
+    |_popup, state, cx| {
         if state.show_completions && !state.completions.is_empty() {
             let palette = EditorPalette::from_theme(&cx.view.env().theme);
             let tokens = &cx.view.env().theme.tokens;
@@ -38,21 +39,25 @@ fission_component! {
                     left,
                     top,
                     CompletionList::new(width, height).into(),
-                ).into(),
+                )
+                .into(),
             );
         }
-    } =>
-    Spacer(height: 0.0)
+    } => Spacer(height: 0.0)
 }
 
 fission_component! {
-/// The scrolling list of suggestions, with the selected one highlighted.
-    CompletionList<EditorState> { width: f32, height: f32 } |list, state, cx| {
+    /// The scrolling list of suggestions, with the selected one highlighted.
+    CompletionList<EditorState> {
+        width: f32,
+        height: f32,
+    }
+
+    |list, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Scroll(
+    } => Container(
+        Scroll(
             direction: FlexDirection::Column,
             child: VStack(
                 spacing: tokens.spacing.none,
@@ -72,8 +77,8 @@ fission_component! {
             show_scrollbar: true,
             flex_grow: 1.0,
             flex_shrink: 1.0,
-            ),
-        )
+        ),
+    )
         .bg(palette.flyout_bg)
         .border(palette.flyout_border, 1.0)
         .border_radius(tokens.radii.small)

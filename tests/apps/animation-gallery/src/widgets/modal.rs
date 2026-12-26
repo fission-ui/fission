@@ -14,7 +14,10 @@ pub const SUMMARY: WidgetSummary = WidgetSummary {
     tint: style::Tint::Secondary,
 };
 
-fission_component! { pub ModalPage<AnimationGalleryState> {} |_page, state, _cx| {} => WidgetPage(case(state.motion), ModalPreview()) }
+fission_component! {
+    pub ModalPage<AnimationGalleryState> {}
+    |_page, state, _cx| {} => WidgetPage(case(state.motion), ModalPreview())
+}
 
 fn case(motion: MotionChoice) -> GalleryCase {
     GalleryCase {

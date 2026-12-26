@@ -23,7 +23,10 @@ fn select_quality_role(state: &mut GalleryState, role: String) {
 }
 
 fission_component! {
-    pub(super) RoleField<GalleryState> { compact: bool }
+    pub(super) RoleField<GalleryState> {
+        compact: bool,
+    }
+
     view(field, state, cx) {
         let selected = state.select_value.as_deref().unwrap_or("Editor");
 
@@ -43,9 +46,8 @@ fission_component! {
                     .into(),
             );
         }
-
-    } =>
-        Container(FormControl(
+    } => Container(
+        FormControl(
             id: Some(layout_id("quality-gallery.role", field.compact)),
             label: Some("Workspace role".into()),
             child: SelectLayout::new(
@@ -64,7 +66,8 @@ fission_component! {
             error: None,
             helper: None,
             required: false,
-        ))
+        ),
+    )
         .width_length(Length::percent(50.0))
         .flex_grow(1.0)
 }

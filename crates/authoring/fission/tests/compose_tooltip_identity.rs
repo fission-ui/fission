@@ -11,12 +11,13 @@ impl GlobalState for State {}
 
 fission_component! {
     Queue<State> {}
-    view(_queue, _state, _cx) =>
-        Row(children: [
+    view(_queue, _state, _cx) => Row(
+        children: [
             for (key, title) in [("a", "Play"), ("a", "Rejected"), ("b", "Next")] {
                 Tooltip(key: key, text: title, is_visible: true, child: Text(title))
             },
-        ])
+        ],
+    )
 }
 
 #[test]
@@ -65,13 +66,19 @@ impl From<ConversionProbe> for Widget {
 
 fission_component! {
     Controls<State> {}
-    view(_controls, _state, _cx) =>
-        Row(children: [
+    view(_controls, _state, _cx) => Row(
+        children: [
             ConversionProbe(),
             ConversionProbe(),
             Text("Custom").id(WidgetId::explicit("custom")),
-            Tooltip(id: WidgetId::explicit("explicit"), text: "Hint", is_visible: true, child: Text("Help")),
-        ])
+            Tooltip(
+                id: WidgetId::explicit("explicit"),
+                text: "Hint",
+                is_visible: true,
+                child: Text("Help"),
+            ),
+        ],
+    )
 }
 
 #[test]
@@ -127,11 +134,22 @@ fn conversion_observes_each_node_id_without_replacing_authored_ids() {
 
 fission_component! {
     Toolbar<State> {}
-    view(_toolbar, _state, _cx) =>
-        Row(children: [
-            Tooltip(text: "Play", child: Button(icon_content: Some(ButtonIconContent::new(Icon::path("M0 0L1 1"), "Play")))),
-            Tooltip(text: "Next", child: Button(icon_content: Some(ButtonIconContent::new(Icon::path("M0 0L1 1"), "Next")))),
-        ])
+    view(_toolbar, _state, _cx) => Row(
+        children: [
+            Tooltip(
+                text: "Play",
+                child: Button(
+                    icon_content: Some(ButtonIconContent::new(Icon::path("M0 0L1 1"), "Play")),
+                ),
+            ),
+            Tooltip(
+                text: "Next",
+                child: Button(
+                    icon_content: Some(ButtonIconContent::new(Icon::path("M0 0L1 1"), "Next")),
+                ),
+            ),
+        ],
+    )
 }
 
 fn frame(runtime: &Runtime, named_parent: bool) -> (CoreIR, Vec<WidgetId>) {

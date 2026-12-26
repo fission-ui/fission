@@ -9,8 +9,8 @@ fission_component! {
     view(_panel, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.m,
             children: [
                 Row(
@@ -23,9 +23,7 @@ fission_component! {
                 ),
                 Text::new("Browser bridge")
                     .size(typography.font_size_lg)
-                    .line_height(
-                        typography.font_size_lg * typography.line_height_heading
-                    )
+                    .line_height(typography.font_size_lg * typography.line_height_heading)
                     .weight(typography.font_weight_bold)
                     .color(tokens.colors.text_primary),
                 Text::new("The page is server rendered first. The worker and island artifacts then load as small WASM modules and update only the semantic targets they own.")
@@ -48,10 +46,7 @@ fission_component! {
                             children: [
                                 Text::new("Worker enhancement status pending")
                                     .size(typography.font_size_sm)
-                                    .line_height(
-                                        typography.font_size_sm
-                                            * typography.line_height_snug
-                                    )
+                                    .line_height(typography.font_size_sm * typography.line_height_snug)
                                     .color(tokens.colors.text_muted)
                                     .semantics_identifier("worker-filter-summary"),
                                 Text::new("A browser worker counts the available designs and individual cards from the stock shown on this page.")
@@ -67,7 +62,8 @@ fission_component! {
                     ],
                 ),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.m)
         .border(tokens.colors.border, 1.0)
         .border_radius(tokens.radii.xxl)

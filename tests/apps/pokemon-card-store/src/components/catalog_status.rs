@@ -3,7 +3,10 @@ use crate::data::{CatalogResponse, StoreError};
 use fission::prelude::*;
 
 fission_component! {
-    pub CatalogStatus<StoreState> { snapshot: AsyncSnapshot<CatalogResponse, StoreError> }
+    pub CatalogStatus<StoreState> {
+        snapshot: AsyncSnapshot<CatalogResponse, StoreError>,
+    }
+
     view(status, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
@@ -20,9 +23,8 @@ fission_component! {
                 tokens.colors.primary,
             )
         };
-
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 Text::new(title)
@@ -35,7 +37,8 @@ fission_component! {
                     .line_height(typography.body_medium_size * typography.line_height_normal)
                     .color(tokens.colors.text_secondary),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.l)
         .border(accent.with_alpha(120), 1.0)
         .border_radius(tokens.radii.xxl)

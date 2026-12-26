@@ -7,11 +7,12 @@ use fission::prelude::*;
 fission_component! {
     pub(super) DiagnosticsSourcePanel<AnimationGalleryState> {
         diagnostics: DiagnosticsCase,
-    } |panel, _state, cx| {
+    }
+
+    |panel, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 SectionTitle(panel.diagnostics.primary_title.to_string()),
@@ -19,7 +20,8 @@ fission_component! {
                 SectionTitle(panel.diagnostics.secondary_title.to_string()),
                 CodeBlock(panel.diagnostics.secondary_source.to_string()),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.m)
         .border(style::border(), 1.0)
         .border_radius(tokens.radii.xl)

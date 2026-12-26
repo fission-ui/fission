@@ -11,7 +11,8 @@ impl GlobalState for CounterState {}
 
 // This is the header and reducer shape emitted by the 0.16.0 CLI starter.
 fission_component! {
-    Counter<CounterState> |_, state, cx| {
+    Counter<CounterState>
+    |_, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
     } => Column(
         gap: tokens.spacing.l,
@@ -27,11 +28,13 @@ fission_component! {
 }
 
 fission_component! {
-    IgnoredNamed<()> view(_, _, _) => Text("Ignored named scopes")
+    IgnoredNamed<()>
+    view(_, _, _) => Text("Ignored named scopes")
 }
 
 fission_component! {
-    IgnoredLegacy<()> |_, _, _| => Text("Ignored legacy scopes")
+    IgnoredLegacy<()>
+    |_, _, _| => Text("Ignored legacy scopes")
 }
 
 #[test]

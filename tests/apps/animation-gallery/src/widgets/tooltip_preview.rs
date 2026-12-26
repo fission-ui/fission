@@ -10,29 +10,25 @@ fission_component! {
     pub(super) TooltipPreview<AnimationGalleryState> {}
     view(_preview, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        PreviewShell(
-            Column(
-                gap: tokens.spacing.s,
-                children: [
-                    Text("Real Tooltip widget. Play forces it visible; hover also works.")
-                        .size(tokens.typography.font_size_sm)
-                        .color(style::text_muted()),
-                    Tooltip(
-                        id: WidgetId::explicit("gallery.real.tooltip"),
-                        child: Button(
-                            variant: ButtonVariant::Outline,
-                            child: Text("Save"),
-                        ),
-                        text: "Saved locally with deterministic motion.".to_string(),
-                        is_visible: preview_active(state),
-                        motion: preview_active(state)
-                            .then(|| tooltip_motion(state))
-                            .flatten(),
-                    ),
-                ],
-            ),
-        )
+    } => PreviewShell(
+        Column(
+            gap: tokens.spacing.s,
+            children: [
+                Text("Real Tooltip widget. Play forces it visible; hover also works.")
+                    .size(tokens.typography.font_size_sm)
+                    .color(style::text_muted()),
+                Tooltip(
+                    id: WidgetId::explicit("gallery.real.tooltip"),
+                    child: Button(variant: ButtonVariant::Outline, child: Text("Save"),),
+                    text: "Saved locally with deterministic motion.".to_string(),
+                    is_visible: preview_active(state),
+                    motion: preview_active(state)
+                        .then(|| tooltip_motion(state))
+                        .flatten(),
+                ),
+            ],
+        ),
+    )
 }
 
 fn tooltip_motion(state: &AnimationGalleryState) -> Option<TooltipMotion> {

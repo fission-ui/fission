@@ -36,7 +36,9 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let root = project.parent().context("website has no workspace parent")?;
+    let root = project
+        .parent()
+        .context("website has no workspace parent")?;
     let target = PathBuf::from(
         std::env::var_os("CARGO_TARGET_DIR").context("set the shared CARGO_TARGET_DIR first")?,
     );

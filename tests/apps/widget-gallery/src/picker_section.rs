@@ -136,13 +136,20 @@ fn select_dropdown_item(state: &mut GalleryState, item: String) {
 }
 
 fission_component! {
-    Hug<()> { child: Widget } |hug, _state, _cx| {} =>
-    HStack(spacing: None, children: [hug.child.clone()])
+    Hug<()> {
+        child: Widget,
+    }
+
+    |hug, _state, _cx| {} => HStack(spacing: None, children: [hug.child.clone()])
 }
 
 fission_component! {
-    Caption<()> { text: String } |caption, _state, cx| {} =>
-    Text(caption.text.clone()).color(cx.view.env().theme.tokens.colors.text_secondary)
+    Caption<()> {
+        text: String,
+    }
+
+    |caption, _state, cx| {} => Text(caption.text.clone())
+        .color(cx.view.env().theme.tokens.colors.text_secondary)
 }
 
 fn format_date(date: Option<NaiveDate>) -> String {
@@ -155,29 +162,31 @@ pub(crate) fn calendar() -> Vec<Widget> {
 }
 
 fission_component! {
-    CalendarDemo<GalleryState> |_demo, state, cx| {
+    CalendarDemo<GalleryState>
+    |_demo, state, cx| {
         let (year, month) = state.calendar_view;
-        let select = with_reducer!(cx.build, SelectCalendarDate(NaiveDate::default()), select_calendar_date);
+        let select = with_reducer!(
+            cx.build,
+            SelectCalendarDate(NaiveDate::default()),
+            select_calendar_date
+        );
         let navigate = with_reducer!(cx.build, NavigateCalendar(year, month), navigate_calendar);
-    } => Column(children: [
-        Hug(Calendar(
-            year: year,
-            month: month,
-            selected_date: state.calendar_selected,
-            on_select: Arc::new(move |date| {
-                select.with_action(&SelectCalendarDate(date))
-            }),
-            on_navigate: Arc::new(move |y, m| {
-                navigate.with_action(&NavigateCalendar(y, m))
-            }),
-            cell_size: None,
-            padding: None,
-        )),
-        Caption(format!(
-            "Selected: {}",
-            format_date(state.calendar_selected)
-        )),
-    ])
+    } => Column(
+        children: [
+            Hug(
+                Calendar(
+                    year: year,
+                    month: month,
+                    selected_date: state.calendar_selected,
+                    on_select: Arc::new(move |date| select.with_action(&SelectCalendarDate(date))),
+                    on_navigate: Arc::new(move |y, m| navigate.with_action(&NavigateCalendar(y, m))),
+                    cell_size: None,
+                    padding: None,
+                ),
+            ),
+            Caption(format!("Selected: {}", format_date(state.calendar_selected))),
+        ],
+    )
 }
 
 pub(crate) fn date_picker() -> Vec<Widget> {
@@ -185,29 +194,29 @@ pub(crate) fn date_picker() -> Vec<Widget> {
 }
 
 fission_component! {
-    DatePickerDemo<GalleryState> |_demo, state, cx| {
+    DatePickerDemo<GalleryState>
+    |_demo, state, cx| {
         let pick = with_reducer!(cx.build, PickDate(NaiveDate::default()), pick_date);
         let navigate = with_reducer!(cx.build, NavigateDatePicker(0, 1), navigate_date_picker);
-    } => Column(children: [
-        Hug(DatePicker(
-            id: WidgetId::explicit("gallery.date_picker"),
-            value: state.date_picker_value,
-            is_open: state.date_picker_open,
-            width: None,
-            view_year: state.date_picker_view.map(|(y, _)| y),
-            view_month: state.date_picker_view.map(|(_, m)| m),
-            on_navigate: Arc::new(move |y, m| {
-                navigate.with_action(&NavigateDatePicker(y, m))
-            }),
-            on_change: Arc::new(move |date| pick.with_action(&PickDate(date))),
-            on_toggle: with_reducer!(cx.build, ToggleDatePicker, toggle_date_picker),
-            on_close: with_reducer!(cx.build, CloseDatePicker, close_date_picker),
-        )),
-        Caption(format!(
-            "Due date: {}",
-            format_date(state.date_picker_value)
-        )),
-    ])
+    } => Column(
+        children: [
+            Hug(
+                DatePicker(
+                    id: WidgetId::explicit("gallery.date_picker"),
+                    value: state.date_picker_value,
+                    is_open: state.date_picker_open,
+                    width: None,
+                    view_year: state.date_picker_view.map(|(y, _)| y),
+                    view_month: state.date_picker_view.map(|(_, m)| m),
+                    on_navigate: Arc::new(move |y, m| navigate.with_action(&NavigateDatePicker(y, m))),
+                    on_change: Arc::new(move |date| pick.with_action(&PickDate(date))),
+                    on_toggle: with_reducer!(cx.build, ToggleDatePicker, toggle_date_picker),
+                    on_close: with_reducer!(cx.build, CloseDatePicker, close_date_picker),
+                ),
+            ),
+            Caption(format!("Due date: {}", format_date(state.date_picker_value))),
+        ],
+    )
 }
 
 pub(crate) fn date_range_picker() -> Vec<Widget> {
@@ -215,31 +224,32 @@ pub(crate) fn date_range_picker() -> Vec<Widget> {
 }
 
 fission_component! {
-    DateRangeDemo<GalleryState> |_demo, state, cx| {
+    DateRangeDemo<GalleryState>
+    |_demo, state, cx| {
         let change = with_reducer!(cx.build, SetDateRange(None, None), set_date_range);
         let close = with_reducer!(cx.build, CloseRangePickers, close_range_pickers);
-    } => Column(children: [
-        DateRangePicker(
-            id_start: WidgetId::explicit("gallery.date_range.start"),
-            id_end: WidgetId::explicit("gallery.date_range.end"),
-            start: state.range_start,
-            end: state.range_end,
-            is_start_open: state.range_start_open,
-            is_end_open: state.range_end_open,
-            on_change: Arc::new(move |start, end| {
-                change.with_action(&SetDateRange(start, end))
-            }),
-            on_toggle_start: with_reducer!(cx.build, ToggleRangeStart, toggle_range_start),
-            on_toggle_end: with_reducer!(cx.build, ToggleRangeEnd, toggle_range_end),
-            on_close_start: close.clone(),
-            on_close_end: close,
-        ),
-        Caption(format!(
-            "Trip: {} to {}",
-            format_date(state.range_start),
-            format_date(state.range_end)
-        )),
-    ])
+    } => Column(
+        children: [
+            DateRangePicker(
+                id_start: WidgetId::explicit("gallery.date_range.start"),
+                id_end: WidgetId::explicit("gallery.date_range.end"),
+                start: state.range_start,
+                end: state.range_end,
+                is_start_open: state.range_start_open,
+                is_end_open: state.range_end_open,
+                on_change: Arc::new(move |start, end| change.with_action(&SetDateRange(start, end))),
+                on_toggle_start: with_reducer!(cx.build, ToggleRangeStart, toggle_range_start),
+                on_toggle_end: with_reducer!(cx.build, ToggleRangeEnd, toggle_range_end),
+                on_close_start: close.clone(),
+                on_close_end: close,
+            ),
+            Caption(format!(
+                "Trip: {} to {}",
+                format_date(state.range_start),
+                format_date(state.range_end)
+            )),
+        ],
+    )
 }
 
 pub(crate) fn time_picker() -> Vec<Widget> {
@@ -247,21 +257,24 @@ pub(crate) fn time_picker() -> Vec<Widget> {
 }
 
 fission_component! {
-    TimePickerDemo<GalleryState> |_demo, state, cx| {
+    TimePickerDemo<GalleryState>
+    |_demo, state, cx| {
         let change = with_reducer!(cx.build, SetTime(0, 0), set_time);
-    } => Column(children: [
-        Hug(TimePicker(
-            hour: state.time_hour,
-            minute: state.time_minute,
-            on_change: Arc::new(move |hour, minute| {
-                change.with_action(&SetTime(hour, minute))
-            }),
-        )),
-        Caption(format!(
-            "Reminder at {:02}:{:02}",
-            state.time_hour, state.time_minute
-        )),
-    ])
+    } => Column(
+        children: [
+            Hug(
+                TimePicker(
+                    hour: state.time_hour,
+                    minute: state.time_minute,
+                    on_change: Arc::new(move |hour, minute| change.with_action(&SetTime(hour, minute))),
+                ),
+            ),
+            Caption(format!(
+                "Reminder at {:02}:{:02}",
+                state.time_hour, state.time_minute
+            )),
+        ],
+    )
 }
 
 pub(crate) fn combobox() -> Vec<Widget> {
@@ -269,26 +282,36 @@ pub(crate) fn combobox() -> Vec<Widget> {
 }
 
 fission_component! {
-    ComboboxDemo<GalleryState> |_demo, state, cx| {
+    ComboboxDemo<GalleryState>
+    |_demo, state, cx| {
         let query = state.combobox_value.to_lowercase();
-        let items: Vec<String> = FRUITS.iter()
-            .filter(|fruit| fruit.to_lowercase().contains(&query) || FRUITS.contains(&state.combobox_value.as_str()))
+        let items: Vec<String> = FRUITS
+            .iter()
+            .filter(|fruit| {
+                fruit.to_lowercase().contains(&query) || FRUITS.contains(&state.combobox_value.as_str())
+            })
             .map(|fruit| fruit.to_string())
             .collect();
-        let select = with_reducer!(cx.build, SelectComboboxItem(String::new()), select_combobox_item);
-    } => Hug(Combobox(
-        id: WidgetId::explicit("gallery.combobox"),
-        value: state.combobox_value.clone(),
-        placeholder: Some("Search options".into()),
-        items: items,
-        is_open: state.combobox_open,
-        width: Some(COMBOBOX_WIDTH),
-        max_popup_height: None,
-        on_input: with_reducer!(cx.build, UpdateComboboxQuery, update_combobox_query),
-        on_select: Arc::new(move |item| select.with_action(&SelectComboboxItem(item))),
-        on_toggle: with_reducer!(cx.build, ToggleCombobox, toggle_combobox),
-        semantics_identifier: Some("gallery.combobox.input".into()),
-    ))
+        let select = with_reducer!(
+            cx.build,
+            SelectComboboxItem(String::new()),
+            select_combobox_item
+        );
+    } => Hug(
+        Combobox(
+            id: WidgetId::explicit("gallery.combobox"),
+            value: state.combobox_value.clone(),
+            placeholder: Some("Search options".into()),
+            items: items,
+            is_open: state.combobox_open,
+            width: Some(COMBOBOX_WIDTH),
+            max_popup_height: None,
+            on_input: with_reducer!(cx.build, UpdateComboboxQuery, update_combobox_query),
+            on_select: Arc::new(move |item| select.with_action(&SelectComboboxItem(item))),
+            on_toggle: with_reducer!(cx.build, ToggleCombobox, toggle_combobox),
+            semantics_identifier: Some("gallery.combobox.input".into()),
+        ),
+    )
 }
 
 pub(crate) fn dropdown() -> Vec<Widget> {
@@ -296,40 +319,54 @@ pub(crate) fn dropdown() -> Vec<Widget> {
 }
 
 fission_component! {
-    DropdownMenu<GalleryState> |_menu, _state, cx| {
+    DropdownMenu<GalleryState>
+    |_menu, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
     } => Container(
-        VStack(spacing: tokens.spacing.xxs, children: [
-            for region in REGIONS.iter() {
-                Button(
-                    variant: ButtonVariant::Ghost,
-                    content_align: ButtonContentAlign::Start,
-                    child: Text(*region),
-                    on_press: with_reducer!(cx.build, SelectDropdownItem(region.to_string()), select_dropdown_item),
-                    key: *region,
-                ).semantics_identifier(format!("gallery.dropdown.{}", region.to_lowercase().replace(' ', "_")))
-            }
-        ])
+        VStack(
+            spacing: tokens.spacing.xxs,
+            children: [
+                for region in REGIONS.iter() {
+                    Button(
+                        variant: ButtonVariant::Ghost,
+                        content_align: ButtonContentAlign::Start,
+                        child: Text(*region),
+                        on_press: with_reducer!(
+                            cx.build,
+                            SelectDropdownItem(region.to_string()),
+                            select_dropdown_item
+                        ),
+                        key: *region,
+                    )
+                        .semantics_identifier(format!(
+                            "gallery.dropdown.{}",
+                            region.to_lowercase().replace(' ', "_")
+                        ))
+                },
+            ],
+        ),
     )
-    .width(DROPDOWN_MENU_WIDTH)
-    .padding_all(tokens.spacing.xs)
-    .bg(tokens.colors.surface)
-    .border(tokens.colors.border, tokens.sizing.border_hairline)
-    .border_radius(tokens.radii.medium)
+        .width(DROPDOWN_MENU_WIDTH)
+        .padding_all(tokens.spacing.xs)
+        .bg(tokens.colors.surface)
+        .border(tokens.colors.border, tokens.sizing.border_hairline)
+        .border_radius(tokens.radii.medium)
 }
 
 fission_component! {
-    DropdownDemo<GalleryState> |_demo, state, cx| {} =>
-    Hug(Popover(
-        id: WidgetId::explicit("gallery.dropdown"),
-        is_open: state.dropdown_open,
-        on_close: with_reducer!(cx.build, CloseDropdown, close_dropdown),
-        trigger: DropDown(
-            on_toggle: with_reducer!(cx.build, ToggleDropdown, toggle_dropdown),
-            selected: state.dropdown_value.clone(),
+    DropdownDemo<GalleryState>
+    |_demo, state, cx| {} => Hug(
+        Popover(
+            id: WidgetId::explicit("gallery.dropdown"),
             is_open: state.dropdown_open,
+            on_close: with_reducer!(cx.build, CloseDropdown, close_dropdown),
+            trigger: DropDown(
+                on_toggle: with_reducer!(cx.build, ToggleDropdown, toggle_dropdown),
+                selected: state.dropdown_value.clone(),
+                is_open: state.dropdown_open,
+            ),
+            content: DropdownMenu(),
+            motion: None,
         ),
-        content: DropdownMenu(),
-        motion: None,
-    ))
+    )
 }

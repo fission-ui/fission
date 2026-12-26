@@ -7,9 +7,12 @@ use fission::prelude::*;
 fission_component! {
     pub StoreCardPage<crate::app::StoreState> {
         slug: String,
-    } |page, _state, _cx| {} =>
-    StoreShell(match data::card_by_slug(&page.slug) {
-        Some(card) => CardDetail(card.clone()),
-        None => NotFound(page.slug.clone()),
-    })
+    }
+
+    |page, _state, _cx| {} => StoreShell(
+        match data::card_by_slug(&page.slug) {
+            Some(card) => CardDetail(card.clone()),
+            None => NotFound(page.slug.clone()),
+        },
+    )
 }

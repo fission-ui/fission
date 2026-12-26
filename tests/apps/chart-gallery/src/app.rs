@@ -26,8 +26,7 @@ fission_component! {
         let toggle_theme = with_reducer!(cx.build, ToggleDarkTheme(false), toggle_dark_theme);
         let toggle_interactions =
             with_reducer!(cx.build, ToggleInteractions(false), toggle_interactions);
-        let toggle_animations =
-            with_reducer!(cx.build, ToggleAnimations(false), toggle_animations);
+        let toggle_animations = with_reducer!(cx.build, ToggleAnimations(false), toggle_animations);
         let toggle_markers = with_reducer!(cx.build, ToggleMarkers(false), toggle_markers);
         let toggle_category_picker = cx.build.bind(
             SetCategoryPickerOpen(!state.category_picker_open),
@@ -38,29 +37,60 @@ fission_component! {
 
         let expanded = cx.view.viewport_size().width >= EXPANDED_BREAKPOINT;
         let instance = if expanded { "expanded" } else { "compact" };
-    } =>
-    Container(
+    } => Container(
         if let Some(slug) = doc_capture {
             DocCaptureView(slug)
         } else if expanded {
             GalleryExpanded(
-                GallerySidebar(select_chart_id, toggle_category_picker.clone(), GallerySidebarLayout::Expanded, instance),
+                GallerySidebar(
+                    select_chart_id,
+                    toggle_category_picker.clone(),
+                    GallerySidebarLayout::Expanded,
+                    instance,
+                ),
                 GalleryContent(
-                    SelectedChart(state.data_scale, key: (state.selected_category, state.selected_chart)),
-                    GalleryControls(toggle_smooth, update_scale, toggle_theme, toggle_interactions, toggle_animations, toggle_markers, instance),
+                    SelectedChart(
+                        state.data_scale,
+                        key: (state.selected_category, state.selected_chart),
+                    ),
+                    GalleryControls(
+                        toggle_smooth,
+                        update_scale,
+                        toggle_theme,
+                        toggle_interactions,
+                        toggle_animations,
+                        toggle_markers,
+                        instance,
+                    ),
                     instance,
                 ),
             )
         } else {
             GalleryCompact(
-                GallerySidebar(select_chart_id, toggle_category_picker.clone(), GallerySidebarLayout::Compact, instance),
+                GallerySidebar(
+                    select_chart_id,
+                    toggle_category_picker.clone(),
+                    GallerySidebarLayout::Compact,
+                    instance,
+                ),
                 GalleryContent(
-                    SelectedChart(state.data_scale, key: (state.selected_category, state.selected_chart)),
-                    GalleryControls(toggle_smooth, update_scale, toggle_theme, toggle_interactions, toggle_animations, toggle_markers, instance),
+                    SelectedChart(
+                        state.data_scale,
+                        key: (state.selected_category, state.selected_chart),
+                    ),
+                    GalleryControls(
+                        toggle_smooth,
+                        update_scale,
+                        toggle_theme,
+                        toggle_interactions,
+                        toggle_animations,
+                        toggle_markers,
+                        instance,
+                    ),
                     instance,
                 ),
             )
-        }
+        },
     )
         .width_length(Length::vw(100.0))
         .height_length(Length::vh(100.0))

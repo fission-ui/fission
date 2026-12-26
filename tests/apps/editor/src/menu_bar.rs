@@ -10,7 +10,8 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-    pub(crate) MenuBar<EditorState> |_bar, state, cx| {
+    pub(crate) MenuBar<EditorState>
+    |_bar, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let active = state.active_menu.as_deref();
         if let Some(index) = MENUS.iter().position(|(label, _)| active == Some(*label)) {
@@ -20,29 +21,29 @@ fission_component! {
                 MenuFlyout::new(index).into(),
             );
         }
-    } =>
-        Container(
-            Row(
-                align_items: ir_op::AlignItems::Center,
-                children: [
-                    for (label, _) in MENUS {
-                        EditorMenuButton(
-                            label.to_string(),
-                            key: label,
-                        )
-                    },
-                    Spacer(flex_grow: 1.0),
-                ],
-            ),
-        )
+    } => Container(
+        Row(
+            align_items: ir_op::AlignItems::Center,
+            children: [
+                for (label, _) in MENUS {
+                    EditorMenuButton(label.to_string(), key: label,)
+                },
+                Spacer(flex_grow: 1.0),
+            ],
+        ),
+    )
         .height(MENU_BAR_HEIGHT)
         .bg(palette.menu_bar_bg)
         .flex_shrink(0.0)
 }
 
 fission_component! {
-/// The open menu's commands, under its button and kept inside the window.
-    MenuFlyout<EditorState> { index: usize } |flyout, _state, cx| {
+    /// The open menu's commands, under its button and kept inside the window.
+    MenuFlyout<EditorState> {
+        index: usize,
+    }
+
+    |flyout, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let viewport = cx.view.viewport_size();
         let width = (viewport.width - OVERLAY_HORIZONTAL_RESERVE)
@@ -50,12 +51,11 @@ fission_component! {
         let left = (flyout.index as f32 * MENU_BUTTON_WIDTH)
             .min((viewport.width - width - OVERLAY_EDGE_GUTTER).max(OVERLAY_MIN_INSET));
         let (_, commands) = MENUS[flyout.index];
-    } =>
-        FlyoutOverlay(
-            FlyoutDismiss::Menu,
-            palette.interaction_backdrop,
-            left,
-            MENU_BAR_HEIGHT,
-            CommandMenu(commands, width),
-        )
+    } => FlyoutOverlay(
+        FlyoutDismiss::Menu,
+        palette.interaction_backdrop,
+        left,
+        MENU_BAR_HEIGHT,
+        CommandMenu(commands, width),
+    )
 }

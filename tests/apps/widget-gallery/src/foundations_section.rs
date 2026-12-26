@@ -55,52 +55,58 @@ fn press_loading_button(state: &mut GalleryState) {
 }
 
 fission_component! {
-/// The design tokens every widget draws from, plus the behaviour built on
-/// them: grown hit targets and the loading state.
+    /// The design tokens every widget draws from, plus the behaviour built on
+    /// them: grown hit targets and the loading state.
     pub(crate) FoundationsSection<GalleryState> {}
-    view(_section, _state, cx) { let tokens = cx.view.env().theme.tokens.clone(); } =>
-        Column(
-            gap: tokens.spacing.l,
-            children: [
-                // Groups sit further apart than the lines inside them, so each
-                // reads as one unit (law of proximity).
-                VStack(
-                    spacing: tokens.spacing.l,
-                    children: [
-                        FoundationGroup("Look".into(), LookSwitcher()),
-                        FoundationGroup("Density".into(), DensityDemo()),
-                        FoundationGroup("Spacing".into(), SpacingScale()),
-                        FoundationGroup("Hit targets".into(), HitTargetDemo()),
-                        FoundationGroup("Loading".into(), LoadingDemo()),
-                        FoundationGroup("State layers".into(), StateLayerSwatches()),
-                        FoundationGroup("Colour pairs".into(), ColourPairSwatches()),
-                        FoundationGroup("Icon sizes".into(), IconSizeScale()),
-                        FoundationGroup("Window class".into(), WindowClassReadout()),
-                    ],
-                ),
-            ],
-        )
+    view(_section, _state, cx) {
+        let tokens = cx.view.env().theme.tokens.clone();
+    } => Column(
+        gap: tokens.spacing.l,
+        children: [
+            // Groups sit further apart than the lines inside them, so each
+            // reads as one unit (law of proximity).
+            VStack(
+                spacing: tokens.spacing.l,
+                children: [
+                    FoundationGroup("Look".into(), LookSwitcher()),
+                    FoundationGroup("Density".into(), DensityDemo()),
+                    FoundationGroup("Spacing".into(), SpacingScale()),
+                    FoundationGroup("Hit targets".into(), HitTargetDemo()),
+                    FoundationGroup("Loading".into(), LoadingDemo()),
+                    FoundationGroup("State layers".into(), StateLayerSwatches()),
+                    FoundationGroup("Colour pairs".into(), ColourPairSwatches()),
+                    FoundationGroup("Icon sizes".into(), IconSizeScale()),
+                    FoundationGroup("Window class".into(), WindowClassReadout()),
+                ],
+            ),
+        ],
+    )
 }
 
 fission_component! {
-/// A labelled block inside the Foundations section.
-    FoundationGroup<()> { title: String, child: Widget }
-    view(group, _state, cx) { let tokens = &cx.view.env().theme.tokens; } =>
-        VStack(
-            spacing: tokens.spacing.s,
-            children: [
-                Text(group.title.clone())
-                    .size(tokens.typography.font_size_base)
-                    .weight(tokens.typography.font_weight_semibold)
-                    .color(tokens.colors.text_primary),
-                group.child.clone(),
-            ],
-        )
+    /// A labelled block inside the Foundations section.
+    FoundationGroup<()> {
+        title: String,
+        child: Widget,
+    }
+
+    view(group, _state, cx) {
+        let tokens = &cx.view.env().theme.tokens;
+    } => VStack(
+        spacing: tokens.spacing.s,
+        children: [
+            Text(group.title.clone())
+                .size(tokens.typography.font_size_base)
+                .weight(tokens.typography.font_weight_semibold)
+                .color(tokens.colors.text_primary),
+            group.child.clone(),
+        ],
+    )
 }
 
 fission_component! {
-/// Look, mode and density, pinned above the page so any section can be
-/// checked in any theme without scrolling back to Foundations.
+    /// Look, mode and density, pinned above the page so any section can be
+    /// checked in any theme without scrolling back to Foundations.
     pub(crate) ThemeBar<GalleryState> {}
     view(_bar, state, cx) {
         let tokens = cx.view.env().theme.tokens.clone();
@@ -120,12 +126,12 @@ fission_component! {
             .iter()
             .position(|density| *density == state.density)
             .unwrap_or(0);
-    } =>
-        SemanticsRegion(
-            // A plain row: it measures its own height, so the bar holds its controls
-            // instead of collapsing and letting the page paint over them.
-            // Controls wrap onto further lines when the window is too narrow for one.
-            Container(Row(
+    } => SemanticsRegion(
+        // A plain row: it measures its own height, so the bar holds its controls
+        // instead of collapsing and letting the page paint over them.
+        // Controls wrap onto further lines when the window is too narrow for one.
+        Container(
+            Row(
                 gap: tokens.spacing.m,
                 line_gap: tokens.spacing.s,
                 wrap: fission::op::FlexWrap::Wrap,
@@ -154,7 +160,8 @@ fission_component! {
                         on_change: set_density,
                     ),
                 ],
-            ))
+            ),
+        )
             .width_length(Length::percent(100.0))
             .padding_lengths(Length::symmetric(
                 Length::points(tokens.spacing.l),
@@ -162,7 +169,7 @@ fission_component! {
             ))
             .bg(tokens.colors.surface)
             .border_bottom(tokens.colors.border, tokens.sizing.border_hairline),
-        )
+    )
         .role(Role::Toolbar)
         .label("Theme")
         .identifier("gallery.theme_bar")
@@ -185,59 +192,53 @@ fission_component! {
             let action = with_reducer!(cx.build, SetNativePreview(0), set_native_preview);
             move |index| action.with_action(&SetNativePreview(index))
         });
-    } =>
-        VStack(
-            spacing: tokens.spacing.ms,
-            children: [
-                Text(
-                    "Tidewater is Fission's default design system. Graphite and Ember ship \
-                     as presets."
-                )
+    } => VStack(
+        spacing: tokens.spacing.ms,
+        children: [
+            Text("Tidewater is Fission's default design system. Graphite and Ember ship \
+                     as presets.")
                 .color(tokens.colors.text_secondary),
-                Wrap(
-                    direction: FlexDirection::Row,
-                    spacing: tokens.spacing.m,
-                    run_spacing: tokens.spacing.s,
-                    children: [
-                        SegmentedControl(
-                            options: vec!["Tidewater".into(), "Graphite".into(), "Ember".into()],
-                            selected_index: state.look,
-                            on_change: set_look,
-                        ),
-                        SegmentedControl(
-                            options: vec!["Light".into(), "Dark".into()],
-                            selected_index: usize::from(state.dark_mode),
-                            on_change: set_mode,
-                        ),
-                    ],
-                ),
-                HStack(
-                    spacing: tokens.spacing.s,
-                    children: [
-                        Switch(
-                            checked: state.native_look,
-                            on_toggle: toggle_native,
-                        )
-                        .semantics_identifier("gallery.foundations.native_look"),
-                        Text("Native platform look").color(tokens.colors.text_primary),
-                    ],
-                ),
-                if state.native_look {
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.m,
+                run_spacing: tokens.spacing.s,
+                children: [
                     SegmentedControl(
-                        options: vec![
-                            "This device".into(),
-                            "Apple".into(),
-                            "Android".into(),
-                            "Windows".into(),
-                        ],
-                        selected_index: state.native_preview,
-                        on_change: set_native_preview,
-                    )
-                } else {
-                    Spacer()
-                },
-            ],
-        )
+                        options: vec!["Tidewater".into(), "Graphite".into(), "Ember".into()],
+                        selected_index: state.look,
+                        on_change: set_look,
+                    ),
+                    SegmentedControl(
+                        options: vec!["Light".into(), "Dark".into()],
+                        selected_index: usize::from(state.dark_mode),
+                        on_change: set_mode,
+                    ),
+                ],
+            ),
+            HStack(
+                spacing: tokens.spacing.s,
+                children: [
+                    Switch(checked: state.native_look, on_toggle: toggle_native,)
+                        .semantics_identifier("gallery.foundations.native_look"),
+                    Text("Native platform look").color(tokens.colors.text_primary),
+                ],
+            ),
+            if state.native_look {
+                SegmentedControl(
+                    options: vec![
+                        "This device".into(),
+                        "Apple".into(),
+                        "Android".into(),
+                        "Windows".into(),
+                    ],
+                    selected_index: state.native_preview,
+                    on_change: set_native_preview,
+                )
+            } else {
+                Spacer()
+            },
+        ],
+    )
 }
 
 fission_component! {
@@ -253,55 +254,51 @@ fission_component! {
             .position(|density| *density == state.density)
             .unwrap_or(0);
         let sizing = &tokens.sizing;
-
-    } =>
-        VStack(
-            spacing: tokens.spacing.ms,
-            children: [
-                Text(format!(
-                    "Controls step {step:.0}px between densities, from the design system's \
+    } => VStack(
+        spacing: tokens.spacing.ms,
+        children: [
+            Text(format!(
+                "Controls step {step:.0}px between densities, from the design system's \
                      comfortable sizes. Heights now: {sm:.0} / {md:.0} / {lg:.0} / {xl:.0}px.",
-                    step = sizing.density_step,
-                    sm = sizing.control_sm,
-                    md = sizing.control_md,
-                    lg = sizing.control_lg,
-                    xl = sizing.control_xl,
-                ))
+                step = sizing.density_step,
+                sm = sizing.control_sm,
+                md = sizing.control_md,
+                lg = sizing.control_lg,
+                xl = sizing.control_xl,
+            ))
                 .color(tokens.colors.text_secondary),
-                Container(SegmentedControl(
+            Container(
+                SegmentedControl(
                     options: vec!["Compact".into(), "Comfortable".into(), "Spacious".into()],
                     selected_index: selected_index,
                     on_change: set_density,
-                ))
-                .max_width_length(Length::points(420.0)),
-                Wrap(
-                    direction: FlexDirection::Row,
-                    spacing: tokens.spacing.s,
-                    run_spacing: tokens.spacing.s,
-                    children: [
-                        Button(
-                            size: ComponentSize::Sm,
-                            child: Text("Small"),
-                        ),
-                        Button(child: Text("Medium")),
-                        Button(
-                            size: ComponentSize::Lg,
-                            variant: ButtonVariant::Outline,
-                            child: Text("Large"),
-                        ),
-                        Button(
-                            size: ComponentSize::Xl,
-                            child: Text("Extra large"),
-                        ),
-                    ],
                 ),
-                Container(TextInput(
+            )
+                .max_width_length(Length::points(420.0)),
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.s,
+                run_spacing: tokens.spacing.s,
+                children: [
+                    Button(size: ComponentSize::Sm, child: Text("Small"),),
+                    Button(child: Text("Medium")),
+                    Button(
+                        size: ComponentSize::Lg,
+                        variant: ButtonVariant::Outline,
+                        child: Text("Large"),
+                    ),
+                    Button(size: ComponentSize::Xl, child: Text("Extra large"),),
+                ],
+            ),
+            Container(
+                TextInput(
                     id: WidgetId::explicit("gallery.foundations.density_input"),
                     placeholder: Some("Search messages".into()),
-                ))
+                ),
+            )
                 .max_width_length(Length::points(320.0)),
-            ],
-        )
+        ],
+    )
 }
 
 fission_component! {
@@ -320,29 +317,28 @@ fission_component! {
             ("xl", spacing.xl),
             ("xxl", spacing.xxl),
         ];
-    } =>
-        Wrap(
-            direction: FlexDirection::Row,
-            spacing: tokens.spacing.m,
-            run_spacing: tokens.spacing.s,
-            children: [
-                for (name, value) in steps {
-                    VStack(
-                        key: name,
-                        spacing: tokens.spacing.xs,
-                        children: [
-                            Container(Row())
-                                .size(value.max(1.0), tokens.spacing.ms)
-                                .bg(tokens.colors.primary)
-                                .border_radius(tokens.radii.none),
-                            Text(format!("{name} {value:.0}"))
-                                .size(tokens.typography.font_size_xs)
-                                .color(tokens.colors.text_secondary),
-                        ],
-                    )
-                },
-            ],
-        )
+    } => Wrap(
+        direction: FlexDirection::Row,
+        spacing: tokens.spacing.m,
+        run_spacing: tokens.spacing.s,
+        children: [
+            for (name, value) in steps {
+                VStack(
+                    key: name,
+                    spacing: tokens.spacing.xs,
+                    children: [
+                        Container(Row())
+                            .size(value.max(1.0), tokens.spacing.ms)
+                            .bg(tokens.colors.primary)
+                            .border_radius(tokens.radii.none),
+                        Text(format!("{name} {value:.0}"))
+                            .size(tokens.typography.font_size_xs)
+                            .color(tokens.colors.text_secondary),
+                    ],
+                )
+            },
+        ],
+    )
 }
 
 fission_component! {
@@ -355,88 +351,101 @@ fission_component! {
         let dot = tokens.sizing.icon_sm;
         let target = tokens.sizing.min_pointer_target;
         let inset = ((target - dot) / 2.0).max(0.0);
-
-    } =>
-        VStack(
-            spacing: tokens.spacing.s,
-            children: [
-                Text(format!(
-                    "Each dot is {dot:.0}px but answers to a {target:.0}px pointer area and a \
+    } => VStack(
+        spacing: tokens.spacing.s,
+        children: [
+            Text(format!(
+                "Each dot is {dot:.0}px but answers to a {target:.0}px pointer area and a \
                      {touch:.0}px touch area. Click just outside one.",
-                    touch = tokens.sizing.min_touch_target,
-                ))
+                touch = tokens.sizing.min_touch_target,
+            ))
                 .color(tokens.colors.text_secondary),
-                HStack(
-                    spacing: tokens.spacing.ms,
-                    children: [
-                        HStack(
-                            spacing: 0.0_f32,
-                            children: [
-                                for index in 0..HIT_TARGETS {
-                                    HitTarget(index, dot, inset, press.clone(), key: index)
-                                },
-                            ],
-                        ),
-                        Text(format!("Pressed {} times", state.hit_target_presses))
-                            .color(tokens.colors.text_primary),
-                    ],
-                ),
-                Checkbox(
-                    checked: state.show_hit_areas,
-                    on_toggle: toggle,
-                    label: Some("Show pointer hit areas".to_string()),
-                )
+            HStack(
+                spacing: tokens.spacing.ms,
+                children: [
+                    HStack(
+                        spacing: 0.0_f32,
+                        children: [
+                            for index in 0..HIT_TARGETS {
+                                HitTarget(index, dot, inset, press.clone(), key: index)
+                            },
+                        ],
+                    ),
+                    Text(format!("Pressed {} times", state.hit_target_presses))
+                        .color(tokens.colors.text_primary),
+                ],
+            ),
+            Checkbox(
+                checked: state.show_hit_areas,
+                on_toggle: toggle,
+                label: Some("Show pointer hit areas".to_string()),
+            )
                 .semantics_identifier("gallery.foundations.show_hit_areas"),
-            ],
-        )
+        ],
+    )
 }
 
 fission_component! {
-    HitTarget<GalleryState> { index: usize, dot: f32, inset: f32, action: ActionEnvelope }
+    HitTarget<GalleryState> {
+        index: usize,
+        dot: f32,
+        inset: f32,
+        action: ActionEnvelope,
+    }
+
     view(target, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        if state.show_hit_areas {
-            Container(
-                Button(
-                    id: WidgetId::explicit(&format!("gallery.hit_target.{}", target.index)),
-                    width: target.dot,
-                    height: target.dot,
-                    padding: [0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32],
-                    on_press: target.action.clone(),
-                    motion: ButtonMotion::None,
-                    semantics: Semantics {
-                        role: Role::Button,
-                        label: Some(format!("Target {}", target.index + 1)),
-                        identifier: Some(format!("gallery.foundations.hit_target.{}", target.index)),
-                        focusable: true,
-                        ..Semantics::default()
-                    },
-                )
-            )
+    } => if state.show_hit_areas {
+        Container(
+            Button(
+                id: WidgetId::explicit(&format!("gallery.hit_target.{}", target.index)),
+                width: target.dot,
+                height: target.dot,
+                padding: [
+                    0.0_f32,
+                    0.0_f32,
+                    0.0_f32,
+                    0.0_f32,
+                ],
+                on_press: target.action.clone(),
+                motion: ButtonMotion::None,
+                semantics: Semantics {
+                    role: Role::Button,
+                    label: Some(format!("Target {}", target.index + 1)),
+                    identifier: Some(format!("gallery.foundations.hit_target.{}", target.index)),
+                    focusable: true,
+                    ..Semantics::default()
+                },
+            ),
+        )
             .padding_all(target.inset)
             .bg(tokens.colors.primary.with_alpha(40))
             .border_radius(tokens.radii.small)
-        } else {
-            Container(
-                Button(
-                    id: WidgetId::explicit(&format!("gallery.hit_target.{}", target.index)),
-                    width: target.dot,
-                    height: target.dot,
-                    padding: [0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32],
-                    on_press: target.action.clone(),
-                    motion: ButtonMotion::None,
-                    semantics: Semantics {
-                        role: Role::Button,
-                        label: Some(format!("Target {}", target.index + 1)),
-                        identifier: Some(format!("gallery.foundations.hit_target.{}", target.index)),
-                        focusable: true,
-                        ..Semantics::default()
-                    },
-                )
-            )
+    } else {
+        Container(
+            Button(
+                id: WidgetId::explicit(&format!("gallery.hit_target.{}", target.index)),
+                width: target.dot,
+                height: target.dot,
+                padding: [
+                    0.0_f32,
+                    0.0_f32,
+                    0.0_f32,
+                    0.0_f32,
+                ],
+                on_press: target.action.clone(),
+                motion: ButtonMotion::None,
+                semantics: Semantics {
+                    role: Role::Button,
+                    label: Some(format!("Target {}", target.index + 1)),
+                    identifier: Some(format!("gallery.foundations.hit_target.{}", target.index)),
+                    focusable: true,
+                    ..Semantics::default()
+                },
+            ),
+        )
             .padding_all(target.inset)
-        }
+    }
 }
 
 fission_component! {
@@ -446,53 +455,46 @@ fission_component! {
         let press = with_reducer!(cx.build, PressLoadingButton, press_loading_button);
         let toggle = with_reducer!(cx.build, ToggleSlowWork, toggle_slow_work);
         let loading = state.foundation_loading;
-
-    } =>
-        VStack(
-            spacing: tokens.spacing.s,
-            children: [
-                Text(
-                    "A loading button keeps its size and colour, swaps its label for a spinning ring, \
-                     ignores presses and reports itself busy."
-                )
+    } => VStack(
+        spacing: tokens.spacing.s,
+        children: [
+            Text("A loading button keeps its size and colour, swaps its label for a spinning ring, \
+                     ignores presses and reports itself busy.")
                 .color(tokens.colors.text_secondary),
-                Wrap(
-                    direction: FlexDirection::Row,
-                    spacing: tokens.spacing.s,
-                    run_spacing: None,
-                    children: [
-                        Button(
-                            id: WidgetId::explicit("gallery.foundations.save"),
-                            child: Text("Save changes"),
-                            on_press: press.clone(),
-                            loading: loading,
-                        )
+            Wrap(
+                direction: FlexDirection::Row,
+                spacing: tokens.spacing.s,
+                run_spacing: None,
+                children: [
+                    Button(
+                        id: WidgetId::explicit("gallery.foundations.save"),
+                        child: Text("Save changes"),
+                        on_press: press.clone(),
+                        loading: loading,
+                    )
                         .semantics_identifier("gallery.foundations.save"),
-                        Button(
-                            id: WidgetId::explicit("gallery.foundations.export"),
-                            variant: ButtonVariant::Outline,
-                            child: Text("Export report"),
-                            on_press: press,
-                            loading: loading,
-                        )
+                    Button(
+                        id: WidgetId::explicit("gallery.foundations.export"),
+                        variant: ButtonVariant::Outline,
+                        child: Text("Export report"),
+                        on_press: press,
+                        loading: loading,
+                    )
                         .semantics_identifier("gallery.foundations.export"),
-                    ],
-                ),
-                HStack(
-                    spacing: tokens.spacing.m,
-                    children: [
-                        Switch(
-                            checked: loading,
-                            on_toggle: toggle,
-                        )
+                ],
+            ),
+            HStack(
+                spacing: tokens.spacing.m,
+                children: [
+                    Switch(checked: loading, on_toggle: toggle,)
                         .semantics_identifier("gallery.foundations.slow_work"),
-                        Text("Simulate slow work").color(tokens.colors.text_primary),
-                        Text(format!("Presses {}", state.loading_presses))
-                            .color(tokens.colors.text_secondary),
-                    ],
-                ),
-            ],
-        )
+                    Text("Simulate slow work").color(tokens.colors.text_primary),
+                    Text(format!("Presses {}", state.loading_presses))
+                        .color(tokens.colors.text_secondary),
+                ],
+            ),
+        ],
+    )
 }
 
 fission_component! {
@@ -509,37 +511,36 @@ fission_component! {
             ("Disabled", opacity.disabled),
         ];
         let swatch = tokens.sizing.control_xl;
-    } =>
-        Wrap(
-            direction: FlexDirection::Row,
-            spacing: tokens.spacing.m,
-            run_spacing: tokens.spacing.s,
-            children: [
-                for (name, value) in layers {
-                    VStack(
-                        key: name,
-                        spacing: tokens.spacing.xs,
-                        children: [
-                            Container(Row())
-                                .size(swatch * 1.5, swatch)
-                                .bg(tokens
-                                    .colors
-                                    .primary
-                                    .with_alpha((value.clamp(0.0, 1.0) * 255.0).round() as u8))
-                                .border(tokens.colors.border, tokens.sizing.border_hairline)
-                                .border_radius(tokens.radii.medium),
-                            Text(format!("{name} {:.0}%", value * 100.0))
-                                .size(tokens.typography.font_size_xs)
-                                .color(tokens.colors.text_secondary),
-                        ],
-                    )
-                },
-            ],
-        )
+    } => Wrap(
+        direction: FlexDirection::Row,
+        spacing: tokens.spacing.m,
+        run_spacing: tokens.spacing.s,
+        children: [
+            for (name, value) in layers {
+                VStack(
+                    key: name,
+                    spacing: tokens.spacing.xs,
+                    children: [
+                        Container(Row())
+                            .size(swatch * 1.5, swatch)
+                            .bg(tokens
+                                .colors
+                                .primary
+                                .with_alpha((value.clamp(0.0, 1.0) * 255.0).round() as u8))
+                            .border(tokens.colors.border, tokens.sizing.border_hairline)
+                            .border_radius(tokens.radii.medium),
+                        Text(format!("{name} {:.0}%", value * 100.0))
+                            .size(tokens.typography.font_size_xs)
+                            .color(tokens.colors.text_secondary),
+                    ],
+                )
+            },
+        ],
+    )
 }
 
 fission_component! {
-/// Each paired role's fill with content drawn in its own foreground colour.
+    /// Each paired role's fill with content drawn in its own foreground colour.
     ColourPairSwatches<()> {}
     view(_swatches, _state, cx) {
         use fission::theme::ColorRole;
@@ -555,39 +556,39 @@ fission_component! {
             ("accent", ColorRole::Accent),
             ("destructive", ColorRole::Destructive),
         ];
-    } =>
-        Wrap(
-            direction: FlexDirection::Row,
-            spacing: tokens.spacing.s,
-            run_spacing: tokens.spacing.s,
-            children: [
-                for (name, role) in roles {
-                    ColourPairSwatch(name, role, key: name)
-                },
-            ],
-        )
+    } => Wrap(
+        direction: FlexDirection::Row,
+        spacing: tokens.spacing.s,
+        run_spacing: tokens.spacing.s,
+        children: [
+            for (name, role) in roles {
+                ColourPairSwatch(name, role, key: name)
+            },
+        ],
+    )
 }
 
 fission_component! {
-    ColourPairSwatch<()> { name: &'static str, role: fission::theme::ColorRole }
+    ColourPairSwatch<()> {
+        name: &'static str,
+        role: fission::theme::ColorRole,
+    }
+
     view(swatch, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let pair = tokens.colors.pair(swatch.role);
-    } =>
-        Container(
-            VStack(
-                spacing: tokens.spacing.xxs,
-                children: [
-                    Text("Aa")
-                        .size(tokens.typography.font_size_lg)
-                        .weight(tokens.typography.font_weight_semibold)
-                        .color(pair.on),
-                    Text(swatch.name)
-                        .size(tokens.typography.font_size_xs)
-                        .color(pair.on),
-                ],
-            )
-        )
+    } => Container(
+        VStack(
+            spacing: tokens.spacing.xxs,
+            children: [
+                Text("Aa")
+                    .size(tokens.typography.font_size_lg)
+                    .weight(tokens.typography.font_weight_semibold)
+                    .color(pair.on),
+                Text(swatch.name).size(tokens.typography.font_size_xs).color(pair.on),
+            ],
+        ),
+    )
         .width(tokens.sizing.control_xl * 2.0)
         .padding_all(tokens.spacing.s)
         .bg(pair.fill)
@@ -607,27 +608,26 @@ fission_component! {
             ("lg", sizing.icon_lg),
             ("xl", sizing.icon_xl),
         ];
-    } =>
-        HStack(
-            spacing: tokens.spacing.l,
-            children: [
-                for (name, size) in sizes {
-                    VStack(
-                        key: name,
-                        spacing: tokens.spacing.xs,
-                        children: [
-                            Container(Row())
-                                .size(size, size)
-                                .bg(tokens.colors.text_secondary)
-                                .border_radius(tokens.radii.small),
-                            Text(format!("{name} {size:.0}"))
-                                .size(tokens.typography.font_size_xs)
-                                .color(tokens.colors.text_secondary),
-                        ],
-                    )
-                },
-            ],
-        )
+    } => HStack(
+        spacing: tokens.spacing.l,
+        children: [
+            for (name, size) in sizes {
+                VStack(
+                    key: name,
+                    spacing: tokens.spacing.xs,
+                    children: [
+                        Container(Row())
+                            .size(size, size)
+                            .bg(tokens.colors.text_secondary)
+                            .border_radius(tokens.radii.small),
+                        Text(format!("{name} {size:.0}"))
+                            .size(tokens.typography.font_size_xs)
+                            .color(tokens.colors.text_secondary),
+                    ],
+                )
+            },
+        ],
+    )
 }
 
 fission_component! {
@@ -643,14 +643,13 @@ fission_component! {
             WindowClass::Large => "Large",
             WindowClass::ExtraLarge => "Extra large",
         };
-    } =>
-        Text::new(format!(
-            "{class}, {width:.0}px wide. Resize the window to cross a breakpoint \
+    } => Text::new(format!(
+        "{class}, {width:.0}px wide. Resize the window to cross a breakpoint \
              ({:.0} / {:.0} / {:.0} / {:.0}px).",
-            tokens.breakpoints.compact_max,
-            tokens.breakpoints.medium_max,
-            tokens.breakpoints.expanded_max,
-            tokens.breakpoints.large_max,
-        ))
-        .color(tokens.colors.text_primary)
+        tokens.breakpoints.compact_max,
+        tokens.breakpoints.medium_max,
+        tokens.breakpoints.expanded_max,
+        tokens.breakpoints.large_max,
+    ))
+    .color(tokens.colors.text_primary)
 }

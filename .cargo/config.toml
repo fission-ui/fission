@@ -7,3 +7,7 @@ include = [
 
 [build]
 jobs = 2
+
+[alias]
+# Run the in-tree Fission formatter without compiling the full desktop CLI.
+fmt-repo = "run --locked --quiet -p fission-command-fmt --example repo_fmt --"

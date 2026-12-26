@@ -16,34 +16,34 @@ fission_component! {
         } else {
             cx.bind(TogglePlay, reduce_with!(toggle_play))
         };
-    } =>
-        PreviewShell(
-            Column(
-                gap: tokens.spacing.s,
-                children: [
-                    Text("Real Switch widget wrapped in native Motion.").size(tokens.typography.font_size_sm),
-                    Motion(
-                        id: WidgetId::explicit("gallery.switch.motion"),
-                        tracks: if switch_scale_enabled(state) {
-                            vec![MotionTrack::composite(
-                                MotionPropertyId::Scale,
-                                MotionStartValue::Explicit(scalar(0.94)),
-                                scalar(1.0 + progress * 0.04),
-                            )]
-                        } else {
-                            Vec::new()
-                        },
-                        child: Switch(
-                            id: WidgetId::explicit("gallery.real.switch"),
-                            semantics_identifier: "gallery.switch.sync_preview".to_string(),
-                            checked: preview_active(state),
-                            on_toggle: on_toggle,
-                            disabled: false,
-                        ),
+    } => PreviewShell(
+        Column(
+            gap: tokens.spacing.s,
+            children: [
+                Text("Real Switch widget wrapped in native Motion.")
+                    .size(tokens.typography.font_size_sm),
+                Motion(
+                    id: WidgetId::explicit("gallery.switch.motion"),
+                    tracks: if switch_scale_enabled(state) {
+                        vec![MotionTrack::composite(
+                            MotionPropertyId::Scale,
+                            MotionStartValue::Explicit(scalar(0.94)),
+                            scalar(1.0 + progress * 0.04),
+                        )]
+                    } else {
+                        Vec::new()
+                    },
+                    child: Switch(
+                        id: WidgetId::explicit("gallery.real.switch"),
+                        semantics_identifier: "gallery.switch.sync_preview".to_string(),
+                        checked: preview_active(state),
+                        on_toggle: on_toggle,
+                        disabled: false,
                     ),
-                ],
-            ),
-        )
+                ),
+            ],
+        ),
+    )
 }
 
 fn switch_scale_enabled(state: &AnimationGalleryState) -> bool {

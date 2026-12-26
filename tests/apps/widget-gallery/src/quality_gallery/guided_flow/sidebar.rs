@@ -3,7 +3,8 @@ use fission::prelude::*;
 
 fission_component! {
     pub(super) GuidedSidebar<()> {}
-    view(_sidebar, _state, _cx) {} => Container(Column(
+    view(_sidebar, _state, _cx) {} => Container(
+        Column(
             gap: 12.0_f32,
             align_items: fission::op::AlignItems::Center,
             children: [
@@ -12,8 +13,8 @@ fission_component! {
                         .size(28.0)
                         .color(BLUE),
                 )
-                .size(44.0, 44.0)
-                .align_child(BoxAlignment::Center),
+                    .size(44.0, 44.0)
+                    .align_child(BoxAlignment::Center),
                 Spacer(height: 16.0_f32),
                 GuidedNavIcon(NavDestination::Home, false),
                 GuidedNavIcon(NavDestination::Files, false),
@@ -26,24 +27,29 @@ fission_component! {
                 GuidedNavIcon(NavDestination::Layers, false),
                 GuidedNavIcon(NavDestination::Settings, false),
                 Container(Avatar(name: "Alex Stone".to_string(), size: 34.0_f32))
-                .border(Color::WHITE, 2.0)
-                .border_radius(17.0),
+                    .border(Color::WHITE, 2.0)
+                    .border_radius(17.0),
             ],
-        ))
+        ),
+    )
         .width(80.0)
         .padding([10.0, 10.0, 18.0, 14.0])
         .border(LINE, 1.0)
 }
 
 fission_component! {
-    pub(super) GuidedNavIcon<()> { destination: NavDestination, active: bool }
+    pub(super) GuidedNavIcon<()> {
+        destination: NavDestination,
+        active: bool,
+    }
+
     view(item, _state, _cx) {
         let source = item.destination.icon();
     } => Container(
-            Icon::svg(source)
-                .size(21.0)
-                .color(if item.active { BLUE } else { INK }),
-        )
+        Icon::svg(source)
+            .size(21.0)
+            .color(if item.active { BLUE } else { INK }),
+    )
         .size(46.0, 42.0)
         .align_child(BoxAlignment::Center)
         .bg(if item.active {

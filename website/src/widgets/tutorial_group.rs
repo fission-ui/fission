@@ -13,46 +13,45 @@ fission_component! {
             tutorials: Vec<GoalMeta>,
         }
     }
+
     view(group, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-        let heading_identifier = format!(
-            "site-heading-2:{}",
-            group.title_key.replace('.', "-")
-        );
-    } =>
-    SemanticsRegion(
+        let heading_identifier = format!("site-heading-2:{}", group.title_key.replace('.', "-"));
+    } => SemanticsRegion(
         identifier: Some("tutorial-group".to_string()),
         label: Some(cx.view.env().tr(group.title_key)),
-        child: Column(gap: tokens.spacing.l, children: [
-            Column(gap: tokens.spacing.xs, children: [
-                SemanticsRegion(
-                    copy(group.title_key)
-                        .weight(tokens.typography.font_weight_bold),
-                    identifier: Some(heading_identifier),
-                ),
-                copy(group.description_key).color(tokens.colors.text_secondary),
-            ]),
-            SemanticsRegion(
-                identifier: Some("tutorial-group-grid".to_string()),
-                label: Some(cx.view.env().tr(group.title_key)),
-                child: Grid(
-                    columns: vec![GridTrack::auto_fit(GridTrack::minmax(
-                        GridTrack::Points(TUTORIAL_CARD_MIN_WIDTH),
-                        GridTrack::Fr(1.0),
-                    ))],
-                    rows: vec![GridTrack::Auto],
-                    column_gap: tokens.spacing.m,
-                    row_gap: tokens.spacing.m,
+        child: Column(
+            gap: tokens.spacing.l,
+            children: [
+                Column(
+                    gap: tokens.spacing.xs,
                     children: [
-                        for tutorial in &group.tutorials {
-                            TutorialListItem(
-                                tutorial.clone(),
-                                key: tutorial.path.clone(),
-                            )
-                        },
+                        SemanticsRegion(
+                            copy(group.title_key).weight(tokens.typography.font_weight_bold),
+                            identifier: Some(heading_identifier),
+                        ),
+                        copy(group.description_key).color(tokens.colors.text_secondary),
                     ],
                 ),
-            ),
-        ]),
+                SemanticsRegion(
+                    identifier: Some("tutorial-group-grid".to_string()),
+                    label: Some(cx.view.env().tr(group.title_key)),
+                    child: Grid(
+                        columns: vec![GridTrack::auto_fit(GridTrack::minmax(
+                            GridTrack::Points(TUTORIAL_CARD_MIN_WIDTH),
+                            GridTrack::Fr(1.0),
+                        ))],
+                        rows: vec![GridTrack::Auto],
+                        column_gap: tokens.spacing.m,
+                        row_gap: tokens.spacing.m,
+                        children: [
+                            for tutorial in &group.tutorials {
+                                TutorialListItem(tutorial.clone(), key: tutorial.path.clone(),)
+                            },
+                        ],
+                    ),
+                ),
+            ],
+        ),
     )
 }

@@ -25,19 +25,23 @@ struct GS;
 impl GlobalState for GS {}
 
 fission_component! {
-    TestSection<GS> { title: &'static str, children: Vec<Widget> }
+    TestSection<GS> {
+        title: &'static str,
+        children: Vec<Widget>,
+    }
+
     view(section, _state, _cx) {
         let mut children = widgets![Text::new(section.title).size(20.0)];
         children.extend(section.children.clone());
-    } =>
-        VStack {
-            spacing: Some(8.0),
-            children,
-        }
+    } => VStack {
+        spacing: Some(8.0),
+        children,
+    }
 }
 
 fission_component! {
-    #[derive(Clone)] AllWidgets<GS> {}
+    #[derive(Clone)]
+    AllWidgets<GS> {}
     view(_widgets, _state, _cx) {
         let _noop = ActionEnvelope {
             id: fission::core::ActionId::from_u128(9999),
@@ -384,16 +388,14 @@ fission_component! {
             ],
         }
         .into();
-
-    } =>
-        Scroll {
-            direction: FlexDirection::Column,
-            child: Some(Container::new(all).padding_all(24.0).flex_grow(1.0).into()),
-            show_scrollbar: true,
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
-            ..Default::default()
-        }
+    } => Scroll {
+        direction: FlexDirection::Column,
+        child: Some(Container::new(all).padding_all(24.0).flex_grow(1.0).into()),
+        show_scrollbar: true,
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        ..Default::default()
+    }
 }
 #[test]
 fn all_widgets_render_without_panic() {

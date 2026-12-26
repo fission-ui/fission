@@ -18,15 +18,12 @@ fission_component! {
     pub WebViewEmbedApp<WebViewEmbedState>
     view(_app, _state, cx) {
         let colours = &cx.view.env().theme.tokens.colors;
-    } =>
-    Container(
+    } => Container(
         Column(
             gap: 16.0,
             children: [
                 Text("WebView embed").size(28.0),
-                Text("A bounded host-backed web surface.")
-                    .size(14.0)
-                    .color(colours.text_secondary),
+                Text("A bounded host-backed web surface.").size(14.0).color(colours.text_secondary),
                 Container(
                     WebView(
                         WidgetId::explicit("embed-webview.demo"),
@@ -37,13 +34,13 @@ fission_component! {
                         height: Some(270.0),
                     ),
                 )
-                .width(480.0)
-                .height(270.0)
-                .border(colours.border, 1.0),
+                    .width(480.0)
+                    .height(270.0)
+                    .border(colours.border, 1.0),
             ],
         ),
     )
-    .padding_all(32.0)
+        .padding_all(32.0)
 }
 
 use fission_test::prelude::DisplayOp;

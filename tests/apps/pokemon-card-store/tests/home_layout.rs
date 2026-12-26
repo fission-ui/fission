@@ -15,15 +15,15 @@ const PROBES: [&str; 4] = [
 ];
 
 fission_component! {
-/// The home page inside a scroll view, the way a browser or a preview hosts it.
-    #[derive(Clone)] ScrolledHome<StoreState> {}
-    view(_home, _state, _cx) {} =>
-        Scroll(
-            id: WidgetId::explicit("store.home.scroll"),
-            child: Some(StoreHomePage),
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
-        )
+    /// The home page inside a scroll view, the way a browser or a preview hosts it.
+    #[derive(Clone)]
+    ScrolledHome<StoreState> {}
+    view(_home, _state, _cx) {} => Scroll(
+        id: WidgetId::explicit("store.home.scroll"),
+        child: Some(StoreHomePage),
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+    )
 }
 
 #[test]

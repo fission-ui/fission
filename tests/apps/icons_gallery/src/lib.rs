@@ -22,8 +22,7 @@ fission_component! {
         let tokens = &cx.view.env().theme.tokens;
         let results = filter_icons(state);
         let shown = results.visible.len();
-    } =>
-    Container(
+    } => Container(
         Column(
             gap: tokens.spacing.l,
             flex_grow: 1.0_f32,
@@ -40,14 +39,17 @@ fission_component! {
                 // Its content can be hundreds of thousands of points tall.
                 Container(IconGalleryList {
                     entries: results.visible.into(),
-                }).min_height(0.0).flex_grow(1.0).flex_shrink(1.0),
+                })
+                    .min_height(0.0)
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0),
             ],
         ),
     )
-    .padding_all(tokens.spacing.l)
-    .bg(tokens.colors.background)
-    .height_length(Length::percent(100.0))
-    .width_length(Length::percent(100.0))
+        .padding_all(tokens.spacing.l)
+        .bg(tokens.colors.background)
+        .height_length(Length::percent(100.0))
+        .width_length(Length::percent(100.0))
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]

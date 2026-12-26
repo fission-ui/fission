@@ -7,14 +7,15 @@ use fission::motion::{fade, slide_y, Motion, MotionTrack};
 use fission::prelude::*;
 
 fission_component! {
-pub MotionMemoryReproApp<()> {
-    scenario: ReproScenario,
-    rows: usize,
-    row_height: f32,
-    image_paths: Vec<String>,
-    cache_images: bool,
-} |app, _state, _cx| {
-} => if app.scenario.uses_motion() {
+    pub MotionMemoryReproApp<()> {
+        scenario: ReproScenario,
+        rows: usize,
+        row_height: f32,
+        image_paths: Vec<String>,
+        cache_images: bool,
+    }
+
+    |app, _state, _cx| {} => if app.scenario.uses_motion() {
         Motion(
             id: WidgetId::explicit("repro_route_motion"),
             tracks: match app.scenario {
@@ -22,14 +23,31 @@ pub MotionMemoryReproApp<()> {
                 ReproScenario::MotionTranslate => route_tracks(false, true),
                 _ => route_tracks(true, true),
             },
-            child: ReproSurface(app.scenario, app.rows, app.row_height, app.image_paths.clone(), app.cache_images),
+            child: ReproSurface(
+                app.scenario,
+                app.rows,
+                app.row_height,
+                app.image_paths.clone(),
+                app.cache_images,
+            ),
         )
     } else if app.scenario == ReproScenario::StaticOpacity {
-        Composite::new(
-                ReproSurface::new(app.scenario, app.rows, app.row_height, app.image_paths.clone(), app.cache_images)
-            ).opacity(1.0)
+        Composite::new(ReproSurface::new(
+            app.scenario,
+            app.rows,
+            app.row_height,
+            app.image_paths.clone(),
+            app.cache_images,
+        ))
+        .opacity(1.0)
     } else {
-        ReproSurface(app.scenario, app.rows, app.row_height, app.image_paths.clone(), app.cache_images)
+        ReproSurface(
+            app.scenario,
+            app.rows,
+            app.row_height,
+            app.image_paths.clone(),
+            app.cache_images,
+        )
     }
 }
 
@@ -40,19 +58,20 @@ fission_component! {
         row_height: f32,
         image_paths: Vec<String>,
         cache_images: bool,
-    } |surface, _state, _cx| {} =>
-    Container(
+    }
+
+    |surface, _state, _cx| {} => Container(
         ReproScreen(
             surface.scenario,
             surface.rows,
             surface.row_height,
             surface.image_paths.clone(),
             surface.cache_images,
-        )
+        ),
     )
-    .width(REPRO_SURFACE_WIDTH)
-    .height(REPRO_SURFACE_HEIGHT)
-    .bg(REPRO_BACKGROUND)
+        .width(REPRO_SURFACE_WIDTH)
+        .height(REPRO_SURFACE_HEIGHT)
+        .bg(REPRO_BACKGROUND)
 }
 
 impl MotionMemoryReproApp {

@@ -16,7 +16,8 @@ fission_component! {
     view(_page, state, cx) {
         let catalog_loaded = with_reducer!(cx.build, CatalogLoaded, on_catalog_loaded);
         let catalog_failed = with_reducer!(cx.build, CatalogFailed, on_catalog_failed);
-        cx.build.register::<AddToCart, _>(reduce_with!(on_add_to_cart));
+        cx.build
+            .register::<AddToCart, _>(reduce_with!(on_add_to_cart));
         let request = CatalogRequest { generation: 1 };
         let snapshot = state.catalog.clone();
         let gap = cx.view.env().theme.tokens.spacing.l;
@@ -33,9 +34,7 @@ fission_component! {
                 .on_err(catalog_failed),
             );
         });
-
-    } =>
-    StoreShell(
+    } => StoreShell(
         Column(
             gap: gap,
             children: [

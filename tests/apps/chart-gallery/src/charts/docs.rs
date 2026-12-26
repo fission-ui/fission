@@ -15,7 +15,13 @@ use fission::core::ui::Widget;
 use fission::prelude::*;
 
 fission_component! {
-    pub(crate) DocChart<GalleryState> { slug: String, width: f32, height: f32, scale: f32 }
+    pub(crate) DocChart<GalleryState> {
+        slug: String,
+        width: f32,
+        height: f32,
+        scale: f32,
+    }
+
     view(doc, _state, _cx) {} => (|| -> Widget {
         let slug = doc.slug.clone();
         let width = doc.width;
@@ -404,7 +410,8 @@ fission_component! {
             "funnel-basic" => {
                 Chart::new()
                     .title("Funnel")
-                    .series(vec![FunnelSeries::new("Accounts").data(crate::data::onboarding_stages(s))
+                    .series(vec![FunnelSeries::new("Accounts")
+                        .data(crate::data::onboarding_stages(s))
                         .into()])
             }
             "gauge-basic" | "gauge-progress" => Chart::new()

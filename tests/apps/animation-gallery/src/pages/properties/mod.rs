@@ -13,18 +13,20 @@ use property_case::property_case;
 use property_layout::PropertyLayout;
 
 fission_component! {
-    pub PropertiesPage<AnimationGalleryState> { path: String }
+    pub PropertiesPage<AnimationGalleryState> {
+        path: String,
+    }
+
     view(page, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let property = property_case(&page.path, cx.view.env());
-    } =>
-        Column(
-            gap: tokens.spacing.s,
-            children: [
-                PageHeader(property.title.to_string(), property.description.to_string()),
-                PropertyLayout(property),
-            ],
-        )
+    } => Column(
+        gap: tokens.spacing.s,
+        children: [
+            PageHeader(property.title.to_string(), property.description.to_string()),
+            PropertyLayout(property),
+        ],
+    )
 }
 
 #[cfg(test)]

@@ -30,8 +30,7 @@ fission_component! {
         if state.show_toast {
             cx.build.register_portal(AppToast.into());
         }
-    } =>
-    Overlay(
+    } => Overlay(
         content: InboxShell(),
         overlay: if state.show_quick_tip {
             Motion(
@@ -62,8 +61,8 @@ fission_component! {
 }
 
 fission_component! {
-    MobileNavigationDrawer<InboxState> |_drawer, _state, cx| =>
-    Drawer(
+    MobileNavigationDrawer<InboxState>
+    |_drawer, _state, cx| => Drawer(
         id: WidgetId::explicit("mobile_drawer"),
         side: DrawerSide::Left,
         is_open: true,
@@ -75,14 +74,17 @@ fission_component! {
 }
 
 fission_component! {
-    AppToast<InboxState> |_toast, state, cx| =>
-    Positioned(
+    AppToast<InboxState>
+    |_toast, state, cx| => Positioned(
         left: Some(20.0),
         bottom: Some(20.0),
         child: Toast(
             id: WidgetId::explicit("app_toast"),
             kind: ToastKind::Success,
-            message: state.toast_message.clone().unwrap_or_else(|| cx.tr("toast.completed")),
+            message: state
+                .toast_message
+                .clone()
+                .unwrap_or_else(|| cx.tr("toast.completed")),
             on_close: |_toast, state, _cx| state.show_toast = false,
             duration: ToastDuration::Default,
         ),

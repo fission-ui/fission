@@ -5,12 +5,12 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-    pub GitPanel<EditorState> |_panel, state, cx| {
+    pub GitPanel<EditorState>
+    |_panel, state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             flex_grow: 1.0,
             justify_content: ir_op::JustifyContent::Start,
@@ -20,18 +20,18 @@ fission_component! {
                     children: [
                         Spacer(flex_grow: 1.0),
                         Button(
-                    variant: ButtonVariant::Ghost,
-                    child: Text("Refresh")
-                            .size(tokens.typography.font_size_xs)
-                            .color(palette.panel_text),
-                    on_press: |_panel, state, _cx| state.refresh_git_status(),
-                    height: PANEL_ACTION_HEIGHT,
-                    padding: [
-                        tokens.spacing.xs,
-                        tokens.spacing.xs,
-                        tokens.spacing.none,
-                        tokens.spacing.none,
-                    ],
+                            variant: ButtonVariant::Ghost,
+                            child: Text("Refresh")
+                                .size(tokens.typography.font_size_xs)
+                                .color(palette.panel_text),
+                            on_press: |_panel, state, _cx| state.refresh_git_status(),
+                            height: PANEL_ACTION_HEIGHT,
+                            padding: [
+                                tokens.spacing.xs,
+                                tokens.spacing.xs,
+                                tokens.spacing.none,
+                                tokens.spacing.none,
+                            ],
                         ),
                     ],
                 ),
@@ -56,8 +56,8 @@ fission_component! {
                     )
                 },
             ],
-            ),
-        )
+        ),
+    )
         .padding_all(tokens.spacing.s)
         .bg(palette.surface_bg)
         .flex_grow(1.0)

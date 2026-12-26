@@ -9,9 +9,10 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-/// The right-click menu for the file tree and the editor, shown in a portal
-/// at the pointer and kept inside the window.
-    pub(crate) ContextMenu<EditorState> |_menu, state, cx| {
+    /// The right-click menu for the file tree and the editor, shown in a portal
+    /// at the pointer and kept inside the window.
+    pub(crate) ContextMenu<EditorState>
+    |_menu, state, cx| {
         if state.context_menu_visible {
             let viewport = cx.view.viewport_size();
             let width = (viewport.width - OVERLAY_HORIZONTAL_RESERVE)
@@ -30,11 +31,11 @@ fission_component! {
                     width,
                     x.min((viewport.width - width - OVERLAY_EDGE_GUTTER).max(OVERLAY_MIN_INSET)),
                     y.min((viewport.height - CONTEXT_MENU_MAX_HEIGHT).max(OVERLAY_MIN_INSET)),
-                ).into(),
+                )
+                .into(),
             );
         }
-    } =>
-    Spacer(height: 0.0)
+    } => Spacer(height: 0.0)
 }
 
 fission_component! {
@@ -43,10 +44,11 @@ fission_component! {
         width: f32,
         left: f32,
         top: f32,
-    } |overlay, _state, cx| {
+    }
+
+    |overlay, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
-    } =>
-    FlyoutOverlay(
+    } => FlyoutOverlay(
         FlyoutDismiss::ContextMenu,
         palette.interaction_backdrop,
         overlay.left,

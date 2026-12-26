@@ -2,12 +2,15 @@ use crate::app::StoreState;
 use fission::prelude::*;
 
 fission_component! {
-    pub NotFound<StoreState> { slug: String }
+    pub NotFound<StoreState> {
+        slug: String,
+    }
+
     view(missing, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 Text::new("Card not found")
@@ -26,7 +29,8 @@ fission_component! {
                     .color(tokens.colors.text_link)
                     .semantics_identifier("site-route:/"),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.l)
         .border(tokens.colors.error.with_alpha(120), 1.0)
         .border_radius(tokens.radii.xxl)

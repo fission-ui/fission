@@ -12,10 +12,9 @@ fission_component! {
         }
     }
 
-    view(renderable, _state, cx) =>
-        configure_chart(renderable.chart.clone(), cx.view)
-            .width(GalleryLayout::from_view(cx.view).plot_width)
-            .height(CHART_HEIGHT)
+    view(renderable, _state, cx) => configure_chart(renderable.chart.clone(), cx.view)
+        .width(GalleryLayout::from_view(cx.view).plot_width)
+        .height(CHART_HEIGHT)
 }
 
 fission_component! {
@@ -25,10 +24,11 @@ fission_component! {
         }
     }
 
-    view(renderable, _state, cx) =>
-        renderable.scene.clone()
-            .width(GalleryLayout::from_view(cx.view).plot_width)
-            .height(CHART_HEIGHT)
+    view(renderable, _state, cx) => renderable
+        .scene
+        .clone()
+        .width(GalleryLayout::from_view(cx.view).plot_width)
+        .height(CHART_HEIGHT)
 }
 
 pub(crate) trait GalleryBuildExt {

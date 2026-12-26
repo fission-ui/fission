@@ -27,80 +27,103 @@ impl GlobalState for SmokeState {}
 fission_component! {
     pub MobileSmokeApp<SmokeState>
     view(_app, state, cx) {
-        cx.build.register::<StartProbe, _>(reduce!(startup::start_probe));
+        cx.build
+            .register::<StartProbe, _>(reduce!(startup::start_probe));
         let tokens = &cx.view.env().theme.tokens;
         let logo = Image::memory(FISSION_LOGO_PNG.to_vec())
             .size(IMAGE_SIZE, IMAGE_SIZE)
             .fit(fission::core::op::ImageFit::Contain)
-            .semantic_label(cx.view.env().i18n.get(&cx.view.env().locale, "smoke.logo").unwrap_or("Fission"));
-    } =>
-    SafeArea(child: Scroll(child: Container(
-        Column(
-            gap: tokens.spacing.l,
-            children: [
-                Container(
-                    Column(
-                        gap: tokens.spacing.m,
-                        children: [
-                            Text(TextContent::Key("smoke.title".into()))
-                                .size(tokens.typography.font_size_xl)
-                                .color(tokens.colors.text_primary),
-                            Text(TextContent::Key("smoke.description".into()))
-                                .size(tokens.typography.body_large_size)
-                                .color(tokens.colors.text_secondary),
-                            if state.startup == Startup::Ready {
-                                Column(gap: tokens.spacing.m, children: [
-                                    Text(TextContent::Key("smoke.image".into()))
-                                        .size(tokens.typography.font_size_base)
-                                        .color(tokens.colors.text_secondary)
-                                        .semantics_identifier("mobile-smoke.startup.ready"),
-                                    Container(logo)
-                                        .width_length(Length::percent(100.0))
-                                        .height_length(Length::points(IMAGE_PROBE_HEIGHT))
-                                        .padding_lengths(Length::all(Length::points(tokens.spacing.m)))
-                                        .bg(tokens.colors.surface)
-                                        .border(tokens.colors.primary, 1.0)
-                                        .border_radius(tokens.radii.xl),
-                                ])
-                            } else if state.startup == Startup::Failed {
-                                Text(TextContent::Key("smoke.failed".into())).color(tokens.colors.error)
-                            } else {
-                                Text(TextContent::Key("smoke.loading".into()))
-                            },
-                            Row(gap: tokens.spacing.s, children: [
-                                Text(TextContent::Key("smoke.taps".into())),
-                                Text(state.taps.to_string())
-                                    .size(tokens.typography.font_size_xl)
-                                    .color(tokens.colors.primary),
-                            ]),
-                            Button(
-                                child: Text(TextContent::Key("smoke.tap".into())),
-                                key: "increment",
-                                on_press: reduce { state.taps += 1; },
-                            )
-                            .semantics_identifier("mobile-smoke.increment"),
-                            FormControl(
-                                label: Some(cx.tr("smoke.label")),
-                                child: TextInput(
-                                    id: Some(WidgetId::explicit("mobile-smoke.label")),
-                                    semantics_identifier: "mobile-smoke.label".to_string(),
-                                    bind: state.label,
-                                ),
+            .semantic_label(
+                cx.view
+                    .env()
+                    .i18n
+                    .get(&cx.view.env().locale, "smoke.logo")
+                    .unwrap_or("Fission"),
+            );
+    } => SafeArea(
+        child: Scroll(
+            child: Container(
+                Column(
+                    gap: tokens.spacing.l,
+                    children: [
+                        Container(
+                            Column(
+                                gap: tokens.spacing.m,
+                                children: [
+                                    Text(TextContent::Key("smoke.title".into()))
+                                        .size(tokens.typography.font_size_xl)
+                                        .color(tokens.colors.text_primary),
+                                    Text(TextContent::Key("smoke.description".into()))
+                                        .size(tokens.typography.body_large_size)
+                                        .color(tokens.colors.text_secondary),
+                                    if state.startup == Startup::Ready {
+                                        Column(
+                                            gap: tokens.spacing.m,
+                                            children: [
+                                                Text(TextContent::Key("smoke.image".into()))
+                                                    .size(tokens.typography.font_size_base)
+                                                    .color(tokens.colors.text_secondary)
+                                                    .semantics_identifier(
+                                                        "mobile-smoke.startup.ready"
+                                                    ),
+                                                Container(logo)
+                                                    .width_length(Length::percent(100.0))
+                                                    .height_length(
+                                                        Length::points(IMAGE_PROBE_HEIGHT)
+                                                    )
+                                                    .padding_lengths(
+                                                        Length::all(Length::points(tokens.spacing.m))
+                                                    )
+                                                    .bg(tokens.colors.surface)
+                                                    .border(tokens.colors.primary, 1.0)
+                                                    .border_radius(tokens.radii.xl),
+                                            ],
+                                        )
+                                    } else if state.startup == Startup::Failed {
+                                        Text(TextContent::Key("smoke.failed".into()))
+                                            .color(tokens.colors.error)
+                                    } else {
+                                        Text(TextContent::Key("smoke.loading".into()))
+                                    },
+                                    Row(
+                                        gap: tokens.spacing.s,
+                                        children: [
+                                            Text(TextContent::Key("smoke.taps".into())),
+                                            Text(state.taps.to_string())
+                                                .size(tokens.typography.font_size_xl)
+                                                .color(tokens.colors.primary),
+                                        ],
+                                    ),
+                                    Button(
+                                        child: Text(TextContent::Key("smoke.tap".into())),
+                                        key: "increment",
+                                        on_press: reduce { state.taps += 1; },
+                                    )
+                                        .semantics_identifier("mobile-smoke.increment"),
+                                    FormControl(
+                                        label: Some(cx.tr("smoke.label")),
+                                        child: TextInput(
+                                            id: Some(WidgetId::explicit("mobile-smoke.label")),
+                                            semantics_identifier: "mobile-smoke.label".to_string(),
+                                            bind: state.label,
+                                        ),
+                                    ),
+                                ],
                             ),
-                        ],
-                    ),
-                )
-                .width_length(Length::clamp(
-                    Length::points(CONTENT_MIN_WIDTH),
-                    Length::percent(100.0),
-                    Length::points(CONTENT_MAX_WIDTH),
-                )),
-                DocumentProbe(),
-            ],
+                        )
+                            .width_length(Length::clamp(
+                                Length::points(CONTENT_MIN_WIDTH),
+                                Length::percent(100.0),
+                                Length::points(CONTENT_MAX_WIDTH),
+                            )),
+                        DocumentProbe(),
+                    ],
+                ),
+            )
+                .padding_lengths(Length::all(Length::points(tokens.spacing.l)))
+                .bg(tokens.colors.background),
         ),
     )
-    .padding_lengths(Length::all(Length::points(tokens.spacing.l)))
-    .bg(tokens.colors.background)))
 }
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn mobile_app() -> MobileApp<SmokeState, MobileSmokeApp> {

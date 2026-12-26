@@ -10,27 +10,29 @@ use crate::ui::*;
 use fission::prelude::*;
 
 fission_component! {
-    pub(super) CompositionWorkbench<AnimationGalleryState> { path: String }
+    pub(super) CompositionWorkbench<AnimationGalleryState> {
+        path: String,
+    }
+
     view(workbench, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Column(
-                gap: tokens.spacing.s,
-                children: [
-                    ComposerControls(),
-                    ExpressionPanel(composition_expression(state)),
-                    CompositionSummaryGrid(),
-                    PageNote(
-                        "Composition behaviour".to_string(),
-                        "Add atoms in any order and repeat atoms as often as needed. Different tracks are retained. If two atoms write the same stable slot/property/phase, the later atom wins.".to_string(),
-                    ),
-                    CompositionPreview(),
-                    CodeBlock(composition_source(state, &workbench.path)),
-                    PlaybackControls(),
-                ],
-            ),
-        )
+    } => Container(
+        Column(
+            gap: tokens.spacing.s,
+            children: [
+                ComposerControls(),
+                ExpressionPanel(composition_expression(state)),
+                CompositionSummaryGrid(),
+                PageNote(
+                    "Composition behaviour".to_string(),
+                    "Add atoms in any order and repeat atoms as often as needed. Different tracks are retained. If two atoms write the same stable slot/property/phase, the later atom wins.".to_string(),
+                ),
+                CompositionPreview(),
+                CodeBlock(composition_source(state, &workbench.path)),
+                PlaybackControls(),
+            ],
+        ),
+    )
         .padding_all(tokens.spacing.m)
         .border(style::border(), 1.0)
         .border_radius(tokens.radii.xl)

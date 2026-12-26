@@ -14,15 +14,15 @@ fission_component! {
     TitledCard<()> {
         title_key: &'static str,
         child: Widget,
-    } |card, _state, cx| {
+    }
+
+    |card, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Card(
+    } => Card(
         child: VStack(
             spacing: tokens.spacing.s,
             children: [
-                Text(TextContent::Key(card.title_key.into()))
-                    .size(tokens.typography.font_size_lg),
+                Text(TextContent::Key(card.title_key.into())).size(tokens.typography.font_size_lg),
                 card.child.clone(),
             ],
         ),
@@ -30,10 +30,10 @@ fission_component! {
 }
 
 fission_component! {
-    pub(super) SyncStatusCard<()> |_card, _state, cx| {
+    pub(super) SyncStatusCard<()>
+    |_card, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Card(
+    } => Card(
         child: Row(
             gap: tokens.spacing.s,
             children: [
@@ -83,47 +83,44 @@ const QUICK_ACTIONS: [(&str, &str, &str); 3] = [
 ];
 
 fission_component! {
-    pub(super) QuickActionsCard<InboxState> { density: SidebarDensity } |card, _state, cx| =>
-    TitledCard(
+    pub(super) QuickActionsCard<InboxState> {
+        density: SidebarDensity,
+    }
+
+    |card, _state, cx| => TitledCard(
         "quick.actions",
         Menu(
-            items: QUICK_ACTIONS.iter().map(|(label, toast, identifier)| MenuItem {
-                label: cx.tr(label),
-                icon: None,
-                on_select: Some(cx.bind(ShowToast(cx.tr(toast)), reduce_with!(show_toast))),
-                semantics_identifier: Some((*identifier).into()),
-            }).collect::<Vec<_>>(),
+            items: QUICK_ACTIONS
+                .iter()
+                .map(|(label, toast, identifier)| MenuItem {
+                    label: cx.tr(label),
+                    icon: None,
+                    on_select: Some(cx.bind(ShowToast(cx.tr(toast)), reduce_with!(show_toast))),
+                    semantics_identifier: Some((*identifier).into()),
+                })
+                .collect::<Vec<_>>(),
             max_height: Some(card.density.menu_max_height()),
         ),
     )
 }
 
 fission_component! {
-    pub(super) MeetCard<InboxState> |_card, state, cx| {
+    pub(super) MeetCard<InboxState>
+    |_card, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    TitledCard(
+    } => TitledCard(
         "quick.meet",
         VStack(
             spacing: tokens.spacing.s,
             children: [
-                MeetToggle(
-                    "quick.camera",
-                    state.meet_camera_on,
-                    MeetSetting::Camera,
-                ),
-                MeetToggle(
-                    "quick.microphone",
-                    state.meet_mic_on,
-                    MeetSetting::Microphone,
-                ),
+                MeetToggle("quick.camera", state.meet_camera_on, MeetSetting::Camera,),
+                MeetToggle("quick.microphone", state.meet_mic_on, MeetSetting::Microphone,),
                 Button(
                     variant: ButtonVariant::Filled,
                     child: HStack(
                         spacing: tokens.spacing.s,
                         children: [
-                            Icon::svg(material::av::video_call::regular())
-                                .size(tokens.typography.font_size_lg),
+                            Icon::svg(material::av::video_call::regular()).size(tokens.typography.font_size_lg),
                             Text(TextContent::Key("quick.start_meeting".into())),
                         ],
                     ),
@@ -132,7 +129,7 @@ fission_component! {
                         reduce_with!(show_toast),
                     ),
                 )
-                .semantics_identifier("inbox.meet.start"),
+                    .semantics_identifier("inbox.meet.start"),
             ],
         ),
     )
@@ -143,14 +140,14 @@ fission_component! {
         label_key: &'static str,
         checked: bool,
         setting: MeetSetting,
-    } |toggle, _state, cx| {
+    }
+
+    |toggle, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    HStack(
+    } => HStack(
         spacing: tokens.spacing.s,
         children: [
-            Text(TextContent::Key(toggle.label_key.into()))
-                .size(tokens.typography.font_size_base),
+            Text(TextContent::Key(toggle.label_key.into())).size(tokens.typography.font_size_base),
             Spacer(flex_grow: 1.0),
             Switch(
                 checked: toggle.checked,
@@ -164,15 +161,20 @@ fission_component! {
 }
 
 fission_component! {
-    pub(super) MailboxStatsCard<InboxState> { density: SidebarDensity } |card, state, cx| {
+    pub(super) MailboxStatsCard<InboxState> {
+        density: SidebarDensity,
+    }
+
+    |card, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-        let unread = state.emails.iter()
+        let unread = state
+            .emails
+            .iter()
             .filter(|email| email.folders.contains(&Folder::Inbox) && !email.is_read)
             .count();
         let starred = state.emails.iter().filter(|email| email.is_flagged).count();
         let compact = card.density.is_compact();
-    } =>
-    TitledCard(
+    } => TitledCard(
         "quick.mailbox_stats",
         VStack(
             spacing: tokens.spacing.s,
@@ -180,15 +182,16 @@ fission_component! {
                 HStack(
                     spacing: tokens.spacing.m,
                     children: [
-                        CircularProgress(
-                            value: Some(0.65),
-                            size: card.density.progress_size(),
-                        ),
+                        CircularProgress(value: Some(0.65), size: card.density.progress_size(),),
                         MailboxStat(String::from("65%"), "quick.unread", None),
                     ],
                 ),
                 HStack(
-                    spacing: if compact { tokens.spacing.m } else { tokens.spacing.l },
+                    spacing: if compact {
+                        tokens.spacing.m
+                    } else {
+                        tokens.spacing.l
+                    },
                     children: [
                         MailboxStat(
                             unread.to_string(),
@@ -212,10 +215,11 @@ fission_component! {
         value: String,
         label_key: &'static str,
         detail_key: Option<&'static str>,
-    } |stat, _state, cx| {
+    }
+
+    |stat, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    VStack(
+    } => VStack(
         spacing: tokens.spacing.xs / 2.0,
         children: [
             Text(stat.value.clone()).size(tokens.typography.font_size_lg),
@@ -232,8 +236,8 @@ fission_component! {
 }
 
 fission_component! {
-    pub(super) SetupCard<()> |_card, _state, cx| =>
-    TitledCard(
+    pub(super) SetupCard<()>
+    |_card, _state, cx| => TitledCard(
         "quick.setup",
         Stepper(
             steps: vec![

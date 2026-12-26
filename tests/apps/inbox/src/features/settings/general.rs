@@ -23,8 +23,9 @@ const INBOX_TYPES: [(&str, &str, &str); 2] = [
 ];
 
 fission_component! {
-/// Language and inbox type.
-    pub(super) GeneralSettings<InboxState> |_settings, state, cx| {
+    /// Language and inbox type.
+    pub(super) GeneralSettings<InboxState>
+    |_settings, state, cx| {
         let locale_actions: Vec<ActionEnvelope> = LOCALES
             .iter()
             .map(|(code, _)| cx.bind(SetLocale(Locale::from(*code)), reduce_with!(set_locale)))
@@ -37,48 +38,46 @@ fission_component! {
             .iter()
             .find(|(value, ..)| state.inbox_type == *value)
             .unwrap_or(&INBOX_TYPES[0]);
-
-    } =>
-        VStack(
-            spacing: cx.view.env().theme.tokens.spacing.m,
-            children: [
-                SectionHeading("settings.general"),
-                SegmentedControl(
-                    options: LOCALES.iter().map(|(_, key)| cx.tr(key)).collect::<Vec<_>>(),
-                    selected_index: selected_locale,
-                    on_change: Arc::new(move |index: usize| locale_actions[index].clone())
-                        as Arc<dyn Fn(usize) -> ActionEnvelope + Send + Sync>,
+    } => VStack(
+        spacing: cx.view.env().theme.tokens.spacing.m,
+        children: [
+            SectionHeading("settings.general"),
+            SegmentedControl(
+                options: LOCALES
+                    .iter()
+                    .map(|(_, key)| cx.tr(key))
+                    .collect::<Vec<_>>(),
+                selected_index: selected_locale,
+                on_change: Arc::new(move |index: usize| locale_actions[index].clone())
+                    as Arc<dyn Fn(usize) -> ActionEnvelope + Send + Sync>,
+            ),
+            FormControl(
+                label: Some(cx.tr("settings.inbox_type.label")),
+                helper: Some(cx.tr("settings.inbox_type.helper")),
+                child: Select(
+                    id: WidgetId::explicit("inbox_type_select"),
+                    selected_label: Some(cx.tr(selected_inbox_type.1)),
+                    placeholder: cx.tr("settings.inbox_type.placeholder"),
+                    is_open: state.show_inbox_type_select,
+                    on_toggle: |_settings, state, _cx| {
+                        state.show_inbox_type_select = !state.show_inbox_type_select;
+                        if state.show_inbox_type_select {
+                            state.show_theme_select = false;
+                            state.show_density_select = false;
+                        }
+                    },
+                    items: INBOX_TYPES
+                        .iter()
+                        .map(|(value, key, identifier)| SelectItem {
+                            label: cx.tr(key),
+                            icon: None,
+                            on_select: cx.bind(SetInboxType((*value).into()), reduce_with!(set_inbox_type)),
+                            semantics_identifier: Some((*identifier).into()),
+                            form_value: None,
+                        })
+                        .collect::<Vec<_>>(),
                 ),
-                FormControl(
-                    label: Some(cx.tr("settings.inbox_type.label")),
-                    helper: Some(cx.tr("settings.inbox_type.helper")),
-                    child: Select(
-                        id: WidgetId::explicit("inbox_type_select"),
-                        selected_label: Some(cx.tr(selected_inbox_type.1)),
-                        placeholder: cx.tr("settings.inbox_type.placeholder"),
-                        is_open: state.show_inbox_type_select,
-                        on_toggle: |_settings, state, _cx| {
-                            state.show_inbox_type_select = !state.show_inbox_type_select;
-                            if state.show_inbox_type_select {
-                                state.show_theme_select = false;
-                                state.show_density_select = false;
-                            }
-                        },
-                        items: INBOX_TYPES
-                            .iter()
-                            .map(|(value, key, identifier)| SelectItem {
-                                label: cx.tr(key),
-                                icon: None,
-                                on_select: cx.bind(
-                                    SetInboxType((*value).into()),
-                                    reduce_with!(set_inbox_type),
-                                ),
-                                semantics_identifier: Some((*identifier).into()),
-                                form_value: None,
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
-                ),
-            ],
-        )
+            ),
+        ],
+    )
 }

@@ -10,9 +10,8 @@ fission_component! {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
         let card = &data::cards()[0];
-
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.m,
             children: [
                 Text::new("Featured card")
@@ -35,7 +34,8 @@ fission_component! {
                     .weight(typography.font_weight_bold)
                     .color(tokens.colors.info.with_alpha(235)),
             ],
-        ))
+        ),
+    )
         .width_length(Length::min(vec![
             Length::percent(100.0),
             Length::points(HERO_SPOTLIGHT_WIDTH),

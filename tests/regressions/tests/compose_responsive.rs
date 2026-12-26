@@ -3,21 +3,24 @@ use fission_test::TestHarness;
 
 fission_component! {
     ResponsiveBranch<()> {
-        props { label: &'static str }
-        state { count: i32 = 0 }
+        props {
+            label: &'static str,
+        }
+
+        state {
+            count: i32 = 0,
+        }
     }
-    view(branch, _state, _cx) =>
-        Text(format!("{}: {}", branch.label, branch.count))
+
+    view(branch, _state, _cx) => Text(format!("{}: {}", branch.label, branch.count))
 }
 
 fission_component! {
     ResponsiveCounter<()>
-    view(_counter, _state, _cx) =>
-        Responsive::new_with_id(
-            WidgetId::explicit("counter.responsive"),
-            || ResponsiveBranch::new("compact"),
-        )
-        .case_min_width_with(720.0, || ResponsiveBranch::new("wide"))
+    view(_counter, _state, _cx) => Responsive::new_with_id(WidgetId::explicit("counter.responsive"), || {
+        ResponsiveBranch::new("compact")
+    })
+    .case_min_width_with(720.0, || ResponsiveBranch::new("wide"))
 }
 
 #[test]

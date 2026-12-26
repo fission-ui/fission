@@ -8,7 +8,11 @@ use fission::core::op::Color;
 use fission::prelude::*;
 
 fission_component! {
-    pub(super) StatisticalChart<GalleryState> { chart: usize, scale: f32 }
+    pub(super) StatisticalChart<GalleryState> {
+        chart: usize,
+        scale: f32,
+    }
+
     view(selection, _state, _cx) {} => (|| -> Widget {
         let chart = selection.chart;
         let s = selection.scale;
@@ -108,7 +112,8 @@ fission_component! {
                 .into(),
             4 => Chart::new()
                 .title("Statistical: Funnel")
-                .series(vec![FunnelSeries::new("Accounts").data(crate::data::onboarding_stages(s))
+                .series(vec![FunnelSeries::new("Accounts")
+                    .data(crate::data::onboarding_stages(s))
                     .into()])
                 .in_gallery()
                 .into(),

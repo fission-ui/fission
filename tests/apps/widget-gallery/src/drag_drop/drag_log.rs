@@ -10,8 +10,8 @@ fission_component! {
     pub(super) DragLog<GalleryState> {}
     view(_log, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(VStack(
+    } => Container(
+        VStack(
             spacing: tokens.spacing.xs,
             children: [
                 Text("Interaction log")
@@ -34,7 +34,8 @@ fission_component! {
                     ],
                 ),
             ],
-        ))
+        ),
+    )
         .width_length(Length::clamp(
             Length::points(DROP_PANEL_MIN_WIDTH),
             Length::percent(100.0),

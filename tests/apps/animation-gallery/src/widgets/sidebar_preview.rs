@@ -21,17 +21,15 @@ fission_component! {
         } else {
             0.0
         };
-
-    } =>
-        PreviewShell(
-            Row(
-                gap: cx.view.env().theme.tokens.spacing.s,
-                children: [
-                    SidebarRail(width_progress),
-                    Text("Sidebar uses Drawer-style native motion.")
-                        .size(cx.view.env().theme.tokens.typography.font_size_sm)
-                        .color(style::text_muted()),
-                ],
-            ),
-        )
+    } => PreviewShell(
+        Row(
+            gap: cx.view.env().theme.tokens.spacing.s,
+            children: [
+                SidebarRail(width_progress),
+                Text("Sidebar uses Drawer-style native motion.")
+                    .size(cx.view.env().theme.tokens.typography.font_size_sm)
+                    .color(style::text_muted()),
+            ],
+        ),
+    )
 }

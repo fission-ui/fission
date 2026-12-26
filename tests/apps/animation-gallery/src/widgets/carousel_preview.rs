@@ -16,25 +16,24 @@ fission_component! {
             state.scrub_ms as f32 / 300.0
         };
         let offset = carousel_offset(state);
-    } =>
-        PreviewShell(
-            Row(
-                gap: cx.view.env().theme.tokens.spacing.s,
-                children: [
-                    CarouselTile("One".to_string(), style::primary()),
-                    Motion(
-                        id: WidgetId::explicit("gallery.carousel.slide"),
-                        tracks: vec![MotionTrack::composite(
-                            MotionPropertyId::TranslateX,
-                            MotionStartValue::Explicit(px(offset)),
-                            px(offset * (1.0 - progress)),
-                        )],
-                        child: CarouselTile("Two".to_string(), style::success()),
-                    ),
-                    CarouselTile("Three".to_string(), style::secondary()),
-                ],
-            ),
-        )
+    } => PreviewShell(
+        Row(
+            gap: cx.view.env().theme.tokens.spacing.s,
+            children: [
+                CarouselTile("One".to_string(), style::primary()),
+                Motion(
+                    id: WidgetId::explicit("gallery.carousel.slide"),
+                    tracks: vec![MotionTrack::composite(
+                        MotionPropertyId::TranslateX,
+                        MotionStartValue::Explicit(px(offset)),
+                        px(offset * (1.0 - progress)),
+                    )],
+                    child: CarouselTile("Two".to_string(), style::success()),
+                ),
+                CarouselTile("Three".to_string(), style::secondary()),
+            ],
+        ),
+    )
 }
 
 fn carousel_offset(state: &AnimationGalleryState) -> f32 {

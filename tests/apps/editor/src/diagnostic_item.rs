@@ -7,7 +7,9 @@ fission_component! {
     pub(crate) DiagnosticItem<EditorState> {
         path: String,
         diagnostic: Diagnostic,
-    } |item, _state, cx| {
+    }
+
+    |item, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
         let (icon, color) = match item.diagnostic.severity {
@@ -21,33 +23,31 @@ fission_component! {
             "{} {}:{}:{}",
             icon, filename, item.diagnostic.line, item.diagnostic.col
         );
-    } =>
-        Button(
-            variant: ButtonVariant::Ghost,
-            content_align: ButtonContentAlign::Start,
-            child: VStack(
-                    spacing: tokens.spacing.xs,
-                    children: [
-                        Text(label)
-                            .size(tokens.typography.font_size_sm)
-                            .color(color),
-                        Text(
-                            item.diagnostic
-                                .message
-                                .chars()
-                                .take(DIAGNOSTIC_MESSAGE_PREVIEW_CHARS)
-                                .collect::<String>(),
-                        )
-                        .size(tokens.typography.font_size_xs)
-                        .color(palette.panel_text),
-                    ],
-            ),
-            on_press: cx.bind(OpenFile(item.path.clone()), reduce_with!(on_open_file)),
-            padding: [
-                tokens.spacing.xs,
-                tokens.spacing.xs,
-                tokens.spacing.none,
-                tokens.spacing.none,
+    } => Button(
+        variant: ButtonVariant::Ghost,
+        content_align: ButtonContentAlign::Start,
+        child: VStack(
+            spacing: tokens.spacing.xs,
+            children: [
+                Text(label).size(tokens.typography.font_size_sm).color(color),
+                Text(
+                    item
+                        .diagnostic
+                        .message
+                        .chars()
+                        .take(DIAGNOSTIC_MESSAGE_PREVIEW_CHARS)
+                        .collect::<String>(),
+                )
+                    .size(tokens.typography.font_size_xs)
+                    .color(palette.panel_text),
             ],
-        )
+        ),
+        on_press: cx.bind(OpenFile(item.path.clone()), reduce_with!(on_open_file)),
+        padding: [
+            tokens.spacing.xs,
+            tokens.spacing.xs,
+            tokens.spacing.none,
+            tokens.spacing.none,
+        ],
+    )
 }

@@ -28,15 +28,17 @@ fission_component! {
     pub Calculator<Quote>
     view(_calculator, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } => Center(Column(
-        gap: tokens.spacing.m,
-        align_items: ir_op::AlignItems::Center,
-        children: [
-            Text(cx.view.tr("quote.title")).size(tokens.typography.heading2_size),
-            Text(cx.view.tr("quote.base")),
-            Text(format!("{}: {}", cx.view.tr("quote.pages"), state.pages)),
-            Text(format!("{}: {}", cx.view.tr("quote.screens"), state.screens)),
-            Text(pounds(state.total())).size(tokens.typography.heading1_size),
-        ],
-    ))
+    } => Center(
+        Column(
+            gap: tokens.spacing.m,
+            align_items: ir_op::AlignItems::Center,
+            children: [
+                Text(cx.view.tr("quote.title")).size(tokens.typography.heading2_size),
+                Text(cx.view.tr("quote.base")),
+                Text(format!("{}: {}", cx.view.tr("quote.pages"), state.pages)),
+                Text(format!("{}: {}", cx.view.tr("quote.screens"), state.screens)),
+                Text(pounds(state.total())).size(tokens.typography.heading1_size),
+            ],
+        ),
+    )
 }

@@ -126,15 +126,18 @@ fn files_dropped(state: &mut GalleryState, ctx: &mut ReducerContext<GalleryState
 }
 
 fission_component! {
-    Caption<()> { text: String } |caption, _state, cx| {} =>
-    Text(caption.text.clone())
+    Caption<()> {
+        text: String,
+    }
+
+    |caption, _state, cx| {} => Text(caption.text.clone())
         .color(cx.view.env().theme.tokens.colors.text_secondary)
         .wrap(true)
 }
 
 fission_component! {
-    FieldInput<GalleryState> |_input, state, cx| {} =>
-    TextInput(
+    FieldInput<GalleryState>
+    |_input, state, cx| {} => TextInput(
         id: Some(WidgetId::explicit("gallery.field.input")),
         semantics_identifier: Some("gallery.field.input".into()),
         value: state.field_email.clone(),
@@ -148,7 +151,8 @@ pub(crate) fn field() -> Vec<Widget> {
 }
 
 fission_component! {
-    FieldDemo<GalleryState> |_demo, state, cx| {
+    FieldDemo<GalleryState>
+    |_demo, state, cx| {
         let email = state.field_email.trim();
         let invalid = !email.is_empty() && !email.contains('@');
         let mut layout = FormControlLayout::new(
@@ -161,11 +165,12 @@ fission_component! {
         if invalid {
             layout = layout.error(FormError::new("Enter an email address with an @."));
         }
-    } => Container(layout).width_length(Length::clamp(
-        Length::points(0.0),
-        Length::percent(100.0),
-        Length::points(FIELD_WIDTH),
-    ))
+    } => Container(layout)
+        .width_length(Length::clamp(
+            Length::points(0.0),
+            Length::percent(100.0),
+            Length::points(FIELD_WIDTH),
+        ))
 }
 
 pub(crate) fn radio() -> Vec<Widget> {
@@ -173,23 +178,31 @@ pub(crate) fn radio() -> Vec<Widget> {
 }
 
 fission_component! {
-    RadioDemo<GalleryState> |_demo, state, cx| {
+    RadioDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
-    } => HStack(spacing: None, children: [
-        VStack(spacing: tokens.spacing.s, children: [
-            for (index, (slug, label)) in DELIVERY_OPTIONS.iter().enumerate() {
-                Radio(
-                    checked: state.radio_selected == index,
-                    on_select: with_reducer!(cx.build, SelectRadio(index), select_radio),
-                    label: (*label).to_string(),
-                    key: *slug,
-                ).semantics_identifier(format!("gallery.radio.{slug}"))
-            }
-            Radio(label: "Drone delivery (coming soon)".to_string())
-                .disabled(true)
-                .semantics_identifier("gallery.radio.drone"),
-        ]),
-    ])
+    } => HStack(
+        spacing: None,
+        children: [
+            VStack(
+                spacing: tokens.spacing.s,
+                children: [
+                    for (index, (slug, label)) in DELIVERY_OPTIONS.iter().enumerate() {
+                        Radio(
+                            checked: state.radio_selected == index,
+                            on_select: with_reducer!(cx.build, SelectRadio(index), select_radio),
+                            label: (*label).to_string(),
+                            key: *slug,
+                        )
+                            .semantics_identifier(format!("gallery.radio.{slug}"))
+                    }
+                    Radio(label: "Drone delivery (coming soon)".to_string())
+                        .disabled(true)
+                        .semantics_identifier("gallery.radio.drone"),
+                ],
+            ),
+        ],
+    )
 }
 
 pub(crate) fn range_slider() -> Vec<Widget> {
@@ -197,10 +210,13 @@ pub(crate) fn range_slider() -> Vec<Widget> {
 }
 
 fission_component! {
-    RangeSliderDemo<GalleryState> |_demo, state, cx| {
+    RangeSliderDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let (start, end) = state.price_range;
-    } => HStack(spacing: tokens.spacing.m, children: [
+    } => HStack(
+        spacing: tokens.spacing.m,
+        children: [
             Container(
                 RangeSlider(
                     id: Some(WidgetId::explicit("gallery.range_slider")),
@@ -210,16 +226,17 @@ fission_component! {
                     max: PRICE_MAX,
                     on_change: with_reducer!(cx.build, SetPriceRange, set_price_range),
                 )
-                .step(PRICE_STEP)
-                .semantics_identifier("gallery.range_slider"),
+                    .step(PRICE_STEP)
+                    .semantics_identifier("gallery.range_slider"),
             )
-            .width_length(Length::clamp(
-                Length::points(0.0),
-                Length::percent(100.0),
-                Length::points(RANGE_SLIDER_WIDTH),
-            )),
+                .width_length(Length::clamp(
+                    Length::points(0.0),
+                    Length::percent(100.0),
+                    Length::points(RANGE_SLIDER_WIDTH),
+                )),
             Text(format!("${start:.0} to ${end:.0}")).color(tokens.colors.text_secondary),
-        ])
+        ],
+    )
 }
 
 pub(crate) fn editable() -> Vec<Widget> {
@@ -227,42 +244,57 @@ pub(crate) fn editable() -> Vec<Widget> {
 }
 
 fission_component! {
-    EditableDemo<GalleryState> |_demo, state, cx| {
+    EditableDemo<GalleryState>
+    |_demo, state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let save = with_reducer!(cx.build, SaveEditable, save_editable);
         let cancel = with_reducer!(cx.build, CancelEditable, cancel_editable);
-        let value = if state.editable_editing { state.editable_draft.clone() } else { state.editable_value.clone() };
-    } => Column(children: [
-        HStack(spacing: tokens.spacing.s, children: [
-            Container(Editable(
-                id: Some(WidgetId::explicit("gallery.editable")),
-                value: value,
-                placeholder: "document name",
-                is_editing: state.editable_editing,
-                on_input: with_reducer!(cx.build, UpdateEditable, update_editable),
-                on_submit: save.clone(),
-                on_edit: with_reducer!(cx.build, StartEditing, start_editing),
-                on_cancel: cancel.clone(),
-            )).width(FIELD_WIDTH),
-            if state.editable_editing {
-                Button(
-                variant: ButtonVariant::Filled,
-                size: ComponentSize::Sm,
-                child: Text("Save"),
-                on_press: save.clone(),
-                ).semantics_identifier("gallery.editable.save")
-            }
-            if state.editable_editing {
-                Button(
-                variant: ButtonVariant::Ghost,
-                size: ComponentSize::Sm,
-                child: Text("Cancel"),
-                on_press: cancel.clone(),
-                ).semantics_identifier("gallery.editable.cancel")
-            }
-        ]),
-        Caption("Press the name to rename it.".to_string()),
-    ])
+        let value = if state.editable_editing {
+            state.editable_draft.clone()
+        } else {
+            state.editable_value.clone()
+        };
+    } => Column(
+        children: [
+            HStack(
+                spacing: tokens.spacing.s,
+                children: [
+                    Container(
+                        Editable(
+                            id: Some(WidgetId::explicit("gallery.editable")),
+                            value: value,
+                            placeholder: "document name",
+                            is_editing: state.editable_editing,
+                            on_input: with_reducer!(cx.build, UpdateEditable, update_editable),
+                            on_submit: save.clone(),
+                            on_edit: with_reducer!(cx.build, StartEditing, start_editing),
+                            on_cancel: cancel.clone(),
+                        ),
+                    )
+                        .width(FIELD_WIDTH),
+                    if state.editable_editing {
+                        Button(
+                            variant: ButtonVariant::Filled,
+                            size: ComponentSize::Sm,
+                            child: Text("Save"),
+                            on_press: save.clone(),
+                        )
+                            .semantics_identifier("gallery.editable.save")
+                    }
+                    if state.editable_editing {
+                        Button(
+                            variant: ButtonVariant::Ghost,
+                            size: ComponentSize::Sm,
+                            child: Text("Cancel"),
+                            on_press: cancel.clone(),
+                        )
+                            .semantics_identifier("gallery.editable.cancel")
+                    },
+                ],
+            ),
+            Caption("Press the name to rename it.".to_string()),
+        ],
+    )
 }
 
 pub(crate) fn file_upload() -> Vec<Widget> {
@@ -270,41 +302,50 @@ pub(crate) fn file_upload() -> Vec<Widget> {
 }
 
 fission_component! {
-    FileUploadDemo<GalleryState> |_demo, state, cx| {} => Column(children: [
-        HStack(spacing: None, children: [FileUpload(
-            label: "Choose file",
-            selected_file: state.file_upload_name.clone(),
-            error_text: None,
-            on_browse: with_reducer!(cx.build, BrowseFiles, browse_files),
-            browse_semantics_identifier: Some("gallery.file_upload.browse".into()),
-        )]),
-        if let Some(error) = &state.file_upload_error {
-            Caption(error.clone())
-        }
-    ])
+    FileUploadDemo<GalleryState>
+    |_demo, state, cx| {} => Column(
+        children: [
+            HStack(
+                spacing: None,
+                children: [
+                    FileUpload(
+                        label: "Choose file",
+                        selected_file: state.file_upload_name.clone(),
+                        error_text: None,
+                        on_browse: with_reducer!(cx.build, BrowseFiles, browse_files),
+                        browse_semantics_identifier: Some("gallery.file_upload.browse".into()),
+                    ),
+                ],
+            ),
+            if let Some(error) = &state.file_upload_error {
+                Caption(error.clone())
+            },
+        ],
+    )
 }
 
 fission_component! {
-    DropPanel<()> { message: String, highlighted: bool } |panel, _state, cx| {
+    DropPanel<()> {
+        message: String,
+        highlighted: bool,
+    }
+
+    |panel, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
         let (fill, border) = if panel.highlighted {
             (tokens.colors.primary_subtle, tokens.colors.primary)
         } else {
             (tokens.colors.surface, tokens.colors.border)
         };
-    } => Container(
-        Text(panel.message.clone())
-            .color(tokens.colors.text_secondary)
-            .wrap(true)
-    )
-    .width_length(Length::percent(100.0))
-    .height(DROPZONE_HEIGHT)
-    .padding_all(tokens.spacing.m)
-    .align_child(BoxAlignment::Center)
-    .bg(fill)
-    .border(border, tokens.sizing.border_thick)
-    .border_dash(vec![DROPZONE_DASH, DROPZONE_DASH])
-    .border_radius(tokens.radii.large)
+    } => Container(Text(panel.message.clone()).color(tokens.colors.text_secondary).wrap(true))
+        .width_length(Length::percent(100.0))
+        .height(DROPZONE_HEIGHT)
+        .padding_all(tokens.spacing.m)
+        .align_child(BoxAlignment::Center)
+        .bg(fill)
+        .border(border, tokens.sizing.border_thick)
+        .border_dash(vec![DROPZONE_DASH, DROPZONE_DASH])
+        .border_radius(tokens.radii.large)
 }
 
 pub(crate) fn dropzone() -> Vec<Widget> {
@@ -312,21 +353,27 @@ pub(crate) fn dropzone() -> Vec<Widget> {
 }
 
 fission_component! {
-    DropzoneDemo<GalleryState> |_demo, state, cx| {
+    DropzoneDemo<GalleryState>
+    |_demo, state, cx| {
         let dropped = if state.dropzone_files.is_empty() {
             "Nothing dropped yet.".to_string()
         } else {
             format!("Dropped: {}", state.dropzone_files.join(", "))
         };
-    } => Column(children: [
-        Dropzone(
-            id: Some(WidgetId::explicit("gallery.dropzone.target")),
-            semantics_identifier: Some("gallery.dropzone.target".into()),
-            child: DropPanel("Drag files from your computer and drop them here.".to_string(), false),
-            active_child: DropPanel("Drop here to add the files.".to_string(), false),
-            hover_child: DropPanel("Release to add the files.".to_string(), true),
-            on_drop: with_reducer!(cx.build, FilesDropped, files_dropped),
-        ),
-        Caption(dropped),
-    ])
+    } => Column(
+        children: [
+            Dropzone(
+                id: Some(WidgetId::explicit("gallery.dropzone.target")),
+                semantics_identifier: Some("gallery.dropzone.target".into()),
+                child: DropPanel(
+                    "Drag files from your computer and drop them here.".to_string(),
+                    false,
+                ),
+                active_child: DropPanel("Drop here to add the files.".to_string(), false),
+                hover_child: DropPanel("Release to add the files.".to_string(), true),
+                on_drop: with_reducer!(cx.build, FilesDropped, files_dropped),
+            ),
+            Caption(dropped),
+        ],
+    )
 }

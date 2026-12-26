@@ -15,7 +15,10 @@ fn close_quality_menu(state: &mut GalleryState) {
 }
 
 fission_component! {
-    pub(super) QualityHeader<GalleryState> { compact: bool }
+    pub(super) QualityHeader<GalleryState> {
+        compact: bool,
+    }
+
     view(header, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let close_menu = with_reducer!(cx.build, CloseQualityMenu, close_quality_menu);
@@ -25,12 +28,11 @@ fission_component! {
         } else {
             "quality-gallery.menu.desktop"
         });
-
-    } =>
-        Column(
-            gap: 0.0_f32,
-            children: [
-                Container(Row(
+    } => Column(
+        gap: 0.0_f32,
+        children: [
+            Container(
+                Row(
                     gap: tokens.spacing.s,
                     align_items: fission::op::AlignItems::Center,
                     children: [
@@ -39,10 +41,10 @@ fission_component! {
                                 .size(14.0)
                                 .color(tokens.colors.on_primary),
                         )
-                        .size(24.0, 24.0)
-                        .align_child(BoxAlignment::Center)
-                        .bg(tokens.colors.primary)
-                        .border_radius(tokens.radii.medium),
+                            .size(24.0, 24.0)
+                            .align_child(BoxAlignment::Center)
+                            .bg(tokens.colors.primary)
+                            .border_radius(tokens.radii.medium),
                         Text("Northstar")
                             .size(tokens.typography.font_size_base)
                             .line_height(20.0)
@@ -60,14 +62,12 @@ fission_component! {
                                         .leading_icon(material::social::person::regular())
                                         .shortcut("⌘E")
                                         .on_select(close_menu.clone())
-                                        .semantics_identifier("quality-gallery.menu.edit-profile",)
+                                        .semantics_identifier("quality-gallery.menu.edit-profile")
                                         .into(),
                                     MenuActionItem::new("Change password")
-                                        .leading_icon(material::communication::vpn_key::regular(),)
+                                        .leading_icon(material::communication::vpn_key::regular())
                                         .on_select(close_menu.clone())
-                                        .semantics_identifier(
-                                            "quality-gallery.menu.change-password",
-                                        )
+                                        .semantics_identifier("quality-gallery.menu.change-password")
                                         .into(),
                                 ])
                                 .label("Account actions")
@@ -85,9 +85,10 @@ fission_component! {
                         .open(state.menu_open)
                         .on_toggle(toggle_menu),
                     ],
-                ))
+                ),
+            )
                 .height(35.0),
-                Divider::default(),
-            ],
-        )
+            Divider::default(),
+        ],
+    )
 }

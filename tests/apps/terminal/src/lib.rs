@@ -146,7 +146,9 @@ fission_component! {
                 ),
         );
         cx.build.with_resources(|resources| {
-            if state.session.is_none() { return; }
+            if state.session.is_none() {
+                return;
+            }
             resources.timer(
                 TimerResource::new(
                     ResourceKey::new("terminal-session-poll"),
@@ -157,7 +159,8 @@ fission_component! {
             );
         });
 
-        let title = state.session
+        let title = state
+            .session
             .as_ref()
             .map(|session| format_terminal_title(&session.title()))
             .filter(|title| !title.trim().is_empty())
@@ -178,60 +181,83 @@ fission_component! {
                 .padding(tokens.spacing.m, tokens.spacing.m)
                 .into()
         } else {
-            TerminalUnavailable::new(state.startup_error.clone().unwrap_or_else(|| "Starting shell…".into())).into()
+            TerminalUnavailable::new(
+                state
+                    .startup_error
+                    .clone()
+                    .unwrap_or_else(|| "Starting shell…".into()),
+            )
+            .into()
         };
         #[cfg(target_arch = "wasm32")]
         let body: Widget = TerminalUnavailable::new(
             "The terminal example requires native process access.".to_string(),
-        ).into();
-
-    } =>
-    Container(
+        )
+        .into();
+    } => Container(
         VStack(
             spacing: tokens.spacing.none,
-            children: [chrome, body],
+            children: [
+                chrome,
+                body,
+            ],
         ),
     )
-    .bg(tokens.colors.surface_sunken)
+        .bg(tokens.colors.surface_sunken)
 }
 
 fission_component! {
-    TerminalChrome<()> { title: String, cwd: String } |chrome, _state, cx| {
+    TerminalChrome<()> {
+        title: String,
+        cwd: String,
+    }
+
+    |chrome, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
     } => Container(
-        HStack(spacing: tokens.spacing.s, children: [
-            WindowDot(tokens.colors.error),
-            WindowDot(tokens.colors.warning),
-            WindowDot(tokens.colors.success),
-            Spacer(width: tokens.spacing.m),
-            VStack(spacing: tokens.spacing.xs, children: [
-                Text(chrome.title.clone())
-                    .size(tokens.typography.font_size_sm)
-                    .color(tokens.colors.text_primary),
-                Text(chrome.cwd.clone())
+        HStack(
+            spacing: tokens.spacing.s,
+            children: [
+                WindowDot(tokens.colors.error),
+                WindowDot(tokens.colors.warning),
+                WindowDot(tokens.colors.success),
+                Spacer(width: tokens.spacing.m),
+                VStack(
+                    spacing: tokens.spacing.xs,
+                    children: [
+                        Text(chrome.title.clone())
+                            .size(tokens.typography.font_size_sm)
+                            .color(tokens.colors.text_primary),
+                        Text(chrome.cwd.clone())
+                            .size(tokens.typography.font_size_xs)
+                            .color(tokens.colors.text_muted),
+                    ],
+                ),
+                Spacer(flex_grow: 1.0_f32),
+                Text("Fission Terminal")
                     .size(tokens.typography.font_size_xs)
                     .color(tokens.colors.text_muted),
-            ]),
-            Spacer(flex_grow: 1.0_f32),
-            Text("Fission Terminal")
-                .size(tokens.typography.font_size_xs)
-                .color(tokens.colors.text_muted),
-        ])
+            ],
+        ),
     )
-    .bg(tokens.colors.surface_raised)
-    .padding_all(tokens.spacing.m)
+        .bg(tokens.colors.surface_raised)
+        .padding_all(tokens.spacing.m)
 }
 
 fission_component! {
-    TerminalUnavailable<()> { message: String } |message, _state, cx| {
+    TerminalUnavailable<()> {
+        message: String,
+    }
+
+    |message, _state, cx| {
         let tokens = &cx.view.env().theme.tokens;
     } => Container(
         Text(message.message.clone())
             .size(tokens.typography.body_medium_size)
-            .color(tokens.colors.text_primary)
+            .color(tokens.colors.text_primary),
     )
-    .padding_all(tokens.spacing.l)
-    .bg(tokens.colors.surface_sunken)
+        .padding_all(tokens.spacing.l)
+        .bg(tokens.colors.surface_sunken)
 }
 
 fn format_terminal_title(title: &str) -> String {

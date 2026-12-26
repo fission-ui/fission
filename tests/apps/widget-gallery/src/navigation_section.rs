@@ -29,7 +29,9 @@ fn toggle_menu(state: &mut GalleryState) {
 pub(crate) fn tabs() -> Vec<Widget> {
     widgets![TabsDemo::new()]
 }
-fission_component! { TabsDemo<GalleryState> |_demo, state, cx| {} => Tabs(
+fission_component! {
+    TabsDemo<GalleryState>
+    |_demo, state, cx| {} => Tabs(
         active_index: state.active_tab,
         items: vec![
             TabItem {
@@ -57,7 +59,9 @@ fission_component! { TabsDemo<GalleryState> |_demo, state, cx| {} => Tabs(
 pub(crate) fn breadcrumb() -> Vec<Widget> {
     widgets![BreadcrumbDemo::new()]
 }
-fission_component! { BreadcrumbDemo<()> |_demo, _state, _cx| {} => Breadcrumb(
+fission_component! {
+    BreadcrumbDemo<()>
+    |_demo, _state, _cx| {} => Breadcrumb(
         items: vec![
             BreadcrumbItem {
                 label: "Home".into(),
@@ -78,30 +82,36 @@ fission_component! { BreadcrumbDemo<()> |_demo, _state, _cx| {} => Breadcrumb(
 pub(crate) fn segmented_control() -> Vec<Widget> {
     widgets![SegmentedDemo::new()]
 }
-fission_component! { SegmentedDemo<GalleryState> |_demo, state, cx| {
-    let segmented_change = Arc::new({
-        let action = with_reducer!(cx.build, SetSegmented(0), set_segmented);
-        move |index| action.with_action(&SetSegmented(index))
-    });
-} => HStack(
+fission_component! {
+    SegmentedDemo<GalleryState>
+    |_demo, state, cx| {
+        let segmented_change = Arc::new({
+            let action = with_reducer!(cx.build, SetSegmented(0), set_segmented);
+            move |index| action.with_action(&SetSegmented(index))
+        });
+    } => HStack(
         spacing: None,
-        children: [SegmentedControl(
-            options: vec!["Day".into(), "Week".into(), "Month".into()],
-            selected_index: state.segmented_index,
-            on_change: segmented_change,
-        )],
+        children: [
+            SegmentedControl(
+                options: vec!["Day".into(), "Week".into(), "Month".into()],
+                selected_index: state.segmented_index,
+                on_change: segmented_change,
+            ),
+        ],
     )
 }
 
 pub(crate) fn pagination() -> Vec<Widget> {
     widgets![PaginationDemo::new()]
 }
-fission_component! { PaginationDemo<GalleryState> |_demo, state, cx| {
-    let page_change = Arc::new({
-        let action = with_reducer!(cx.build, SetPage(1), set_page);
-        move |page| action.with_action(&SetPage(page))
-    });
-} => Pagination(
+fission_component! {
+    PaginationDemo<GalleryState>
+    |_demo, state, cx| {
+        let page_change = Arc::new({
+            let action = with_reducer!(cx.build, SetPage(1), set_page);
+            move |page| action.with_action(&SetPage(page))
+        });
+    } => Pagination(
         current_page: state.current_page.max(1),
         total_pages: 10_usize,
         on_change: page_change,
@@ -111,41 +121,45 @@ fission_component! { PaginationDemo<GalleryState> |_demo, state, cx| {
 pub(crate) fn link() -> Vec<Widget> {
     widgets![LinkDemo::new()]
 }
-fission_component! { LinkDemo<()> |_demo, _state, _cx| {} => HStack(
+fission_component! {
+    LinkDemo<()>
+    |_demo, _state, _cx| {} => HStack(
         spacing: None,
-        children: [Link(
-            text: "Visit documentation",
-        )],
+        children: [Link(text: "Visit documentation",)],
     )
 }
 
 pub(crate) fn menu() -> Vec<Widget> {
     widgets![MenuDemo::new()]
 }
-fission_component! { MenuDemo<GalleryState> |_demo, state, cx| {} =>
+fission_component! {
+    MenuDemo<GalleryState>
+    |_demo, state, cx| {} =>
     // The page column stretches its children; the row lets the trigger hug its label.
     HStack(
         spacing: None,
-        children: [MenuButton(
-            id: WidgetId::explicit("gallery_menu"),
-            label: "Actions",
-            items: vec![
-                MenuItem {
-                    label: "Edit".into(),
-                    icon: None,
-                    on_select: None,
-                    semantics_identifier: Some("gallery.menu.edit".into()),
-                },
-                MenuItem {
-                    label: "Delete".into(),
-                    icon: None,
-                    on_select: None,
-                    semantics_identifier: Some("gallery.menu.delete".into()),
-                },
-            ],
-            is_open: state.menu_open,
-            on_toggle: with_reducer!(cx.build, ToggleMenu, toggle_menu),
-            trigger_semantics_identifier: "gallery.menu.trigger".to_string(),
-        )],
+        children: [
+            MenuButton(
+                id: WidgetId::explicit("gallery_menu"),
+                label: "Actions",
+                items: vec![
+                    MenuItem {
+                        label: "Edit".into(),
+                        icon: None,
+                        on_select: None,
+                        semantics_identifier: Some("gallery.menu.edit".into()),
+                    },
+                    MenuItem {
+                        label: "Delete".into(),
+                        icon: None,
+                        on_select: None,
+                        semantics_identifier: Some("gallery.menu.delete".into()),
+                    },
+                ],
+                is_open: state.menu_open,
+                on_toggle: with_reducer!(cx.build, ToggleMenu, toggle_menu),
+                trigger_semantics_identifier: "gallery.menu.trigger".to_string(),
+            ),
+        ],
     )
 }

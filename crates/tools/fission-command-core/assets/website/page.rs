@@ -36,17 +36,18 @@ impl Page {
 fission_component! {
     #[derive(Clone)]
     pub SitePage<WebsiteState> {
-        props { page: Page }
+        props {
+            page: Page,
+        }
     }
 
-    view(page, _state, _cx) =>
-        Responsive::new(
-            PageLayout::new(page.page, false).id(WidgetId::explicit("page-layout-wide")),
-        )
-            .case(ResponsiveCase::max_width(
-                NARROW_WIDTH,
-                PageLayout::new(page.page, true).id(WidgetId::explicit("page-layout-narrow")),
-            ))
+    view(page, _state, _cx) => Responsive::new(
+        PageLayout::new(page.page, false).id(WidgetId::explicit("page-layout-wide")),
+    )
+    .case(ResponsiveCase::max_width(
+        NARROW_WIDTH,
+        PageLayout::new(page.page, true).id(WidgetId::explicit("page-layout-narrow")),
+    ))
 }
 
 fission_component! {
@@ -88,8 +89,7 @@ fission_component! {
         } else {
             "site-heading-1:page-title-wide"
         };
-    } =>
-    Container(
+    } => Container(
         Row(
             justify_content: JustifyContent::Center,
             children: [
@@ -120,11 +120,7 @@ fission_component! {
                                         Text::new(message(body))
                                             .size(tokens.typography.body_large_size)
                                             .wrap(true),
-                                        SiteLink::new(
-                                            link,
-                                            layout.page.href(destination),
-                                            "page-next",
-                                        ),
+                                        SiteLink::new(link, layout.page.href(destination), "page-next"),
                                         Text::new(message(note))
                                             .color(tokens.colors.text_secondary)
                                             .wrap(true),
@@ -136,16 +132,16 @@ fission_component! {
                         ],
                     ),
                 )
-                .width_length(Length::percent(100.0))
-                .max_width(CONTENT_WIDTH)
-                .padding_all(if layout.narrow {
-                    tokens.spacing.m
-                } else {
-                    tokens.spacing.xxl
-                }),
+                    .width_length(Length::percent(100.0))
+                    .max_width(CONTENT_WIDTH)
+                    .padding_all(if layout.narrow {
+                        tokens.spacing.m
+                    } else {
+                        tokens.spacing.xxl
+                    }),
             ],
         ),
     )
-    .width_length(Length::percent(100.0))
-    .bg(tokens.colors.background)
+        .width_length(Length::percent(100.0))
+        .bg(tokens.colors.background)
 }

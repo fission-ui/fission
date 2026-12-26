@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+echo "Checking Rust and Compose formatting across the repository..." >&2
+exec cargo fmt-repo --staged

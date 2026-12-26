@@ -7,15 +7,13 @@ fission_component! {
     view(_copy, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.m,
             children: [
                 Text::new("Server-rendered collector commerce")
                     .size(typography.display_sm_size)
-                    .line_height(
-                        typography.display_sm_size * typography.line_height_display
-                    )
+                    .line_height(typography.display_sm_size * typography.line_height_display)
                     .weight(typography.font_weight_bold)
                     .color(tokens.colors.text_primary),
                 Text::new("A Fission web store selling Pokemon cards with server-rendered product pages, route-local enhancement workers, and a session-backed cart.")
@@ -34,6 +32,7 @@ fission_component! {
                     ],
                 ),
             ],
-        ))
+        ),
+    )
         .flex_grow(1.0)
 }

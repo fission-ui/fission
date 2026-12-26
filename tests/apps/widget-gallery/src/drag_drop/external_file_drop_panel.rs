@@ -7,14 +7,23 @@ const EXTERNAL_PANEL_MAX_WIDTH: f32 = 280.0;
 const EXTERNAL_PANEL_MIN_HEIGHT: f32 = 86.0;
 
 fission_component! {
-    pub(super) ExternalFileDropPanel<GalleryState> { hovered: bool }
+    pub(super) ExternalFileDropPanel<GalleryState> {
+        hovered: bool,
+    }
+
     view(panel, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(VStack(
+    } => Container(
+        VStack(
             spacing: tokens.spacing.xs,
             children: [
-                Text(if panel.hovered { "Release to import" } else { "External files" })
+                Text(
+                    if panel.hovered {
+                        "Release to import"
+                    } else {
+                        "External files"
+                    },
+                )
                     .size(tokens.typography.body_large_size)
                     .weight(tokens.typography.font_weight_bold)
                     .color(tokens.colors.text_primary),
@@ -29,7 +38,8 @@ fission_component! {
                         .color(tokens.colors.text_primary)
                 },
             ],
-        ))
+        ),
+    )
         .width_length(Length::clamp(
             Length::points(DROP_PANEL_MIN_WIDTH),
             Length::percent(100.0),

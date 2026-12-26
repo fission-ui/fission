@@ -31,12 +31,21 @@ By participating you agree to uphold its terms.
    ```
    If you already cloned without them, fetch them with
    `git submodule update --init --recursive`.
-3. **Create a branch** for your work:
+3. **Enable the shared formatting hook** once per clone. Git checks the hook
+   files out but doesn't enable them automatically.
+   ```bash
+   rustup component add rustfmt
+   git config --local core.hooksPath .githooks
+   ```
+   If you already use custom hooks, keep your hooks path and call
+   `.githooks/pre-commit` from your existing pre-commit hook instead. Propagate
+   its exit status so formatting errors stop the commit.
+4. **Create a branch** for your work:
    ```bash
    git checkout -b my-feature
    ```
-4. Make your changes, commit, and push to your fork.
-5. Open a **Pull Request** against the `main` branch.
+5. Make your changes, commit, and push to your fork.
+6. Open a **Pull Request** against the `main` branch.
 
 ## Development Setup
 
@@ -70,10 +79,21 @@ cargo run -p inbox
 
 ## Code Style
 
-- **Format** all code with `rustfmt` before committing:
+- **Format** from the repository root before committing:
   ```bash
-  cargo fmt --all
+  cargo fmt-repo
+  cargo fmt-repo --check
   ```
+  This builds only the in-tree formatter and its dependencies. It runs the
+  same Rust and Compose formatting as `fission fmt` on every tracked `.rs`
+  file, including templates and lessons outside Cargo's module graph. Stage
+  new files first so Git knows about them.
+
+  Every commit runs the whole check, even for documentation-only changes.
+  If formatting changes a file, review `git diff`, stage the formatting and
+  retry. Nothing is staged for you. When Rust files or formatter settings
+  have unstaged edits, the hook checks the staged versions without touching
+  the working files. GitHub Actions also checks pushes and pull requests.
 - **Lint** with `clippy`:
   ```bash
   cargo clippy --workspace --all-targets -- -D warnings
@@ -131,7 +151,7 @@ shell crates.
    ```
 2. Run the full check suite:
    ```bash
-   cargo fmt --all -- --check
+   cargo fmt-repo --check
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
    ```

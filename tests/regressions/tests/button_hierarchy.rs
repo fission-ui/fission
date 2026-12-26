@@ -13,14 +13,26 @@ const HEIGHT: f32 = 400.0;
 
 fission_component! {
     TwoButtons<()> {
-        state { value: i32 = 0 }
+        state {
+            value: i32 = 0,
+        }
     }
-    view(pair, _state, _cx) =>
-        Row(children: [
-            Button(child: Text("Decrement"), variant: ButtonVariant::Outline,
-                key: "decrement", on_press: reduce { pair.value -= 1; }),
-            Button(child: Text("Increment"), key: "increment", on_press: reduce { pair.value += 1; }),
-        ])
+
+    view(pair, _state, _cx) => Row(
+        children: [
+            Button(
+                child: Text("Decrement"),
+                variant: ButtonVariant::Outline,
+                key: "decrement",
+                on_press: reduce { pair.value -= 1; },
+            ),
+            Button(
+                child: Text("Increment"),
+                key: "increment",
+                on_press: reduce { pair.value += 1; },
+            ),
+        ],
+    )
 }
 
 fn pump() -> TestHarness<()> {

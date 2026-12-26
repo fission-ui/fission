@@ -18,9 +18,11 @@ fission_component! {
     pub(super) LaneDropzonePanel<GalleryState> {
         title: String,
         items: Vec<String>,
+
         state: LanePanelState,
         instance: &'static str,
     }
+
     view(panel, state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let hovered = matches!(panel.state, LanePanelState::Hovered);
@@ -41,9 +43,8 @@ fission_component! {
                 tokens.colors.primary.with_alpha(36),
             ),
         };
-
-    } =>
-        Container(VStack(
+    } => Container(
+        VStack(
             spacing: tokens.spacing.s,
             children: [
                 HStack(
@@ -56,14 +57,21 @@ fission_component! {
                         Tag(label: panel.items.len().to_string(), selected: false),
                     ],
                 ),
-                Text(if hovered { "Release to drop here" } else { "Drag cards into this lane" })
+                Text(
+                    if hovered {
+                        "Release to drop here"
+                    } else {
+                        "Drag cards into this lane"
+                    },
+                )
                     .size(tokens.typography.body_medium_size)
                     .color(tokens.colors.text_secondary),
                 for label in panel.items.iter().cloned() {
                     TaskCard(label.clone(), state.drag_snap_preview, panel.instance, key: label)
                 },
             ],
-        ))
+        ),
+    )
         .width_length(Length::clamp(
             Length::points(DROP_PANEL_MIN_WIDTH),
             Length::percent(100.0),

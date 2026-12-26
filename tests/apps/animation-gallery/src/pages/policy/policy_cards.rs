@@ -6,12 +6,14 @@ use fission::prelude::*;
 const POLICY_CARD_MIN_WIDTH: f32 = 168.0;
 
 fission_component! {
-    pub(super) PolicyCards<AnimationGalleryState> { selected: MotionPolicy }
+    pub(super) PolicyCards<AnimationGalleryState> {
+        selected: MotionPolicy,
+    }
+
     view(cards, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Grid(
+    } => Container(
+        Grid(
             columns: vec![GridTrack::auto_fit(GridTrack::minmax(
                 GridTrack::Points(POLICY_CARD_MIN_WIDTH),
                 GridTrack::Fr(1.0),
@@ -39,7 +41,8 @@ fission_component! {
                     key: "disabled",
                 ),
             ],
-        ))
+        ),
+    )
         .padding_all(tokens.spacing.m)
         .border(style::border(), 1.0)
         .border_radius(tokens.radii.xl)

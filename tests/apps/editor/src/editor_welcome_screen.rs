@@ -4,12 +4,12 @@ use crate::palette::EditorPalette;
 use fission::prelude::*;
 
 fission_component! {
-    pub EditorWelcomeScreen<EditorState> |_screen, _state, cx| {
+    pub EditorWelcomeScreen<EditorState>
+    |_screen, _state, cx| {
         let palette = EditorPalette::from_theme(&cx.view.env().theme);
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-        Container(
-            Center(
+    } => Container(
+        Center(
             VStack(
                 spacing: tokens.spacing.s,
                 children: [
@@ -39,8 +39,8 @@ fission_component! {
                         .color(palette.dim_text),
                 ],
             ),
-            ),
-        )
+        ),
+    )
         .bg(palette.welcome_bg)
         .flex_grow(1.0)
         .flex_shrink(1.0)

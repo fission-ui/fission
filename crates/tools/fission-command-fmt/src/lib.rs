@@ -2,16 +2,20 @@
 //! very same component grammar the procedural macro uses.
 use anyhow::{bail, Context, Result};
 use clap::Args;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod component;
+mod files;
 mod fragments;
 mod layout;
 mod rustfmt;
 mod source;
+
+pub use files::format_files;
 
 #[cfg(test)]
 mod tests;
@@ -100,6 +104,16 @@ pub fn run_adapter(args: &[OsString]) -> Result<()> {
     let check = args.iter().any(|arg| arg == "--check");
     let verbose = args.iter().any(|arg| arg == "--verbose");
     let paths = tool.modules(args, check, verbose)?;
+    finish_edits(collect_edits(&mut tool, paths)?, check)
+}
+
+struct Edit {
+    path: PathBuf,
+    input: String,
+    output: String,
+}
+
+fn collect_edits(tool: &mut rustfmt::Rustfmt, paths: BTreeMap<PathBuf, bool>) -> Result<Vec<Edit>> {
     let mut edits = Vec::new();
     for (path, rust_changed) in paths {
         let input = std::fs::read_to_string(&path)
@@ -118,12 +132,20 @@ pub fn run_adapter(args: &[OsString]) -> Result<()> {
             .compose(&path, source)
             .with_context(|| format!("formatting {}", path.display()))?;
         if output != input {
-            edits.push((path, input, output));
+            edits.push(Edit {
+                path,
+                input,
+                output,
+            });
         }
     }
+    Ok(edits)
+}
+
+fn finish_edits(edits: Vec<Edit>, check: bool) -> Result<()> {
     let mut dirty = false;
-    for (path, input, output) in edits {
-        dirty |= finish(&path, &input, &output, check)?;
+    for edit in edits {
+        dirty |= finish(&edit.path, &edit.input, &edit.output, check)?;
     }
     if dirty {
         bail!("formatting differences found");

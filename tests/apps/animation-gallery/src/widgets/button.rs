@@ -14,7 +14,10 @@ pub const SUMMARY: WidgetSummary = WidgetSummary {
     tint: style::Tint::Secondary,
 };
 
-fission_component! { pub ButtonPage<AnimationGalleryState> {} |_page, _state, _cx| {} => WidgetPage(case(), ButtonPreview()) }
+fission_component! {
+    pub ButtonPage<AnimationGalleryState> {}
+    |_page, _state, _cx| {} => WidgetPage(case(), ButtonPreview())
+}
 
 fn case() -> GalleryCase {
     GalleryCase {

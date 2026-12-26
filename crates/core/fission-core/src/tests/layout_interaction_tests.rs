@@ -1,10 +1,10 @@
-use crate::hit_test::hit_test;
-use crate::lowering::{LoweringContext, build_layout_tree, IrBuilder};
 use crate::authoring::{Lower, LowerWidget};
-use crate::ui::Widget;
 use crate::env::{Env, RuntimeState};
+use crate::hit_test::hit_test;
+use crate::lowering::{build_layout_tree, IrBuilder, LoweringContext};
+use crate::ui::Widget;
 use fission_ir::{LayoutOp, Op};
-use fission_layout::{LayoutEngine, LayoutSize, LayoutPoint};
+use fission_layout::{LayoutEngine, LayoutPoint, LayoutSize};
 
 #[derive(Debug)]
 struct TestAbsoluteFill {
@@ -18,7 +18,9 @@ impl LowerWidget for TestAbsoluteFill {
         builder.add_child(child_id);
         builder.build(cx)
     }
-    fn stable_key(&self) -> u64 { 0 }
+    fn stable_key(&self) -> u64 {
+        0
+    }
 }
 
 #[test]
@@ -47,31 +49,36 @@ fn test_overlay_backdrop_hit_geometry() {
     let zstack = crate::ui::ZStack {
         children: vec![
             crate::ui::Positioned {
-                left: Some(0.0), right: Some(0.0), top: Some(0.0), bottom: Some(0.0),
+                left: Some(0.0),
+                right: Some(0.0),
+                top: Some(0.0),
+                bottom: Some(0.0),
                 child: Some(backdrop),
                 ..Default::default()
-            }.into(),
-
+            }
+            .into(),
             crate::ui::Positioned {
-                left: Some(350.0), top: Some(250.0), width: Some(100.0), height: Some(100.0),
+                left: Some(350.0),
+                top: Some(250.0),
+                width: Some(100.0),
+                height: Some(100.0),
                 child: Some(card),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         ],
         ..Default::default()
-    }.into();
+    }
+    .into();
 
-    let absolute_zstack = crate::authoring::custom_widget("AbsFill", TestAbsoluteFill { child: zstack });
+    let absolute_zstack =
+        crate::authoring::custom_widget("AbsFill", TestAbsoluteFill { child: zstack });
 
-    let root = crate::ui::Container::new(
-                        crate::ui::Row::default()
-                            .flex_grow(1.0)
-                            .children(vec![
+    let root = crate::ui::Container::new(crate::ui::Row::default().flex_grow(1.0).children(vec![
                                 crate::ui::Container::new(absolute_zstack)
                                 .flex_grow(1.0)
                                 .into()
-                            ])
-                                )
+                            ]))
     .width(800.0)
     .height(600.0)
     .into();
@@ -83,7 +90,14 @@ fn test_overlay_backdrop_hit_geometry() {
     let input_nodes = build_layout_tree(&cx.ir, &env);
     let mut layout_engine = LayoutEngine::new();
     layout_engine.rebuild(&input_nodes).unwrap();
-    let snapshot = layout_engine.compute_layout(&input_nodes, root_id, LayoutSize::new(800.0, 600.0), &|_| 0.0).unwrap();
+    let snapshot = layout_engine
+        .compute_layout(
+            &input_nodes,
+            root_id,
+            LayoutSize::new(800.0, 600.0),
+            &|_| 0.0,
+        )
+        .unwrap();
 
     // 1. Verify Root Geometry
     let root_geom = snapshot.get_node_geometry(root_id).unwrap();

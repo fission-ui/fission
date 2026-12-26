@@ -13,29 +13,27 @@ pub(crate) fn alert() -> Vec<Widget> {
 }
 
 fission_component! {
-    AlertDemo<()> |_demo, _state, _cx| {} =>
-    Column(children: [
-        Alert(
-            kind: AlertKind::Info,
-            title: "Information",
-            description: Some("This is an info alert.".to_string()),
-        ),
-        Alert(
-            kind: AlertKind::Success,
-            title: "Success",
-            description: None,
-        ),
-        Alert(
-            kind: AlertKind::Warning,
-            title: "Warning",
-            description: Some("Be careful!".to_string()),
-        ),
-        Alert(
-            kind: AlertKind::Error,
-            title: "Error",
-            description: Some("Something went wrong.".to_string()),
-        ),
-    ])
+    AlertDemo<()>
+    |_demo, _state, _cx| {} => Column(
+        children: [
+            Alert(
+                kind: AlertKind::Info,
+                title: "Information",
+                description: Some("This is an info alert.".to_string()),
+            ),
+            Alert(kind: AlertKind::Success, title: "Success", description: None,),
+            Alert(
+                kind: AlertKind::Warning,
+                title: "Warning",
+                description: Some("Be careful!".to_string()),
+            ),
+            Alert(
+                kind: AlertKind::Error,
+                title: "Error",
+                description: Some("Something went wrong.".to_string()),
+            ),
+        ],
+    )
 }
 
 pub(crate) fn progress() -> Vec<Widget> {
@@ -43,25 +41,26 @@ pub(crate) fn progress() -> Vec<Widget> {
 }
 
 fission_component! {
-    ProgressDemo<()> |_demo, _state, cx| { let tokens = &cx.view.env().theme.tokens; } =>
-    Column(children: [
-        ProgressBar(
-            value: 0.65,
-            label: "Upload progress".to_string(),
-        ),
-        HStack(
-            spacing: tokens.spacing.m,
-            children: [
-                Spinner(
-                    id: WidgetId::explicit("spinner1"),
-                    label: None,
-                    color: None,
-                    motion: SpinnerMotion::Default,
-                ),
-                CircularProgress(value: 0.7_f32, size: CIRCULAR_PROGRESS_SIZE),
-            ],
-        ),
-    ])
+    ProgressDemo<()>
+    |_demo, _state, cx| {
+        let tokens = &cx.view.env().theme.tokens;
+    } => Column(
+        children: [
+            ProgressBar(value: 0.65, label: "Upload progress".to_string(),),
+            HStack(
+                spacing: tokens.spacing.m,
+                children: [
+                    Spinner(
+                        id: WidgetId::explicit("spinner1"),
+                        label: None,
+                        color: None,
+                        motion: SpinnerMotion::Default,
+                    ),
+                    CircularProgress(value: 0.7_f32, size: CIRCULAR_PROGRESS_SIZE),
+                ],
+            ),
+        ],
+    )
 }
 
 pub(crate) fn skeleton() -> Vec<Widget> {
@@ -69,8 +68,10 @@ pub(crate) fn skeleton() -> Vec<Widget> {
 }
 
 fission_component! {
-    SkeletonDemo<()> |_demo, _state, cx| { let tokens = &cx.view.env().theme.tokens; } =>
-    HStack(
+    SkeletonDemo<()>
+    |_demo, _state, cx| {
+        let tokens = &cx.view.env().theme.tokens;
+    } => HStack(
         spacing: tokens.spacing.m,
         children: [
             Skeleton(
@@ -96,17 +97,14 @@ pub(crate) fn empty_state() -> Vec<Widget> {
 }
 
 fission_component! {
-    EmptyStateDemo<()> |_demo, _state, _cx| {} =>
-    EmptyState(
+    EmptyStateDemo<()>
+    |_demo, _state, _cx| {} => EmptyState(
         icon: None,
         title: "No items yet",
         description: Some("Add your first item to get started.".to_string()),
         action: Some(
-            Button(
-                variant: ButtonVariant::Outline,
-                child: Text("Add Item"),
-            )
-            .semantics_identifier("gallery.empty_state.add")
+            Button(variant: ButtonVariant::Outline, child: Text("Add Item"),)
+                .semantics_identifier("gallery.empty_state.add"),
         ),
     )
 }

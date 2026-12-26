@@ -5,12 +5,15 @@ use crate::data::Card;
 use fission::prelude::*;
 
 fission_component! {
-    pub DetailArt<StoreState> { card: Card }
+    pub DetailArt<StoreState> {
+        card: Card,
+    }
+
     view(art, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
         let typography = &tokens.typography;
-    } =>
-        Container(Column(
+    } => Container(
+        Column(
             gap: tokens.spacing.s,
             children: [
                 Text::new(art.card.type_line)
@@ -25,7 +28,8 @@ fission_component! {
                     .weight(typography.font_weight_bold)
                     .color(tokens.colors.surface),
             ],
-        ))
+        ),
+    )
         .width_length(Length::min(vec![
             Length::percent(100.0),
             Length::points(DETAIL_ART_WIDTH),

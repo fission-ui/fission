@@ -12,8 +12,7 @@ fission_component! {
 
     view(pill, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    Container(Text(pill.text.clone()))
+    } => Container(Text(pill.text.clone()))
         .padding([
             tokens.spacing.xs,
             tokens.spacing.s,

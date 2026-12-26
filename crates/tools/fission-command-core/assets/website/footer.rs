@@ -5,11 +5,9 @@ use fission::prelude::*;
 
 fission_component! {
     pub Footer<WebsiteState> {}
-
     view(_footer, _state, cx) {
         let tokens = &cx.view.env().theme.tokens;
-    } =>
-    SemanticsRegion(
+    } => SemanticsRegion(
         Column(
             gap: tokens.spacing.s,
             children: [

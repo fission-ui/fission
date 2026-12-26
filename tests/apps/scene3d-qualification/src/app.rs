@@ -142,11 +142,7 @@ fission_component! {
         let host_input = cx.build.bind(
             GameHostInput::FocusLost,
             handle_game_input
-                as fn(
-                    &mut QualificationState,
-                    GameHostInput,
-                    &mut ReducerContext<QualificationState>,
-                ),
+                as fn(&mut QualificationState, GameHostInput, &mut ReducerContext<QualificationState>),
         );
 
         cx.build.with_resources(|resources| {
@@ -167,8 +163,7 @@ fission_component! {
         } else {
             "game.ready"
         };
-    } =>
-    QualificationGameRegion(
+    } => QualificationGameRegion(
         Container(
             Column(
                 gap: 14.0,
@@ -176,12 +171,11 @@ fission_component! {
                     Text(TextContent::Key("game.title".into())).size(30.0),
                     Text(TextContent::Key("game.instructions".into())).size(15.0),
                     Text(TextContent::Key(status_key.into())).size(18.0),
-                    Container(
-                        Scene3D::new(state.scene.clone())
-                            .height(540.0)
-                            .on_pick(pick)
-                            .semantic_label("Interactive Beacon Run viewport")
-                    ).height(540.0),
+                    Container(Scene3D::new(state.scene.clone())
+                        .height(540.0)
+                        .on_pick(pick)
+                        .semantic_label("Interactive Beacon Run viewport"))
+                        .height(540.0),
                     Row(
                         gap: 8.0,
                         children: [
@@ -201,7 +195,7 @@ fission_component! {
                 ],
             ),
         )
-        .padding_all(24.0),
+            .padding_all(24.0),
         host_input,
     )
 }
@@ -210,9 +204,10 @@ fission_component! {
     QualificationGameRegion<QualificationState> {
         child: Widget,
         action: ActionEnvelope,
-    } |region, _state, _cx| {} =>
-        GameInputRegion::for_game::<HarborGame>(region.child.clone(), region.action.clone())
-            .semantics_identifier("scene3d-qualification.game-input")
+    }
+
+    |region, _state, _cx| {} => GameInputRegion::for_game::<HarborGame>(region.child.clone(), region.action.clone())
+        .semantics_identifier("scene3d-qualification.game-input")
 }
 
 fission_component! {
@@ -220,11 +215,12 @@ fission_component! {
         label: &'static str,
         identifier: &'static str,
         action: ActionEnvelope,
-    } |control, _state, _cx| {} =>
-        Button(
-            child: Text(TextContent::Key(control.label.into())),
-            on_press: control.action.clone(),
-        )
+    }
+
+    |control, _state, _cx| {} => Button(
+        child: Text(TextContent::Key(control.label.into())),
+        on_press: control.action.clone(),
+    )
         .semantics_identifier(control.identifier)
 }
 
