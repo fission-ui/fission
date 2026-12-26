@@ -964,7 +964,7 @@ impl From<Pressable> for Widget {
     fn from(mut pressable: Pressable) -> Self {
         let id = pressable
             .id
-            .or_else(crate::build::current_widget_id)
+            .or_else(crate::build::converting_widget_id::<Pressable>)
             .or_else(|| {
                 crate::build::next_implicit_widget_id_for(
                     Pressable::MOTION_SALT,

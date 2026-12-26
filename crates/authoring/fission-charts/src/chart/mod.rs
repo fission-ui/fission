@@ -319,8 +319,11 @@ impl Chart {
 impl From<Chart> for Widget {
     fn from(mut component: Chart) -> Self {
         let (ctx, _) = fission_core::build::current::<()>();
-        component.id = fission_core::build::current_widget_id()
-            .or(component.id)
+        // Compose assigns its node ID to the outer sizing container. The
+        // custom renderer is a descendant and needs its own interaction source.
+        // Keep authored Chart::id values; otherwise derive one in this slot.
+        component.id = component
+            .id
             .or_else(|| fission_core::build::next_implicit_widget_id(0xC4A7_0001));
         if component.interaction.keyboard_focus {
             let memory =

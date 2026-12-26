@@ -28,11 +28,17 @@ struct BuildScope {
     layout: Option<*const crate::LayoutSnapshot>,
     local_state_ordinals: HashMap<(crate::WidgetId, &'static str, &'static str), usize>,
     local_state_seen: HashSet<crate::state::LocalStateKey>,
-    widget_id_stack: Vec<crate::WidgetId>,
+    widget_id_stack: Vec<WidgetOwner>,
     identity_stack: Vec<crate::WidgetId>,
     /// Next implicit identity ordinal for each parent identity and widget kind.
     implicit_widget_seq: HashMap<(u128, u32, u128), u32>,
     providers: HashMap<TypeId, Vec<Box<dyn Any + Send + Sync>>>,
+}
+
+#[derive(Clone, Copy)]
+struct WidgetOwner {
+    id: crate::WidgetId,
+    conversion: Option<&'static str>,
 }
 
 thread_local! {
@@ -182,7 +188,7 @@ where
             .last()
             .copied()
             .unwrap_or_else(crate::WidgetId::app_root);
-        if scope.widget_id_stack.last().copied() == Some(identity)
+        if scope.widget_id_stack.last().map(|owner| owner.id) == Some(identity)
             && scope.identity_stack.len() > 1
         {
             let parent = scope.identity_stack[scope.identity_stack.len() - 2];
@@ -214,11 +220,31 @@ where
 }
 
 pub fn with_widget_id<R>(id: crate::WidgetId, f: impl FnOnce() -> R) -> R {
+    with_owner(
+        WidgetOwner {
+            id,
+            conversion: None,
+        },
+        f,
+    )
+}
+
+pub(crate) fn with_widget_conversion<W, R>(id: crate::WidgetId, f: impl FnOnce() -> R) -> R {
+    with_owner(
+        WidgetOwner {
+            id,
+            conversion: Some(type_name::<W>()),
+        },
+        f,
+    )
+}
+
+fn with_owner<R>(owner: WidgetOwner, f: impl FnOnce() -> R) -> R {
     let pushed = BUILD_SCOPES.with(|scopes| {
         let mut scopes = scopes.borrow_mut();
         if let Some(scope) = scopes.last_mut() {
-            scope.widget_id_stack.push(id);
-            scope.identity_stack.push(id);
+            scope.widget_id_stack.push(owner);
+            scope.identity_stack.push(owner.id);
             true
         } else {
             false
@@ -257,7 +283,7 @@ pub fn without_widget_id<R>(f: impl FnOnce() -> R) -> R {
             .map(|scope| std::mem::take(&mut scope.widget_id_stack))
     });
 
-    struct RestoreGuard(Option<Vec<crate::WidgetId>>);
+    struct RestoreGuard(Option<Vec<WidgetOwner>>);
     impl Drop for RestoreGuard {
         fn drop(&mut self) {
             if let Some(saved) = self.0.take() {
@@ -325,13 +351,29 @@ pub fn collection_scope(file: &str, line: u32, column: u32) -> crate::WidgetId {
     crate::WidgetId::scoped_location(parent.as_u128(), file, line, column)
 }
 
-pub fn current_widget_id() -> Option<crate::WidgetId> {
+// An implicit child scope (Compose component, slot, responsive branch or
+// widgets! element) is structurally nested, not another owner of this ID.
+fn current_owner() -> Option<WidgetOwner> {
     BUILD_SCOPES.with(|scopes| {
-        scopes
-            .borrow()
-            .last()
-            .and_then(|scope| scope.widget_id_stack.last().copied())
+        let scopes = scopes.borrow();
+        let scope = scopes.last()?;
+        let owner = *scope.widget_id_stack.last()?;
+        (scope.identity_stack.last() == Some(&owner.id)).then_some(owner)
     })
+}
+
+pub fn current_widget_id() -> Option<crate::WidgetId> {
+    current_owner().map(|owner| owner.id)
+}
+
+/// Only the root control being converted may bind its motion to the final ID.
+/// A calendar's buttons, for example, are inside its conversion but are not
+/// the calendar. The type name is local to this call, never a persistent key;
+/// WidgetIdExt also supports borrowed values which have no static TypeId.
+pub(crate) fn converting_widget_id<W>() -> Option<crate::WidgetId> {
+    current_owner()
+        .filter(|owner| owner.conversion == Some(type_name::<W>()))
+        .map(|owner| owner.id)
 }
 
 /// Allocates the next deterministic identity for a composed widget in the

@@ -372,6 +372,11 @@ impl Widget {
     /// large `WidgetKind` match frame. This matters on Wasm, where deeply
     /// composed production trees have a materially smaller native stack.
     fn set_id_in_place(&mut self, id: WidgetId) {
+        // A custom lowerer may already own the requested ID. Giving an
+        // Identified wrapper the same ID would make its child a duplicate.
+        if matches!(&*self.kind, WidgetKind::Custom(_)) && self.declared_id() == Some(id) {
+            return;
+        }
         if matches!(
             self.kind.as_ref(),
             WidgetKind::ActionScope(_) | WidgetKind::Custom(_)
@@ -866,8 +871,15 @@ pub trait WidgetIdExt: Into<Widget> + Sized {
         I: Into<WidgetId>,
     {
         let id = id.into();
-        crate::build::with_widget_id(id, || {
+        crate::build::with_widget_conversion::<Self, _>(id, || {
             let widget: Widget = self.into();
+            // Pressable binds the interaction ID before adding motion/ripple
+            // layers. Their IDs belong to the animation tracks, not the button.
+            if matches!(&*widget.kind, WidgetKind::Composite(_))
+                && crate::build::converting_widget_id::<Pressable>() == Some(id)
+            {
+                return widget;
+            }
             widget.with_id(id)
         })
     }
@@ -1151,12 +1163,12 @@ impl From<InteractiveViewer> for Widget {
 }
 impl From<Button> for Widget {
     fn from(mut w: Button) -> Self {
-        let current_widget_id = crate::build::current_widget_id();
-        let inherited_root_id = crate::build::current_identity()
-            .filter(|identity| Some(*identity) == current_widget_id);
-        let button_id = w.id.or(inherited_root_id).or_else(|| {
-            crate::build::next_implicit_widget_id_for(Button::MOTION_SALT, w.on_press.as_ref())
-        });
+        let button_id = w
+            .id
+            .or_else(crate::build::converting_widget_id::<Button>)
+            .or_else(|| {
+                crate::build::next_implicit_widget_id_for(Button::MOTION_SALT, w.on_press.as_ref())
+            });
         let Some(button_id) = button_id else {
             // Implicit identities and motion declarations are build-scoped.
             return Self::from_kind(WidgetKind::Button(w));
@@ -1263,21 +1275,19 @@ impl From<Responsive> for Widget {
         Self::from_kind(WidgetKind::Responsive(w))
     }
 }
-/// The identity a toggle's motion is tracked under: its explicit id, the
-/// identity its build scope gives it, or an implicit one. `None` outside a build.
-fn toggle_motion_id(
+/// Bind to the control being converted, never a containing widget's identity.
+fn toggle_motion_id<T>(
     explicit: Option<WidgetId>,
     implicit: impl FnOnce() -> Option<WidgetId>,
 ) -> Option<WidgetId> {
-    let current_widget_id = crate::build::current_widget_id();
-    let inherited =
-        crate::build::current_identity().filter(|identity| Some(*identity) == current_widget_id);
-    explicit.or(inherited).or_else(implicit)
+    explicit
+        .or_else(crate::build::converting_widget_id::<T>)
+        .or_else(implicit)
 }
 
 impl From<Checkbox> for Widget {
     fn from(mut w: Checkbox) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Checkbox>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x70C4_EC01, w.on_toggle.as_ref())
         }) {
             w.id = Some(id);
@@ -1288,7 +1298,7 @@ impl From<Checkbox> for Widget {
 }
 impl From<Switch> for Widget {
     fn from(mut w: Switch) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Switch>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x7057_1C01, w.on_toggle.as_ref())
         }) {
             w.id = Some(id);
@@ -1299,7 +1309,7 @@ impl From<Switch> for Widget {
 }
 impl From<Radio> for Widget {
     fn from(mut w: Radio) -> Self {
-        if let Some(id) = toggle_motion_id(w.id, || {
+        if let Some(id) = toggle_motion_id::<Radio>(w.id, || {
             crate::build::next_implicit_widget_id_for(0x70AD_1001, w.on_select.as_ref())
         }) {
             w.id = Some(id);
