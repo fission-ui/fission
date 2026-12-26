@@ -337,6 +337,9 @@ jobs:
           - name: Android TextInput (API 28)
             target: x86_64-linux-android
             api: 28
+            # The Pie image stalls during boot with repeated EGL fence
+            # failures on direct SwiftShader. Use its ANGLE frontend here.
+            gpu: swangle
           - name: Android TextInput (API 35)
             target: x86_64-linux-android
             api: 35
@@ -423,6 +426,8 @@ jobs:
           ANDROID_SYSTEM_IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
           ANDROID_TARGET_TRIPLE: ${{ matrix.target }}
           ANDROID_EMULATOR_HEADLESS: '1'
+          ANDROID_EMULATOR_GPU: ${{ matrix.gpu || 'swiftshader' }}
+          ANDROID_EMULATOR_API_LEVEL: ${{ matrix.api }}
           FISSION_ANDROID_ABI: x86_64
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
@@ -434,6 +439,9 @@ jobs:
           ./platforms/android/test-emulator.sh
           serial=$(adb -e get-serialno)
           [[ "$serial" == emulator-* ]]
+          api=$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')
+          echo "Running TextInput on $serial, API $api, GPU $ANDROID_EMULATOR_GPU"
+          [[ "$api" == "$ANDROID_EMULATOR_API_LEVEL" ]]
           adb -s "$serial" shell setprop debug.checkjni 1
           adb -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
           adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
@@ -444,7 +452,9 @@ jobs:
         if: failure() && matrix.api != 0
         working-directory: tests/apps/mobile-smoke
         run: |
-          grep -E '^(WARNING|ERROR|PANIC)' platforms/android/build/emulator.log | tail -15 || true
+          grep -E '^(WARNING|ERROR|PANIC)' platforms/android/build/emulator.log | uniq -c | tail -15 || true
+          adb devices -l
+          adb -e shell getprop sys.boot_completed || true
           adb -e shell logcat -d -b crash -b main -v threadtime -s \
             RustStdoutStderr:I TextInputProbe:E AndroidRuntime:E DEBUG:F libc:F art:F \
             | grep -E -A3 'AndroidRuntime|FATAL|JNI DETECTED|Fission Android text|panicked at|Fatal signal|[Tt]extInputProbe|Abort message' \
