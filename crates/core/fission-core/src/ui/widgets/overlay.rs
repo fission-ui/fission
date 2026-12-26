@@ -74,6 +74,7 @@ impl Lower for Overlay {
             let mut stack = IrBuilder::new(stack_id, Op::Layout(LayoutOp::ZStack));
             stack.add_child(content_wrapped);
             stack.add_child(overlay_wrapped);
+            cx.add_root_diagnostic(&mut stack);
             let stack_id = stack.build(cx);
 
             // Ensure the stack fills available space so overlay AbsoluteFill can cover

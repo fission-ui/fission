@@ -405,6 +405,7 @@ where
                 Some(&self.measurer),
                 self.last_snapshot.as_ref(),
             );
+            cx.use_text_diagnostics();
             let shell_root_id = fission_core::internal::shell_root_id(self.root_id);
             let root_id = fission_core::internal::lower_widget_with_root_owned(
                 node_tree,

@@ -32,14 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own stable identity, avoiding collisions between independently identified
   icons when their caller's lowering scope is re-entered.
 
-- **Duplicate widget identities** - Reject conflicting lowered trees without
-  panicking through a native drawing callback. Graphical and Terminal shells
-  display an inert diagnostic screen and log the conflicting ID, owning widget
-  path and available control labels/identifiers (never input values); static-site
-  and SSR rendering return a lowering error, and browser islands report it
-  through their error bridge. Nodes are never silently overwritten or
-  assigned replacement identities. Custom hosts can use
-  `LoweringContext::try_into_ir()` to handle the error themselves.
+- **Duplicate widget identities** - Keep the original widget, its parent and
+  siblings working. Only the conflicting widget is replaced with a red error
+  icon, including in release builds. Hover or keyboard-focus the icon to see
+  the duplicate ID and nearby control labels. Terminal renders `[!]` in the
+  same slot. The log includes the widget path without reading text-input
+  values. Static site and SSR rendering still return a lowering error, and
+  browser islands report it through their error bridge. Custom hosts can use
+  `LoweringContext::try_into_ir()` to reject invalid trees explicitly.
 
 - **Desktop title-bar input** - Preserve native navigation keys and literal
   Space activation, keep button capture stable when the focus ring changes,

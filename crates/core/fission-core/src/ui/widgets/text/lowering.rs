@@ -253,9 +253,7 @@ impl Lower for RichText {
         }
         let paint_node_id = paint_builder.build(cx);
         if !annotations.is_empty() {
-            cx.ir
-                .custom_render_objects
-                .insert(paint_node_id, Arc::new(annotations));
+            cx.set_render_object(paint_node_id, Arc::new(annotations));
         }
 
         let layout_node_id = wrap_paint_in_layout(

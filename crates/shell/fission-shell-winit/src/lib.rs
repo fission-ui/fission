@@ -6243,6 +6243,9 @@ where
                                 PointerButton::Primary,
                                 false,
                             );
+                            if matches!(resp, fission_test_driver::TestResponse::Ok { .. }) {
+                                invalidations.mark_build();
+                            }
                             let _ = response_tx.send(resp);
                             request_redraw_logged(
                                 window,

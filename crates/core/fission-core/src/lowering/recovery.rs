@@ -1,15 +1,11 @@
 use super::LoweringContext;
-use crate::authoring::Lower;
-use crate::ui::{Container, SemanticsRegion, Text, TextContent};
-use crate::{Env, RuntimeState};
-use fission_ir::{CoreIR, Op, Role, WidgetId};
-use std::fmt;
+use crate::Widget;
+use fission_ir::{Op, WidgetId};
+use std::{fmt, io::Write};
 
-/// A widget tree which cannot safely be published to a renderer.
-///
-/// The first identity conflict is retained. The incomplete tree is discarded;
-/// changing IDs or overwriting nodes would leave state and action targets
-/// ambiguous.
+mod marker;
+
+/// A widget whose output would conflict with an existing identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoweringError {
     pub node_id: WidgetId,
@@ -19,23 +15,6 @@ pub struct LoweringError {
     /// Offending widget followed by enclosing widgets, nearest first.
     /// Contains identities and control labels, never text-input values.
     pub widget_path: Vec<String>,
-}
-
-impl LoweringError {
-    pub(super) fn duplicate(
-        node_id: WidgetId,
-        existing: &Op,
-        incoming: &Op,
-        scope: Option<WidgetId>,
-    ) -> Self {
-        Self {
-            node_id,
-            existing_kind: node_kind(existing),
-            incoming_kind: node_kind(incoming),
-            scope,
-            widget_path: Vec::new(),
-        }
-    }
 }
 
 impl fmt::Display for LoweringError {
@@ -48,9 +27,8 @@ impl fmt::Display for LoweringError {
         if let Some(scope) = self.scope {
             write!(formatter, ", identity scope {scope}")?;
         }
-        formatter.write_str(
-            "); widget tree rejected without overwriting nodes or changing their identities",
-        )?;
+        formatter
+            .write_str("); conflicting widget rejected; the original owner keeps its identity")?;
         for widget in &self.widget_path {
             write!(formatter, "\n  while lowering {widget}")?;
         }
@@ -69,31 +47,122 @@ fn node_kind(op: &Op) -> &'static str {
     }
 }
 
-pub(super) fn diagnostic_ir(env: &Env, runtime: &RuntimeState, root: WidgetId) -> CoreIR {
-    let tokens = &env.theme.tokens;
-    let message = Text::new(TextContent::KeyWithFallback {
-        key: "fission.error.widget_identity.message".into(),
-        fallback: "This screen could not be displayed because it contains conflicting widget \
-                   identities. See the application log for details."
-            .into(),
-    })
-    .color(tokens.colors.text_primary);
-    let title = TextContent::KeyWithFallback {
-        key: "fission.error.widget_identity.title".into(),
-        fallback: "Screen could not be displayed".into(),
+/// Only journal identities, never clone a subtree (or re-run its lowerers).
+/// Each Widget has a checkpoint into this journal and the list of markers.
+#[derive(Default)]
+pub(super) struct Recovery {
+    pub(super) inserted: Vec<WidgetId>,
+    owners: Vec<Option<WidgetId>>,
+    pub(super) pending: Option<LoweringError>,
+    markers: Vec<Marker>,
+    text_only: bool,
+    diagnostic_attached: bool,
+}
+
+struct Marker {
+    id: WidgetId,
+    error: LoweringError,
+    captions: Vec<String>,
+}
+
+impl Recovery {
+    pub(super) fn first_error(self) -> Option<LoweringError> {
+        self.markers.into_iter().next().map(|marker| marker.error)
     }
-    .resolve(env);
-    let mut diagnostic = SemanticsRegion::new(
-        Container::new(message)
-            .padding_all(tokens.spacing.m)
-            .bg(tokens.colors.background),
-    )
-    .role(Role::Alert)
-    .identifier("fission.lowering-error")
-    .label(title);
-    diagnostic.id = Some(root);
-    let mut context = LoweringContext::new(env, runtime, None, None);
-    let root = diagnostic.lower(&mut context);
-    context.set_root(root);
-    context.ir
+}
+
+impl LoweringContext<'_> {
+    /// Use a text marker instead of a vector icon and graphical flyout on
+    /// hosts which cannot draw those primitives.
+    pub fn use_text_diagnostics(&mut self) {
+        self.recovery.text_only = true;
+    }
+
+    pub(crate) fn widget_failed(&self) -> bool {
+        self.recovery.pending.is_some()
+    }
+
+    pub(super) fn existing_node_kind(&self, id: WidgetId) -> Option<&'static str> {
+        if let Some(node) = self.ir.nodes.get(&id) {
+            return Some(node_kind(&node.op));
+        }
+        // Parents usually emit their own root *after* their children. A
+        // descendant may not claim that ID while the parent is still open.
+        let (_, ancestors) = self.recovery.owners.split_last()?;
+        ancestors.contains(&Some(id)).then_some("ancestor")
+    }
+
+    #[cold]
+    pub(super) fn identity_conflict(
+        &mut self,
+        node_id: WidgetId,
+        existing_kind: &'static str,
+        incoming: &Op,
+    ) -> WidgetId {
+        let error = LoweringError {
+            node_id,
+            existing_kind,
+            incoming_kind: node_kind(incoming),
+            scope: self.current_identity_scope(),
+            widget_path: Vec::new(),
+        };
+        if self.recovery.owners.is_empty() {
+            // A host can also use IrBuilder directly outside a Widget.
+            return self.insert_marker(error);
+        }
+        self.recovery.pending = Some(error);
+        node_id
+    }
+
+    pub(crate) fn lower_at_boundary(&mut self, widget: &Widget) -> WidgetId {
+        if let Some(error) = &self.recovery.pending {
+            // The enclosing lowerer is already being discarded.
+            return error.node_id;
+        }
+        let start = self.recovery.inserted.len();
+        let first_marker = self.recovery.markers.len();
+        self.recovery.owners.push(widget.declared_id());
+        let mut root = widget.lower_inner(self);
+        self.recovery.owners.pop();
+        if let Some(error) = self.recovery.pending.take() {
+            self.rollback(start);
+            self.recovery.markers.truncate(first_marker);
+            root = self.insert_marker(error);
+        }
+        for marker in &mut self.recovery.markers[first_marker..] {
+            if marker.error.widget_path.len() < 16 {
+                let (description, caption) = widget.lowering_error_context(self.env);
+                if marker.captions.is_empty()
+                    || (marker.captions.len() < 2 && caption != widget.kind_name())
+                {
+                    marker.captions.push(caption);
+                }
+                marker.error.widget_path.push(description);
+            }
+        }
+        root
+    }
+
+    #[cold]
+    fn rollback(&mut self, start: usize) {
+        for id in self.recovery.inserted.drain(start..) {
+            self.ir.nodes.remove(&id);
+            self.ir.custom_render_objects.remove(&id);
+            self.ir.rich_text_caret_sets.remove(&id);
+            self.ir.coalesced_text_inputs.remove(&id);
+            self.ir.scroll_build_dependencies.remove(&id);
+        }
+    }
+
+    pub(super) fn finish_diagnostics(&mut self) {
+        for marker in &self.recovery.markers {
+            if !self
+                .layout
+                .is_some_and(|previous| previous.nodes.contains_key(&marker.id))
+            {
+                let _ = writeln!(std::io::stderr().lock(), "fission-core: {}", marker.error);
+            }
+        }
+        self.show_hovered_diagnostic();
+    }
 }

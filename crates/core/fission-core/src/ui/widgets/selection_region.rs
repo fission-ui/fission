@@ -623,7 +623,7 @@ impl Lower for SelectionRegion {
             let mut builder = IrBuilder::new(owner, Op::Semantics(semantics));
             builder.add_child(visual_id);
             let owner = builder.build(cx);
-            cx.ir.custom_render_objects.insert(
+            cx.set_render_object(
                 owner,
                 std::sync::Arc::new(SelectionRegionRuntimeConfig {
                     controls: self.controls.clone(),

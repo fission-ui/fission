@@ -883,7 +883,10 @@ impl<T> WidgetIdExt for T where T: Into<Widget> {}
 
 impl Widget {
     pub(crate) fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
-        let lowering_was_valid = !cx.has_identity_error();
+        cx.lower_at_boundary(self)
+    }
+
+    pub(crate) fn lower_inner(&self, cx: &mut LoweringContext) -> WidgetId {
         let has_form_field_context =
             self.form_field_relationships.is_some() && retained_form_control_count(self) == 1;
         if let Some(relationships) = self
@@ -970,7 +973,7 @@ impl Widget {
                 if let Some(render_obj) = &w.render_object {
                     let holder = crate::ui::custom_render::RenderObjectHolder(render_obj.clone());
                     let erased: fission_ir::AnyRenderObject = Arc::new(holder);
-                    cx.ir.custom_render_objects.insert(node_id, erased);
+                    cx.set_render_object(node_id, erased);
                 }
 
                 node_id
@@ -979,20 +982,20 @@ impl Widget {
         if has_form_field_context {
             cx.pop_form_field_context();
         }
-        if let Some(relationships) = &self.form_field_relationships {
-            apply_form_field_relationships(&mut cx.ir, root, relationships);
-        }
-        // Capture only the branch in which the first conflict happened, not
-        // later siblings. No diagnostic strings are allocated for valid trees.
-        if lowering_was_valid && cx.has_identity_error() {
-            cx.record_error_widget_context(self.lowering_error_context(cx.env()));
+        if !cx.widget_failed() {
+            if let Some(relationships) = &self.form_field_relationships {
+                apply_form_field_relationships(&mut cx.ir, root, relationships);
+            }
         }
         root
     }
 
-    fn lowering_error_context(&self, env: &crate::Env) -> String {
+    pub(crate) fn lowering_error_context(&self, env: &crate::Env) -> (String, String) {
         use std::fmt::Write;
-        let mut description = format!("{} id={:?}", self.kind_name(), self.declared_id());
+        let mut description = self.kind_name().to_owned();
+        if let Some(id) = self.declared_id() {
+            let _ = write!(description, " id={id}");
+        }
         let (identifier, label) = match self.kind.as_ref() {
             WidgetKind::Button(button) => {
                 let identifier = button
@@ -1031,13 +1034,18 @@ impl Widget {
             // sufficient context for these nodes; never inspect their values.
             _ => (None, None),
         };
-        for (name, value) in [("identifier", identifier), ("label", label)] {
-            if let Some(value) = value {
-                let value: String = value.chars().take(160).collect();
-                let _ = write!(description, " {name}={value:?}");
-            }
+        let mut caption = self.kind_name().to_owned();
+        if let Some(label) = label {
+            let label: String = label.chars().take(160).collect();
+            let _ = write!(description, " label={label:?}");
+            let _ = write!(caption, " {label:?}");
         }
-        description
+        if let Some(identifier) = identifier {
+            let identifier: String = identifier.chars().take(160).collect();
+            let _ = write!(description, " identifier={identifier:?}");
+            let _ = write!(caption, "\n{}", identifier.escape_debug());
+        }
+        (description, caption)
     }
 }
 

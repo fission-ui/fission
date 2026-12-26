@@ -20,7 +20,7 @@ pub struct LoweringContext<'a> {
     form_field_stack: Vec<FormFieldContext>,
     text_input_scroll_dependencies: HashSet<WidgetId>,
     global_seq: u32,
-    error: Option<LoweringError>,
+    recovery: recovery::Recovery,
 }
 
 /// Form-field state made available while the retained control subtree lowers.
@@ -53,7 +53,7 @@ impl<'a> LoweringContext<'a> {
             form_field_stack: Vec::new(),
             text_input_scroll_dependencies: HashSet::new(),
             global_seq: 0,
-            error: None,
+            recovery: recovery::Recovery::default(),
         }
     }
 
@@ -74,7 +74,9 @@ impl<'a> LoweringContext<'a> {
     /// this dependency during composition. Custom lowering implementations can
     /// call this directly when they create offset-dependent children.
     pub fn mark_scroll_build_dependency(&mut self, node_id: WidgetId) {
-        self.ir.scroll_build_dependencies.insert(node_id);
+        if !self.widget_failed() {
+            self.ir.scroll_build_dependencies.insert(node_id);
+        }
     }
 
     /// Marks a public TextInput ID whose internal scroll position affects the
@@ -85,7 +87,7 @@ impl<'a> LoweringContext<'a> {
     }
 
     pub(crate) fn take_text_input_scroll_dependency(&mut self, input_id: WidgetId) -> bool {
-        self.text_input_scroll_dependencies.remove(&input_id)
+        !self.widget_failed() && self.text_input_scroll_dependencies.remove(&input_id)
     }
 
     /// Marks a text input as safe for shells to update directly from retained
@@ -119,7 +121,9 @@ impl<'a> LoweringContext<'a> {
     /// Attaches a render object to `node` for the controller or renderer that
     /// reads it.
     pub fn set_render_object(&mut self, node: WidgetId, object: fission_ir::AnyRenderObject) {
-        self.ir.custom_render_objects.insert(node, object);
+        if self.recovery.pending.is_none() {
+            self.ir.custom_render_objects.insert(node, object);
+        }
     }
 
     /// Marks `root` as the root of the lowered tree.
@@ -127,43 +131,21 @@ impl<'a> LoweringContext<'a> {
         self.ir.set_root(root);
     }
 
-    /// Finishes lowering, replacing an invalid tree with a non-interactive
-    /// diagnostic screen. Conflicting nodes are never overwritten or renamed.
+    /// Finishes lowering. A conflicting widget becomes a local diagnostic
+    /// marker. The original owner, its state and unrelated widgets stay intact.
     ///
     /// Hosts which must reject invalid output (for example a static-site build)
     /// should use [`Self::try_into_ir`] instead.
-    pub fn into_ir(self) -> CoreIR {
-        match self.error {
-            Some(error) => {
-                use std::io::Write;
-                let _ = writeln!(std::io::stderr().lock(), "fission-core: {error}");
-                recovery::diagnostic_ir(
-                    self.env,
-                    self.runtime_state,
-                    self.ir.root.unwrap_or_else(WidgetId::app_root),
-                )
-            }
-            None => self.ir,
-        }
+    pub fn into_ir(mut self) -> CoreIR {
+        self.finish_diagnostics();
+        self.ir
     }
 
     /// Finishes lowering without publishing a tree with conflicting identities.
     pub fn try_into_ir(self) -> Result<CoreIR, LoweringError> {
-        match self.error {
+        match self.recovery.first_error() {
             Some(error) => Err(error),
             None => Ok(self.ir),
-        }
-    }
-
-    pub(crate) fn has_identity_error(&self) -> bool {
-        self.error.is_some()
-    }
-
-    pub(crate) fn record_error_widget_context(&mut self, description: String) {
-        if let Some(error) = &mut self.error {
-            if error.widget_path.len() < 16 {
-                error.widget_path.push(description);
-            }
         }
     }
 
@@ -214,7 +196,7 @@ impl<'a> LoweringContext<'a> {
                 &mut self.text_input_scroll_dependencies,
             ),
             global_seq: self.global_seq,
-            error: self.error.take(),
+            recovery: std::mem::take(&mut self.recovery),
         };
         // `lower` is application/widget code and can panic. Restore the parent
         // context before carrying that panic on; otherwise a caller that catches
@@ -225,7 +207,7 @@ impl<'a> LoweringContext<'a> {
         self.form_field_stack = scoped.form_field_stack;
         self.text_input_scroll_dependencies = scoped.text_input_scroll_dependencies;
         self.global_seq = scoped.global_seq;
-        self.error = scoped.error;
+        self.recovery = scoped.recovery;
         match result {
             Ok(result) => result,
             Err(payload) => std::panic::resume_unwind(payload),
@@ -295,16 +277,11 @@ impl<'a> LoweringContext<'a> {
         children: Vec<WidgetId>,
     ) -> WidgetId {
         use std::hash::{Hash, Hasher};
-        if let Some(existing) = self.ir.nodes.get(&node_id) {
-            if self.error.is_none() {
-                self.error = Some(LoweringError::duplicate(
-                    node_id,
-                    &existing.op,
-                    &op,
-                    self.current_identity_scope(),
-                ));
-            }
+        if self.recovery.pending.is_some() {
             return node_id;
+        }
+        if let Some(existing_kind) = self.existing_node_kind(node_id) {
+            return self.identity_conflict(node_id, existing_kind, &op);
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         op.hash(&mut hasher);
@@ -321,6 +298,7 @@ impl<'a> LoweringContext<'a> {
 
         self.ir
             .add_node_with_composite(node_id, op, composite, children);
+        self.recovery.inserted.push(node_id);
 
         if let Some(node) = self.ir.nodes.get_mut(&node_id) {
             node.hash = hash;
@@ -364,8 +342,7 @@ impl IrBuilder {
 
     pub fn build(mut self, cx: &mut LoweringContext) -> WidgetId {
         crate::accessible_names::name_from_content(&cx.ir, &mut self.op, &self.children);
-        cx.insert_node_with_composite(self.node_id, self.op, self.composite, self.children);
-        self.node_id
+        cx.insert_node_with_composite(self.node_id, self.op, self.composite, self.children)
     }
 }
 

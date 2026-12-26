@@ -18,15 +18,6 @@ fn text_chunks_match<'a>(text: &str, chunks: impl IntoIterator<Item = &'a str>) 
 impl Lower for TextInput {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let input_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
-        if self.coalesce_rebuilds_while_typing
-            && self.show_cursor
-            && !self.obscure_text
-            && self.highlight_ranges.is_empty()
-            && self.display_breaks.is_empty()
-            && self.paragraph_styles.is_empty()
-        {
-            cx.mark_coalesced_text_input(input_id);
-        }
         let is_focused = cx.runtime_state.interaction.is_focused(input_id);
         let is_hovered = cx.runtime_state.interaction.is_hovered(input_id);
 
@@ -1313,7 +1304,17 @@ impl Lower for TextInput {
         let mut semantics_builder = IrBuilder::new(input_id, Op::Semantics(semantics));
         semantics_builder.add_child(field_body_id);
         let semantics_id = semantics_builder.build(cx);
-        cx.ir.custom_render_objects.insert(
+        if !cx.widget_failed()
+            && self.coalesce_rebuilds_while_typing
+            && self.show_cursor
+            && !self.obscure_text
+            && self.highlight_ranges.is_empty()
+            && self.display_breaks.is_empty()
+            && self.paragraph_styles.is_empty()
+        {
+            cx.mark_coalesced_text_input(semantics_id);
+        }
+        cx.set_render_object(
             semantics_id,
             Arc::new(TextInputRuntimeConfig {
                 drag_start_behavior: self.drag_start_behavior,
