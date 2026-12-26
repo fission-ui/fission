@@ -405,13 +405,7 @@ impl Widget {
             WidgetKind::Transform(widget) => widget.id = Some(id),
             #[cfg(feature = "interactive-canvas")]
             WidgetKind::InteractiveViewer(widget) => widget.id = Some(id),
-            WidgetKind::Button(widget) => {
-                if let Some(previous_id) = widget.id {
-                    crate::build::try_remove_motion_declarations(previous_id);
-                }
-                widget.id = Some(id);
-                widget.register_motion_declarations(id);
-            }
+            WidgetKind::Button(widget) => widget.bind_motion(id, widget.id),
             WidgetKind::Pressable(widget) => widget.id = Some(id),
             WidgetKind::TextInput(widget) => widget.id = Some(id),
             WidgetKind::Scroll(widget) => widget.id = Some(id),
@@ -1167,8 +1161,7 @@ impl From<Button> for Widget {
             // Implicit identities and motion declarations are build-scoped.
             return Self::from_kind(WidgetKind::Button(w));
         };
-        w.id = Some(button_id);
-        w.register_motion_declarations(button_id);
+        w.bind_motion(button_id, None);
         Self::from_kind(WidgetKind::Button(w))
     }
 }

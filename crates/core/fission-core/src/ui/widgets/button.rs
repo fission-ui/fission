@@ -1295,7 +1295,15 @@ impl Button {
         tracks
     }
 
-    pub(crate) fn register_motion_declarations(&self, id: WidgetId) {
+    pub(crate) fn bind_motion(&mut self, id: WidgetId, previous: Option<WidgetId>) {
+        self.id = Some(id);
+        let showing_ring = self.loading && !self.disabled;
+        let previous_ring = previous
+            .filter(|_| showing_ring)
+            .map(loading_ring_motion_id);
+        if !crate::build::begin_motion_registration(id, previous, previous_ring) {
+            return;
+        }
         // Unset motion falls back to the subtle default ripple unless the app
         // has turned built-in widget motion off.
         let default_motion = ButtonMotion::Ripple;
@@ -1312,7 +1320,7 @@ impl Button {
             tracks.extend(motion.interaction_tracks(id));
         }
         let tracks = crate::motion::dedupe_tracks_later_wins(tracks);
-        if self.loading && !self.disabled {
+        if showing_ring {
             crate::build::try_register_motion(crate::motion::MotionDeclaration {
                 id: loading_ring_motion_id(id),
                 kind: crate::motion::MotionDeclarationKind::Tracks {

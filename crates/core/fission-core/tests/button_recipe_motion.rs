@@ -362,6 +362,58 @@ fn implicit_button_recipe_motion_ids_are_stable_and_distinct() {
 }
 
 #[test]
+fn scoped_loading_button_registers_its_motion_only_once() {
+    let id = WidgetId::explicit("button.upload");
+    let env = Env::default();
+    let runtime = RuntimeState::default();
+    let view = View::new(&(), &runtime, &env, None);
+    let mut context = BuildCtx::<()>::new();
+    let button = Button {
+        loading: true,
+        child: Some(Text::new("Upload").into()),
+        ..Default::default()
+    };
+    build::enter(&mut context, &view, || button.id(id));
+    let indicators = context
+        .motion_declarations
+        .iter()
+        .filter(|declaration| declaration.id != id)
+        .count();
+    assert_eq!(indicators, 1, "one track for the loading ring");
+}
+
+#[test]
+fn prebuilt_button_registers_on_each_build_and_moves_its_loading_ring_on_rebind() {
+    let original = WidgetId::explicit("button.upload");
+    let replacement = WidgetId::explicit("button.retry");
+    let env = Env::default();
+    let runtime = RuntimeState::default();
+    let view = View::new(&(), &runtime, &env, None);
+    let button: Widget = Button {
+        loading: true,
+        ..semantic_button(original, "Upload")
+    }
+    .into();
+    let targets = |id| {
+        let mut context = BuildCtx::<()>::new();
+        build::enter(&mut context, &view, || button.clone().id(original).id(id));
+        context
+            .motion_declarations
+            .iter()
+            .map(|declaration| declaration.id)
+            .collect::<Vec<_>>()
+    };
+    let initial = targets(original);
+    assert!(initial.contains(&original));
+    assert_eq!(initial.iter().filter(|&&id| id != original).count(), 1);
+    assert_eq!(targets(original), initial);
+    let rebound = targets(replacement);
+    assert!(rebound.contains(&replacement));
+    assert_eq!(rebound.len(), initial.len());
+    assert!(rebound.iter().all(|id| !initial.contains(id)));
+}
+
+#[test]
 fn explicit_widget_identity_remains_the_button_semantics_identity_with_recipe_motion() {
     let id = WidgetId::explicit("button.explicit-widget-id");
     let env = Env::default();

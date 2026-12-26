@@ -14,6 +14,9 @@ struct BuildScope {
     view: *const (),
     resources: *mut crate::registry::ResourceRegistry,
     motion_declarations: *mut Vec<crate::motion::MotionDeclaration>,
+    /// Only the immediately preceding registration is needed for the typical
+    /// convert-then-assign-ID path. Never carry it across build passes.
+    last_motion_owner: Option<crate::WidgetId>,
     video_nodes: *mut Vec<crate::registry::VideoRegistration>,
     web_nodes: *mut Vec<crate::registry::WebRegistration>,
     portals: *mut Vec<crate::registry::PortalEntry>,
@@ -92,6 +95,7 @@ where
             view: (view as *const View<'_, S>).cast::<()>(),
             resources: &mut ctx.resources,
             motion_declarations: &mut ctx.motion_declarations,
+            last_motion_owner: None,
             video_nodes: &mut ctx.video_nodes,
             web_nodes: &mut ctx.web_nodes,
             portals: &mut ctx.portals,
@@ -541,18 +545,32 @@ pub fn try_register_motion(declaration: crate::motion::MotionDeclaration) {
     }
 }
 
-pub(crate) fn try_remove_motion_declarations(id: crate::WidgetId) {
-    let motion_declarations = BUILD_SCOPES.with(|scopes| {
-        scopes
-            .borrow()
-            .last()
-            .map(|scope| scope.motion_declarations)
-    });
-    if let Some(motion_declarations) = motion_declarations {
-        unsafe {
-            (*motion_declarations).retain(|declaration| declaration.id != id);
+/// Returns whether a control needs to emit its motion declarations. A widget
+/// converted before this pass still needs registration, even if its ID matches.
+pub(crate) fn begin_motion_registration(
+    id: crate::WidgetId,
+    previous: Option<crate::WidgetId>,
+    previous_part: Option<crate::WidgetId>,
+) -> bool {
+    BUILD_SCOPES.with(|scopes| {
+        let mut scopes = scopes.borrow_mut();
+        let Some(scope) = scopes.last_mut() else {
+            return false;
+        };
+        if previous == Some(id) && scope.last_motion_owner == Some(id) {
+            return false;
         }
-    }
+        scope.last_motion_owner = Some(id);
+        if let Some(previous) = previous {
+            // SAFETY: the active build owns this vector for the scope's lifetime.
+            unsafe {
+                (*scope.motion_declarations).retain(|declaration| {
+                    declaration.id != previous && Some(declaration.id) != previous_part
+                });
+            }
+        }
+        true
+    })
 }
 
 pub fn try_current_runtime_state() -> Option<&'static crate::RuntimeState> {
