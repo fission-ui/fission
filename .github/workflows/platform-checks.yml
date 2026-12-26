@@ -337,9 +337,9 @@ jobs:
           - name: Android TextInput (API 28)
             target: x86_64-linux-android
             api: 28
-            # The Pie image stalls during boot with repeated EGL fence
-            # failures on direct SwiftShader. Use its ANGLE frontend here.
-            gpu: swangle
+            # Pie's Google APIs image stalls during boot on hosted runners.
+            # The AOSP image provides the same API 28 InputConnection.
+            image: default
           - name: Android TextInput (API 35)
             target: x86_64-linux-android
             api: 35
@@ -423,10 +423,9 @@ jobs:
         timeout-minutes: 35
         working-directory: tests/apps/mobile-smoke
         env:
-          ANDROID_SYSTEM_IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+          ANDROID_SYSTEM_IMAGE: system-images;android-${{ matrix.api }};${{ matrix.image || 'google_apis' }};x86_64
           ANDROID_TARGET_TRIPLE: ${{ matrix.target }}
           ANDROID_EMULATOR_HEADLESS: '1'
-          ANDROID_EMULATOR_GPU: ${{ matrix.gpu || 'swiftshader' }}
           ANDROID_EMULATOR_API_LEVEL: ${{ matrix.api }}
           FISSION_ANDROID_ABI: x86_64
           CARGO_PROFILE_DEV_DEBUG: '0'
@@ -440,7 +439,7 @@ jobs:
           serial=$(adb -e get-serialno)
           [[ "$serial" == emulator-* ]]
           api=$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')
-          echo "Running TextInput on $serial, API $api, GPU $ANDROID_EMULATOR_GPU"
+          echo "Running TextInput on $serial, API $api, image $ANDROID_SYSTEM_IMAGE"
           [[ "$api" == "$ANDROID_EMULATOR_API_LEVEL" ]]
           adb -s "$serial" shell setprop debug.checkjni 1
           adb -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
@@ -455,6 +454,8 @@ jobs:
           grep -E '^(WARNING|ERROR|PANIC)' platforms/android/build/emulator.log | uniq -c | tail -15 || true
           adb devices -l
           adb -e shell getprop sys.boot_completed || true
+          adb -e shell logcat -d -b system -v brief -s ActivityManager:W SystemServer:W Watchdog:E \
+            | tail -15 || true
           adb -e shell logcat -d -b crash -b main -v threadtime -s \
             RustStdoutStderr:I TextInputProbe:E AndroidRuntime:E DEBUG:F libc:F art:F \
             | grep -E -A3 'AndroidRuntime|FATAL|JNI DETECTED|Fission Android text|panicked at|Fatal signal|[Tt]extInputProbe|Abort message' \
