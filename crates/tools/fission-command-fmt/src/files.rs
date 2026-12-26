@@ -43,7 +43,11 @@ fn plan<'a>(files: impl Iterator<Item = &'a PathBuf>) -> Result<Vec<Edit>> {
     let mut directories = BTreeMap::new();
     let mut editions = BTreeMap::<String, Vec<PathBuf>>::new();
     for file in files {
-        let path = std::path::absolute(file)?;
+        // rustfmt reports canonical paths. A staged snapshot may be under a
+        // symlinked temporary directory (e.g. /var on macOS).
+        let path = file
+            .canonicalize()
+            .with_context(|| format!("resolving {}", file.display()))?;
         let edition = directories
             .entry(path.parent().context("missing file name")?.to_owned())
             .or_insert_with(|| rustfmt::edition_for_path(&path));
@@ -77,6 +81,21 @@ fn plan<'a>(files: impl Iterator<Item = &'a PathBuf>) -> Result<Vec<Edit>> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_snapshot_directory_matches_rustfmt_paths() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let snapshot = project.path().join("snapshot");
+        let alias = project.path().join("alias");
+        fs::create_dir(&snapshot)?;
+        std::os::unix::fs::symlink(&snapshot, &alias)?;
+        let paths = [alias.join("widget.rs")];
+        fs::write(&paths[0], "fn widget( ){}\n")?;
+        format_files(&paths, false)?;
+        assert_eq!(fs::read_to_string(&paths[0])?, "fn widget() {}\n");
+        format_files(&paths, true)
+    }
 
     #[test]
     fn a_broken_component_in_another_batch_leaves_earlier_files_alone() -> Result<()> {
