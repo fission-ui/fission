@@ -370,7 +370,8 @@ pub fn current_widget_id() -> Option<crate::WidgetId> {
 /// A calendar's buttons, for example, are inside its conversion but are not
 /// the calendar. The type name is local to this call, never a persistent key;
 /// WidgetIdExt also supports borrowed values which have no static TypeId.
-pub(crate) fn converting_widget_id<W>() -> Option<crate::WidgetId> {
+#[doc(hidden)]
+pub fn converting_widget_id<W>() -> Option<crate::WidgetId> {
     current_owner()
         .filter(|owner| owner.conversion == Some(type_name::<W>()))
         .map(|owner| owner.id)

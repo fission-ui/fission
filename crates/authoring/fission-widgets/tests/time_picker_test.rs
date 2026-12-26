@@ -1,6 +1,6 @@
 use fission_core::authoring::BuildCtx;
 use fission_core::ui::Widget;
-use fission_core::{build, GlobalState, View};
+use fission_core::{build, GlobalState, View, WidgetId, WidgetIdExt};
 use fission_widgets::TimePicker;
 
 #[derive(Default, Clone, Debug)]
@@ -28,6 +28,39 @@ fn build_time_picker(hour: u32, minute: u32) -> Widget {
         }
         .into()
     })
+}
+
+#[test]
+fn keyed_time_picker_does_not_assign_the_same_field_to_hours_and_minutes() {
+    let env = fission_core::Env::default();
+    let runtime = fission_core::RuntimeState::default();
+    let view = View::new(&State, &runtime, &env, None);
+    let mut ctx = BuildCtx::<State>::new();
+    let widget = build::enter(&mut ctx, &view, || {
+        TimePicker {
+            hour: 9,
+            minute: 30,
+            on_change: None,
+        }
+        .id(WidgetId::explicit("departure-time"))
+    });
+    let mut lowering = fission_core::authoring::LoweringContext::new(&env, &runtime, None, None);
+    fission_core::authoring::lower_widget(&widget, &mut lowering);
+    let ir = lowering
+        .try_into_ir()
+        .expect("unique hour and minute fields");
+    let mut values = ir
+        .nodes
+        .values()
+        .filter_map(|node| match &node.op {
+            fission_ir::Op::Semantics(sem) if sem.role == fission_ir::Role::SpinButton => {
+                sem.value.as_deref()
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    values.sort_unstable();
+    assert_eq!(values, ["09", "30"]);
 }
 
 fn semantics_child(node: &Widget) -> Option<&Widget> {

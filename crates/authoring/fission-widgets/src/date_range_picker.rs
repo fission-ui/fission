@@ -62,9 +62,14 @@ impl std::fmt::Debug for DateRangePicker {
 
 impl From<DateRangePicker> for Widget {
     fn from(mut component: DateRangePicker) -> Self {
-        if let Some(id) = fission_core::build::current_widget_id() {
-            component.id_start = WidgetId::derived(id.as_u128(), &[0]);
-            component.id_end = WidgetId::derived(id.as_u128(), &[1]);
+        // A keyed range only supplies defaults for unnamed endpoints.
+        if let Some(id) = fission_core::build::converting_widget_id::<DateRangePicker>() {
+            if component.id_start.as_u128() == 0 {
+                component.id_start = WidgetId::derived(id.as_u128(), &[0]);
+            }
+            if component.id_end.as_u128() == 0 {
+                component.id_end = WidgetId::derived(id.as_u128(), &[1]);
+            }
         }
         let (_, view) = fission_core::build::current::<()>();
         let this = &component;

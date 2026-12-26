@@ -62,11 +62,8 @@ impl Default for NumberInput {
 }
 
 impl From<NumberInput> for Widget {
-    fn from(component: NumberInput) -> Self {
+    fn from(this: NumberInput) -> Self {
         let (_, view) = fission_core::build::current::<()>();
-        let mut component = component;
-        component.id = fission_core::build::current_widget_id().or(component.id);
-        let this = &component;
 
         let tokens = &view.env().theme.tokens;
         let recipe = view.env().theme.recipe(fission_theme::recipes::NumberInput);
@@ -86,9 +83,11 @@ impl From<NumberInput> for Widget {
             .unwrap_or(tokens.sizing.control_md)
             .max(tokens.sizing.min_pointer_target);
         let icon_size = (button_size * 0.5).clamp(14.0, 18.0);
+        // A TimePicker contains two NumberInputs. Its ID is not a field ID;
+        // leave unnamed fields in their own structural slots.
         let input_id = this
             .id
-            .as_ref()
+            .or_else(fission_core::build::converting_widget_id::<NumberInput>)
             .map(|id| WidgetId::derived(id.as_u128(), &[0]));
 
         let display_value = display_text.clone();

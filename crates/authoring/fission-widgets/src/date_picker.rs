@@ -1,7 +1,7 @@
 use crate::calendar::Calendar;
 use crate::popover::Popover;
 use chrono::{Datelike, NaiveDate};
-use fission_core::ui::{TextInput, Widget};
+use fission_core::ui::{Button, ButtonContentAlign, ButtonVariant, Text, Widget};
 use fission_core::{ActionEnvelope, WidgetId};
 use fission_ir::{PopupKind, Role, Semantics};
 use std::sync::Arc;
@@ -58,11 +58,12 @@ impl std::fmt::Debug for DatePicker {
 }
 
 impl From<DatePicker> for Widget {
-    fn from(component: DatePicker) -> Self {
+    fn from(mut component: DatePicker) -> Self {
         let (_, view) = fission_core::build::current::<()>();
-        let mut component = component;
-        if let Some(id) = fission_core::build::current_widget_id() {
-            component.id = id;
+        if component.id.as_u128() == 0 {
+            if let Some(id) = fission_core::build::converting_widget_id::<DatePicker>() {
+                component.id = id;
+            }
         }
         let this = &component;
 
@@ -88,23 +89,6 @@ impl From<DatePicker> for Widget {
             preferred_width
         };
 
-        let _trigger: Widget = TextInput {
-            value: text.clone(),
-            placeholder: Some("YYYY-MM-DD".into()),
-            on_input: None, // Read-only via text for now, or parse?
-            // If we want to toggle on click, we need to wrap it or use a Button disguised as Input.
-            // TextInput captures focus.
-            // Better: Button with TextInput look?
-            // Or TextInput with `disabled: true` (but styles might look disabled).
-            // Or TextInput with `on_focus` triggering open?
-            // Let's use Button for Trigger for MVP stability.
-            ..Default::default()
-        }
-        .into();
-
-        // Wrap trigger in GestureDetector to handle click if TextInput consumes it?
-        // Actually, let's use a Button for the trigger to ensure click works.
-        use fission_core::ui::{Button, ButtonContentAlign, ButtonVariant, Text};
         let label_text = if text.is_empty() {
             "Select Date".to_string()
         } else {
