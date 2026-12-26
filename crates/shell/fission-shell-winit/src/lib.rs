@@ -7998,7 +7998,11 @@ where
                             || invalidations.any()
                             || resize_unsettled
                             || pending_capture_settle;
-                        let active_keys = active_animation_keys(&runtime);
+                        let active_keys = if frame_trace.enabled {
+                            active_animation_keys(&runtime)
+                        } else {
+                            Vec::new()
+                        };
                         record_web_test_diagnostic(364, has_pending_work as u32);
 
                         #[cfg(target_arch = "wasm32")]
@@ -8486,7 +8490,19 @@ where
                                             dt.as_millis() as u64
                                         }
                                     });
-                                let pre_tick_active = active_animation_keys(&runtime);
+                                let pre_tick_active =
+                                    frame_trace.enabled.then(|| active_animation_keys(&runtime));
+                                if frame_trace.enabled {
+                                    let tick_at =
+                                        runtime.clock().current_time().saturating_add(dt_ms);
+                                    for (key, deadline, interval_ms, policy) in
+                                        runtime.active_timer_deadlines()
+                                    {
+                                        if let Some(late_ms) = tick_at.checked_sub(deadline) {
+                                            eprintln!("[frame-trace] phase=timer_due frame={} key={key:?} interval_ms={interval_ms} late_ms={late_ms} policy={policy:?}", presented_frames + 1);
+                                        }
+                                    }
+                                }
                                 match runtime.tick(dt_ms) {
                                     Ok(tick_result) => {
                                         if tick_result.resource_actions_dispatched > 0 {
@@ -8499,10 +8515,8 @@ where
                                                 &runtime.runtime_state.motion,
                                             );
                                         invalidations.merge(tick_invalidations);
-                                        let reasons = if tick_result.changed_motions.is_empty() {
-                                            Vec::new()
-                                        } else {
-                                            tick_result
+                                        if let Some(pre_tick_active) = pre_tick_active {
+                                            let mut reasons: Vec<_> = tick_result
                                                 .changed_motions
                                                 .iter()
                                                 .map(|(target, property)| {
@@ -8513,16 +8527,28 @@ where
                                                         tick_invalidations.highest_class()
                                                     )
                                                 })
-                                                .collect::<Vec<_>>()
-                                        };
-                                        frame_trace.emit(
-                                            "redraw_requested",
-                                            presented_frames + 1,
-                                            &pre_tick_active,
-                                            tick_invalidations,
-                                            &reasons,
-                                            &format!("dt_ms={}", dt_ms),
-                                        );
+                                                .collect();
+                                            let actions = tick_result.resource_actions_dispatched;
+                                            if actions != 0 {
+                                                reasons.push(format!(
+                                                    "resource:timer:{actions}:build"
+                                                ));
+                                            }
+                                            let next_timer_ms =
+                                                runtime.next_timer_deadline().map(|deadline| {
+                                                    deadline.saturating_sub(
+                                                        runtime.clock().current_time(),
+                                                    )
+                                                });
+                                            frame_trace.emit(
+                                                "redraw_requested",
+                                                presented_frames + 1,
+                                                &pre_tick_active,
+                                                invalidations,
+                                                &reasons,
+                                                &format!("dt_ms={dt_ms} timer_actions={actions} next_timer_ms={next_timer_ms:?}"),
+                                            );
+                                        }
                                     }
                                     Err(e) => {
                                         eprintln!("Runtime tick error: {:?}", e);
@@ -10448,6 +10474,13 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     total_ms: now.elapsed().as_secs_f64() * 1000.0,
                                                 },
                                             );
+                                            if trace_build_phases {
+                                                eprintln!(
+                                                    "[fission-perf] frame_stages frame={presented_frames} rebuilt={rebuilt} update_ms={update_ms:.3} build_ms={build_ms:.3} layout_ms={layout_ms:.3} layout_updates={layout_updates} post_layout_ms={post_layout_ms:.3} accessibility_ms={accessibility_update_ms:.3} prepare_ms={prepare_ms:.3} render_present_ms={:.3} total_ms={:.3}",
+                                                    render_started.elapsed().as_secs_f64() * 1000.0,
+                                                    now.elapsed().as_secs_f64() * 1000.0,
+                                                );
+                                            }
                                             diag::emit(
                                                 diag::DiagCategory::Frame,
                                                 diag::DiagLevel::Debug,
