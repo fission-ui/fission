@@ -158,6 +158,10 @@ impl ImeCursorAreaCache {
 #[derive(Default)]
 struct ImeHandlerState {
     window: Option<Arc<Window>>,
+    #[cfg(target_os = "android")]
+    android_host: Option<Arc<crate::android_text_input::AndroidTextHost>>,
+    #[cfg(target_os = "android")]
+    android_editing: crate::android_text_input::EditingState,
     text_input_config: Option<TextInputConfig>,
     ime_allowed_requested: bool,
     cursor_area: ImeCursorAreaCache,
@@ -169,14 +173,59 @@ struct ImeHandlerState {
     app_browser_defaults: Option<winit::platform::web::BrowserDefaults>,
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+impl ImeHandlerState {
+    fn publish_editing_value(&mut self, editing: winit::event::ImeTextState) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if !effective_ime_allowed(self.ime_allowed_requested, self.text_input_config.as_ref())
+            || !self.android_editing.should_publish(&editing)
+        {
+            return;
+        }
+        window.set_ime_state(editing);
+    }
+}
+
 #[derive(Default)]
 pub struct DesktopImeHandler {
     state: Mutex<ImeHandlerState>,
 }
 
 impl DesktopImeHandler {
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_android_window(
+        &self,
+        window: Arc<Window>,
+        app: &android_activity::AndroidApp,
+    ) {
+        let mut state = self.state.lock().expect("ime handler lock poisoned");
+        state.android_host = Some(crate::android_text_input::AndroidTextHost::new(app));
+        state.window = Some(window);
+        sync_text_input_config(&mut state);
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn observe_android_state(&self, value: &winit::event::ImeTextState) {
+        let mut state = self.state.lock().expect("ime handler lock poisoned");
+        if state.android_host.is_some()
+            && effective_ime_allowed(
+                state.ime_allowed_requested,
+                state.text_input_config.as_ref(),
+            )
+        {
+            state.android_editing.observe(value);
+        }
+    }
+
     pub fn set_window(&self, window: Option<Arc<Window>>) {
         let mut state = self.state.lock().expect("ime handler lock poisoned");
+        #[cfg(target_os = "android")]
+        {
+            state.android_host = None;
+        }
         state.window = window;
         #[cfg(target_arch = "wasm32")]
         {
@@ -260,7 +309,9 @@ impl ImeHandler for DesktopImeHandler {
             };
             window.set_ime_cursor_area(area.position, area.size);
             #[cfg(target_os = "android")]
-            crate::android_text_input::update_cursor_area(rect, window.scale_factor() as f32);
+            if let Some(host) = state.android_host.as_ref() {
+                host.update_cursor_area(rect, window.scale_factor() as f32);
+            }
         }
     }
 
@@ -279,15 +330,13 @@ impl ImeHandler for DesktopImeHandler {
                     range.end.utf16_offset(&value.text).ok()?,
                 ))
             });
-            let state = self.state.lock().expect("ime handler lock poisoned");
-            if let Some(window) = state.window.as_ref() {
-                window.set_ime_state(winit::event::ImeTextState {
-                    text: value.text.clone(),
-                    selection_start: base,
-                    selection_end: extent,
-                    composing,
-                });
-            }
+            let mut state = self.state.lock().expect("ime handler lock poisoned");
+            state.publish_editing_value(winit::event::ImeTextState {
+                text: value.text.clone(),
+                selection_start: base,
+                selection_end: extent,
+                composing,
+            });
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         let _ = value;
@@ -346,6 +395,8 @@ fn sync_text_input_config(state: &mut ImeHandlerState) {
     // Re-enabling IME or changing input traits can reset platform state. The
     // next cursor sync must publish even if the new field uses the same area.
     state.cursor_area.clear();
+    #[cfg(target_os = "android")]
+    state.android_editing.clear();
     #[cfg(target_arch = "wasm32")]
     sync_browser_keyboard(state);
     if let Some(window) = state.window.as_ref() {
@@ -353,13 +404,27 @@ fn sync_text_input_config(state: &mut ImeHandlerState) {
             state.ime_allowed_requested,
             state.text_input_config.as_ref(),
         );
+        #[cfg(not(target_os = "android"))]
         window.set_ime_allowed(ime_allowed);
+        let config = active_platform_config(state.text_input_config.as_ref());
         apply_text_input_config(
             window,
-            active_platform_config(state.text_input_config.as_ref()),
+            config,
             #[cfg(target_os = "macos")]
             &mut state.mac_view_id,
         );
+        #[cfg(target_os = "android")]
+        {
+            // GameActivity restarts input when showing the keyboard. Send the
+            // field's EditorInfo first so a switch cannot reuse the last field's traits.
+            window.set_ime_allowed(ime_allowed);
+            if let Some(host) = state.android_host.as_ref() {
+                let hints = config
+                    .map(|config| config.autofill_hints.as_slice())
+                    .unwrap_or_default();
+                host.configure_autofill(hints, ime_allowed);
+            }
+        }
     } else {
         #[cfg(target_os = "macos")]
         macos::clear_text_input_traits(state.mac_view_id.take());
@@ -444,12 +509,6 @@ fn apply_text_input_config(
         #[cfg(all(debug_assertions, target_os = "ios"))]
         diagnose_ios_unsupported(config);
     }
-    #[cfg(target_os = "android")]
-    crate::android_text_input::configure_autofill(
-        config
-            .map(|config| config.autofill_hints.as_slice())
-            .unwrap_or_default(),
-    );
     #[cfg(target_os = "macos")]
     {
         macos::apply_text_input_traits(window, config, mac_view_id);

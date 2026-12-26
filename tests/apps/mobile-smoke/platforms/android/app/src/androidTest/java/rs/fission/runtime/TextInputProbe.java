@@ -67,7 +67,8 @@ public final class TextInputProbe extends Instrumentation {
             LiveTest.waitForField(FIELD, false, "Hello 💚4");
             waitForKeyboard(false);
             LiveTest.waitForCount("2");
-            result.putString("stream", "Android TextInput passed on API " + Build.VERSION.SDK_INT);
+            result.putString("stream", "Android TextInput passed on API " + Build.VERSION.SDK_INT
+                    + " pid=" + android.os.Process.myPid());
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             android.util.Log.e("TextInputProbe", "Input regression", failure);

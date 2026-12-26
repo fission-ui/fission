@@ -342,7 +342,7 @@ mod android_incoming_files;
 mod android_print;
 #[cfg(any(test, target_os = "android"))]
 mod android_safe_area;
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 mod android_text_input;
 #[cfg(target_os = "ios")]
 mod ios_capabilities;
@@ -4484,7 +4484,6 @@ where
         let mut event_loop_builder = EventLoop::<TestEvent>::with_user_event();
         #[cfg(target_os = "android")]
         if let Some(app) = android_app.as_ref() {
-            android_text_input::install(app);
             android_capabilities::register_android_operation_capabilities(
                 &mut self.async_registry,
                 app,
@@ -6916,7 +6915,9 @@ where
                                 browser_defaults,
                             ) {
                                 Ok(new_window) => {
-                                    ime_handler.set_window(Some(new_window.clone()));
+                                    use winit::platform::android::ActiveEventLoopExtAndroid;
+                                    ime_handler
+                                        .set_android_window(new_window.clone(), elwt.android_app());
                                     sync_window_cursor(&new_window, &runtime);
                                     platform_window = Some(new_window);
                                 }
@@ -11220,6 +11221,8 @@ fission_render_vello::cpu::render_to_rgba8(
                                                         return;
                                                     }
                                                 };
+                                            #[cfg(target_os = "android")]
+                                            ime_handler.observe_android_state(&state);
                                             (
                                                 Some(InputEvent::TextEdit(command)),
                                                 Some(format!(

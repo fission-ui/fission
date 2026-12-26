@@ -21,3 +21,15 @@ result=$("${device[@]}" shell am instrument -w -r \
 printf '%s\n' "$result"
 grep -q '^INSTRUMENTATION_CODE: -1$' <<<"$result"
 grep -q 'Android TextInput passed on API ' <<<"$result"
+
+# A missing or silently skipped anchor is a failure even if editing survived.
+# Match this instrumentation process only; never clear another app's log.
+pid=$(sed -n 's/^.*Android TextInput passed on API [0-9]* pid=\([0-9][0-9]*\)$/\1/p' <<<"$result")
+[[ "$pid" =~ ^[0-9]+$ ]]
+events=$("${device[@]}" logcat -d -v threadtime | awk -v pid="$pid" \
+  '$3 == pid && /Fission Android text:|Fission ignored invalid platform text state/')
+printf '%s\n' "$events"
+grep -q 'Fission Android text: cursor anchor published' <<<"$events"
+if grep -Eq 'view update failed|invalid platform text state' <<<"$events"; then
+  exit 1
+fi

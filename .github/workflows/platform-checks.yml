@@ -129,11 +129,12 @@ jobs:
           cargo test --locked -p fission-shell-winit --features three-d --lib \
             surface_blitter::tests -- --include-ignored --test-threads=1
 
-      - name: Test layout and display-only text breaks
+      - name: Test layout, text editing and Android input state
         run: |
           cargo test --locked -p fission-layout --lib
           cargo test --locked -p fission-core --test text_surface_api
-          cargo test --locked -p fission-shell-winit --test caret_layout
+          cargo test --locked -p fission-shell-winit --lib -- android_text_input:: ime::tests input_events::tests android_safe_area::tests
+          cargo test --locked -p fission-shell-winit --test caret_layout --test composition_cycles --test composition_strict --test text_first_frame_layout
 
       - name: Test native paragraph geometry and screenshot fidelity
         run: cargo test --locked -p fission-render-vello --lib
