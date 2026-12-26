@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn duplicate_identities_return_a_server_rendering_error_without_unwinding() {
+    #[derive(Clone)]
+    struct DuplicatePage;
+
+    impl From<DuplicatePage> for Widget {
+        fn from(_: DuplicatePage) -> Self {
+            let duplicate = WidgetId::explicit("server.duplicate");
+            fission_core::ui::Column {
+                children: vec![
+                    Text {
+                        id: Some(duplicate),
+                        ..Text::new("First")
+                    }
+                    .into(),
+                    Text {
+                        id: Some(duplicate),
+                        ..Text::new("Second")
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            }
+            .into()
+        }
+    }
+
+    let renderer = ServerRenderer::new(
+        FissionServerApp::new("Invalid").server_route_widget::<TestState, _>(
+            "/",
+            "Invalid",
+            None,
+            DuplicatePage,
+        ),
+    );
+    let error = renderer.handle(ServerRequest::get("/")).unwrap_err();
+    assert!(error.to_string().contains("duplicate WidgetId"));
+}
+
+#[test]
 fn server_renderer_serves_site_css_and_enhancement_script() {
     let renderer = ServerRenderer::new(
         FissionServerApp::new("Test").server_route_widget::<TestState, _>(

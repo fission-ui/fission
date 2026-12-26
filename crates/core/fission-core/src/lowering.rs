@@ -7,6 +7,9 @@ use fission_layout::{LayoutInputNode, LayoutSnapshot, TextMeasurer};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+mod recovery;
+pub use recovery::LoweringError;
+
 pub struct LoweringContext<'a> {
     pub(crate) env: &'a Env,
     pub(crate) runtime_state: &'a RuntimeState,
@@ -17,6 +20,7 @@ pub struct LoweringContext<'a> {
     form_field_stack: Vec<FormFieldContext>,
     text_input_scroll_dependencies: HashSet<WidgetId>,
     global_seq: u32,
+    error: Option<LoweringError>,
 }
 
 /// Form-field state made available while the retained control subtree lowers.
@@ -49,6 +53,7 @@ impl<'a> LoweringContext<'a> {
             form_field_stack: Vec::new(),
             text_input_scroll_dependencies: HashSet::new(),
             global_seq: 0,
+            error: None,
         }
     }
 
@@ -105,6 +110,8 @@ impl<'a> LoweringContext<'a> {
     ///
     /// Nodes are added through [`IrBuilder`], never by editing this directly,
     /// so every node gets the structural hash diffing relies on.
+    /// This is unfinished output: use [`Self::try_into_ir`] or [`Self::into_ir`]
+    /// before rendering it so a recorded identity conflict cannot escape.
     pub fn ir(&self) -> &CoreIR {
         &self.ir
     }
@@ -120,9 +127,44 @@ impl<'a> LoweringContext<'a> {
         self.ir.set_root(root);
     }
 
-    /// Finishes lowering and returns the IR.
+    /// Finishes lowering, replacing an invalid tree with a non-interactive
+    /// diagnostic screen. Conflicting nodes are never overwritten or renamed.
+    ///
+    /// Hosts which must reject invalid output (for example a static-site build)
+    /// should use [`Self::try_into_ir`] instead.
     pub fn into_ir(self) -> CoreIR {
-        self.ir
+        match self.error {
+            Some(error) => {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr().lock(), "fission-core: {error}");
+                recovery::diagnostic_ir(
+                    self.env,
+                    self.runtime_state,
+                    self.ir.root.unwrap_or_else(WidgetId::app_root),
+                )
+            }
+            None => self.ir,
+        }
+    }
+
+    /// Finishes lowering without publishing a tree with conflicting identities.
+    pub fn try_into_ir(self) -> Result<CoreIR, LoweringError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.ir),
+        }
+    }
+
+    pub(crate) fn has_identity_error(&self) -> bool {
+        self.error.is_some()
+    }
+
+    pub(crate) fn record_error_widget_context(&mut self, description: String) {
+        if let Some(error) = &mut self.error {
+            if error.widget_path.len() < 16 {
+                error.widget_path.push(description);
+            }
+        }
     }
 
     /// Runs `lower` inside an identity scope rooted at `node_id`, then restores
@@ -172,6 +214,7 @@ impl<'a> LoweringContext<'a> {
                 &mut self.text_input_scroll_dependencies,
             ),
             global_seq: self.global_seq,
+            error: self.error.take(),
         };
         // `lower` is application/widget code and can panic. Restore the parent
         // context before carrying that panic on; otherwise a caller that catches
@@ -182,6 +225,7 @@ impl<'a> LoweringContext<'a> {
         self.form_field_stack = scoped.form_field_stack;
         self.text_input_scroll_dependencies = scoped.text_input_scroll_dependencies;
         self.global_seq = scoped.global_seq;
+        self.error = scoped.error;
         match result {
             Ok(result) => result,
             Err(payload) => std::panic::resume_unwind(payload),
@@ -251,10 +295,17 @@ impl<'a> LoweringContext<'a> {
         children: Vec<WidgetId>,
     ) -> WidgetId {
         use std::hash::{Hash, Hasher};
-        assert!(
-            !self.ir.nodes.contains_key(&node_id),
-            "duplicate WidgetId {node_id}; every lowered widget must have a unique identity"
-        );
+        if let Some(existing) = self.ir.nodes.get(&node_id) {
+            if self.error.is_none() {
+                self.error = Some(LoweringError::duplicate(
+                    node_id,
+                    &existing.op,
+                    &op,
+                    self.current_identity_scope(),
+                ));
+            }
+            return node_id;
+        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         op.hash(&mut hasher);
         composite.hash(&mut hasher);

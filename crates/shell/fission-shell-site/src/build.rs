@@ -1101,6 +1101,7 @@ fn render_node_to_html(
     let mut lowering = LoweringContext::new(env, &runtime, None, None);
     let root = fission_core::internal::lower_widget(&node, &mut lowering);
     lowering.set_root(root);
+    let ir = lowering.try_into_ir()?;
 
     let defaults = crate::DocumentMetadata::new(title, description.clone());
     let metadata = if let Some(resolve_metadata) = &site.document_metadata_resolver {
@@ -1192,7 +1193,7 @@ fn render_node_to_html(
         font_faces: site.document.font_faces(),
         ..Default::default()
     };
-    Ok(render_ir_to_html_with_styles(lowering.ir(), &render_options, styles)?.html)
+    Ok(render_ir_to_html_with_styles(&ir, &render_options, styles)?.html)
 }
 
 fn detect_duplicate_routes(routes: &[ContentRoute]) -> Result<()> {

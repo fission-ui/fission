@@ -154,7 +154,7 @@ pub mod authoring {
     use std::sync::Arc;
 
     pub use crate::build_context::BuildCtx;
-    pub use crate::lowering::{IrBuilder, LoweringContext};
+    pub use crate::lowering::{IrBuilder, LoweringContext, LoweringError};
     pub use crate::ui::custom_render::{
         validate_custom_text_semantic_spans, CustomEventResult, CustomHitResult,
         CustomPointerEvent, CustomPointerEventResult, CustomRender, CustomRenderObject,
@@ -249,6 +249,7 @@ pub mod internal {
     pub use crate::build_context::BuildCtx;
     pub use crate::lowering::{
         build_layout_tree, update_layout_tree, wrap_zstack_child, IrBuilder, LoweringContext,
+        LoweringError,
     };
 
     /// Mutable access to the IR a context is lowering into.
@@ -306,8 +307,8 @@ pub mod internal {
         let runtime_state = crate::RuntimeState::default();
         let mut cx = LoweringContext::new(env, &runtime_state, None, None);
         let root_id = widget.clone().resolve_identities(root).lower(&mut cx);
-        cx.ir.root = Some(root_id);
-        cx.ir
+        cx.set_root(root_id);
+        cx.into_ir()
     }
 
     pub fn resolve_widget_identities(widget: &Widget, root: WidgetId) -> Widget {

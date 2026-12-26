@@ -202,7 +202,7 @@ where
             output.portals,
             &output.env,
             &self.runtime.runtime_state,
-        );
+        )?;
         let (owner, envelope, input) = fission_core::input::slider::prepare_slider_change(
             &ir, target, proposed,
         )
@@ -258,7 +258,7 @@ where
             output.portals,
             &output.env,
             &self.runtime.runtime_state,
-        );
+        )?;
         let semantics = ir
             .nodes
             .get(&target)
@@ -298,7 +298,7 @@ where
             output.portals,
             &output.env,
             &self.runtime.runtime_state,
-        );
+        )?;
 
         let mut styles = StyleRegistry::default();
         let rendered = render_ir_to_html_with_styles(
@@ -598,12 +598,12 @@ fn lower_browser_island_widget(
     portals: Vec<(Option<WidgetId>, Widget)>,
     env: &Env,
     runtime: &RuntimeState,
-) -> CoreIR {
+) -> Result<CoreIR> {
     let node = compose_browser_island_portals(node, portals);
     let mut lowering = LoweringContext::new(env, runtime, None, None);
     let root = fission_core::internal::lower_widget(&node, &mut lowering);
     lowering.set_root(root);
-    lowering.into_ir()
+    Ok(lowering.try_into_ir()?)
 }
 
 fn bridge_text_offset(message: &Value, field: &str, text: &str) -> Result<usize> {
@@ -785,6 +785,39 @@ mod tests {
         ClipboardWriteTextRequest, Column, ReducerContext, StateField, Text,
     };
     use fission_ir::{semantics::TextInputType, Role};
+
+    #[test]
+    fn duplicate_identities_report_a_bridge_error_without_a_dom_replacement() {
+        let output = run_browser_island("duplicate-identity-test", r#"{"type":"boot"}"#, || {
+            let duplicate = WidgetId::explicit("island.duplicate");
+            let widget: Widget = Column {
+                children: vec![
+                    Text {
+                        id: Some(duplicate),
+                        ..Text::new("First")
+                    }
+                    .into(),
+                    Text {
+                        id: Some(duplicate),
+                        ..Text::new("Second")
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            }
+            .into();
+            BrowserIslandApp::new("duplicate-identity-test", "duplicate-mount", (), widget)
+        });
+        let output: Value = serde_json::from_str(&output).unwrap();
+        let messages = output["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["type"], "error");
+        assert!(messages[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate WidgetId"));
+        assert!(output["bindings"].as_array().unwrap().is_empty());
+    }
 
     #[derive(Debug, Default, Clone)]
     struct CounterState {

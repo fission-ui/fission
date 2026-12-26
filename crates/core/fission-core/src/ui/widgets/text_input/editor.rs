@@ -688,7 +688,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "duplicate WidgetId")]
     fn two_editors_cannot_share_a_public_identity() {
         let id = WidgetId::explicit("editor.reused");
         let editor = TextInputEditor::new(id, TextInput::default());
@@ -698,6 +697,7 @@ mod tests {
         let mut lowering = LoweringContext::new(&env, &runtime, None, None);
         crate::internal::lower_widget(&widget, &mut lowering);
         crate::internal::lower_widget(&widget, &mut lowering);
+        assert!(lowering.try_into_ir().is_err());
     }
 
     #[test]

@@ -11,6 +11,44 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct TestState;
 impl GlobalState for TestState {}
 
+#[test]
+fn duplicate_identities_fail_static_rendering_without_a_panic_or_error_page() {
+    let duplicate = WidgetId::explicit("site.duplicate");
+    let node = fission_core::ui::Column {
+        children: vec![
+            Text {
+                id: Some(duplicate),
+                ..Text::new("First")
+            }
+            .into(),
+            Text {
+                id: Some(duplicate),
+                ..Text::new("Second")
+            }
+            .into(),
+        ],
+        ..Default::default()
+    }
+    .into();
+    let options = SiteBuildOptions::for_project(".", "Invalid site");
+    let error = render_node_to_html(
+        node,
+        "Invalid page",
+        None,
+        "/",
+        &options,
+        &FissionSite::new(),
+        &Env::default(),
+        &mut StyleRegistry::default(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect_err("invalid markup must not be published");
+    assert!(error.to_string().contains("duplicate WidgetId"));
+}
+
 static TEST_FONT: [PackagedFont; 1] = [PackagedFont {
     family: "Static Test Sans",
     weight: 400,

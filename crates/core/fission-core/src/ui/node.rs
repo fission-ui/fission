@@ -883,6 +883,7 @@ impl<T> WidgetIdExt for T where T: Into<Widget> {}
 
 impl Widget {
     pub(crate) fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
+        let lowering_was_valid = !cx.has_identity_error();
         let has_form_field_context =
             self.form_field_relationships.is_some() && retained_form_control_count(self) == 1;
         if let Some(relationships) = self
@@ -981,7 +982,62 @@ impl Widget {
         if let Some(relationships) = &self.form_field_relationships {
             apply_form_field_relationships(&mut cx.ir, root, relationships);
         }
+        // Capture only the branch in which the first conflict happened, not
+        // later siblings. No diagnostic strings are allocated for valid trees.
+        if lowering_was_valid && cx.has_identity_error() {
+            cx.record_error_widget_context(self.lowering_error_context(cx.env()));
+        }
         root
+    }
+
+    fn lowering_error_context(&self, env: &crate::Env) -> String {
+        use std::fmt::Write;
+        let mut description = format!("{} id={:?}", self.kind_name(), self.declared_id());
+        let (identifier, label) = match self.kind.as_ref() {
+            WidgetKind::Button(button) => {
+                let identifier = button
+                    .semantics
+                    .as_ref()
+                    .and_then(|sem| sem.identifier.clone());
+                let label = button
+                    .semantics
+                    .as_ref()
+                    .and_then(|sem| sem.label.clone())
+                    .or_else(|| {
+                        button
+                            .icon_content
+                            .as_ref()
+                            .map(|content| content.accessible_label.resolve(env))
+                    })
+                    .or_else(|| {
+                        button
+                            .content
+                            .as_ref()
+                            .map(|content| content.label.resolve(env))
+                    })
+                    .or_else(|| {
+                        button
+                            .child
+                            .as_ref()
+                            .and_then(Widget::as_text)
+                            .map(|text| text.content.resolve(env))
+                    });
+                (identifier, label)
+            }
+            WidgetKind::SemanticsRegion(region) => {
+                (region.identifier.clone(), region.label.clone())
+            }
+            // Text and input values may be private. IDs and widget kinds are
+            // sufficient context for these nodes; never inspect their values.
+            _ => (None, None),
+        };
+        for (name, value) in [("identifier", identifier), ("label", label)] {
+            if let Some(value) = value {
+                let value: String = value.chars().take(160).collect();
+                let _ = write!(description, " {name}={value:?}");
+            }
+        }
+        description
     }
 }
 

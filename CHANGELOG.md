@@ -28,6 +28,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Icon identity scopes** - Allocate an icon's private paint nodes from its
+  own stable identity, avoiding collisions between independently identified
+  icons when their caller's lowering scope is re-entered.
+
+- **Duplicate widget identities** - Reject conflicting lowered trees without
+  panicking through a native drawing callback. Graphical and Terminal shells
+  display an inert diagnostic screen and log the conflicting ID, owning widget
+  path and available control labels/identifiers (never input values); static-site
+  and SSR rendering return a lowering error, and browser islands report it
+  through their error bridge. Nodes are never silently overwritten or
+  assigned replacement identities. Custom hosts can use
+  `LoweringContext::try_into_ir()` to handle the error themselves.
+
 - **Desktop title-bar input** - Preserve native navigation keys and literal
   Space activation, keep button capture stable when the focus ring changes,
   and avoid starting a window drag from a child control's expanded hit area.
