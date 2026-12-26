@@ -932,6 +932,13 @@ fn clipped_custom_objects_do_not_receive_input_and_inert_owners_lose_capture() {
         .custom_pointer_captures
         .contains_key(&PointerId::MOUSE));
 
+    let (motion, scroll) = runtime
+        .handle_input_with_scroll_outcome(pointer_move(point), &ir, &layout)
+        .unwrap();
+    assert!(motion.custom_render_object_handled);
+    assert!(motion.requires_build);
+    assert_eq!(scroll, crate::internal::ScrollUpdate::None);
+
     ir.nodes.get_mut(&viewport).unwrap().op =
         Op::Structural(StructuralOp::InteractionInert { stable_hash: 1 });
     runtime
@@ -948,5 +955,5 @@ fn clipped_custom_objects_do_not_receive_input_and_inert_owners_lose_capture() {
         )
         .unwrap();
     assert!(runtime.custom_pointer_captures.is_empty());
-    assert_eq!(&*recorder.0.lock().unwrap(), &["down", "cancel"]);
+    assert_eq!(&*recorder.0.lock().unwrap(), &["down", "move", "cancel"]);
 }

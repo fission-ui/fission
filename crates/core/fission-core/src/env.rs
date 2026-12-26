@@ -417,6 +417,17 @@ pub struct ScrollStateMap {
     pub offsets: HashMap<WidgetId, f32>,
 }
 
+/// Scroll work performed by a routed input event, for retained shell scheduling.
+/// A clamped gesture still owns the pointer, but has no new pixels to present.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollUpdate {
+    #[default]
+    None,
+    Clamped,
+    Moved(WidgetId),
+}
+
 impl ScrollStateMap {
     pub fn get_offset(&self, id: WidgetId) -> f32 {
         *self.offsets.get(&id).unwrap_or(&0.0)
@@ -424,6 +435,14 @@ impl ScrollStateMap {
 
     pub fn set_offset(&mut self, id: WidgetId, offset: f32) {
         self.offsets.insert(id, offset);
+    }
+
+    pub(crate) fn apply_input_offset(&mut self, id: WidgetId, offset: f32) -> ScrollUpdate {
+        if self.get_offset(id) == offset {
+            return ScrollUpdate::Clamped;
+        }
+        self.set_offset(id, offset);
+        ScrollUpdate::Moved(id)
     }
 
     pub fn retain_active(&mut self, active: &std::collections::HashSet<WidgetId>) {

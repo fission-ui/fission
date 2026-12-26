@@ -151,6 +151,9 @@ pub(crate) fn update_text_input_scroll_snapshots(
     ir: &CoreIR,
     layout: &LayoutSnapshot,
 ) -> bool {
+    if ir.scroll_build_dependencies.is_empty() {
+        return state.text_input_scroll.retain(|_| false);
+    }
     let mut changed = false;
     let mut active_inputs = HashSet::new();
     for (input_id, node) in &ir.nodes {

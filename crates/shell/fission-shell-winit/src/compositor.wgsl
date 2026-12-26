@@ -69,5 +69,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
   }
   let color = textureSample(layer_tex, layer_sampler, in.uv);
-  return vec4<f32>(color.rgb, color.a * uniforms.viewport_and_opacity.z * clip_alpha);
+  return color * (uniforms.viewport_and_opacity.z * clip_alpha);
 }

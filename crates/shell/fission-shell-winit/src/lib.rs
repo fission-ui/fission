@@ -3512,6 +3512,7 @@ fn texture_plan_fits_device_limits(
     plan: &crate::pipeline::CompositorTexturePlan,
     scale_factor: f64,
     max_texture_dimension_2d: u32,
+    remaining_bytes: &mut usize,
 ) -> bool {
     if plan.scene.is_some() {
         let width = ((plan.bounds.size.width as f64 * scale_factor).ceil() as u32).max(1);
@@ -3519,20 +3520,61 @@ fn texture_plan_fits_device_limits(
         if width > max_texture_dimension_2d || height > max_texture_dimension_2d {
             return false;
         }
+        // A scroll layer can be much taller than its viewport. Reserve both
+        // RGBA8 textures (the base and the composited layer) before allocating
+        // either; evicting visible content every frame defeats the cache.
+        let Some(remaining) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(8))
+            .and_then(|bytes| remaining_bytes.checked_sub(bytes))
+        else {
+            return false;
+        };
+        *remaining_bytes = remaining;
     }
-    plan.children
-        .iter()
-        .all(|child| texture_plan_fits_device_limits(child, scale_factor, max_texture_dimension_2d))
+    plan.children.iter().all(|child| {
+        texture_plan_fits_device_limits(
+            child,
+            scale_factor,
+            max_texture_dimension_2d,
+            remaining_bytes,
+        )
+    })
 }
 
 fn texture_plans_fit_device_limits(
     plans: &[crate::pipeline::CompositorTexturePlan],
     scale_factor: f64,
     max_texture_dimension_2d: u32,
+    mut remaining_bytes: usize,
 ) -> bool {
-    plans
-        .iter()
-        .all(|plan| texture_plan_fits_device_limits(plan, scale_factor, max_texture_dimension_2d))
+    plans.iter().all(|plan| {
+        texture_plan_fits_device_limits(
+            plan,
+            scale_factor,
+            max_texture_dimension_2d,
+            &mut remaining_bytes,
+        )
+    })
+}
+
+fn compositor_plans_for_frame(
+    pipeline: &mut Pipeline,
+    enabled: bool,
+    scale_factor: f64,
+    max_texture_dimension_2d: u32,
+    budget_bytes: usize,
+) -> &[crate::pipeline::CompositorTexturePlan] {
+    if !enabled || !pipeline.native_surfaces.is_empty() {
+        return &[];
+    }
+    let plans = pipeline.texture_compositor_plans(scale_factor);
+    if texture_plans_fit_device_limits(plans, scale_factor, max_texture_dimension_2d, budget_bytes)
+    {
+        plans
+    } else {
+        &[]
+    }
 }
 
 pub type KeyHandler<S> = Arc<dyn Fn(&mut S, &fission_core::KeyCode, u8) -> bool + Send + Sync>;
@@ -7093,8 +7135,6 @@ where
                                 | TestEvent::ImePreedit { .. }
                                 | TestEvent::ImeCommit { .. }
                                 | TestEvent::ImeCancel
-                                | TestEvent::Scroll { .. }
-                                | TestEvent::PointerScroll { .. }
                                 | TestEvent::Magnify { .. }
                                 | TestEvent::TapText { .. }
                                 | TestEvent::TapSelector { .. }
@@ -7134,7 +7174,15 @@ where
                             drain_pending_test_events();
                             return;
                         }
+                        let scroll_at = matches!(
+                            &test_event,
+                            TestEvent::Scroll { .. } | TestEvent::PointerScroll { .. }
+                        )
+                        .then(Instant::now);
                         handle_test_event(test_event);
+                        if let Some(at) = scroll_at.filter(|_| invalidations.any()) {
+                            pending_input_at.get_or_insert(at);
+                        }
                         if diagnostic_kind == 31 {
                             record_web_test_diagnostic(429, 1);
                         }
@@ -9447,32 +9495,17 @@ where
                                                             renderer,
                                                             texture_compositor,
                                                         } => {
-                                                            let texture_plans =
-                                                                pipeline.texture_compositor_plans();
-                                                            let texture_plans_fit_limits =
-                                                                texture_plans_fit_device_limits(
-                                                                    texture_plans,
-                                                                    scale_factor,
-                                                                    device_handle
-                                                                        .device
-                                                                        .limits()
-                                                                        .max_texture_dimension_2d,
+                                                            let root_transform = pipeline
+                                                                .texture_compositor_root_transform(
                                                                 );
-                                                            let has_active_scroll_offsets = runtime
-                                                                .runtime_state
-                                                                .scroll
-                                                                .offsets
-                                                                .values()
-                                                                .any(|offset| offset.abs() > 0.5);
-                                                            let enable_texture_compositor =
-                                                            web_bool_global(
-                                                                "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                            let texture_plans = compositor_plans_for_frame(
+                                                                &mut pipeline,
+                                                                web_bool_global("FISSION_ENABLE_TEXTURE_COMPOSITOR"),
+                                                                scale_factor,
+                                                                device_handle.device.limits().max_texture_dimension_2d,
+                                                                texture_compositor.texture_budget_bytes(),
                                                             );
-                                                            if !enable_texture_compositor
-                                                                || texture_plans.is_empty()
-                                                                || !texture_plans_fit_limits
-                                                                || has_active_scroll_offsets
-                                                            {
+                                                            if texture_plans.is_empty() {
                                                                 let retained_scene = pipeline
                                                                 .retained_scene()
                                                                 .expect(
@@ -9518,8 +9551,7 @@ where
                                                                             scale_factor,
                                                                             render_target_size.0,
                                                                             render_target_size.1,
-                                                                            pipeline
-                                                                                .texture_compositor_root_transform(),
+                                                                            root_transform,
                                                                             texture_plans,
                                                                             force_full_compositor_redraw,
                                                                             clear_color,
@@ -10041,35 +10073,23 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     renderer,
                                                     texture_compositor,
                                                 } => {
-                                                    let texture_plans =
-                                                        pipeline.texture_compositor_plans();
-                                                    let texture_plans_fit_limits =
-                                                        texture_plans_fit_device_limits(
-                                                            texture_plans,
-                                                            scale_factor,
-                                                            device_handle
-                                                                .device
-                                                                .limits()
-                                                                .max_texture_dimension_2d,
-                                                        );
-                                                    let has_active_scroll_offsets = runtime
-                                                        .runtime_state
-                                                        .scroll
-                                                        .offsets
-                                                        .values()
-                                                        .any(|offset| offset.abs() > 0.5);
-                                                    let enable_texture_compositor = std::env::var(
-                                                        "FISSION_ENABLE_TEXTURE_COMPOSITOR",
-                                                    )
-                                                    .ok()
-                                                    .as_deref()
-                                                        == Some("1");
-                                                    let rendered = if !enable_texture_compositor
-                                                        || texture_plans.is_empty()
-                                                        || !texture_plans_fit_limits
-                                                        || has_active_scroll_offsets
-                                                        || !pipeline.native_surfaces.is_empty()
-                                                    {
+                                                    let root_transform = pipeline
+                                                        .texture_compositor_root_transform();
+                                                    let texture_plans = compositor_plans_for_frame(
+                                                        &mut pipeline,
+                                                        std::env::var(
+                                                            "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                        )
+                                                        .as_deref()
+                                                            == Ok("1"),
+                                                        scale_factor,
+                                                        device_handle
+                                                            .device
+                                                            .limits()
+                                                            .max_texture_dimension_2d,
+                                                        texture_compositor.texture_budget_bytes(),
+                                                    );
+                                                    let rendered = if texture_plans.is_empty() {
                                                         let retained_scene = pipeline
                                                         .retained_scene()
                                                         .expect(
@@ -10105,29 +10125,27 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                 || invalidations.layout
                                                                 || invalidations.paint;
                                                         texture_compositor
-                                                        .render_layers(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            renderer,
-                                                            measurer.clone(),
-                                                            scale_factor,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            pipeline
-                                                                .texture_compositor_root_transform(
-                                                                ),
-                                                            texture_plans,
-                                                            force_full_compositor_redraw,
-                                                            clear_color,
-                                                            &render_state.surface.target_view,
-                                                        )
-                                                        .inspect_err(|error| {
-                                                            report_frame_failure(
-                                                                "composite texture layers",
-                                                                error,
+                                                            .render_layers(
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                renderer,
+                                                                measurer.clone(),
+                                                                scale_factor,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                root_transform,
+                                                                texture_plans,
+                                                                force_full_compositor_redraw,
+                                                                clear_color,
+                                                                &render_state.surface.target_view,
                                                             )
-                                                        })
-                                                        .is_ok()
+                                                            .inspect_err(|error| {
+                                                                report_frame_failure(
+                                                                    "composite texture layers",
+                                                                    error,
+                                                                )
+                                                            })
+                                                            .is_ok()
                                                     };
                                                     render_state.last_raster =
                                                         if rendered { raster_key } else { None };
@@ -10667,7 +10685,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                 }
                             }
                             WindowEvent::MouseWheel { delta, phase, .. } => {
-                                pending_input_at.get_or_insert_with(Instant::now);
+                                let input_at = Instant::now();
                                 if let Some(position) = last_cursor_position {
                                     let scale_factor = window.scale_factor();
                                     let point =
@@ -10708,6 +10726,11 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut frame_trace,
                                         &mut invalidations,
                                     );
+                                    // Clamped scrolling must not leave the next timer-only
+                                    // frame looking like a delayed input response.
+                                    if invalidations.any() {
+                                        pending_input_at.get_or_insert(input_at);
+                                    }
                                 }
                             }
                             WindowEvent::PinchGesture { delta, phase, .. } => {
@@ -10748,7 +10771,8 @@ fission_render_vello::cpu::render_to_rgba8(
                                 );
                             }
                             WindowEvent::Touch(touch) => {
-                                pending_input_at.get_or_insert_with(Instant::now);
+                                let input_at = Instant::now();
+                                let moved = touch.phase == TouchPhase::Moved;
                                 let current_position = touch.location;
                                 // Some mobile backends report the end/cancel location after the
                                 // contact has already been cleared. Keep the last active touch
@@ -10911,6 +10935,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                         );
                                         touch_positions.remove(&touch.id);
                                     }
+                                }
+                                if !moved || invalidations.any() {
+                                    pending_input_at.get_or_insert(input_at);
                                 }
                             }
                             WindowEvent::ModifiersChanged(modifiers) => {

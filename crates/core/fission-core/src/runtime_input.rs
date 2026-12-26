@@ -1,5 +1,6 @@
 use super::*;
 use crate::effect::KeyPressInput;
+use crate::env::ScrollUpdate;
 use crate::{KeyCode, KeyEvent, PointerEvent};
 
 #[cfg(test)]
@@ -103,6 +104,19 @@ impl Runtime {
         ir: &CoreIR,
         layout: &LayoutSnapshot,
     ) -> Result<InputOutcome> {
+        self.handle_input_with_scroll_outcome(event, ir, layout)
+            .map(|(outcome, _)| outcome)
+    }
+
+    /// Also report the precise scroll target to retained shells, without diffing
+    /// every scroll offset or changing the public InputOutcome struct.
+    #[doc(hidden)]
+    pub fn handle_input_with_scroll_outcome(
+        &mut self,
+        event: InputEvent,
+        ir: &CoreIR,
+        layout: &LayoutSnapshot,
+    ) -> Result<(InputOutcome, ScrollUpdate)> {
         let dispatch_before = self.action_dispatch_epoch;
         let pointer_scroll = matches!(&event, InputEvent::Pointer(PointerEvent::Scroll { .. }));
         let captured_before = self.custom_pointer_captures.len();
@@ -116,8 +130,12 @@ impl Runtime {
                 interaction.cursor(),
             )
         });
-        let mut outcome = self.route_input(event, ir, layout)?;
-        if pointer_scroll {
+        let mut scroll = ScrollUpdate::None;
+        let mut outcome = self.route_input(event, ir, layout, &mut scroll)?;
+        let tracked_scroll =
+            matches!(scroll, ScrollUpdate::Moved(id) if ir.scroll_build_dependencies.contains(&id));
+        outcome.requires_build |= tracked_scroll;
+        if tracked_scroll || pointer_scroll {
             outcome.requires_build |= crate::text_control::update_text_input_scroll_snapshots(
                 &mut self.runtime_state,
                 ir,
@@ -137,7 +155,7 @@ impl Runtime {
             || focus_before != focus_snapshot(interaction)
             || pressed_before != !interaction.pressed.is_empty()
             || hover_changed;
-        Ok(outcome)
+        Ok((outcome, scroll))
     }
 
     fn route_input(
@@ -145,6 +163,7 @@ impl Runtime {
         event: InputEvent,
         ir: &CoreIR,
         layout: &LayoutSnapshot,
+        scroll: &mut ScrollUpdate,
     ) -> Result<InputOutcome> {
         use crate::hit_test::{
             find_neighbor_focus_node, find_next_focus_node, hit_test_with_viewports, FocusDirection,
@@ -920,7 +939,7 @@ impl Runtime {
                 true
             } else {
                 let mut gesture_controller = GestureController;
-                if gesture_controller.handle_event(&mut ctx, &event) {
+                if gesture_controller.handle_event_with_scroll(&mut ctx, &event, scroll) {
                     true
                 } else {
                     let text_handled = if pointer_select_all_target.is_some() {
@@ -957,12 +976,14 @@ impl Runtime {
             self.update_focused_ime_state(ir, layout);
             return Ok(InputOutcome {
                 handled_text_input,
-                requires_build: true,
+                // A plain pan or thumb drag only moves retained content. Other
+                // controllers and drag previews still own authored state.
+                requires_build: *scroll == ScrollUpdate::None
+                    || self.runtime_state.gesture.drag_session.is_some(),
                 ..InputOutcome::default()
             });
         }
 
-        let mut requires_build = false;
         match event {
             InputEvent::Pointer(PointerEvent::Scroll { point, delta, .. }) => {
                 let trace_scroll =
@@ -1067,13 +1088,14 @@ impl Runtime {
                                     );
                                 }
 
-                                self.runtime_state.scroll.set_offset(node_id, new_offset);
+                                *scroll = self
+                                    .runtime_state
+                                    .scroll
+                                    .apply_input_offset(node_id, new_offset);
                                 // If scroll actually changed, consume the event.
                                 // If it didn't (clamped to same value, e.g. max_offset==0),
                                 // propagate to parent scroll nodes.
-                                if (new_offset - current_offset).abs() > 0.001 {
-                                    requires_build |=
-                                        ir.scroll_build_dependencies.contains(&node_id);
+                                if matches!(scroll, ScrollUpdate::Moved(_)) {
                                     break;
                                 }
                                 // Fall through to parent
@@ -1577,10 +1599,7 @@ impl Runtime {
             _ => {}
         }
         self.update_focused_ime_state(ir, layout);
-        Ok(InputOutcome {
-            requires_build,
-            ..InputOutcome::default()
-        })
+        Ok(InputOutcome::default())
     }
 
     fn interactive_viewport_ancestor(ir: &CoreIR, node_id: WidgetId) -> Option<WidgetId> {

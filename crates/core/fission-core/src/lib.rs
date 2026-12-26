@@ -247,6 +247,7 @@ pub mod authoring {
 /// widget-authoring contract is re-exported from there.
 pub mod internal {
     pub use crate::build_context::BuildCtx;
+    pub use crate::env::ScrollUpdate;
     pub use crate::lowering::{
         build_layout_tree, rejected_identity, update_layout_tree, wrap_zstack_child, IrBuilder,
         LoweringContext, LoweringError,

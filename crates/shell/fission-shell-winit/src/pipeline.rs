@@ -1,5 +1,6 @@
 use crate::web_backend::WebSurfaceFrame;
 mod animation;
+mod scroll_textures;
 mod transform_matrix;
 use anyhow::Result;
 use fission_core::diff::diff_ir;
@@ -177,7 +178,34 @@ pub struct CompositorTexturePlan {
     pub transform_clip: bool,
     pub clip: Option<LayerClip>,
     pub children: Vec<CompositorTexturePlan>,
-    pub source_layer_path: Option<Vec<usize>>,
+    pub(super) source: Option<TextureSource>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum TextureSource {
+    Layer(Vec<usize>),
+    ScrollContent(Vec<usize>, f32),
+    Scrollbar(Vec<usize>),
+}
+
+impl TextureSource {
+    fn path(&self) -> &[usize] {
+        match self {
+            Self::Layer(path) | Self::ScrollContent(path, _) | Self::Scrollbar(path) => path,
+        }
+    }
+
+    fn transform(&self, layer: &RenderLayer) -> Option<[f32; 16]> {
+        let mut matrix = layer.style.transform?;
+        if let Self::ScrollContent(_, scale) = self {
+            // Sampling cached glyphs between texels blurs even a stationary
+            // list at a fractional scroll limit. Snap presentation only.
+            for value in &mut matrix[12..14] {
+                *value = (*value * scale).round() / scale;
+            }
+        }
+        Some(matrix)
+    }
 }
 
 pub struct Pipeline {
@@ -194,6 +222,8 @@ pub struct Pipeline {
     pub layout_invariant_violation_count: u32,
     pub layout_full_rebuild_count: u32,
     retained_scene: Option<RenderScene>,
+    retained_paint_op_count: usize,
+    has_surface_embeds: bool,
     // A rebuild can produce identical output, and a scroll can change pixels
     // without a rebuild. Track changes to the prepared scene, not build ticks.
     pub(crate) scene_revision: u64,
@@ -205,9 +235,10 @@ pub struct Pipeline {
     pending_layout_full: bool,
     compositor_animation_keys: HashSet<(WidgetId, MotionPropertyId)>,
     runtime_dynamic_nodes: HashSet<WidgetId>,
-    scroll_nodes: HashSet<WidgetId>,
     runtime_dynamic_subtrees: HashMap<WidgetId, bool>,
     retained_texture_plans: Vec<CompositorTexturePlan>,
+    texture_plan_revision: u64,
+    texture_plan_scale: f64,
     retained_texture_root_transform: Option<[f32; 16]>,
     viewport_state: ViewportStateMap,
     scrollbar_paint: ScrollbarPalette,
@@ -236,6 +267,8 @@ impl Pipeline {
             layout_invariant_violation_count: 0,
             layout_full_rebuild_count: 0,
             retained_scene: None,
+            retained_paint_op_count: 0,
+            has_surface_embeds: false,
             scene_revision: 0,
             retained_dynamic_ops: RetainedDynamicOps::default(),
             pending_paint_nodes: HashSet::new(),
@@ -245,9 +278,10 @@ impl Pipeline {
             pending_layout_full: true,
             compositor_animation_keys: HashSet::new(),
             runtime_dynamic_nodes: HashSet::new(),
-            scroll_nodes: HashSet::new(),
             runtime_dynamic_subtrees: HashMap::new(),
             retained_texture_plans: Vec::new(),
+            texture_plan_revision: 0,
+            texture_plan_scale: 1.0,
             retained_texture_root_transform: None,
             viewport_state: ViewportStateMap::default(),
             scrollbar_paint: ScrollbarPalette::default(),
@@ -490,7 +524,9 @@ impl Pipeline {
         self.video_surfaces.clear();
         self.web_surfaces.clear();
         self.native_surfaces.clear();
-        if let Some(root) = ir.root {
+        // Most scroll frames have no host surfaces to reposition. Avoid walking
+        // the entire tree and allocating a visited set to discover that.
+        if let Some(root) = ir.root.filter(|_| self.has_surface_embeds) {
             let mut paint_order = 0;
             collect_video_surfaces(
                 root,
@@ -626,31 +662,30 @@ impl Pipeline {
             .retained_scene
             .as_ref()
             .expect("retained render scene missing before render");
+        if scene_replaced {
+            self.retained_paint_op_count = count_render_paint_ops(scene);
+        }
         self.retained_texture_root_transform = scene.roots.first().and_then(|root| match root {
             RenderNode::Layer(layer) => layer.style.transform,
             RenderNode::Paint(_) => None,
         });
-        if self.retained_texture_plans.is_empty() {
-            self.retained_texture_plans = self.build_texture_compositor_plans(scene);
-        } else {
-            patch_texture_compositor_plans(&mut self.retained_texture_plans, scene);
-        }
-
         diag::emit(
             diag::DiagCategory::Layout,
             diag::DiagLevel::Debug,
             diag::DiagEventKind::PaintSummary {
                 segments_reused: stats.paint_hits as u32,
                 segments_regenerated: stats.paint_misses as u32,
-                paint_ops_total: count_render_paint_ops(scene) as u32,
+                paint_ops_total: self.retained_paint_op_count as u32,
             },
         );
 
-        self.last_scroll_offsets = scroll_map
-            .offsets
-            .iter()
-            .map(|(id, offset)| (*id, offset.to_bits()))
-            .collect();
+        self.last_scroll_offsets.clear();
+        self.last_scroll_offsets.extend(
+            scroll_map
+                .offsets
+                .iter()
+                .map(|(id, offset)| (*id, offset.to_bits())),
+        );
 
         Ok(stats)
     }
@@ -713,7 +748,7 @@ impl Pipeline {
 
     fn refresh_retained_metadata(&mut self) -> bool {
         self.compositor_animation_keys.clear();
-        self.scroll_nodes.clear();
+        self.has_surface_embeds = false;
 
         let Some(ir) = self.prev_ir.as_ref() else {
             let changed = !self.runtime_dynamic_nodes.is_empty()
@@ -742,14 +777,12 @@ impl Pipeline {
         let mut dynamic_nodes_changed = false;
 
         for node in ir.nodes.values() {
+            self.has_surface_embeds |= matches!(node.op, Op::Layout(LayoutOp::Embed { .. }));
             let mut node_is_runtime_dynamic = matches!(
                 node.op,
                 Op::Layout(LayoutOp::Scroll { .. })
                     | Op::Layout(LayoutOp::InteractiveViewport { .. })
             );
-            if matches!(node.op, Op::Layout(LayoutOp::Scroll { .. })) {
-                self.scroll_nodes.insert(node.id);
-            }
             if ir
                 .custom_render_objects
                 .get(&node.id)
@@ -1033,6 +1066,10 @@ impl Pipeline {
                 render_node_mut_at_path(scene, &binding.node_path)
             {
                 changed |= *list != scrollbar;
+                // Active rails add one paint op without replacing the scene.
+                self.retained_paint_op_count =
+                    self.retained_paint_op_count.saturating_sub(list.ops.len())
+                        + scrollbar.ops.len();
                 *list = scrollbar;
             }
         }
@@ -1043,7 +1080,19 @@ impl Pipeline {
         self.retained_scene.as_ref()
     }
 
-    pub fn texture_compositor_plans(&self) -> &[CompositorTexturePlan] {
+    /// Only the opted-in GPU renderer needs localized scenes and texture keys.
+    /// Software and direct Vello frames must not clone or hash these trees.
+    pub fn texture_compositor_plans(&mut self, scale: f64) -> &[CompositorTexturePlan] {
+        let Some(scene) = self.retained_scene.as_ref() else {
+            return &[];
+        };
+        if self.retained_texture_plans.is_empty() || self.texture_plan_scale != scale {
+            self.texture_plan_scale = scale;
+            self.retained_texture_plans = self.build_texture_compositor_plans(scene);
+        } else if self.texture_plan_revision != self.scene_revision {
+            patch_texture_compositor_plans(&mut self.retained_texture_plans, scene);
+        }
+        self.texture_plan_revision = self.scene_revision;
         &self.retained_texture_plans
     }
 
@@ -1052,6 +1101,14 @@ impl Pipeline {
     }
 
     fn build_texture_compositor_plans(&self, scene: &RenderScene) -> Vec<CompositorTexturePlan> {
+        if self
+            .retained_dynamic_ops
+            .transform
+            .iter()
+            .any(|binding| binding.scroll.is_some())
+        {
+            return self.build_scroll_texture_plans(scene);
+        }
         let Some(split_layer_path) = find_texture_compositor_split_layer_path(scene) else {
             return Vec::new();
         };
@@ -1067,7 +1124,6 @@ impl Pipeline {
                 &child_path,
                 true,
                 &self.runtime_dynamic_nodes,
-                &self.scroll_nodes,
                 &self.runtime_dynamic_subtrees,
             ) {
                 plans.push(plan);
@@ -1154,23 +1210,22 @@ fn layer_mut_in_node<'a>(node: &'a mut RenderNode, path: &[usize]) -> Option<&'a
 }
 
 fn layer_ref_at_path<'a>(scene: &'a RenderScene, path: &[usize]) -> Option<&'a RenderLayer> {
-    let (root_index, tail) = path.split_first()?;
-    let node = scene.roots.get(*root_index)?;
-    layer_ref_in_node(node, tail)
-}
-
-fn layer_ref_in_node<'a>(node: &'a RenderNode, path: &[usize]) -> Option<&'a RenderLayer> {
-    match node {
-        RenderNode::Layer(layer) => {
-            if path.is_empty() {
-                return Some(layer);
-            }
-            let (child_index, tail) = path.split_first()?;
-            let child = layer.children.get(*child_index)?;
-            layer_ref_in_node(child, tail)
-        }
+    match node_at_path(scene, path)? {
+        RenderNode::Layer(layer) => Some(layer),
         RenderNode::Paint(_) => None,
     }
+}
+
+fn node_at_path<'a>(scene: &'a RenderScene, path: &[usize]) -> Option<&'a RenderNode> {
+    let (root, tail) = path.split_first()?;
+    let mut node = scene.roots.get(*root)?;
+    for index in tail {
+        let RenderNode::Layer(layer) = node else {
+            return None;
+        };
+        node = layer.children.get(*index)?;
+    }
+    Some(node)
 }
 
 fn count_render_paint_ops(scene: &RenderScene) -> usize {
@@ -1231,7 +1286,6 @@ fn build_texture_plan_for_node(
     node_path: &[usize],
     force: bool,
     runtime_dynamic_nodes: &HashSet<WidgetId>,
-    scroll_nodes: &HashSet<WidgetId>,
     runtime_dynamic_subtrees: &HashMap<WidgetId, bool>,
 ) -> Option<CompositorTexturePlan> {
     let candidate = find_nested_texture_plan_candidate(
@@ -1239,7 +1293,6 @@ fn build_texture_plan_for_node(
         node_path,
         force,
         runtime_dynamic_nodes,
-        scroll_nodes,
         runtime_dynamic_subtrees,
     )?;
     let bounds = render_node_bounds(candidate.node);
@@ -1268,7 +1321,7 @@ fn build_texture_plan_for_node(
                 transform_clip: true,
                 clip: None,
                 children: Vec::new(),
-                source_layer_path: None,
+                source: None,
             })
         }
         RenderNode::Layer(layer) => {
@@ -1283,7 +1336,6 @@ fn build_texture_plan_for_node(
                         child,
                         &child_path,
                         runtime_dynamic_nodes,
-                        scroll_nodes,
                         runtime_dynamic_subtrees,
                     ));
                 } else {
@@ -1292,7 +1344,6 @@ fn build_texture_plan_for_node(
                         &child_path,
                         false,
                         runtime_dynamic_nodes,
-                        scroll_nodes,
                         runtime_dynamic_subtrees,
                     ) {
                         child_plans.push(child_plan);
@@ -1340,7 +1391,7 @@ fn build_texture_plan_for_node(
                 transform_clip: layer.style.transform_clip,
                 clip: layer.style.clip.clone(),
                 children: child_plans,
-                source_layer_path: Some(candidate.path),
+                source: Some(TextureSource::Layer(candidate.path)),
             })
         }
     }
@@ -1350,7 +1401,6 @@ fn build_descending_wrapper_plans(
     node: &RenderNode,
     node_path: &[usize],
     runtime_dynamic_nodes: &HashSet<WidgetId>,
-    scroll_nodes: &HashSet<WidgetId>,
     runtime_dynamic_subtrees: &HashMap<WidgetId, bool>,
 ) -> Vec<CompositorTexturePlan> {
     match node {
@@ -1359,7 +1409,6 @@ fn build_descending_wrapper_plans(
             node_path,
             true,
             runtime_dynamic_nodes,
-            scroll_nodes,
             runtime_dynamic_subtrees,
         )
         .into_iter()
@@ -1373,7 +1422,6 @@ fn build_descending_wrapper_plans(
                     child,
                     &child_path,
                     runtime_dynamic_nodes,
-                    scroll_nodes,
                     runtime_dynamic_subtrees,
                 ));
             }
@@ -1384,7 +1432,6 @@ fn build_descending_wrapper_plans(
                     node_path,
                     true,
                     runtime_dynamic_nodes,
-                    scroll_nodes,
                     runtime_dynamic_subtrees,
                 )
                 .into_iter()
@@ -1408,7 +1455,7 @@ fn build_descending_wrapper_plans(
                 transform_clip: layer.style.transform_clip,
                 clip: layer.style.clip.clone(),
                 children,
-                source_layer_path: Some(node_path.to_vec()),
+                source: Some(TextureSource::Layer(node_path.to_vec())),
             }]
         }
     }
@@ -1419,7 +1466,6 @@ fn find_nested_texture_plan_candidate<'a>(
     node_path: &[usize],
     force: bool,
     runtime_dynamic_nodes: &HashSet<WidgetId>,
-    scroll_nodes: &HashSet<WidgetId>,
     runtime_dynamic_subtrees: &HashMap<WidgetId, bool>,
 ) -> Option<TexturePlanCandidate<'a>> {
     match node {
@@ -1432,12 +1478,7 @@ fn find_nested_texture_plan_candidate<'a>(
                 .node_id
                 .map(|id| runtime_dynamic_nodes.contains(&id))
                 .unwrap_or(false);
-            let is_scroll_node = layer
-                .node_id
-                .map(|id| scroll_nodes.contains(&id))
-                .unwrap_or(false);
-
-            if !force && !own_dynamic && !is_scroll_node {
+            if !force && !own_dynamic {
                 if let Some(child) = descend_through_plain_wrapper(layer) {
                     let mut child_path = node_path.to_vec();
                     child_path.push(0);
@@ -1446,16 +1487,13 @@ fn find_nested_texture_plan_candidate<'a>(
                         &child_path,
                         false,
                         runtime_dynamic_nodes,
-                        scroll_nodes,
                         runtime_dynamic_subtrees,
                     );
                 }
             }
 
             let subtree_dynamic = render_node_or_subtree_is_dynamic(node, runtime_dynamic_subtrees);
-            if force
-                || layer_should_extract_as_plan(layer, subtree_dynamic, own_dynamic, is_scroll_node)
-            {
+            if force || layer_should_extract_as_plan(layer, subtree_dynamic, own_dynamic) {
                 Some(TexturePlanCandidate {
                     node,
                     path: node_path.to_vec(),
@@ -1469,7 +1507,6 @@ fn find_nested_texture_plan_candidate<'a>(
                         &child_path,
                         false,
                         runtime_dynamic_nodes,
-                        scroll_nodes,
                         runtime_dynamic_subtrees,
                     ) {
                         return Some(candidate);
@@ -1503,13 +1540,9 @@ fn layer_should_extract_as_plan(
     layer: &RenderLayer,
     subtree_dynamic: bool,
     own_dynamic: bool,
-    is_scroll_node: bool,
 ) -> bool {
     const MIN_PLAN_AREA: f32 = 64.0 * 64.0;
     if layer.children.is_empty() {
-        return false;
-    }
-    if is_scroll_node {
         return false;
     }
     if own_dynamic {
@@ -1614,14 +1647,30 @@ fn patch_texture_compositor_plan(plan: &mut CompositorTexturePlan, scene: &Rende
         patch_texture_compositor_plan(child, scene);
     }
 
-    if let Some(path) = plan.source_layer_path.as_deref() {
-        if let Some(layer) = layer_ref_at_path(scene, path) {
+    let Some(source) = plan.source.as_ref() else {
+        return;
+    };
+    match node_at_path(scene, source.path()) {
+        Some(RenderNode::Layer(layer)) => {
             plan.bounds = layer.bounds;
             plan.opacity = layer.style.opacity;
-            plan.transform = layer.style.transform;
+            plan.transform = source.transform(layer);
             plan.transform_clip = layer.style.transform_clip;
             plan.clip = layer.style.clip.clone();
         }
+        Some(RenderNode::Paint(bar)) => {
+            let key = texture_plan_key_for_paint(bar);
+            if plan.scene_cache_key != Some(key) {
+                // The rail is fixed for the lifetime of the layout. Keep its
+                // pixel-aligned surface when updating the moving thumb.
+                plan.scene = Some(localized_scene_for_compositor_children(
+                    vec![RenderNode::Paint(bar.clone())],
+                    plan.bounds,
+                ));
+                plan.scene_cache_key = Some(key);
+            }
+        }
+        None => {}
     }
 
     plan.content_key = plan_content_key(plan.scene_cache_key, &plan.children);

@@ -1005,7 +1005,7 @@ fn nested_dynamic_descendant_becomes_child_texture_plan() {
         )
         .unwrap();
 
-    let plans = pipeline.texture_compositor_plans();
+    let plans = pipeline.texture_compositor_plans(1.0);
     assert!(!plans.is_empty());
     assert!(
         plans.iter().any(|plan| !plan.children.is_empty()),
@@ -1102,7 +1102,7 @@ fn resize_preview_keeps_texture_compositor_root_transform() {
         .unwrap();
 
     assert!(pipeline.texture_compositor_root_transform().is_none());
-    assert!(!pipeline.texture_compositor_plans().is_empty());
+    assert!(!pipeline.texture_compositor_plans(1.0).is_empty());
 }
 
 #[test]

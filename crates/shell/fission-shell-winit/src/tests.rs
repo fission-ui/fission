@@ -13,8 +13,7 @@ use super::{
     preferred_surface_alpha_mode, preferred_web_surface_alpha_mode, prepare_capture_redraw,
     present_frame_with_winit_coordination, rect_visible_in_scroll_ancestors,
     repeating_animation_redraw_interval, resize_is_unsettled, resolve_build_viewport,
-    resolve_selector_record, runtime_timer_wake_at, scroll_build_dependency_offsets,
-    scroll_build_dependency_offsets_changed, should_defer_text_input_pointer_build,
+    resolve_selector_record, runtime_timer_wake_at, should_defer_text_input_pointer_build,
     should_defer_webgpu_redraw, should_present_startup_clear_frame, surface_acquire_recovery,
     sync_tracked_target_texture_size_to_surface, take_one, test_pump_can_ack_current_frame,
     text_input_blink_enabled, texture_plans_fit_device_limits, visual_rect_for_node,
@@ -293,23 +292,6 @@ fn key_release_schedules_a_frame_for_custom_handling_or_state_changes() {
         false,
         false,
     ));
-}
-
-#[test]
-fn only_changed_scroll_build_dependencies_request_tree_rebuilds() {
-    let tracked_scroll = WidgetId::from_u128(80_001);
-    let ordinary_scroll = WidgetId::from_u128(80_002);
-    let mut ir = CoreIR::new();
-    ir.scroll_build_dependencies.insert(tracked_scroll);
-
-    let mut scroll = ScrollStateMap::default();
-    let before = scroll_build_dependency_offsets(&ir, &scroll);
-
-    scroll.set_offset(ordinary_scroll, 24.0);
-    assert!(!scroll_build_dependency_offsets_changed(&before, &scroll));
-
-    scroll.set_offset(tracked_scroll, 24.0);
-    assert!(scroll_build_dependency_offsets_changed(&before, &scroll));
 }
 
 #[fission_macros::fission_reducer(ShellTimerWakeFired)]
@@ -786,25 +768,7 @@ fn semantic_cursor_icons_map_to_winit_icons() {
     );
 }
 
-#[test]
-fn stationary_pointer_move_skips_build_without_active_interaction() {
-    assert!(!super::pointer_move_needs_build(false, false, false));
-}
-
-#[test]
-fn pointer_move_rebuilds_when_hover_changes() {
-    assert!(super::pointer_move_needs_build(true, false, false));
-}
-
-#[test]
-fn pointer_move_rebuilds_during_active_pointer_sequence() {
-    assert!(super::pointer_move_needs_build(false, true, false));
-}
-
-#[test]
-fn pointer_move_rebuilds_when_custom_render_object_handles_event() {
-    assert!(super::pointer_move_needs_build(false, false, true));
-}
+mod scroll_motion;
 
 #[test]
 fn opted_in_text_input_click_patches_selection_after_its_custom_renderer_handles_it() {
@@ -1579,9 +1543,14 @@ fn oversized_texture_plan_forces_scene_fallback() {
         transform_clip: false,
         clip: None,
         children: Vec::new(),
-        source_layer_path: None,
+        source: None,
     }];
-    assert!(!texture_plans_fit_device_limits(&plans, 1.0, 8192));
+    assert!(!texture_plans_fit_device_limits(
+        &plans,
+        1.0,
+        8192,
+        usize::MAX
+    ));
 }
 
 #[test]
@@ -1601,7 +1570,7 @@ fn nested_texture_plans_must_all_fit_device_limits() {
         transform_clip: false,
         clip: None,
         children: Vec::new(),
-        source_layer_path: None,
+        source: None,
     };
     let plans = vec![CompositorTexturePlan {
         key: 1,
@@ -1616,9 +1585,22 @@ fn nested_texture_plans_must_all_fit_device_limits() {
         transform_clip: false,
         clip: None,
         children: vec![child],
-        source_layer_path: None,
+        source: None,
     }];
-    assert!(!texture_plans_fit_device_limits(&plans, 1.0, 8192));
+    assert!(!texture_plans_fit_device_limits(
+        &plans,
+        1.0,
+        8192,
+        usize::MAX
+    ));
+    let budget = 400 * 8400 * 8;
+    assert!(texture_plans_fit_device_limits(&plans, 1.0, 16384, budget));
+    assert!(!texture_plans_fit_device_limits(
+        &plans,
+        1.0,
+        16384,
+        budget - 1
+    ));
 }
 
 #[test]
