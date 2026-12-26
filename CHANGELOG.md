@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Compose and tooltip identities** - Give controls their own Compose node ID
+  while they convert to widgets, so sibling controls don't register anchors
+  or motion under their parent's ID. Preserve both `id:` and `.id(...)`.
+  Tooltips honour explicit IDs and allocate separate, stable trigger and
+  portal identities when no ID is supplied.
+
 - **Icon identity scopes** - Allocate an icon's private paint nodes from its
   own stable identity, avoiding collisions between independently identified
   icons when their caller's lowering scope is re-entered.

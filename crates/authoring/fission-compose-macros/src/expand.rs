@@ -621,8 +621,9 @@ impl Emitter<'_> {
             let args = &modifier.args;
             quote!(let __widget=__widget.#name(#args);)
         });
-        let convert_widget = if c.named("id").is_some() {
-            // A named `id:` is the conventional Fission widget identity. Do not
+        let authored_id = c.named("id").is_some() || c.modifiers.iter().any(|m| m.name == "id");
+        let convert_widget = if authored_id {
+            // A named `id:` or .id(...) supplies the widget identity. Do not
             // let the enclosing component's explicit ID replace it during
             // conversion. `key:` remains the independent Compose structural
             // identity used for children, bindings, and handlers above.
@@ -632,8 +633,10 @@ impl Emitter<'_> {
                 __widget
             }
         } else {
+            // Enter the node's ID *before* converting the concrete widget.
+            // Controls derive anchors, motion and portal IDs during conversion;
+            // assigning only the resulting Widget leaves those on the parent.
             quote! {
-                let __widget: #rt::core::Widget = __widget.into();
                 #rt::core::ui::WidgetIdExt::id(__widget, #rt::identity::node().id)
             }
         };
