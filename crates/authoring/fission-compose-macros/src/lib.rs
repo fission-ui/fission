@@ -1,11 +1,11 @@
 //! Declarative component and state-scope macros; application control flow
 //! remains ordinary Rust.
+use fission_compose_syntax as ast;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use proc_macro_crate::{crate_name, FoundCrate};
 use quote::{format_ident, quote};
 use syn::parse_macro_input;
-mod ast;
 mod effect;
 mod expand;
 mod scope;

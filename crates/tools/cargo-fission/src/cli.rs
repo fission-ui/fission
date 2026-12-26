@@ -40,6 +40,8 @@ pub(crate) enum Command {
     },
     /// List alpha scene, game, asset, and physics features.
     Features,
+    /// Format Rust and fission_component! widget trees.
+    Fmt(fission_command_fmt::Options),
     /// Create a new Fission application.
     Init {
         /// Directory to create.

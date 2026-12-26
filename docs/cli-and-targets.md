@@ -34,6 +34,13 @@ Diagnose local SDKs, emulators, browsers, and Rust targets:
 fission doctor web ios android --project-dir my-app
 ```
 
+Format Rust and the widget trees inside `fission_component!`. Use `--check` in CI to report differences without editing the files:
+
+```sh
+fission fmt --project-dir my-app
+fission fmt --all --check
+```
+
 List the devices and runtime targets the CLI can launch:
 
 ```sh

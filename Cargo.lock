@@ -1641,6 +1641,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fission-command-core",
+ "fission-command-fmt",
  "fission-command-package",
  "fission-command-release",
  "fission-command-run",
@@ -1649,6 +1650,7 @@ dependencies = [
  "fission-command-ui",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2867,6 +2869,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fission-command-fmt"
+version = "0.16.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "fission-command-process",
+ "fission-compose-syntax",
+ "proc-macro2",
+ "similar",
+ "syn 2.0.118",
+ "tempfile",
+ "toml 0.8.2",
+ "unicode-width",
+]
+
+[[package]]
 name = "fission-command-package"
 version = "0.16.0"
 dependencies = [
@@ -2992,9 +3010,18 @@ dependencies = [
 name = "fission-compose-macros"
 version = "0.16.0"
 dependencies = [
+ "fission-compose-syntax",
  "proc-macro-crate 3.5.0",
  "proc-macro2",
  "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
+name = "fission-compose-syntax"
+version = "0.16.0"
+dependencies = [
+ "proc-macro2",
  "syn 2.0.118",
 ]
 
@@ -8834,6 +8861,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "similar"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
 name = "simple_asn1"

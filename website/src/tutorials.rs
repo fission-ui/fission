@@ -1082,6 +1082,7 @@ fn static_cache_context(workspace_root: &Path, project_dir: &Path) -> Result<Str
         "crates/authoring/fission",
         "crates/authoring/fission-compose",
         "crates/authoring/fission-compose-macros",
+        "crates/authoring/fission-compose-syntax",
         "crates/authoring/fission-widgets",
         "crates/authoring/fission-macros",
         "crates/authoring/fission-icons",
@@ -1455,7 +1456,8 @@ mod tests {
             "pub fn answer() -> u8 { 42 }\n",
         )
         .unwrap();
-        let first = preview_cache_key(&stage_dir, "context", "website-tutorial-preview-007").unwrap();
+        let first =
+            preview_cache_key(&stage_dir, "context", "website-tutorial-preview-007").unwrap();
         fs::write(
             stage_dir.join("Cargo.toml"),
             "[package]\nname = \"website-tutorial-preview-108\"\nversion = \"0.0.0\"\n",

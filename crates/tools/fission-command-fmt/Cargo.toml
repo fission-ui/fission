@@ -1,0 +1,24 @@
+[package]
+name = "fission-command-fmt"
+version = "0.16.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/fission-ui/fission"
+description = "Cargo and rustfmt integration for Fission Compose components"
+categories = ["command-line-utilities", "development-tools"]
+keywords = ["fission", "rustfmt", "compose", "cli"]
+
+[package.metadata.fission]
+platforms = ["linux", "macos", "windows"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+fission-command-process = { path = "../fission-command-process", version = "0.16.0" }
+fission-compose-syntax = { path = "../../authoring/fission-compose-syntax", version = "0.16.0" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+similar = "2.7"
+syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3"
+toml = "0.8"
+unicode-width = "0.2"

@@ -455,7 +455,8 @@ widgets guess.
 
 ## Validation
 
-- Run formatting before handing off code changes.
+- Run `fission fmt` before handing off code changes. It formats Rust and the
+  widget trees in `fission_component!`. Use `fission fmt --check` in CI.
 - Run the narrowest compile or test command that exercises the changed app,
   widget crate, route, or target shell.
 - Use the Fission LiveTest API for end-to-end UI tests:

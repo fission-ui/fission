@@ -6,6 +6,7 @@ This Cargo package installs the first-party `fission` command:
 - `fission add-target`
 - `fission doctor`
 - `fission devices`
+- `fission fmt`
 - `fission run`
 - `fission build`
 - `fission test`
@@ -75,7 +76,39 @@ fission devices --project-dir my-app
 fission devices --project-dir my-app --json
 ```
 
-Run and attach to app output/logs:
+### Format Rust and Compose
+
+Run `fission fmt` wherever you would run `cargo fmt`. Cargo selects packages,
+your toolchain's rustfmt formats Rust (including Rust inside `fission_component!`),
+and Fission formats the widget tree. Install rustfmt with
+`rustup component add rustfmt` if needed. No nightly compiler or app build is required.
+
+```sh
+fission fmt
+cargo fission fmt --all --check
+fission fmt --manifest-path my-app/Cargo.toml -p my-app
+fission fmt --file src/widgets/counter.rs
+```
+
+`--check` reports differences without writing files and returns a non-zero
+status when anything needs formatting. `--file` only formats the named file,
+without following its `mod` declarations. Use `#[rustfmt::skip]` on a component
+to leave it as written.
+
+For editors, `fission fmt --stdin --stdin-filepath src/lib.rs` reads an
+unsaved buffer on stdin and returns formatted Rust on stdout. The path supplies
+the edition and rustfmt settings. For rust-analyzer in VS Code:
+
+```json
+{
+  "rust-analyzer.rustfmt.overrideCommand": ["fission", "fmt", "--stdin"]
+}
+```
+
+Without a path, stdin mode uses the working directory. Pass `--edition 2024`
+if the buffer needs a different edition.
+
+### Run and attach to app output/logs
 
 ```sh
 fission run --project-dir my-app

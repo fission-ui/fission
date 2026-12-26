@@ -36,6 +36,7 @@ crates=(
   fission-render-vello
   fission-shell
   fission-widgets
+  fission-compose-syntax
   fission-compose-macros
   fission-compose
   fission-charts
@@ -53,6 +54,7 @@ crates=(
   fission-command-package
   fission-command-release
   fission-command-ui
+  fission-command-fmt
   cargo-fission
 )
 
