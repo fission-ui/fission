@@ -44,6 +44,7 @@ const SERVER_BROWSER_RUNTIME_JS: &str = concat!(
     include_str!("../assets/island-observers.js"),
     include_str!("../assets/island-controller.js"),
     include_str!("../assets/island-video.js"),
+    include_str!("../assets/island-module.js"),
     include_str!("../assets/server-runtime.js"),
     "\n}());"
 );

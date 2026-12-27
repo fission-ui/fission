@@ -148,7 +148,7 @@ globalThis.window = {
 };
 globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__ = true;
 
-const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'island-video.js', 'server-runtime.js']
+const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'island-video.js', 'island-module.js', 'server-runtime.js']
   .map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n') + '\n}());';
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
@@ -272,6 +272,52 @@ test('typed page state coalesces, replays, clears and respects unmount', async (
   } finally {
     hooks.bridgeInstances.splice(length);
   }
+});
+
+test('a shared module aborts only after the last pending mount leaves and can then retry', async () => {
+  const requests = [];
+  const exports = {};
+  const url = 'https://example.test/one.mjs';
+  const load = hooks.islandModuleLoader(async () => ({
+    fissionIslandWasmUrl: 'https://example.test/one_bg.wasm',
+    default({ module_or_path: request }) {
+      requests.push(request);
+      if (requests.length > 1) return exports;
+      return new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => reject(request.signal.reason));
+      });
+    },
+  }));
+  const first = new AbortController();
+  const second = new AbortController();
+  const pending = load(url, first.signal);
+  assert.equal(load(url, second.signal), pending);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://example.test/one_bg.wasm');
+  first.abort();
+  assert.equal(requests[0].signal.aborted, false);
+  second.abort();
+  assert.equal(requests[0].signal.aborted, true);
+  const replacement = load(url, new AbortController().signal);
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(await replacement, exports);
+  assert.equal(await load(url, new AbortController().signal), exports);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].signal.aborted, false);
+});
+
+test('late module imports skip removed mounts and custom modules keep their initializer', async () => {
+  let init = 0;
+  const owner = new AbortController();
+  const load = hooks.islandModuleLoader(async () => {
+    owner.abort();
+    return { default(...args) { assert.deepEqual(args, []); return ++init; } };
+  });
+  assert.equal(await load('custom', owner.signal), null);
+  assert.equal(init, 0);
+  assert.equal(await load('custom', new AbortController().signal), 1);
+  assert.equal(await load('custom', new AbortController().signal), 1);
 });
 
 test('visible hydration starts once, skips detached mounts and cancels pending work', () => {

@@ -489,7 +489,13 @@ fn package_island_module(plan: &BrowserArtifactPlan, wasm: &Path, output: &Path)
     if snippets.is_dir() {
         copy_island_snippets(&snippets, &parent.join("snippets"))?;
     }
-    fs::copy(dir.join(format!("{stem}.js")), output)?;
+    // Let the page own cancellation of a shared download without changing
+    // wasm-bindgen's initializer or imposing its file layout on custom modules.
+    let mut bindings = fs::read_to_string(dir.join(format!("{stem}.js")))?;
+    bindings.push_str(&format!(
+        "\nexport const fissionIslandWasmUrl = new URL('{stem}_bg.wasm', import.meta.url).href;\n"
+    ));
+    fs::write(output, bindings)?;
     Ok(())
 }
 

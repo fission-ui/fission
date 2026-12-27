@@ -96,7 +96,9 @@ as reviews, add `.hydrate_when_visible()` to `WasmIsland::new(...)`. The
 server still renders the reviews, but the browser won't preload or start the
 island until it enters the viewport. Use `.hydrate_near_viewport(320)` to
 start 320 CSS pixels early. Without `IntersectionObserver`, the browser
-starts it immediately.
+starts it immediately. If a mount disappears while the generated module is
+loading, its Wasm download continues only if another mount still needs it.
+Removing one of two galleries won't cancel the download for the other.
 
 On the server-rendered page, render a fallback region that remains readable if JavaScript or WASM fails:
 

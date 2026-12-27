@@ -1192,6 +1192,7 @@
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
       scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
+      islandModuleLoader:islandModuleLoader,
       disposeIslandObservers:disposeIslandObservers,bindControllerControls:bindControllerControls,
       updateIslandVideo,refreshIslandVideos,disposeIslandVideos,disposeIsland
     };
@@ -1416,15 +1417,9 @@ self.onmessage=function(event){
     return sqliteReady;
   }
 
-  var islandModules=new Map();
-  function loadIslandModule(url){
-    if(!islandModules.has(url)){
-      var init=prepareBrowserSqlite().then(function(){return import(url);}).then(function(module){return module.default();});
-      islandModules.set(url,init);
-      init.catch(function(){islandModules.delete(url);});
-    }
-    return islandModules.get(url);
-  }
+  var loadIslandModule=islandModuleLoader(function(url){
+    return prepareBrowserSqlite().then(function(){return import(url);});
+  });
 
   function instantiateArtifact(config,kind,mount,signal){
     if(!config||!config.artifact)return Promise.resolve(null);
@@ -1435,7 +1430,7 @@ self.onmessage=function(event){
     var artifact=new URL(config.artifact,window.location.href);
     var moduleArtifact=kind==='island'&&artifact.pathname.endsWith('.mjs');
     var load=moduleArtifact
-      ? loadIslandModule(artifact.href)
+      ? loadIslandModule(artifact.href,signal)
       : fetch(artifact.href,{signal:signal}).then(function(response){
           if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
           return response.arrayBuffer();
