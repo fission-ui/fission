@@ -23,7 +23,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-#[wasm_bindgen(module = "/src/web_host/web_file_picker.mjs")]
+#[wasm_bindgen(module = "/src/web_host/web_file_picker.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionPickOpenFiles(
