@@ -489,6 +489,39 @@ fn browser_island_runs_reducer_and_rerenders_html() {
 }
 
 #[test]
+fn ordinary_events_only_build_the_resulting_frame() {
+    #[derive(Clone)]
+    struct CountBuilds(std::rc::Rc<std::cell::Cell<u32>>);
+    impl From<CountBuilds> for Widget {
+        fn from(counter: CountBuilds) -> Self {
+            counter.0.set(counter.0.get() + 1);
+            CounterIsland.into()
+        }
+    }
+    let builds = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut island = BrowserIslandApp::new(
+        "counter",
+        "mount",
+        CounterState::default(),
+        CountBuilds(builds.clone()),
+    );
+    island.handle(r#"{"type":"boot"}"#).unwrap();
+    assert_eq!(builds.get(), 1);
+    let input = json!({"type":"event","binding":{"message":{
+        "fission_browser_action":true, "action_id":Increment::static_id().as_u128().to_string(),
+        "target_node":"1", "payload_hex":test_hex_encode(&Increment.encode())
+    }}})
+    .to_string();
+    for count in 1..=3 {
+        assert!(island
+            .handle(&input)
+            .unwrap()
+            .contains(&format!("{count} clicks")));
+        assert_eq!(builds.get(), count + 1);
+    }
+}
+
+#[test]
 fn browser_island_native_range_updates_typed_action_and_sibling_content() {
     let id = format!("slider-{}", std::process::id());
     let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {

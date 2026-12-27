@@ -51,6 +51,7 @@ where
     id: String,
     mount_id: String,
     runtime: Runtime,
+    rendered_ir: Option<CoreIR>,
     widget: W,
     env: Env,
     current_route_path: String,
@@ -84,6 +85,7 @@ where
             id: id.into(),
             mount_id: mount_id.into(),
             runtime,
+            rendered_ir: None,
             widget,
             env: Env::default(),
             current_route_path: "/".to_string(),
@@ -235,6 +237,19 @@ where
             self.runtime
                 .dispatch(event.into(), WidgetId::from_u128(0))?;
         } else if is_action_event(&message) {
+            // Some direct bridge users send an action as their first turn.
+            // Normal browser actions always use the exact IR and reducers
+            // that produced the interactive controls in the previous frame.
+            if self.rendered_ir.is_none() {
+                let output = self.build_widget();
+                self.rendered_ir = Some(lower_browser_island_widget(
+                    output.node,
+                    output.portals,
+                    &output.env,
+                    &self.runtime.runtime_state,
+                )?);
+                self.install_registry(output.registry);
+            }
             self.dispatch_browser_action(&message)?;
         } else if is_browser_response(&message) {
             if !self.dispatch_browser_response(&message)? && !timer_changed {
@@ -286,8 +301,6 @@ where
             .transpose()?
             .unwrap_or_default();
 
-        let output = self.build_widget();
-        self.install_registry(output.registry);
         let dispatch = self.runtime.dispatch(
             ActionEnvelope {
                 id: ActionId::from_u128(action_id),
@@ -318,18 +331,14 @@ where
             .parse::<f32>()
             .context("browser island range value is not numeric")?;
 
-        let output = self.build_widget();
-        let ir = lower_browser_island_widget(
-            output.node,
-            output.portals,
-            &output.env,
-            &self.runtime.runtime_state,
-        )?;
+        let ir = self
+            .rendered_ir
+            .as_ref()
+            .context("missing island controls")?;
         let (owner, envelope, input) = fission_core::input::slider::prepare_slider_change(
-            &ir, target, proposed,
+            ir, target, proposed,
         )
         .ok_or_else(|| anyhow!("browser island range target {target} is not dispatchable"))?;
-        self.install_registry(output.registry);
         self.runtime.dispatch_with_input(envelope, owner, &input)?;
         Ok(())
     }
@@ -374,13 +383,10 @@ where
         let selection =
             TextSelection::new(&new_text, new_anchor, new_caret, TextAffinity::Downstream)?;
 
-        let output = self.build_widget();
-        let ir = lower_browser_island_widget(
-            output.node,
-            output.portals,
-            &output.env,
-            &self.runtime.runtime_state,
-        )?;
+        let ir = self
+            .rendered_ir
+            .as_ref()
+            .context("missing island controls")?;
         let semantics = ir
             .nodes
             .get(&target)
@@ -390,11 +396,10 @@ where
             })
             .ok_or_else(|| anyhow!("browser island text target {target} is not a semantic node"))?;
         validate_browser_text_target(target, semantics)?;
-        self.install_registry(output.registry);
         let dispatch = self
             .runtime
             .apply_text_edit_command_to(
-                &ir,
+                ir,
                 &fission_layout::LayoutSnapshot::default(),
                 target,
                 TextEditCommand::SetValue {
@@ -445,6 +450,7 @@ where
             self.runtime.reconcile_resources(output.resources)?;
         }
         self.install_registry(output.registry);
+        self.rendered_ir = Some(ir);
         let bridge_requests = self.take_browser_capability_requests()?;
         if let Some(host) = &mut self.async_host {
             host.process(&mut self.runtime);
