@@ -203,6 +203,41 @@ async function checkCamera(page, name) {
   assert.equal(await page.evaluate(() => window.captureTracks.every(t => t.readyState === "ended")), true);
 }
 
+async function checkUnmount(page) {
+  // Hold a camera grant until after its owner has gone. This is separate
+  // from the capture test, which verifies actual frame acquisition.
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const get = media.getUserMedia;
+    media.getUserMedia = () => new Promise(resolve => {
+      media.getUserMedia = get;
+      window.grantCamera = () => {
+        const stream = document.createElement("canvas").captureStream(1);
+        window.lateTrack = stream.getTracks()[0];
+        resolve(stream);
+      };
+    });
+  });
+  await click(page, "photo");
+  await page.waitForFunction(() => window.grantCamera);
+  const [dialog] = await Promise.all([page.waitForEvent("filechooser"), click(page, "pick")]);
+  assert.equal(await dialog.element().evaluate(el => el.isConnected), true);
+  await item(page, "checks").evaluate(el => {
+    const fresh = el.cloneNode(true);
+    fresh.removeAttribute("data-fission-island-loaded");
+    fresh.querySelector('[data-fission-semantics="ready"]').textContent = "waiting";
+    fresh.querySelector('[data-fission-semantics="status"]').textContent = "fresh";
+    el.replaceWith(fresh);
+  });
+  await expectText(page, "ready", "mounted");
+  assert.equal(await dialog.element().evaluate(el => el.isConnected), false);
+  await page.evaluate(() => window.grantCamera());
+  await page.waitForFunction(() => window.lateTrack.readyState === "ended");
+  assert.equal(await text(page, "status"), "fresh");
+  await click(page, "level");
+  await expectText(page, "status", "37");
+}
+
 async function checkStorage(page) {
   await click(page, "save");
   await expectText(page, "status", "committed");
@@ -261,7 +296,7 @@ async function run(name) {
       await checkPage(page);
       assert.equal(bundles.length, 1, JSON.stringify(bundles));
       console.log(name, "PASS controller/observer/history/lazy state/module reuse");
-      for (const test of [checkVideo, checkFiles, checkCamera, checkPrint, checkStorage]) {
+      for (const test of [checkVideo, checkFiles, checkCamera, checkPrint, checkUnmount, checkStorage]) {
         if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
         try {
           await test(page, name);

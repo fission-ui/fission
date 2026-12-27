@@ -98,6 +98,11 @@ Rust, native playback updates back into Rust, and playback cleanup when the
 mount is replaced. No external video or media server is involved.
 
 Camera checks use synthetic tracks (a canvas stream in WebKit). The test
+also replaces a controller with a file picker and a camera request pending.
+It checks that the old picker is removed, a late media grant is stopped and
+the replacement is still interactive.
+
+The print check
 opens a real PDF popup and intercepts the call to the system print dialog.
 If WebKitGTK interrupts PDF loading, the check reports that fact and verifies
 error handling and popup cleanup instead. Neither path sends a job to a printer.
