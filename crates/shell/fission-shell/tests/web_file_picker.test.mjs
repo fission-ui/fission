@@ -25,8 +25,16 @@ test("native drops grant one mount a single set of lazy picker streams", async (
   const root = { [key]: { files: [file] } };
   try {
     globalThis.CSS = { escape: s => s };
-    globalThis.document = { querySelector: s => s === '[data-fission-semantics="upload"]' ? root : null };
+    const explicit = { [key]: { files: [file] } };
+    globalThis.document = {
+      getElementById: id => id === "explicit" ? explicit : null,
+      querySelector: s => s === '[data-fission-semantics="upload"]' ? root : null,
+    };
     assert.deepEqual(fissionTakeDroppedFiles("other"), []);
+    const [byId] = fissionTakeDroppedFiles("explicit");
+    assert.equal(byId.name, "note.txt");
+    assert.deepEqual(fissionTakeDroppedFiles("explicit"), []);
+    fissionReleasePickedFile(byId.fileId);
     const [info] = fissionTakeDroppedFiles("upload");
     assert.deepEqual(fissionTakeDroppedFiles("upload"), []);
     assert.equal(info.name, "note.txt");

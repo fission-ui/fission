@@ -93,7 +93,9 @@ function writableHandle(fileId, signal) {
 // A drop is available only on its own mount, during synchronous dispatch.
 // Register the File objects, not their contents, in this Wasm module's picker.
 export function fissionTakeDroppedFiles(mountId) {
-  const mount = document.querySelector('[data-fission-semantics="' + CSS.escape(mountId) + '"]');
+  // Match the SSR bridge's mount lookup, including its precedence when both exist.
+  const mount = document.getElementById(mountId)
+    || document.querySelector('[data-fission-semantics="' + CSS.escape(mountId) + '"]');
   const key = Symbol.for("fission.island.dropped-files");
   if (!mount?.[key]) return [];
   const { files, signal } = mount[key];
