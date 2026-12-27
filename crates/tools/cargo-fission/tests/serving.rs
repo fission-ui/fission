@@ -341,26 +341,22 @@ fn startup_timeout_and_cancellation_stop_the_real_builder_descendant() {
 fn main() {
     if std::env::var_os("PREVIEW_FIXTURE_CHILD").is_some() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        std::fs::write(std::env::var_os("PREVIEW_FIXTURE_PORT").unwrap(), listener.local_addr().unwrap().to_string()).unwrap();
+        let port = std::path::PathBuf::from(std::env::var_os("PREVIEW_FIXTURE_PORT").unwrap());
+        let pending = port.with_extension("pending");
+        std::fs::write(&pending, listener.local_addr().unwrap().to_string()).unwrap();
+        std::fs::rename(pending, port).unwrap();
         loop { std::thread::sleep(std::time::Duration::from_secs(1)); }
     }
     let _child = std::process::Command::new(std::env::current_exe().unwrap()).env("PREVIEW_FIXTURE_CHILD", "1").spawn().unwrap();
     loop { std::thread::sleep(std::time::Duration::from_secs(1)); }
 }
 "#).unwrap();
-    // Warm only this tiny dependency-free Rust fixture so the deadline tests
-    // worker termination rather than variable compiler startup time.
-    assert!(Command::new("cargo")
-        .args(["build", "--quiet", "--manifest-path"])
-        .arg(fixture.0.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", fixture.0.join("target"))
-        .status()
-        .unwrap()
-        .success());
     let port_file = fixture.0.join("owned-port");
     let unrelated = TcpListener::bind("127.0.0.1:0").unwrap();
     let unrelated_address = unrelated.local_addr().unwrap();
-    for cancel in [false, true] {
+    // Warm the actual CLI -> cargo run -> builder path during the explicit
+    // stop case. A separate cargo build doesn't exercise that startup path.
+    for cancel in [true, false] {
         let mut command = fixture.command();
         command.env("PREVIEW_FIXTURE_PORT", &port_file);
         if cancel {
@@ -387,7 +383,9 @@ fn main() {
             );
             session.wait();
         } else {
-            command.args(["--startup-timeout-seconds", "2"]);
+            // Leave room for Cargo and the descendant to start on busy CI.
+            // A timeout before the listener opens is not a successful test.
+            command.args(["--startup-timeout-seconds", "5"]);
             failure(command, "building", "timed out");
         }
         let address = fs::read_to_string(&port_file).expect("owned descendant ran");
