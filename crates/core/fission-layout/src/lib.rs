@@ -161,6 +161,8 @@ fn length_requires_measurement(length: &Length) -> bool {
         | Length::Percent(_)
         | Length::ViewportWidth(_)
         | Length::ViewportHeight(_)
+        | Length::DynamicViewportHeight(_)
+        | Length::RootEm(_)
         | Length::Auto => false,
     }
 }
@@ -224,9 +226,9 @@ fn resolve_measured_length(
         Length::Points(_)
         | Length::Percent(_)
         | Length::ViewportWidth(_)
-        | Length::ViewportHeight(_) => {
-            length.resolve(reference, viewport.width, viewport.height)?
-        }
+        | Length::ViewportHeight(_)
+        | Length::DynamicViewportHeight(_)
+        | Length::RootEm(_) => length.resolve(reference, viewport.width, viewport.height)?,
     };
     resolved.is_finite().then_some(resolved.max(0.0))
 }

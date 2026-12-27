@@ -1248,6 +1248,8 @@ fn length_css(length: &Length) -> String {
         Length::Percent(value) => format!("{}%", px(*value)),
         Length::ViewportWidth(value) => format!("{}vw", px(*value)),
         Length::ViewportHeight(value) => format!("{}vh", px(*value)),
+        Length::DynamicViewportHeight(value) => format!("{}dvh", px(*value)),
+        Length::RootEm(value) => format!("{}rem", px(*value)),
         Length::Add(left, right) => format!("calc({} + {})", length_css(left), length_css(right)),
         Length::Subtract(left, right) => {
             format!("calc({} - {})", length_css(left), length_css(right))

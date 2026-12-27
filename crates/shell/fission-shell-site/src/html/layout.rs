@@ -577,6 +577,7 @@ fn grid_tracks(tracks: &[GridTrack]) -> String {
 fn grid_track(track: &GridTrack) -> String {
     match track {
         GridTrack::Points(value) => format!("{}px", px(*value)),
+        GridTrack::RootEm(value) => format!("{}rem", px(*value)),
         GridTrack::Percent(value) => format!("{}%", px(*value)),
         GridTrack::Fr(value) => format!("{}fr", px(*value)),
         GridTrack::Auto => "auto".to_string(),

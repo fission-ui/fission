@@ -1,4 +1,4 @@
-use fission_ir::op::GridTrack;
+use fission_ir::op::{GridTrack, Length};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum IntrinsicAxis {
@@ -18,6 +18,7 @@ impl TrackSizing {
     pub(crate) fn from_track(track: &GridTrack, available: Option<f32>) -> Self {
         match track {
             GridTrack::Points(value) => Self::fixed(*value),
+            GridTrack::RootEm(value) => Self::fixed(*value * Length::REFERENCE_ROOT_SIZE),
             GridTrack::Percent(value) => available
                 .map(|available| Self::fixed(available * *value / 100.0))
                 .unwrap_or_else(|| Self::intrinsic(IntrinsicAxis::Max)),
@@ -173,6 +174,7 @@ pub(crate) fn distribute_flex(tracks: &mut [TrackSizing], available: f32, gap: f
 fn repeat_minimum(track: &GridTrack, available: Option<f32>) -> f32 {
     match track {
         GridTrack::Points(value) => *value,
+        GridTrack::RootEm(value) => *value * Length::REFERENCE_ROOT_SIZE,
         GridTrack::Percent(value) => available.map_or(0.0, |size| size * *value / 100.0),
         GridTrack::MinMax(min, _) => repeat_minimum(min, available),
         GridTrack::Repeat { tracks, .. } => tracks
@@ -188,6 +190,17 @@ fn repeat_minimum(track: &GridTrack, available: Option<f32>) -> f32 {
 mod tests {
     use super::{distribute_flex, expand_tracks, TrackSizing};
     use fission_ir::op::GridTrack;
+
+    #[test]
+    fn root_relative_tracks_use_the_same_basis_as_box_lengths() {
+        let track = GridTrack::RootEm(1.5);
+        assert_eq!(TrackSizing::from_track(&track, None).base, 24.0);
+        let tracks = [GridTrack::auto_fill(track)];
+        assert_eq!(expand_tracks(&tracks, Some(50.0), 2.0, 3).len(), 2);
+        let limit = super::Length::min(vec![super::Length::rem(1.5), super::Length::dvh(50.0)]);
+        assert_eq!(limit.resolve(200.0, 100.0, 40.0), Some(20.0));
+        assert_eq!(limit.resolve(200.0, 100.0, 80.0), Some(24.0));
+    }
 
     #[test]
     fn expands_repeat_and_auto_fit_tracks() {

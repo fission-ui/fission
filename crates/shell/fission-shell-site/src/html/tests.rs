@@ -62,6 +62,32 @@ fn rendered_list_parts(html: &str) -> (&str, &str) {
 }
 
 #[test]
+fn document_relative_lengths_remain_live_in_the_browser() {
+    let rendered = render_test_widget(
+        fission_core::ui::Container::new(Grid {
+            columns: vec![GridTrack::minmax(
+                GridTrack::RootEm(21.0),
+                GridTrack::Fr(2.0),
+            )],
+            ..Default::default()
+        })
+        .max_height_length(Length::min(vec![Length::rem(30.0), Length::dvh(62.0)]))
+        .padding_lengths(Length::all(Length::clamp(
+            Length::rem(1.0),
+            Length::vw(4.0),
+            Length::rem(3.0),
+        ))),
+    );
+    assert!(
+        rendered.css.contains("minmax(21rem, 2fr)"),
+        "{}",
+        rendered.css
+    );
+    assert!(rendered.css.contains("min(30rem, 62dvh)"));
+    assert!(rendered.css.contains("clamp(1rem, 4vw, 3rem)"));
+}
+
+#[test]
 fn right_to_left_ir_sets_direction_on_the_rendered_root() {
     let root = WidgetId::explicit("rtl-root");
     let mut ir = CoreIR::new();
