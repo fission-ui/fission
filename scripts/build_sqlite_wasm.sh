@@ -35,8 +35,7 @@ for artifact in sqlite3.mjs sqlite3.wasm sqlite3-opfs-async-proxy.js; do
   cp "$DIST_DIR/$artifact" "$OUTPUT_DIR/$artifact"
 done
 
-# Fission's vendored proxy has no whitespace on otherwise blank lines. The
-# published 3.53.0 package contains indentation on those same blank lines.
+# Normalize blank lines and reapply the bounded OPFS worker idle wait.
 python3 "$SCRIPT_DIR/normalize_sqlite_wasm_proxy.py" "$OUTPUT_DIR/sqlite3-opfs-async-proxy.js"
 
 grep -Fq 'SQLITE_VERSION "3.53.0"' "$OUTPUT_DIR/sqlite3.mjs"

@@ -981,7 +981,18 @@ const initS11n = function(){
           if( 0===opId ){
             const rv = Atomics.waitAsync(opView, slotWhichOp, 0,
                                          idleWaitTime);
-            if( rv.async ) await rv.value;
+            if( rv.async ){
+              // Fission: WebKit can leave the timed wait pending even after
+              // notify(). Recheck the slot, never retry a VFS operation.
+              let watchdog;
+              try {
+                await Promise.race([rv.value, new Promise(resolve=>{
+                  watchdog = setTimeout(resolve, idleWaitTime * 2);
+                })]);
+              } finally {
+                clearTimeout(watchdog);
+              }
+            }
             await releaseImplicitLocks();
             continue;
           }
