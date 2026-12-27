@@ -1134,6 +1134,39 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    async fn browser_window_command_reports_typed_unsupported_without_a_window_shell() {
+        use fission_core::{WindowCommand, WindowControlError, WINDOW_CONTROL};
+        let mut registry = AsyncRegistry::new();
+        crate::web_host::register_browser_capabilities(&mut registry, false);
+        let (tx, rx) = mpsc::channel();
+        let (wake_tx, mut wake_rx) = futures_channel::mpsc::unbounded();
+        assert!(registry.spawn_capability(
+            WINDOW_CONTROL.name,
+            7,
+            serde_json::to_vec(&WindowCommand::Minimize).unwrap(),
+            None,
+            None,
+            None,
+            &tx,
+            Arc::new(move || {
+                let _ = wake_tx.unbounded_send(());
+            }),
+        ));
+        let AsyncMessage::CapabilityErr {
+            req_id: 7,
+            payload: Some(payload),
+            ..
+        } = next_message(&rx, &mut wake_rx).await
+        else {
+            panic!("expected a typed window-control error");
+        };
+        assert_eq!(
+            serde_json::from_slice::<WindowControlError>(&payload).unwrap(),
+            WindowControlError::Unsupported
+        );
+    }
+
+    #[wasm_bindgen_test]
     async fn operation_sync_preflight_runs_before_async_continuation_is_scheduled() {
         let preflight_ran = Arc::new(AtomicBool::new(false));
         let continuation_ran = Arc::new(AtomicBool::new(false));

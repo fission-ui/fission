@@ -355,7 +355,9 @@ in `fission::site::providers` are the same ones used by the Web shell. You
 can also supply camera, barcode scanner, microphone, volume, haptic,
 geolocation, Bluetooth, Wi-Fi, NFC, biometric, passkey and notification hosts.
 This doesn't give a browser access to system settings it cannot control. A
-volume host, for example, could adjust your app's mixer instead.
+volume host, for example, could adjust your app's mixer instead. If a shared
+reducer asks to minimise a desktop window, both browser hosts return
+`WindowControlError::Unsupported` through the usual error action.
 
 If you already supply a store to `WebApp`, pass the same type to
 `BrowserIslandApp::with_store_provider` (feature `store`) or

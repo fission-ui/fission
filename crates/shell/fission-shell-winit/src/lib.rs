@@ -4379,7 +4379,9 @@ where
             let measurer = app.measurer;
             let effect_result_tx = app.effect_result_tx;
             let effect_result_rx = app.effect_result_rx;
-            let mut async_registry = app.async_registry;
+            let async_registry = app.async_registry;
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut async_registry = async_registry;
             #[cfg(all(
                 not(target_arch = "wasm32"),
                 not(target_os = "android"),
@@ -4393,7 +4395,7 @@ where
                 create_window_requests.clone(),
                 close_group.register(close_requests_enabled),
             );
-            #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             window_controls::register_unsupported(&mut async_registry);
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             let mut window_drag = window_controls::WindowDragState::default();

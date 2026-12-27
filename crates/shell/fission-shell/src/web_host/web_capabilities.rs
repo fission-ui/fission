@@ -896,6 +896,11 @@ fn register_passkeys(async_registry: &mut AsyncRegistry) {
 }
 
 fn register_unsupported_web_gaps(async_registry: &mut AsyncRegistry) {
+    // Shared reducers should see the typed non-desktop result in an island
+    // as well as a canvas app, rather than a missing-handler callback.
+    async_registry.register_operation_capability(fission_core::WINDOW_CONTROL, |_, _| async {
+        Err(fission_core::WindowControlError::Unsupported)
+    });
     async_registry.register_operation_capability(GET_BIOMETRIC_AVAILABILITY, move |(), _| async {
         Ok(BiometricAvailability {
             reason: Some("Standalone biometric authentication is not exposed by the web platform; use passkeys for biometric-backed sign-in.".into()),
