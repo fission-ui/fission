@@ -80,6 +80,18 @@ pub(super) fn start(ctx: &mut Context, target: &str) {
     output(ctx, "status", "pending");
     let failed = Response::Failed.into();
     match target {
+        "notify" => ctx
+            .effects
+            .notifications()
+            .show(NotificationRequest {
+                id: NotificationId::new("order"),
+                title: "Packed".into(),
+                deep_link: Some("/orders/42".into()),
+                ..Default::default()
+            })
+            .on_ok(Response::Notified.into())
+            .on_err(failed)
+            .dispatch(),
         "level" => ctx
             .effects
             .volume()
@@ -180,6 +192,15 @@ pub(super) fn receive(_: &mut CheckState, result: Response, ctx: &mut Context) {
             return read_stream(ctx, photo.content_type, photo.stream);
         }
         Response::Read => ctx.input.job_ok(READ).unwrap(),
+        Response::Notified => {
+            assert!(
+                ctx.input
+                    .capability_ok(SHOW_NOTIFICATION)
+                    .unwrap()
+                    .delivered
+            );
+            "delivered".into()
+        }
         Response::Volume => ctx
             .input
             .capability_ok(GET_VOLUME_LEVEL)

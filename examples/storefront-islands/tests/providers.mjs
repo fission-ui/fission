@@ -241,6 +241,32 @@ async function checkUnmount(page) {
   await expectText(page, "status", "37");
 }
 
+async function checkNotification(page) {
+  // Only the OS endpoint is simulated. The request, delivery receipt, click
+  // callback, async host wake and notification reducer all run through Wasm.
+  await page.evaluate(() => {
+    window.previousNotification = Object.getOwnPropertyDescriptor(window, "Notification");
+    Object.defineProperty(window, "Notification", { configurable: true, value: class {
+      static permission = "granted";
+      constructor(title) { this.title = title; window.notice = this; }
+      close() { this.closed = true; }
+    } });
+  });
+  try {
+    await click(page, "notify");
+    await expectText(page, "status", "delivered");
+    assert.equal(await page.evaluate(() => window.notice.title), "Packed");
+    await page.evaluate(() => window.notice.onclick());
+    await expectText(page, "status", "order:/orders/42");
+    assert.equal(await page.evaluate(() => window.notice.closed), true);
+  } finally {
+    await page.evaluate(() => {
+      if (window.previousNotification) Object.defineProperty(window, "Notification", window.previousNotification);
+      else delete window.Notification;
+    });
+  }
+}
+
 async function checkStorage(page) {
   await click(page, "save");
   await expectText(page, "status", "committed");
@@ -299,7 +325,7 @@ async function run(name) {
       await checkPage(page);
       assert.equal(bundles.length, 1, JSON.stringify(bundles));
       console.log(name, "PASS controller/observer/history/lazy state/module reuse");
-      for (const test of [checkVideo, checkFiles, checkCamera, checkPrint, checkUnmount, checkStorage]) {
+      for (const test of [checkVideo, checkFiles, checkCamera, checkNotification, checkPrint, checkUnmount, checkStorage]) {
         if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
         try {
           await test(page, name);

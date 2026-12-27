@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 const ROOT: &str = "checks";
 const BADGE: &str = "below-fold";
 const PLAYER: &str = "media-player";
-const ACTIONS: [&str; 9] = [
-    "pick", "print", "photo", "save", "load", "publish", "next", "clear", "level",
+const ACTIONS: [&str; 10] = [
+    "pick", "print", "photo", "save", "load", "publish", "next", "clear", "level", "notify",
 ];
 const COUNT: BrowserIslandState<u64> = BrowserIslandState::new("checks.count");
 
@@ -36,6 +36,7 @@ enum Response {
     Read,
     Printed,
     Volume,
+    Notified,
     Loaded,
     Failed,
 }
@@ -60,6 +61,19 @@ fn output(ctx: &mut Context, target: &str, text: impl Into<String>) {
 
 fn route(_: &mut CheckState, event: ShellRouteChanged, ctx: &mut Context) {
     output(ctx, "route", event.location.logical_route());
+}
+
+fn notification(_: &mut CheckState, event: NotificationResponseReceived, ctx: &mut Context) {
+    let response = event.response;
+    output(
+        ctx,
+        "status",
+        format!(
+            "{}:{}",
+            response.notification_id.0,
+            response.deep_link.unwrap_or_default()
+        ),
+    );
 }
 
 fn on_event(_: &mut CheckState, event: BrowserIslandEvent, ctx: &mut Context) {
@@ -116,6 +130,7 @@ pub fn controls(input: &str) -> String {
         BrowserIslandApp::controller(ROOT, ROOT, CheckState)
             .with_route_scope("/checks")
             .with_route_handler(reduce_with!(route))
+            .on_notification_response(reduce_with!(notification))
             .with_browser_events(bindings)
             .with_reducers(|registry| {
                 registry.register::<BrowserIslandEvent, _>(reduce_with!(on_event));
