@@ -1,6 +1,27 @@
 use super::*;
 use fission::sql::{SqlStatement, SqlTransaction};
 
+// The browser cannot read system volume. An application can provide a mixer
+// for its own media, without replacing the registry containing READ below.
+pub(super) struct ReadOnlyMixer;
+impl fission::site::providers::VolumeHost for ReadOnlyMixer {
+    fn get_level(&self, stream: VolumeStream) -> Result<VolumeLevel, VolumeError> {
+        Ok(VolumeLevel {
+            stream,
+            level: 37,
+            muted: false,
+        })
+    }
+
+    fn set_level(&self, _: VolumeSetRequest) -> Result<VolumeLevel, VolumeError> {
+        Err(VolumeError::unsupported("set_level"))
+    }
+
+    fn adjust_level(&self, _: VolumeAdjustRequest) -> Result<VolumeLevel, VolumeError> {
+        Err(VolumeError::unsupported("adjust_level"))
+    }
+}
+
 pub(super) struct StreamJob;
 impl JobSpec for StreamJob {
     const NAME: &'static str = "checks.read";
@@ -59,6 +80,13 @@ pub(super) fn start(ctx: &mut Context, target: &str) {
     output(ctx, "status", "pending");
     let failed = Response::Failed.into();
     match target {
+        "level" => ctx
+            .effects
+            .volume()
+            .get_level(VolumeStream::Media)
+            .on_ok(Response::Volume.into())
+            .on_err(failed)
+            .dispatch(),
         "pick" => ctx
             .effects
             .file_system()
@@ -152,6 +180,12 @@ pub(super) fn receive(_: &mut CheckState, result: Response, ctx: &mut Context) {
             return read_stream(ctx, photo.content_type, photo.stream);
         }
         Response::Read => ctx.input.job_ok(READ).unwrap(),
+        Response::Volume => ctx
+            .input
+            .capability_ok(GET_VOLUME_LEVEL)
+            .unwrap()
+            .level
+            .to_string(),
         Response::Printed => format!("{:?}", ctx.input.capability_ok(PRINT_PDF).unwrap().outcome),
         Response::Loaded => match ctx.input.sql_rows() {
             Some(data) => data.rows[0].get::<String>("label").unwrap(),

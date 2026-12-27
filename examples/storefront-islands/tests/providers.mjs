@@ -55,6 +55,8 @@ async function checkPage(page) {
   await expectText(page, "width", "111");
   assert.notEqual(oldWidth, "111");
   await expectText(page, "connection", "true");
+  await click(page, "level");
+  await expectText(page, "status", "37");
   await page.evaluate(() => window.testDocument = 42);
   await click(page, "next");
   await expectText(page, "route", "/checks/next?tab=2#detail");

@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 const ROOT: &str = "checks";
 const BADGE: &str = "below-fold";
-const ACTIONS: [&str; 8] = [
-    "pick", "print", "photo", "save", "load", "publish", "next", "clear",
+const ACTIONS: [&str; 9] = [
+    "pick", "print", "photo", "save", "load", "publish", "next", "clear", "level",
 ];
 const COUNT: BrowserIslandState<u64> = BrowserIslandState::new("checks.count");
 
@@ -33,6 +33,7 @@ enum Response {
     Captured,
     Read,
     Printed,
+    Volume,
     Loaded,
     Failed,
 }
@@ -116,6 +117,7 @@ pub fn controls(input: &str) -> String {
             })
             .with_startup_action(Response::Ready)
             .with_async(|registry| registry.register_job(providers::READ, providers::read))
+            .with_volume_host(providers::ReadOnlyMixer)
     })
 }
 
