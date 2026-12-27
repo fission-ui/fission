@@ -3,6 +3,7 @@
 mod page;
 #[cfg(feature = "server")]
 pub use page::server;
+mod player;
 mod providers;
 
 use fission::core::action::ShellRouteChanged;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 const ROOT: &str = "checks";
 const BADGE: &str = "below-fold";
+const PLAYER: &str = "media-player";
 const ACTIONS: [&str; 9] = [
     "pick", "print", "photo", "save", "load", "publish", "next", "clear", "level",
 ];
@@ -86,6 +88,10 @@ fn on_event(_: &mut CheckState, event: BrowserIslandEvent, ctx: &mut Context) {
         }
         _ => {}
     }
+}
+
+pub fn video(input: &str) -> String {
+    player::mount(input)
 }
 
 pub fn controls(input: &str) -> String {

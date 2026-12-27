@@ -78,7 +78,8 @@ cargo run --features browser-qa -- artifacts --package-name storefront-islands \
 cargo run --features browser-qa -- serve --host 127.0.0.1 --port 44187
 ```
 
-In another terminal, with Node and Playwright's browsers installed:
+In another terminal, with Node and FFmpeg (including the libvpx encoder)
+on your path, install the test browsers and run the checks:
 
 ```sh
 npm install --no-save --package-lock=false playwright-core
@@ -91,7 +92,10 @@ to use an existing Chromium binary. Each engine gets a temporary profile.
 The test starts a local proxy for the SQLite isolation headers, then checks
 the same page without them. It verifies navigation, lazy mounting, shared
 state, resize and visibility events, file selection, cancellation, drag and
-drop, and reading back a SQLite write after reloading.
+drop, and reading back a SQLite write after reloading. The test generates a
+small, silent WebM clip locally. It checks play, pause, seek and stop from
+Rust, native playback updates back into Rust, and playback cleanup when the
+mount is replaced. No external video or media server is involved.
 
 Camera checks use synthetic tracks (a canvas stream in WebKit). The test
 opens a real PDF popup and intercepts the call to the system print dialog.

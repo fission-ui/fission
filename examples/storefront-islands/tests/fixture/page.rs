@@ -27,6 +27,12 @@ pub fn server() -> FissionServerApp {
                 WasmIsland::new(BADGE, MODULE, BADGE)
                     .entry("storefront_islands::qualification::badge")
                     .hydrate_when_visible(),
+            )
+            .island(
+                route,
+                WasmIsland::new(PLAYER, MODULE, PLAYER)
+                    .entry("storefront_islands::qualification::video")
+                    .hydrate_when_visible(),
             );
     }
     server
@@ -69,6 +75,9 @@ impl From<CheckPage> for Widget {
                 .into(),
                 SemanticsRegion::new(Text::new("waiting"))
                     .identifier(BADGE)
+                    .into(),
+                SemanticsRegion::new(Text::new("player"))
+                    .identifier(PLAYER)
                     .into(),
             ],
             ..Default::default()

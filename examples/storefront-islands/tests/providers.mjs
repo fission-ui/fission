@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { once } from "node:events";
+import { mediaResponse } from "./media.mjs";
 
 const engines = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const origin = new URL(process.env.STOREFRONT_URL ?? "http://127.0.0.1:44187");
@@ -10,7 +11,9 @@ assert.equal(origin.hostname, "127.0.0.1", "Run against a loopback test server o
 
 // As on a production host, the whole page and its workers need isolation for
 // SQLite OPFS. Do not enable these headers by default on unrelated SSR pages.
+const clip = mediaResponse();
 const proxy = createServer((req, res) => {
+  if (req.url === "/clip.webm") return clip(req, res);
   if (process.env.VERBOSE && req.url.includes("sqlite")) console.log("SQLite request", req.url);
   const upstream = request({
     hostname: origin.hostname, port: origin.port, path: req.url, method: req.method,
@@ -74,6 +77,29 @@ async function checkPage(page) {
   await click(page, "clear");
   await expectText(page, "below-fold", "cleared");
   await expectText(page, "visible", "true");
+}
+
+async function checkVideo(page) {
+  await item(page, "media-player").scrollIntoViewIfNeeded();
+  const video = page.locator("video[data-fission-video]");
+  await video.evaluate(el => window.player = el);
+  await click(page, "play");
+  await expectText(page, "playback", /^Playing:[1-9]\d*:true$/);
+  await click(page, "pause");
+  await expectText(page, "playback", /^Paused:/);
+  assert.equal(await video.evaluate(el => el.paused), true);
+  await click(page, "seek");
+  await expectText(page, "playback", /^Paused:2000:true$/);
+  await page.waitForFunction(() => !player.seeking && Math.abs(player.currentTime - 2) < 0.02);
+  await click(page, "stop");
+  await expectText(page, "playback", "Stopped:0:true");
+  assert.equal(await video.evaluate(el => el === window.player), true);
+  await video.evaluate(el => el.play());
+  await expectText(page, "playback", /^Playing:/);
+  await item(page, "media-player").evaluate(el => el.replaceWith(el.cloneNode(false)));
+  await page.waitForFunction(() => !player.isConnected && player.paused);
+  await item(page, "media-player").scrollIntoViewIfNeeded();
+  assert.equal(await video.evaluate(el => el !== window.player && el.paused), true);
 }
 
 async function checkFiles(page) {
@@ -235,7 +261,7 @@ async function run(name) {
       await checkPage(page);
       assert.equal(bundles.length, 1, JSON.stringify(bundles));
       console.log(name, "PASS controller/observer/history/lazy state/module reuse");
-      for (const test of [checkFiles, checkCamera, checkPrint, checkStorage]) {
+      for (const test of [checkVideo, checkFiles, checkCamera, checkPrint, checkStorage]) {
         if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
         try {
           await test(page, name);
