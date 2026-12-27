@@ -452,11 +452,8 @@ impl Container {
         self
     }
 
-    /// Strokes the bottom edge only.
-    ///
-    /// What a filled text field's underline and a tab's active indicator are.
-    pub fn border_bottom(self, color: Color, width: f32) -> Self {
-        self.border_sides(BorderSides::bottom_only(Stroke {
+    fn edge_stroke(color: Color, width: f32) -> Stroke {
+        Stroke {
             fill: Fill::Solid(color),
             width,
             dash_array: None,
@@ -464,21 +461,28 @@ impl Container {
             trim: None,
             line_cap: fission_ir::op::LineCap::Butt,
             line_join: fission_ir::op::LineJoin::Miter,
-        }))
+        }
+    }
+
+    /// Strokes the top edge only, e.g. a separator above an order summary.
+    pub fn border_top(self, color: Color, width: f32) -> Self {
+        self.border_sides(BorderSides {
+            top: Some(Self::edge_stroke(color, width)),
+            ..Default::default()
+        })
+    }
+
+    /// Strokes the bottom edge only.
+    ///
+    /// What a filled text field's underline and a tab's active indicator are.
+    pub fn border_bottom(self, color: Color, width: f32) -> Self {
+        self.border_sides(BorderSides::bottom_only(Self::edge_stroke(color, width)))
     }
 
     /// Strokes the leading edge only, as a card's accent bar does.
     pub fn border_start(self, color: Color, width: f32) -> Self {
         self.border_sides(BorderSides {
-            left: Some(Stroke {
-                fill: Fill::Solid(color),
-                width,
-                dash_array: None,
-                dash_offset: 0.0,
-                trim: None,
-                line_cap: fission_ir::op::LineCap::Butt,
-                line_join: fission_ir::op::LineJoin::Miter,
-            }),
+            left: Some(Self::edge_stroke(color, width)),
             ..Default::default()
         })
     }

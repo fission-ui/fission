@@ -3,6 +3,17 @@ use crate::{SiteScroll, SiteStyle, SiteStyleExt};
 use fission_ir::op::BoxStyle;
 
 #[test]
+fn container_separator_paints_only_the_requested_edge() {
+    let rendered = render_test_widget(
+        fission_core::ui::Container::new(Text::new("Details")).border_top(Color::BLACK, 1.0),
+    );
+    assert!(rendered.css.contains("border-top:1px solid #000000"));
+    for edge in ["bottom", "left", "right"] {
+        assert!(!rendered.css.contains(&format!("border-{edge}:")));
+    }
+}
+
+#[test]
 fn host_styles_are_deduplicated_and_follow_the_native_element() {
     let host = SiteStyle {
         layout: BoxStyle::default()
