@@ -2150,8 +2150,11 @@ impl HtmlRenderer<'_> {
             unreachable!();
         };
         if let Some(hyperlink) = semantics.hyperlink.as_ref() {
-            let (class, mut attrs) =
-                self.hyperlink_attrs(hyperlink, semantics.identifier.as_deref());
+            let (class, mut attrs) = self.hyperlink_attrs(
+                hyperlink,
+                semantics.identifier.as_deref(),
+                semantics.current_item.is_none(),
+            );
             if let Some(popover) = semantics.popover_target.as_ref() {
                 attrs.push_str(&format!(
                     " popovertarget=\"{}\" popovertargetaction=\"{}\"",
@@ -2159,9 +2162,7 @@ impl HtmlRenderer<'_> {
                     popover.action.as_html_action(),
                 ));
             }
-            if let Some(label) = semantics.label.as_deref() {
-                attrs.push_str(&format!(" aria-label=\"{}\"", escape_attr(label)));
-            }
+            attrs.push_str(&semantic_html_attrs(self.ir, node.id, semantics));
             let children = self.render_children(&node.children, &HashSet::new())?;
             return Ok(format!(
                 "<a class=\"fission-site-node {class}\"{attrs} data-fission-node=\"{}\">{children}</a>",
@@ -3234,16 +3235,16 @@ impl HtmlRenderer<'_> {
         if is_external_web_link(target) {
             attrs.push_str(" rel=\"noopener noreferrer\"");
         }
-        self.push_route_attrs(&mut attrs, target);
+        self.push_route_attrs(&mut attrs, target, true);
         attrs
     }
 
-    fn push_route_attrs(&self, attrs: &mut String, target: &str) {
+    fn push_route_attrs(&self, attrs: &mut String, target: &str, infer_current: bool) {
         attrs.push_str(&format!(
             " data-fission-current-route=\"{}\"",
             escape_attr(&self.options.current_route_path)
         ));
-        if site_link_is_current_page(target, &self.options.current_route_path) {
+        if infer_current && site_link_is_current_page(target, &self.options.current_route_path) {
             attrs.push_str(" aria-current=\"page\"");
         }
     }
@@ -3252,6 +3253,7 @@ impl HtmlRenderer<'_> {
         &self,
         hyperlink: &fission_ir::Hyperlink,
         identifier: Option<&str>,
+        infer_current: bool,
     ) -> (&'static str, String) {
         // Markdown links now carry native hyperlink metadata as well as a
         // semantic identifier. Only the hyperlink is the source of the href.
@@ -3277,7 +3279,7 @@ impl HtmlRenderer<'_> {
             attrs.push_str(&format!(" download=\"{}\"", escape_attr(filename)));
         }
         if markdown {
-            self.push_route_attrs(&mut attrs, &hyperlink.href);
+            self.push_route_attrs(&mut attrs, &hyperlink.href, infer_current);
             ("fission-site-link fission-site-markdown-link", attrs)
         } else {
             ("fission-site-link", attrs)
@@ -3795,7 +3797,7 @@ impl HtmlRenderer<'_> {
         let attrs = self.rich_text_annotation_attrs(annotation);
         if let Some(hyperlink) = annotation.hyperlink.as_ref() {
             let (class, link_attrs) =
-                self.hyperlink_attrs(hyperlink, annotation.semantics_identifier.as_deref());
+                self.hyperlink_attrs(hyperlink, annotation.semantics_identifier.as_deref(), true);
             format!("<a class=\"{class}\"{link_attrs}{attrs}>")
         } else {
             let target = annotation

@@ -210,6 +210,32 @@ fn generic_semantics_hyperlinks_render_complete_anchor_metadata() {
 }
 
 #[test]
+fn hyperlinks_retain_widget_semantics_and_prefer_explicit_current_items() {
+    for identifier in ["view:2", "markdown-link:/?view=2"] {
+        let rendered = render_test_widget(
+            SemanticsRegion::new(Text::new("Details"))
+                .identifier(identifier)
+                .href("/?view=2")
+                .label("View details")
+                .current_item(fission_ir::CurrentItem::True),
+        );
+        let link = rendered
+            .body_html
+            .split_once("<a ")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(link.contains(&format!("data-fission-semantics=\"{identifier}\"")));
+        assert!(link.contains("aria-label=\"View details\""));
+        assert_eq!(link.matches("aria-label=").count(), 1);
+        assert!(link.contains("aria-current=\"true\""));
+        assert_eq!(link.matches("aria-current=").count(), 1);
+    }
+}
+
+#[test]
 fn navigational_link_is_static_html_not_an_interactive_action() {
     let rendered = render_test_component(|| fission_widgets::Link::to("Next", "/next").into());
     assert!(rendered.html.contains("<a "));
