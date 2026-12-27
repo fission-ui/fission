@@ -457,8 +457,12 @@ fn package_island_module(plan: &BrowserArtifactPlan, wasm: &Path, output: &Path)
         .and_then(|name| name.to_str())
         .context("invalid island module filename")?;
     validate_artifact_id("island module", stem)?;
-    let dir = plan.shim_dir.join("bindgen");
-    fs::create_dir_all(&dir)?;
+    let parent = output.parent().context("missing module directory")?;
+    // Each invocation starts empty. Reusing the previous bindgen directory
+    // also publishes imports from features that are no longer enabled.
+    let stage = tempfile::Builder::new()
+        .prefix(".bindgen-")
+        .tempdir_in(parent)?;
     let status = Command::new("wasm-bindgen")
         .args([
             "--target",
@@ -469,7 +473,7 @@ fn package_island_module(plan: &BrowserArtifactPlan, wasm: &Path, output: &Path)
             stem,
         ])
         .arg("--out-dir")
-        .arg(&dir)
+        .arg(stage.path())
         .arg(wasm)
         .status()
         .context(
@@ -478,40 +482,55 @@ fn package_island_module(plan: &BrowserArtifactPlan, wasm: &Path, output: &Path)
     if !status.success() {
         bail!("wasm-bindgen failed for island `{}`: {status}", plan.id);
     }
-    let parent = output
-        .parent()
-        .context("island module path has no parent")?;
-    fs::copy(
-        dir.join(format!("{stem}_bg.wasm")),
-        parent.join(format!("{stem}_bg.wasm")),
-    )?;
-    let snippets = dir.join("snippets");
-    if snippets.is_dir() {
-        copy_island_snippets(&snippets, &parent.join("snippets"))?;
+    publish_island_module(stage, output, stem)
+}
+
+// wasm-bindgen assigns inline0.js, inline1.js etc. independently for each
+// build. Keep its relative imports intact and switch the public entry last.
+fn publish_island_module(stage: tempfile::TempDir, output: &Path, stem: &str) -> Result<()> {
+    use std::io::Write;
+    let parent = output.parent().context("missing module directory")?;
+    let permissions = fs::metadata(stage.path().join(format!("{stem}.js")))?.permissions();
+    fs::metadata(stage.path().join(format!("{stem}_bg.wasm")))?;
+    let hash = island_package_hash(stage.path())?;
+    let name = format!("{stem}-{}", &hash.to_hex()[..24]);
+    let package = parent.join(&name);
+    if let Err(error) = fs::rename(stage.path(), &package) {
+        // Another build may already have published this exact package.
+        if !package.is_dir() || island_package_hash(&package)? != hash {
+            return Err(error.into());
+        }
     }
-    // Let the page own cancellation of a shared download without changing
-    // wasm-bindgen's initializer or imposing its file layout on custom modules.
-    let mut bindings = fs::read_to_string(dir.join(format!("{stem}.js")))?;
-    bindings.push_str(&format!(
-        "\nexport const fissionIslandWasmUrl = new URL('{stem}_bg.wasm', import.meta.url).href;\n"
-    ));
-    fs::write(output, bindings)?;
+    let mut entry = tempfile::NamedTempFile::new_in(parent)?;
+    entry.as_file().set_permissions(permissions)?;
+    writeln!(entry, "export {{ default }} from './{name}/{stem}.js';")?;
+    writeln!(entry, "export * from './{name}/{stem}.js';")?;
+    writeln!(entry, "export const fissionIslandWasmUrl = new URL('./{name}/{stem}_bg.wasm', import.meta.url).href;")?;
+    entry.persist(output)?;
     Ok(())
 }
 
-fn copy_island_snippets(from: &Path, to: &Path) -> Result<()> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let output = to.join(entry.file_name());
+fn island_package_hash(dir: &Path) -> Result<blake3::Hash> {
+    let mut entries = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut hash = blake3::Hasher::new();
+    for entry in entries {
+        let path = entry.path();
         let kind = entry.file_type()?;
+        let name = entry.file_name();
+        hash.update(name.as_encoded_bytes()).update(&[0]);
         if kind.is_dir() {
-            copy_island_snippets(&entry.path(), &output)?;
+            hash.update(b"d")
+                .update(island_package_hash(&path)?.as_bytes());
         } else if kind.is_file() {
-            fs::copy(entry.path(), output)?;
+            let mut file = blake3::Hasher::new();
+            file.update_reader(fs::File::open(&path)?)?;
+            hash.update(b"f").update(file.finalize().as_bytes());
+        } else {
+            bail!("unexpected entry in an island package: {}", path.display());
         }
     }
-    Ok(())
+    Ok(hash.finalize())
 }
 
 fn compiled_wasm_from_cargo_message(line: &str, expected_crate: &str) -> Option<PathBuf> {
@@ -662,6 +681,40 @@ mod tests {
             Text::new("artifact page").into()
         }
     }
+    #[test]
+    fn rebuilds_keep_the_previous_module_and_its_relative_imports_together() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("shop.mjs");
+        let package = |snippet: &str| {
+            let stage = tempfile::tempdir_in(root.path()).unwrap();
+            fs::create_dir(stage.path().join("snippets")).unwrap();
+            fs::write(stage.path().join("snippets/inline0.js"), snippet).unwrap();
+            fs::write(
+                stage.path().join("shop.js"),
+                "import './snippets/inline0.js';",
+            )
+            .unwrap();
+            fs::write(stage.path().join("shop_bg.wasm"), b"wasm").unwrap();
+            publish_island_module(stage, &output, "shop").unwrap();
+            let entry = fs::read_to_string(&output).unwrap();
+            let path = root.path().join(entry.split('\'').nth(1).unwrap());
+            let dir = path.parent().unwrap();
+            assert!(dir.join("shop_bg.wasm").is_file());
+            assert!(entry.contains("export const fissionIslandWasmUrl"));
+            dir.join("snippets/inline0.js")
+        };
+        let first = package("print");
+        let second = package("download");
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "print");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "download");
+        assert_eq!(second, package("download"));
+        let incomplete = tempfile::tempdir_in(root.path()).unwrap();
+        let previous = fs::read(&output).unwrap();
+        assert!(publish_island_module(incomplete, &output, "shop").is_err());
+        assert_eq!(fs::read(&output).unwrap(), previous);
+    }
+
     #[test]
     fn shared_url_compiles_once_and_exports_separate_controllers() {
         let options = BrowserArtifactBuildOptions {

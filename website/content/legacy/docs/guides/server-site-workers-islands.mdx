@@ -91,6 +91,13 @@ independent. If you want one bundle for the whole site, set
 extra URLs. Use separate URLs for large features that most visitors never
 open: a lazy mount sharing an eager module delays boot but not the download.
 
+When you deploy `shop.mjs`, take the adjacent `shop-<hash>/` directory with
+it. That's where the Wasm, bindings and their relative imports live. Upload
+that directory first and the small `.mjs` entry last. You can cache the
+versioned files indefinitely, but have the browser revalidate `shop.mjs`.
+Keep the previous directory available for visitors who already loaded the
+old entry and haven't scrolled down to their first island yet.
+
 Keep controls at the top of the page eager. For something further down, such
 as reviews, add `.hydrate_when_visible()` to `WasmIsland::new(...)`. The
 server still renders the reviews, but the browser won't preload or start the
