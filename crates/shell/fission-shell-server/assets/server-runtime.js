@@ -80,7 +80,7 @@
     try{
       var code=fn(ptr,data.length);
       var output=readOutput(exports);
-      if(output)applyBridgeOutput(bridge,output);
+      if(output&&!bridge.disposed)applyBridgeOutput(bridge,output);
       if(code!==0)throw new Error('artifact returned bridge error '+code);
       return output;
     }finally{
@@ -89,7 +89,7 @@
   }
 
   function dispatchBridgeEvent(bridge,payload){
-    if(bridge.disposed)return null;
+    if(bridge.disposed&&payload.type!=='dispose')return null;
     if(bridge.module&&payload.now_ms===undefined)payload.now_ms=Math.floor(performance.now());
     if(bridge.worker){
       bridge.worker.postMessage({kind:'event',payload:payload});
@@ -353,7 +353,7 @@
           }
         }
         break;
-      case'set_stylesheet': setStylesheet(op.id,op.css); break;
+      case'set_stylesheet': setStylesheet(bridge,op.id,op.css); break;
       case'push_history': if(safeUrl(op.url))window.history.pushState({},'',op.url); break;
       case'replace_history': if(safeUrl(op.url))window.history.replaceState({},'',op.url); break;
       case'announce': announce(op.text,op.politeness); break;
@@ -515,12 +515,28 @@
     return true;
   }
 
+  function listenOn(bridge,element,type,handler,options){
+    var settings=typeof options==='boolean'?{capture:options}:options;
+    element.addEventListener(type,handler,{...settings,signal:bridge.listeners?.signal});
+  }
+
+  // A reattached element must be able to bind to a different island
+  // instance. Don't leave permanent flags on DOM nodes after disposal.
+  function firstBinding(bridge,element,key){
+    var nodes=bridge.boundNodes??=new WeakMap();
+    var bound=nodes.get(element);
+    if(!bound){bound=new Set();nodes.set(element,bound);}
+    if(bound.has(key))return false;
+    bound.add(key);
+    return true;
+  }
+
   function bindIslandRoute(bridge,prefix){
     if(bridge.routeScope||!bridge.mount||typeof prefix!=='string'||!prefix.startsWith('/')||
        prefix.startsWith('//')||/[?#\\]/.test(prefix))return;
     bridge.routeScope=prefix.replace(/\/+$/,'')||'/';
     bridge.lastHref=window.location.href;
-    bridge.mount.addEventListener('click',function(event){
+    listenOn(bridge,bridge.mount,'click',function(event){
       if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
       var link=event.target.closest('a[href]');
       if(!link||!bridge.mount.contains(link)||link.hasAttribute('download')||link.hasAttribute('data-fission-reload')||
@@ -669,7 +685,7 @@
       return binding.event==='host_message'&&safeHostTopic(binding.topic);
     }).map(function(binding){return binding.topic;}));
     topics.forEach(function(topic){
-      root.addEventListener(topic,function(event){
+      listenOn(bridge,root,topic,function(event){
         if(!(event instanceof CustomEvent))return;
         var binding=bridge.islandBindings.find(function(binding){
           return binding.event==='host_message'&&binding.topic===topic&&islandTarget(bridge,binding.target)===event.target;
@@ -701,10 +717,10 @@
           delete root[key];
         }
       };
-      root.addEventListener('dragover',receiveFiles,{signal:bridge.listeners.signal});
-      root.addEventListener('drop',receiveFiles,{signal:bridge.listeners.signal});
+      listenOn(bridge,root,'dragover',receiveFiles);
+      listenOn(bridge,root,'drop',receiveFiles);
     }
-    root.addEventListener('keydown',function(event){
+    listenOn(bridge,root,'keydown',function(event){
       if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
       if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
       var binding=matching('key',event);
@@ -718,8 +734,8 @@
       event.preventDefault();
       sendIslandEvent(bridge,{event:'dialog_closed',target:binding.target});
     }
-    root.addEventListener('cancel',closeDialog,true);
-    root.addEventListener('click',function(event){
+    listenOn(bridge,root,'cancel',closeDialog,true);
+    listenOn(bridge,root,'click',function(event){
       if(event.target.tagName==='DIALOG'){closeDialog(event);return;}
       if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
       var binding=matching('point',event);
@@ -739,6 +755,9 @@
     var pinch=null;
     var pendingPinch=null;
     var pinchFrame=null;
+    bridge.listeners?.signal.addEventListener('abort',function(){
+      if(pinchFrame!==null)cancelAnimationFrame(pinchFrame);
+    },{once:true});
     function flushPinch(){
       var event=pendingPinch;
       pendingPinch=null;
@@ -748,7 +767,7 @@
     var distance=function(touches){
       return Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY);
     };
-    root.addEventListener('touchstart',function(event){
+    listenOn(bridge,root,'touchstart',function(event){
       var binding=matching('swipe',event);
       var point=event.touches[0];
       swipe=binding&&event.touches.length===1
@@ -764,7 +783,7 @@
         y:((point.clientY+event.touches[1].clientY)/2-bounds.top+pane.scrollTop)/Math.max(bounds.height,pane.scrollHeight)
       };
     },{passive:true});
-    root.addEventListener('touchmove',function(event){
+    listenOn(bridge,root,'touchmove',function(event){
       if(!pinch||!pinch.distance||event.touches.length!==2)return;
       if(event.cancelable)event.preventDefault();
       var current=distance(event.touches);
@@ -775,7 +794,7 @@
       if(pinchFrame===null)pinchFrame=requestAnimationFrame(flushPinch);
       pinch.distance=current;
     },{passive:false});
-    root.addEventListener('touchend',function(event){
+    listenOn(bridge,root,'touchend',function(event){
       pinch=null;
       var start=swipe;
       swipe=null;
@@ -786,7 +805,7 @@
       if(event.cancelable)event.preventDefault();
       sendIslandEvent(bridge,{event:'swipe',target:start.target,dx:dx,dy:dy});
     },{passive:false});
-    root.addEventListener('touchcancel',function(){
+    listenOn(bridge,root,'touchcancel',function(){
       if(pinchFrame!==null)cancelAnimationFrame(pinchFrame);
       pendingPinch=null;pinchFrame=null;swipe=null;pinch=null;
     });
@@ -832,21 +851,23 @@
     if(kind==='text'&&bridge.activeNonSelectableTextNode===node)bridge.activeNonSelectableTextNode=null;
     if(bridge.deferredDomFlushScheduled)return;
     bridge.deferredDomFlushScheduled=true;
-    setTimeout(function(){
+    bridge.flushTimer=setTimeout(function(){
       bridge.deferredDomFlushScheduled=false;
+      if(bridge.disposed)return;
       flushDeferredDomReplacements(bridge);
     },0);
   }
 
-  function setStylesheet(id,css){
+  function setStylesheet(bridge,id,css){
     if(typeof id!=='string'||!/^[A-Za-z0-9_\-:.]+$/.test(id)||typeof css!=='string')return;
     var style=document.getElementById(id);
     if(!style){
       style=document.createElement('style');
       style.id=id;
       document.head.appendChild(style);
+      if(bridge.kind==='island')(bridge.styles??=new Set()).add(style);
     }
-    if(style.textContent!==css)style.textContent=css;
+    if(style.tagName==='STYLE'&&style.textContent!==css)style.textContent=css;
   }
 
   function bindEvent(bridge,binding){
@@ -856,8 +877,7 @@
     var el=bySemantics(binding.semantics);
     if(!el)return;
     var key=binding.semantics+'\u0000'+event+'\u0000'+JSON.stringify(binding.message||{});
-    if(bridge.boundEvents[key])return;
-    bridge.boundEvents[key]=true;
+    if(!firstBinding(bridge,el,key))return;
     var handler=function(domEvent){
       if(event==='submit')domEvent.preventDefault();
       var payload={
@@ -870,9 +890,9 @@
       };
       try{dispatchBridgeEvent(bridge,payload);}catch(error){setTextBySemantics(bridge.statusSemantics,bridge.kind+' failed: '+error.message);}
     };
-    el.addEventListener(event,handler);
+    listenOn(bridge,el,event,handler);
     if(event==='click'){
-      el.addEventListener('keydown',function(domEvent){
+      listenOn(bridge,el,'keydown',function(domEvent){
         if(domEvent.key==='Enter'||domEvent.key===' '){
           domEvent.preventDefault();
           handler(domEvent);
@@ -882,6 +902,7 @@
   }
 
   function browserActionRoot(bridge){
+    if(bridge?.mount)return bridge.mount;
     if(bridge&&bridge.kind==='island'&&bridge.config&&bridge.config.mount_id){
       return document.getElementById(bridge.config.mount_id)||bySemantics(bridge.config.mount_id);
     }
@@ -965,9 +986,8 @@
 
   function bindMenuKeyboard(bridge,root){
     root.querySelectorAll('[aria-haspopup="menu"][aria-controls]').forEach(function(trigger){
-      if(trigger.__fissionMenuTriggerBound)return;
-      trigger.__fissionMenuTriggerBound=true;
-      trigger.addEventListener('keydown',function(event){
+      if(!firstBinding(bridge,trigger,'fissionMenuTriggerBound'))return;
+      listenOn(bridge,trigger,'keydown',function(event){
         if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
         event.preventDefault();
         var controls=trigger.getAttribute('aria-controls');
@@ -984,9 +1004,8 @@
       });
     });
     root.querySelectorAll('[role="menu"]').forEach(function(menu){
-      if(menu.__fissionMenuKeyboardBound)return;
-      menu.__fissionMenuKeyboardBound=true;
-      menu.addEventListener('keydown',function(event){
+      if(!firstBinding(bridge,menu,'fissionMenuKeyboardBound'))return;
+      listenOn(bridge,menu,'keydown',function(event){
         var items=enabledMenuItems(menu);
         if(!items.length)return;
         var index=items.indexOf(document.activeElement);
@@ -1033,9 +1052,8 @@
     var root=browserActionRoot(bridge);
     if(!root)return;
     root.querySelectorAll('[data-fission-browser-range-action="true"]').forEach(function(el){
-      if(el.__fissionBrowserRangeActionBound)return;
-      el.__fissionBrowserRangeActionBound=true;
-      el.addEventListener('input',function(){
+      if(!firstBinding(bridge,el,'fissionBrowserRangeActionBound'))return;
+      listenOn(bridge,el,'input',function(){
         var node=el.getAttribute('data-fission-node')||'';
         bridge.activeRangeNode=node;
         var payload={
@@ -1055,13 +1073,12 @@
         };
         try{dispatchBridgeEvent(bridge,payload);}catch(error){setTextBySemantics(bridge.statusSemantics,bridge.kind+' failed: '+error.message);}
       });
-      el.addEventListener('change',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
-      el.addEventListener('blur',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
-      el.addEventListener('pointercancel',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
+      listenOn(bridge,el,'change',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
+      listenOn(bridge,el,'blur',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
+      listenOn(bridge,el,'pointercancel',function(){finishControlInteraction(bridge,'range',el.getAttribute('data-fission-node')||'');});
     });
     root.querySelectorAll('[data-fission-browser-action="true"]').forEach(function(el){
-      if(el.__fissionBrowserActionBound)return;
-      el.__fissionBrowserActionBound=true;
+      if(!firstBinding(bridge,el,'fissionBrowserActionBound'))return;
       var nativeCheckable=el.matches('input[type="checkbox"],input[type="radio"]');
       var handler=function(domEvent){
         if(!nativeCheckable)domEvent.preventDefault();
@@ -1084,20 +1101,20 @@
         };
         try{dispatchBridgeEvent(bridge,payload);}catch(error){setTextBySemantics(bridge.statusSemantics,bridge.kind+' failed: '+error.message);}
       };
-      el.addEventListener(nativeCheckable?'change':'click',handler);
+      listenOn(bridge,el,nativeCheckable?'change':'click',handler);
     });
     root.querySelectorAll('[data-fission-browser-text-action="true"]').forEach(function(el){
-      if(el.__fissionBrowserTextActionBound)return;
-      el.__fissionBrowserTextActionBound=true;
+      if(!firstBinding(bridge,el,'fissionBrowserTextActionBound'))return;
       var composing=false;
+      el.__fissionBrowserComposing=false;
       var compositionCommitValue=null;
       var pendingBeforeInput=null;
-      el.addEventListener('compositionstart',function(){
+      listenOn(bridge,el,'compositionstart',function(){
         composing=true;
         el.__fissionBrowserComposing=true;
         compositionCommitValue=null;
       });
-      el.addEventListener('beforeinput',function(domEvent){
+      listenOn(bridge,el,'beforeinput',function(domEvent){
         pendingBeforeInput={
           inputType:String(domEvent.inputType||''),
           data:domEvent.data==null?null:String(domEvent.data),
@@ -1138,15 +1155,15 @@
         pendingBeforeInput=null;
         try{dispatchBridgeEvent(bridge,payload);}catch(error){setTextBySemantics(bridge.statusSemantics,bridge.kind+' failed: '+error.message);}
       };
-      el.addEventListener('compositionend',function(domEvent){
+      listenOn(bridge,el,'compositionend',function(domEvent){
         composing=false;
         el.__fissionBrowserComposing=false;
         compositionCommitValue=String(el.value==null?'':el.value);
         dispatchTextInput(domEvent);
       });
-      el.addEventListener('input',dispatchTextInput);
-      el.addEventListener('change',function(){finishControlInteraction(bridge,'text',el.getAttribute('data-fission-node')||'');});
-      el.addEventListener('blur',function(){finishControlInteraction(bridge,'text',el.getAttribute('data-fission-node')||'');});
+      listenOn(bridge,el,'input',dispatchTextInput);
+      listenOn(bridge,el,'change',function(){finishControlInteraction(bridge,'text',el.getAttribute('data-fission-node')||'');});
+      listenOn(bridge,el,'blur',function(){finishControlInteraction(bridge,'text',el.getAttribute('data-fission-node')||'');});
     });
     bindMenuKeyboard(bridge,root);
   }
@@ -1171,7 +1188,7 @@
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
       scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
       disposeIslandObservers:disposeIslandObservers,bindControllerControls:bindControllerControls,
-      updateIslandVideo,refreshIslandVideos,disposeIslandVideos
+      updateIslandVideo,refreshIslandVideos,disposeIslandVideos,disposeIsland
     };
   }
 
@@ -1220,13 +1237,17 @@
 
   function disposeIsland(bridge){
     if(bridge.disposed)return;
+    bridge.disposed=true;
     bridge.listeners?.abort();
     disposeIslandObservers(bridge);
     disposeIslandVideos(bridge);
     clearTimeout(bridge.timer);
+    clearTimeout(bridge.flushTimer);
+    bridge.deferredDomReplacements=null;
+    bridge.styles?.forEach(function(style){style.remove();});
+    bridge.mount?.removeAttribute('data-fission-island-loaded');
     if(bridge.mount)disposeProviderHosts(bridge.mount,bridge);
     sendIslandLifecycle(bridge,'dispose');
-    bridge.disposed=true;
     var index=bridgeInstances.indexOf(bridge);
     if(index>=0)bridgeInstances.splice(index,1);
   }
@@ -1256,9 +1277,12 @@
     };
   }
 
-  function reconcileIslandMounts(){
+  function reconcileIslandMounts(changes){
     bridgeInstances.slice().forEach(function(bridge){
       if(bridge.kind==='island'&&bridge.mount&&!bridge.mount.isConnected)disposeIsland(bridge);
+      else if(bridge.controller&&bridge.observedTargets&&changes?.some(function(change){
+        return bridge.mount.contains(change.target);
+      }))refreshIslandObservers(bridge);
     });
     (currentManifest.islands||[]).forEach(function(config){
       var slot=islandSlots.get(config);
@@ -1350,8 +1374,7 @@ self.onmessage=function(event){
       worker:null,
       eventExport:'fission_worker_event',
       statusSemantics:statusSemantics,
-      sequence:0,
-      boundEvents:Object.create(null)
+      sequence:0
     };
     bridgeInstances.push(bridge);
     var scriptUrl=URL.createObjectURL(new Blob([workerRuntimeSource()],{type:'application/javascript'}));
@@ -1427,8 +1450,7 @@ self.onmessage=function(event){
         entryExport:kind==='worker'?'fission_worker_entry':'fission_island_entry',
         eventExport:kind==='worker'?'fission_worker_event':'fission_island_event',
         statusSemantics:statusSemantics,
-        sequence:0,
-        boundEvents:Object.create(null)
+        sequence:0
       };
       var controller='fission_island_controller_'+config.id;
       if(kind==='island'&&typeof exports[controller]==='function'){

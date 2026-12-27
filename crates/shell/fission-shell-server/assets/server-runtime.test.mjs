@@ -369,6 +369,36 @@ test('a leaf patch touches only the text run and waits behind a deferred replace
   assert.equal(bridge.deferredDomReplacements.root.text.get('10').text, 'after');
 });
 
+test('a disposed control neither consumes clicks nor prevents rebinding on the same DOM node', () => {
+  const control = Object.assign(new EventTarget(), {
+    getAttribute: () => '1', matches: () => false,
+  });
+  const root = {
+    removeAttribute() {},
+    querySelectorAll: selector => selector === '[data-fission-browser-action="true"]' ? [control] : [],
+  };
+  const messages = [];
+  function bind(id) {
+    const bridge = {
+      id, kind: 'island', sequence: 0, mount: root, listeners: new AbortController(),
+      worker: { postMessage({payload}) { messages.push([id, payload.type]); } },
+    };
+    hooks.bindFissionBrowserActions(bridge);
+    hooks.bindFissionBrowserActions(bridge);
+    return bridge;
+  }
+  const click = () => control.dispatchEvent(new Event('click', {cancelable: true}));
+  const first = bind('first');
+  assert.equal(click(), false);
+  hooks.disposeIsland(first);
+  hooks.disposeIsland(first);
+  assert.equal(click(), true);
+  const second = bind('second');
+  assert.equal(click(), false);
+  assert.deepEqual(messages, [['first','event'], ['first','dispose'], ['second','event']]);
+  hooks.disposeIsland(second);
+});
+
 test('controller activation delegates through descendants and leaves other clicks alone', () => {
   const root = new MockControl('shell');
   const child = { closest: () => null };
