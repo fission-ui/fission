@@ -9,7 +9,8 @@ The example follows two common storefront interactions:
 
 - The gallery begins with three photos. Rust owns the selected photo, keyboard
   and touch navigation, modal zoom, and the next page of photos. The browser
-  does the image loading, native dialog focus, and scrolling.
+  does the image loading, native dialog focus, and scrolling. **Copy photo link**
+  uses the same clipboard capability as a Fission Web app.
 - The purchase panel owns the input, invoice-field disclosure, delivery choice,
   loading and error states. It asks a same-origin endpoint for a quote. Back
   and Forward restore the step; a cancelled quote cannot overwrite the next

@@ -1,4 +1,5 @@
 use crate::{model::*, storefront_env};
+use fission::op::FlexWrap;
 use fission::prelude::*;
 use fission::site::{
     run_browser_island, BrowserIslandApp, BrowserIslandBinding, BrowserIslandDomCommand as Dom,
@@ -26,6 +27,7 @@ pub(crate) struct GalleryState {
     hydrated: bool,
     pending: bool,
     failed: bool,
+    copy_status: Option<bool>,
     open: bool,
     zoom: f64,
 }
@@ -38,6 +40,7 @@ impl GalleryState {
             hydrated,
             pending: false,
             failed: false,
+            copy_status: None,
             open: false,
             zoom: 1.0,
         }
@@ -56,6 +59,9 @@ enum GalleryAction {
     Load,
     Loaded,
     Failed,
+    CopyPhotoLink,
+    PhotoLinkCopied,
+    PhotoLinkCopyFailed,
 }
 
 impl Action for GalleryAction {
@@ -67,6 +73,7 @@ impl Action for GalleryAction {
 fn select(state: &mut GalleryState, index: usize, ctx: &mut ReducerContext<GalleryState>) {
     if index < state.photos.len() {
         state.selected = index;
+        state.copy_status = None;
         state.zoom = 1.0;
         if !state.open {
             ctx.effects
@@ -154,6 +161,28 @@ fn reduce_gallery(
             state.pending = false;
             state.failed = true;
         }
+        GalleryAction::CopyPhotoLink => {
+            state.copy_status = None;
+            #[cfg(target_arch = "wasm32")]
+            if let Some(origin) =
+                web_sys::window().and_then(|window| window.location().origin().ok())
+            {
+                let text = format!(
+                    "{origin}{PATH}?photo={}#product-gallery",
+                    state.selected + 1
+                );
+                ctx.effects
+                    .clipboard()
+                    .write_text(ClipboardWriteTextRequest { text })
+                    .on_ok(GalleryAction::PhotoLinkCopied.into())
+                    .on_err(GalleryAction::PhotoLinkCopyFailed.into())
+                    .dispatch();
+                return;
+            }
+            state.copy_status = Some(false);
+        }
+        GalleryAction::PhotoLinkCopied => state.copy_status = Some(true),
+        GalleryAction::PhotoLinkCopyFailed => state.copy_status = Some(false),
     }
 }
 
@@ -299,12 +328,31 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
                         GalleryAction::Step(-1),
                     ),
                     control(env, "gallery.next", "gallery-next", GalleryAction::Step(1)),
+                    control(
+                        env,
+                        "gallery.copy_link",
+                        "gallery-copy-link",
+                        GalleryAction::CopyPhotoLink,
+                    ),
                 ],
+                wrap: FlexWrap::Wrap,
                 gap: Some(tokens.spacing.s),
                 ..Default::default()
             }
             .into(),
         );
+        if let Some(copied) = state.copy_status {
+            children.push(
+                SemanticsRegion::new(Text::new(env.tr(if copied {
+                    "gallery.link_copied"
+                } else {
+                    "gallery.link_copy_failed"
+                })))
+                .identifier("gallery-copy-status")
+                .role(Role::Status)
+                .into(),
+            );
+        }
         if state.photos.len() < PHOTO_COUNT {
             children.push(
                 Button {

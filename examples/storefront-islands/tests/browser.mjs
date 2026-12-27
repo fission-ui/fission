@@ -68,7 +68,7 @@ try {
     });
   }
   async function evaluate(expression) {
-    const result = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+    const result = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description);
     return result.result.value;
   }
@@ -79,6 +79,10 @@ try {
 
   await cdp('Runtime.enable');
   await cdp('Page.enable');
+  await cdp('Browser.grantPermissions', {
+    origin: site.origin,
+    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+  });
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
     const originalFetch = window.fetch;
     window.quoteRequests = 0;
@@ -153,6 +157,10 @@ try {
   })()`);
   await wait(`${text('gallery-count')}?.includes('3 / 6')`, 'swipe selects the next photo');
   assert.equal(await evaluate(`${selector('gallery-thumb-2')}.getAttribute('aria-current')`), 'true');
+  await click('gallery-copy-link');
+  await wait(`${text('gallery-copy-status')}?.includes('Photo link copied')`, 'clipboard provider completion');
+  assert.equal(await evaluate('navigator.clipboard.readText()'),
+    new URL('/products/travel-tripod?photo=3#product-gallery', site).href);
 
   await click('purchase-invoice');
   assert.ok(await evaluate(`Boolean(${selector('purchase-company')})`));
@@ -179,8 +187,16 @@ try {
     ${selector('purchase-provider-ready')} && ${selector('product-purchase')}?.dataset.fissionIslandLoaded`,
     'deep-linked server quote hydrates its provider');
   assert.equal(await evaluate('window.quoteRequests'), 0, 'SSR already supplied the quote');
+  await cdp('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  });
+  assert.equal(await evaluate(`(() => {
+    const gallery = ${selector('product-gallery')}.getBoundingClientRect();
+    const button = ${selector('gallery-copy-link')}.getBoundingClientRect();
+    return button.width > 0 && button.left >= gallery.left && button.right <= gallery.right;
+  })()`), true, 'copy control stays within the gallery at mobile width');
   assert.deepEqual(exceptions, []);
-  console.log('Gallery keyboard/touch, native dialog, paged photos, quote cancellation, Back/Forward and provider lifecycle passed.');
+  console.log('Gallery keyboard/touch, native dialog, paged photos, clipboard provider, quote cancellation, Back/Forward and provider lifecycle passed.');
 } finally {
   socket?.close();
   chrome.kill();
