@@ -183,6 +183,17 @@ The standard buttons provide keyboard, focus, and activation semantics. There
 is no reason to imitate a button with a generic semantic region here. The
 bridge dispatches the reducer and patches only the island's mount.
 
+If the state also records background work, you can often skip building the
+widgets altogether. A cart badge that shows a count in the selected language
+could use `.with_render_key(|s| (s.count, s.locale.clone()))`. Changing a
+request ID won't rebuild the badge. Its reducers, jobs and timers still run.
+Only do this if the key covers everything read by the view, including its
+bindings, resources and `with_sync_env` inputs. Leave it out if in doubt.
+Fission still builds after a native edit, navigation or explicit refresh and
+for widgets with retained local state or video players. When it does build,
+unchanged output needs no HTML, and simple text changes patch the text and
+accessible label in place.
+
 The 1–99 limit is a UI input constraint, not proof of stock or a valid order.
 The server must validate stock, price, account access, and quantity when a real
 cart mutation is submitted. This browser value resets with the island; use an

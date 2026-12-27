@@ -57,6 +57,7 @@ where
     runtime: Runtime,
     rendered_ir: Option<CoreIR>,
     frame: frame::IslandFrame,
+    render_key_changed: Option<Box<dyn FnMut(&S) -> bool>>,
     videos: video::IslandVideos,
     widget: Option<W>,
     registry_ready: bool,
@@ -114,6 +115,7 @@ where
             runtime,
             rendered_ir: None,
             frame: frame::IslandFrame::default(),
+            render_key_changed: None,
             videos: video::IslandVideos::default(),
             widget,
             registry_ready: false,
@@ -171,6 +173,28 @@ where
         F: Fn(&S, &mut Env) + 'static,
     {
         self.sync_env = Some(Box::new(sync));
+        self
+    }
+
+    /// Skip the widget build when this projection of global state is equal
+    /// to the last rendered key. Include everything that affects the view,
+    /// including bindings, resources, and values read by `with_sync_env`.
+    /// For instance, a badge can use `|s| (s.count, s.locale.clone())` even
+    /// if its reducers also track request IDs.
+    ///
+    /// This does not skip reducers, timers, effects or navigation. Native edits,
+    /// route changes and explicit refreshes force a build, as do views with
+    /// retained local widget state or video players. Controllers never build.
+    pub fn with_render_key<K: Eq + 'static>(mut self, project: impl Fn(&S) -> K + 'static) -> Self {
+        let mut previous = None;
+        self.render_key_changed = Some(Box::new(move |state| {
+            let key = project(state);
+            if previous.as_ref() == Some(&key) {
+                return false;
+            }
+            previous = Some(key);
+            true
+        }));
         self
     }
 
@@ -253,7 +277,7 @@ where
         }
         // A native control may already have changed in the DOM, even when
         // validation leaves the Rust value unmodified.
-        if turn == Some("refresh")
+        if matches!(turn, Some("refresh" | "route" | "boot"))
             || is_browser_text_action(&message)
             || is_browser_range_action(&message)
             || message.get("checked").is_some_and(Value::is_boolean)
@@ -550,9 +574,27 @@ where
         Ok(ops)
     }
 
+    fn needs_widget_build(&mut self) -> bool {
+        if self.widget.is_none() {
+            return false;
+        }
+        let Some(changed) = &mut self.render_key_changed else {
+            return true;
+        };
+        let Some(state) = self.runtime.get_global_state::<S>() else {
+            return true;
+        };
+        // Record the key even when the frame has been forcibly invalidated.
+        changed(state)
+            || !self.frame.is_valid()
+            || self.runtime.runtime_state.local_widget_state.len() != 0
+            || !self.runtime.runtime_state.video.states.is_empty()
+    }
+
     fn render_bridge_output(&mut self, sequence: u64) -> Result<String> {
-        let ops = if self.widget.is_some() {
-            self.render_widget_ops()?
+        let ops = if self.needs_widget_build() {
+            self.render_widget_ops()
+                .inspect_err(|_| self.frame.invalidate())?
         } else {
             Vec::new()
         };
@@ -585,6 +627,9 @@ where
                 .next_timer_deadline()
                 .map(|deadline| deadline.saturating_sub(now));
             messages.push(json!({ "type": "island_timer", "delay_ms": delay }));
+        }
+        if messages.is_empty() {
+            return Ok(empty_bridge_output());
         }
         Ok(json!({ "messages": messages, "bindings": [] }).to_string())
     }

@@ -15,6 +15,10 @@ pub(super) struct IslandFrame {
 }
 
 impl IslandFrame {
+    pub(super) fn is_valid(&self) -> bool {
+        self.options.is_some()
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.options = None;
     }

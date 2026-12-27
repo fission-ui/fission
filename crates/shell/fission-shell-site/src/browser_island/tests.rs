@@ -592,10 +592,64 @@ fn ordinary_events_only_build_the_resulting_frame() {
 }
 
 #[test]
+fn render_key_skips_redundant_builds_not_reducers_or_refreshes() {
+    #[derive(Clone)]
+    struct Pairs(std::rc::Rc<std::cell::Cell<u32>>);
+    impl From<Pairs> for Widget {
+        fn from(pairs: Pairs) -> Self {
+            pairs.0.set(pairs.0.get() + 1);
+            let (ctx, view) = fission_core::build::current::<CounterState>();
+            Button {
+                child: Some(Text::new(format!("{} pairs", view.state().count / 2)).into()),
+                on_press: Some(ctx.bind(Increment, reduce_with!(increment))),
+                ..Default::default()
+            }
+            .into()
+        }
+    }
+    let builds = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut island = BrowserIslandApp::new(
+        "counter",
+        "mount",
+        CounterState::default(),
+        Pairs(builds.clone()),
+    )
+    .with_render_key(|state| state.count / 2);
+    let event = json!({"type":"event","binding":{"message":{
+        "fission_browser_action":true, "action_id":Increment::static_id().as_u128().to_string(),
+        "target_node":"1", "payload_hex":test_hex_encode(&Increment.encode())
+    }}})
+    .to_string();
+    assert!(island
+        .handle(r#"{"type":"boot"}"#)
+        .unwrap()
+        .contains("0 pairs"));
+    assert_eq!(island.handle(&event).unwrap(), empty_bridge_output());
+    assert_eq!(builds.get(), 1);
+    assert!(island.handle(&event).unwrap().contains("1 pairs"));
+    assert_eq!(builds.get(), 2);
+    assert_eq!(island.handle(&event).unwrap(), empty_bridge_output());
+    assert!(island
+        .handle(r#"{"type":"refresh"}"#)
+        .unwrap()
+        .contains("1 pairs"));
+    assert_eq!(builds.get(), 3);
+    assert_eq!(
+        island
+            .runtime
+            .get_global_state::<CounterState>()
+            .unwrap()
+            .count,
+        3
+    );
+}
+
+#[test]
 fn browser_island_native_range_updates_typed_action_and_sibling_content() {
     let id = format!("slider-{}", std::process::id());
     let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
         BrowserIslandApp::new(&id, "slider-mount", SliderState::default(), SliderIsland)
+            .with_render_key(|_| ())
     });
     assert!(boot.contains("data-fission-browser-range-action"));
     assert!(boot.contains("capacity=10"));
@@ -994,6 +1048,31 @@ fn browser_island_rejects_and_discards_effects_and_callbacks() {
 }
 
 #[test]
+fn matching_render_keys_still_deliver_effects_and_callbacks() {
+    let mut island = BrowserIslandApp::new(
+        "clipboard-island",
+        "clipboard-mount",
+        ClipboardState {
+            status: "Copying".into(),
+        },
+        ClipboardIsland,
+    )
+    .with_render_key(|state| state.status.clone());
+    island.handle(r#"{"type":"boot"}"#).unwrap();
+    let event = json!({"type":"event","binding":{"message":{
+        "fission_browser_action": true, "action_id": CopyText::static_id().as_u128().to_string(),
+        "target_node": "906", "payload_hex": test_hex_encode(&CopyText.encode())
+    }}});
+    let output: Value = serde_json::from_str(&island.handle(&event.to_string()).unwrap()).unwrap();
+    assert_eq!(output["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(output["messages"][0]["kind"], "clipboard_write_text");
+    let completion = island
+        .handle(r#"{"type":"response","request_id":0,"ok":true,"payload":{}}"#)
+        .unwrap();
+    assert!(completion.contains("Copied"));
+}
+
+#[test]
 fn browser_island_clipboard_effect_round_trips_through_typed_completion() {
     let mut island = BrowserIslandApp::new(
         "clipboard-island",
@@ -1131,6 +1210,7 @@ fn scoped_island_updates_env_and_dispatches_route_changes_once() {
     }
     let mut island =
         BrowserIslandApp::new("route", "mount", CounterState::default(), CounterIsland)
+            .with_render_key(|_| ())
             .with_route_scope("/shop")
             .with_route_handler(reduce_with!(route));
     let boot = island
