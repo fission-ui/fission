@@ -15,6 +15,7 @@ mod build;
 mod build_support;
 mod document;
 mod document_config;
+mod form;
 mod front_matter;
 mod html;
 mod search;
@@ -47,6 +48,7 @@ pub use build::{
 };
 pub use document::SiteNavLink;
 pub use document_config::{DocumentMetadata, DocumentShellConfig, WebFontDelivery};
+pub use form::{SiteForm, SiteFormField, SiteFormFieldKind};
 #[doc(hidden)]
 pub use html::is_html_form_control;
 pub use html::{

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{form::SiteFormSpec, SiteFormField, SiteFormFieldKind};
 
 impl HtmlRenderer<'_> {
     pub(super) fn render_static_form(
@@ -10,7 +11,7 @@ impl HtmlRenderer<'_> {
         let Some(value) = semantics.value.as_deref() else {
             return self.render_site_semantic_wrapper(node, identifier, semantics.label.as_deref());
         };
-        let spec: StaticFormSpec = serde_json::from_str(value)
+        let spec: SiteFormSpec = serde_json::from_str(value)
             .map_err(|error| anyhow!("invalid static form spec on node {}: {error}", node.id))?;
         let method = spec.method.to_ascii_lowercase();
         let action = self.resolve_link_href(&spec.action);
@@ -32,32 +33,42 @@ impl HtmlRenderer<'_> {
             .as_deref()
             .unwrap_or_else(|| semantics.label.as_deref().unwrap_or("Submit"));
         let extra = self.site_class(node.id);
+        let button = spec
+            .submit_style
+            .as_ref()
+            .map(|style| self.site_style_class(style))
+            .unwrap_or_default();
         Ok(format!(
-            "<form class=\"fission-site-node fission-site-form {}{extra}\"{attrs} data-fission-node=\"{}\">{fields}<button class=\"fission-site-form-submit\" type=\"submit\">{}</button></form>",
+            "<form class=\"fission-site-node fission-site-form {}{extra}\"{attrs} data-fission-node=\"{}\">{fields}<button class=\"fission-site-form-submit{button}\" type=\"submit\">{}</button></form>",
             site_semantic_class(identifier),
             node.id,
             escape_text(submit),
         ))
     }
 
-    fn render_static_form_field(&self, field: &StaticFormField) -> String {
+    fn render_static_form_field(&mut self, field: &SiteFormField) -> String {
+        let extra = field
+            .style
+            .as_ref()
+            .map(|style| self.site_style_class(style))
+            .unwrap_or_default();
         match field.kind {
-            StaticFormFieldKind::Hidden => format!(
+            SiteFormFieldKind::Hidden => format!(
                 "<input type=\"hidden\" name=\"{}\" value=\"{}\">",
                 escape_attr(&field.name),
                 escape_attr(field.value.as_deref().unwrap_or(""))
             ),
-            StaticFormFieldKind::Textarea => {
+            SiteFormFieldKind::Textarea => {
                 let mut attrs = static_form_input_attrs(field);
                 let rows = field.rows.unwrap_or(5).max(2);
                 attrs.push_str(&format!(" rows=\"{}\"", rows));
                 let control = format!(
-                    "<textarea class=\"fission-site-form-input fission-site-form-textarea\"{attrs}>{}</textarea>",
+                    "<textarea class=\"fission-site-form-input fission-site-form-textarea{extra}\"{attrs}>{}</textarea>",
                     escape_text(field.value.as_deref().unwrap_or(""))
                 );
                 static_form_label(field, control)
             }
-            StaticFormFieldKind::Checkbox => {
+            SiteFormFieldKind::Checkbox => {
                 let mut attrs = static_form_input_attrs(field);
                 attrs.push_str(" type=\"checkbox\"");
                 // Legacy boolean fields used value for the initial checked
@@ -71,86 +82,31 @@ impl HtmlRenderer<'_> {
                     attrs.push_str(" checked");
                 }
                 let control = format!(
-                    "<input class=\"fission-site-form-checkbox\"{attrs} value=\"{}\">",
+                    "<input class=\"fission-site-form-checkbox{extra}\"{attrs} value=\"{}\">",
                     escape_attr(value)
                 );
                 static_form_label(field, control)
             }
-            StaticFormFieldKind::Text
-            | StaticFormFieldKind::Email
-            | StaticFormFieldKind::Tel
-            | StaticFormFieldKind::Url => {
+            SiteFormFieldKind::Text
+            | SiteFormFieldKind::Email
+            | SiteFormFieldKind::Tel
+            | SiteFormFieldKind::Url => {
                 let input_type = match field.kind {
-                    StaticFormFieldKind::Email => "email",
-                    StaticFormFieldKind::Tel => "tel",
-                    StaticFormFieldKind::Url => "url",
+                    SiteFormFieldKind::Email => "email",
+                    SiteFormFieldKind::Tel => "tel",
+                    SiteFormFieldKind::Url => "url",
                     _ => "text",
                 };
                 let mut attrs = static_form_input_attrs(field);
                 attrs.push_str(&format!(" type=\"{}\"", input_type));
-                let control = format!("<input class=\"fission-site-form-input\"{attrs}>");
+                let control = format!("<input class=\"fission-site-form-input{extra}\"{attrs}>");
                 static_form_label(field, control)
             }
         }
     }
 }
 
-#[derive(Clone, Debug, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StaticFormSpec {
-    action: String,
-    #[serde(default = "default_form_method")]
-    method: String,
-    #[serde(default)]
-    fields: Vec<StaticFormField>,
-    #[serde(default)]
-    submit_label: Option<String>,
-}
-
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StaticFormField {
-    name: String,
-    #[serde(default = "default_form_field_kind")]
-    kind: StaticFormFieldKind,
-    #[serde(default)]
-    label: Option<String>,
-    #[serde(default)]
-    placeholder: Option<String>,
-    #[serde(default)]
-    value: Option<String>,
-    #[serde(default)]
-    checked: Option<bool>,
-    #[serde(default)]
-    required: bool,
-    #[serde(default)]
-    max_length: Option<usize>,
-    #[serde(default)]
-    rows: Option<usize>,
-}
-
-#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StaticFormFieldKind {
-    #[default]
-    Text,
-    Email,
-    Tel,
-    Url,
-    Hidden,
-    Textarea,
-    Checkbox,
-}
-
-fn default_form_method() -> String {
-    "post".to_string()
-}
-
-fn default_form_field_kind() -> StaticFormFieldKind {
-    StaticFormFieldKind::Text
-}
-
-fn static_form_label(field: &StaticFormField, control: String) -> String {
+fn static_form_label(field: &SiteFormField, control: String) -> String {
     let label = field.label.as_deref().unwrap_or(field.name.as_str());
     format!(
         "<label class=\"fission-site-form-field\"><span class=\"fission-site-form-label\">{}</span>{control}</label>",
@@ -158,7 +114,7 @@ fn static_form_label(field: &StaticFormField, control: String) -> String {
     )
 }
 
-fn static_form_input_attrs(field: &StaticFormField) -> String {
+fn static_form_input_attrs(field: &SiteFormField) -> String {
     let mut attrs = format!(" name=\"{}\"", escape_attr(&field.name));
     if let Some(placeholder) = field.placeholder.as_deref() {
         attrs.push_str(&format!(" placeholder=\"{}\"", escape_attr(placeholder)));
@@ -166,7 +122,7 @@ fn static_form_input_attrs(field: &StaticFormField) -> String {
     if let Some(value) = field.value.as_deref() {
         if !matches!(
             field.kind,
-            StaticFormFieldKind::Textarea | StaticFormFieldKind::Checkbox
+            SiteFormFieldKind::Textarea | SiteFormFieldKind::Checkbox
         ) {
             attrs.push_str(&format!(" value=\"{}\"", escape_attr(value)));
         }

@@ -63,6 +63,51 @@ fn host_styles_are_deduplicated_and_follow_the_native_element() {
 }
 
 #[test]
+fn typed_form_fields_and_submit_styles_target_their_native_controls() {
+    use crate::{SiteForm, SiteFormField};
+    let form = SiteForm::get("finder", "/find", "Find & view")
+        .field(SiteFormField::hidden("source", "filter"))
+        .field(SiteFormField {
+            required: true,
+            max_length: Some(12),
+            style: Some(SiteStyle {
+                focus_outline_offset: Some(Length::points(3.0)),
+                ..Default::default()
+            }),
+            ..SiteFormField::text("query", "Search <name>")
+        })
+        .field(SiteFormField::checkbox(
+            "stock",
+            "In stock",
+            "available",
+            true,
+        ))
+        .submit_style(SiteStyle {
+            layout: BoxStyle::default().width(Length::percent(100.0)),
+            ..Default::default()
+        });
+    let rendered = render_test_widget(form);
+    for markup in [
+        r#"method="get""#,
+        r#"name="source" value="filter""#,
+        r#"name="stock" type="checkbox" checked value="available""#,
+        r#"name="query" required maxlength="12""#,
+        "Search &lt;name&gt;",
+        "Find &amp; view",
+        "fission-site-form-submit fs_rules_",
+        "fission-site-form-input fs_rules_",
+    ] {
+        assert!(
+            rendered.html.contains(markup),
+            "{markup}: {}",
+            rendered.html
+        );
+    }
+    assert!(rendered.css.contains("width:100%"));
+    assert!(rendered.css.contains(":focus{outline-offset:3px}"));
+}
+
+#[test]
 fn focus_offset_is_applied_to_the_input_not_its_label() {
     let rendered = render_test_widget(TextInput::default().site_style(SiteStyle {
         focus_outline_offset: Some(Length::points(5.0)),
