@@ -309,6 +309,15 @@ hydrate. Keep the ID stable across routes and deploy SQLite routes over HTTPS
 with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`.
 
+If you already have a host for `WebApp`, you can pass it to the same builder
+on a widget or controller island. For instance, `.with_clipboard_host(host)`
+replaces text and rich clipboard operations for that island only. The traits
+in `fission::site::providers` are the same ones used by the Web shell. You
+can also supply camera, barcode scanner, microphone, volume, haptic,
+geolocation, Bluetooth, Wi-Fi, NFC, biometric, passkey and notification hosts.
+This doesn't give a browser access to system settings it cannot control. A
+volume host, for example, could adjust your app's mixer instead.
+
 If you already supply a store to `WebApp`, pass the same type to
 `BrowserIslandApp::with_store_provider` (feature `store`) or
 `with_sql_store_provider` (feature `store-sql`). The former replaces only

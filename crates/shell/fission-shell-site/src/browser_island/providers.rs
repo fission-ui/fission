@@ -54,6 +54,11 @@ impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
     );
     host_builder!(with_camera_host, CameraHost, register_camera_capabilities);
     host_builder!(
+        with_clipboard_host,
+        ClipboardHost,
+        register_clipboard_capabilities
+    );
+    host_builder!(
         with_geolocation_host,
         GeolocationHost,
         register_geolocation_capabilities

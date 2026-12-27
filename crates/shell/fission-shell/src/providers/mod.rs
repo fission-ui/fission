@@ -5,6 +5,7 @@ mod barcode;
 mod biometric;
 mod bluetooth;
 mod camera;
+mod clipboard;
 mod geolocation;
 mod haptics;
 mod microphone;
@@ -18,6 +19,7 @@ pub use barcode::BarcodeScannerHost;
 pub use biometric::BiometricHost;
 pub use bluetooth::BluetoothHost;
 pub use camera::CameraHost;
+pub use clipboard::{ClipboardHost, ClipboardHostItem};
 pub use geolocation::GeolocationHost;
 pub use haptics::HapticHost;
 pub use microphone::MicrophoneHost;
@@ -35,6 +37,8 @@ pub use biometric::register_biometric_capabilities;
 pub use bluetooth::register_bluetooth_capabilities;
 #[doc(hidden)]
 pub use camera::register_camera_capabilities;
+#[doc(hidden)]
+pub use clipboard::register_clipboard_capabilities;
 #[doc(hidden)]
 pub use geolocation::register_geolocation_capabilities;
 #[doc(hidden)]
