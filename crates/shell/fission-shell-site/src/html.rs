@@ -184,6 +184,8 @@ struct StaticFormField {
     #[serde(default)]
     value: Option<String>,
     #[serde(default)]
+    checked: Option<bool>,
+    #[serde(default)]
     required: bool,
     #[serde(default)]
     max_length: Option<usize>,
@@ -3015,11 +3017,20 @@ impl HtmlRenderer<'_> {
             StaticFormFieldKind::Checkbox => {
                 let mut attrs = static_form_input_attrs(field);
                 attrs.push_str(" type=\"checkbox\"");
-                if field.value.as_deref() == Some("true") {
+                // Legacy boolean fields used value for the initial checked
+                // state and always submitted "true". An explicit checked flag
+                // separates that state from the value sent by the browser.
+                let (checked, value) = match field.checked {
+                    Some(checked) => (checked, field.value.as_deref().unwrap_or("true")),
+                    None => (field.value.as_deref() == Some("true"), "true"),
+                };
+                if checked {
                     attrs.push_str(" checked");
                 }
-                let control =
-                    format!("<input class=\"fission-site-form-checkbox\"{attrs} value=\"true\">");
+                let control = format!(
+                    "<input class=\"fission-site-form-checkbox\"{attrs} value=\"{}\">",
+                    escape_attr(value)
+                );
                 static_form_label(field, control)
             }
             StaticFormFieldKind::Text

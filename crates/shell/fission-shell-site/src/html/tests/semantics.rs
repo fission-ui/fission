@@ -300,7 +300,10 @@ fn site_form_semantics_render_native_post_form() {
                 "fields": [
                     {"kind": "email", "name": "email", "label": "Email", "required": true, "maxLength": 320},
                     {"kind": "textarea", "name": "message", "label": "Message", "rows": 4},
-                    {"kind": "checkbox", "name": "agree", "label": "Agree"}
+                    {"kind": "checkbox", "name": "agree", "label": "Agree"},
+                    {"kind": "checkbox", "name": "legacy", "value": "true"},
+                    {"kind": "checkbox", "name": "delivery", "value": "courier", "checked": false},
+                    {"kind": "checkbox", "name": "custom", "value": "a\"b", "checked": true}
                 ]
             }"#
             .to_string(),
@@ -339,7 +342,14 @@ fn site_form_semantics_render_native_post_form() {
     assert!(rendered.html.contains("type=\"email\""));
     assert!(rendered.html.contains("name=\"message\""));
     assert!(rendered.html.contains("<textarea"));
-    assert!(rendered.html.contains("type=\"checkbox\""));
+    for attrs in [
+        r#"name="agree" type="checkbox" value="true""#,
+        r#"name="legacy" type="checkbox" checked value="true""#,
+        r#"name="delivery" type="checkbox" value="courier""#,
+        r#"name="custom" type="checkbox" checked value="a&quot;b""#,
+    ] {
+        assert!(rendered.html.contains(attrs), "missing {attrs}");
+    }
     assert!(rendered.html.contains(">Send</button>"));
 }
 
