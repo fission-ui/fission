@@ -1092,7 +1092,8 @@
       flushDeferredDomReplacements:flushDeferredDomReplacements,
       shouldDeferDomReplacement:shouldDeferDomReplacement,
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
-      notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand
+      notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
+      scheduleHydration:scheduleHydration
     };
   }
 
@@ -1149,14 +1150,56 @@
     if(index>=0)bridgeInstances.splice(index,1);
   }
 
-  function observeIslandLifecycle(){
-    if(typeof MutationObserver!=='function')return;
-    var observer=new MutationObserver(function(){
-      bridgeInstances.slice().forEach(function(bridge){
-        if(bridge.kind==='island'&&bridge.mount&&!bridge.mount.isConnected)disposeIsland(bridge);
-      });
+  var islandSlots=new Map();
+  var islandObserver;
+
+  function scheduleHydration(mount,margin,load){
+    var started=false;
+    var observer;
+    var controller=new AbortController();
+    function start(){
+      if(started||controller.signal.aborted||!mount.isConnected)return;
+      started=true;
+      if(observer)observer.disconnect();
+      load(mount,controller.signal);
+    }
+    if(Number.isInteger(margin)&&margin>=0&&typeof IntersectionObserver==='function'){
+      observer=new IntersectionObserver(function(entries){
+        if(entries.some(function(entry){return entry.isIntersecting;}))start();
+      },{rootMargin:margin+'px'});
+      observer.observe(mount);
+    }else start();
+    return function(){
+      controller.abort();
+      if(observer)observer.disconnect();
+    };
+  }
+
+  function reconcileIslandMounts(){
+    bridgeInstances.slice().forEach(function(bridge){
+      if(bridge.kind==='island'&&bridge.mount&&!bridge.mount.isConnected)disposeIsland(bridge);
     });
-    observer.observe(document.documentElement,{childList:true,subtree:true});
+    (currentManifest.islands||[]).forEach(function(config){
+      var slot=islandSlots.get(config);
+      if(slot&&slot.mount.isConnected)return;
+      if(slot){slot.cancel();islandSlots.delete(config);}
+      var mount=document.getElementById(config.mount_id)||bySemantics(config.mount_id);
+      if(!mount)return;
+      var cancel=scheduleHydration(mount,config.visibility_margin_px,function(root,signal){
+        instantiateArtifact(config,'island',root,signal).catch(function(error){
+          if(!signal.aborted)setTextBySemantics('island-status:'+config.id,'Island failed: '+error.message);
+        });
+      });
+      islandSlots.set(config,{mount:mount,cancel:cancel});
+    });
+  }
+
+  function observeIslandLifecycle(){
+    if(typeof MutationObserver==='function'){
+      islandObserver=new MutationObserver(reconcileIslandMounts);
+      islandObserver.observe(document.documentElement,{childList:true,subtree:true});
+    }
+    reconcileIslandMounts();
   }
 
   function workerRuntimeSource(){
@@ -1264,7 +1307,7 @@ self.onmessage=function(event){
     return sqliteReady;
   }
 
-  function instantiateArtifact(config,kind){
+  function instantiateArtifact(config,kind,mount,signal){
     if(!config||!config.artifact)return Promise.resolve(null);
     var statusSemantics=(kind==='worker'?'worker-status:':'island-status:')+config.id;
     if(kind==='worker'&&typeof Worker==='function'){
@@ -1274,15 +1317,14 @@ self.onmessage=function(event){
     var moduleArtifact=kind==='island'&&artifact.pathname.endsWith('.mjs');
     var load=moduleArtifact
       ? prepareBrowserSqlite().then(function(){return import(artifact.href);}).then(function(module){return module.default();})
-      : fetch(artifact.href).then(function(response){
+      : fetch(artifact.href,{signal:signal}).then(function(response){
           if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
           return response.arrayBuffer();
         }).then(function(bytes){
           return WebAssembly.instantiate(bytes,{});
         }).then(function(result){return result.instance.exports;});
     return load.then(function(exports){
-      var mount=kind==='island'?(document.getElementById(config.mount_id)||bySemantics(config.mount_id)):null;
-      if(kind==='island'&&!mount)return null;
+      if(kind==='island'&&(signal.aborted||!mount.isConnected))return null;
       var bridge={
         id:config.id,
         kind:kind,
@@ -1325,9 +1367,6 @@ self.onmessage=function(event){
     (currentManifest.workers||[]).forEach(function(worker){
       instantiateArtifact(worker,'worker').catch(function(error){setTextBySemantics('worker-status:'+worker.id,'Worker failed: '+error.message);});
     });
-    (currentManifest.islands||[]).forEach(function(island){
-      instantiateArtifact(island,'island').catch(function(error){setTextBySemantics('island-status:'+island.id,'Island failed: '+error.message);});
-    });
   });
   window.addEventListener('fission:island-wake',function(event){
     bridgeInstances.forEach(function(bridge){
@@ -1342,6 +1381,9 @@ self.onmessage=function(event){
   });
   window.addEventListener('pagehide',function(event){
     if(event.persisted)return;
+    if(islandObserver)islandObserver.disconnect();
+    islandSlots.forEach(function(slot){slot.cancel();});
+    islandSlots.clear();
     bridgeInstances.slice().forEach(function(bridge){
       if(bridge.kind==='island')disposeIsland(bridge);
     });

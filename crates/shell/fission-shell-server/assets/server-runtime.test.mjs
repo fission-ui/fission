@@ -228,6 +228,46 @@ test('typed page state coalesces, replays, clears and respects unmount', async (
   }
 });
 
+test('visible hydration starts once, skips detached mounts and cancels pending work', () => {
+  const saved = globalThis.IntersectionObserver;
+  const observers = [];
+  globalThis.IntersectionObserver = class {
+    constructor(callback, options) { Object.assign(this, {callback, options}); observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.stopped = true; }
+  };
+  try {
+    const root = { isConnected: true };
+    const starts = [];
+    const start = (mount, signal) => starts.push({mount, signal});
+    const cancel = hooks.scheduleHydration(root, 160, start);
+    const [observer] = observers;
+    assert.equal(observer.options.rootMargin, '160px');
+    assert.equal(observer.target, root);
+    observer.callback([{isIntersecting: false}]);
+    assert.equal(starts.length, 0);
+    observer.callback([{isIntersecting: true}]);
+    observer.callback([{isIntersecting: true}]);
+    assert.equal(observer.stopped, true);
+    assert.equal(starts.length, 1);
+    cancel();
+    assert.equal(starts[0].signal.aborted, true);
+    const skip = hooks.scheduleHydration(root, 0, start);
+    skip();
+    observers[1].callback([{isIntersecting: true}]);
+    assert.equal(starts.length, 1);
+    hooks.scheduleHydration({isConnected: false}, undefined, start);
+    assert.equal(starts.length, 1);
+    hooks.scheduleHydration(root, undefined, start);
+    assert.equal(starts.length, 2);
+    delete globalThis.IntersectionObserver;
+    hooks.scheduleHydration(root, 0, start);
+    assert.equal(starts.length, 3);
+  } finally {
+    globalThis.IntersectionObserver = saved;
+  }
+});
+
 function boundBridge(root, control) {
   roots.set('mount', root);
   const posted = [];

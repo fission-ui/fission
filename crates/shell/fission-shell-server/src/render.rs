@@ -1992,7 +1992,9 @@ fn browser_artifact_preload_links(route: &WebRoute) -> Vec<String> {
         .workers
         .iter()
         .map(|worker| worker.artifact.as_str())
-        .chain(route.islands.iter().map(|island| island.artifact.as_str()))
+        .chain(route.islands.iter()
+            .filter(|island| island.visibility_margin_px.is_none())
+            .map(|island| island.artifact.as_str()))
         .map(|artifact| {
             if artifact.ends_with(".mjs") {
                 return format!(
@@ -3664,6 +3666,30 @@ same_site = "none"
         assert!(html.contains("src=\"/server-runtime.js\""));
         assert!(html.contains("filters"));
         assert!(html.contains("cart-root"));
+    }
+
+    #[test]
+    fn visible_island_artifacts_stay_in_manifest_but_out_of_preloads() {
+        let route = WebRoute {
+            path: "/".into(),
+            title: "Test".into(),
+            description: None,
+            mode: WebRouteMode::Static,
+            workers: vec![],
+            structured_data: vec![],
+            islands: vec![
+                WasmIsland::new("eager", "/eager.mjs", "top"),
+                WasmIsland::new("lazy", "/lazy.wasm", "bottom").hydrate_when_visible(),
+                WasmIsland::new("near", "/near.mjs", "aside").hydrate_near_viewport(320),
+            ],
+        };
+        let preloads = browser_artifact_preload_links(&route);
+        assert_eq!(preloads.len(), 1);
+        assert!(preloads[0].contains("/eager.mjs"));
+        let manifest = route_manifest_script(&route, &[], &route.islands, None).unwrap();
+        assert!(manifest.contains(r#""visibility_margin_px":0"#));
+        assert!(manifest.contains(r#""visibility_margin_px":320"#));
+        assert_eq!(manifest.matches("visibility_margin_px").count(), 2);
     }
 
     #[cfg(feature = "store-sqlite-web")]

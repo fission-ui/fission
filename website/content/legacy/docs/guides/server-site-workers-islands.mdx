@@ -75,6 +75,13 @@ product state on the server rather than making DOM changes another authority.
 
 The mount ID should match the semantic region rendered by the server page. Each island has its own artifact, so the browser only downloads it on routes that need it.
 
+Keep controls at the top of the page eager. For something further down, such
+as reviews, add `.hydrate_when_visible()` to `WasmIsland::new(...)`. The
+server still renders the reviews, but the browser won't preload or start the
+island until it enters the viewport. Use `.hydrate_near_viewport(320)` to
+start 320 CSS pixels early. Without `IntersectionObserver`, the browser
+starts it immediately.
+
 On the server-rendered page, render a fallback region that remains readable if JavaScript or WASM fails:
 
 ```rust
