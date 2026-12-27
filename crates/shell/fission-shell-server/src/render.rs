@@ -1340,12 +1340,7 @@ impl ServerRenderer {
                 "[server.workers].separate_artifacts = false is not supported; server workers are compiled as route-local artifacts"
             );
         }
-        if !self.islands_config.separate_artifacts {
-            anyhow::bail!(
-                "[server.islands].separate_artifacts = false is not supported; server islands are compiled as route-local artifacts"
-            );
-        }
-        Ok(())
+        crate::artifacts::validate_island_bundle(&self.app, self.islands_config.separate_artifacts)
     }
 
     fn env_for_route(
@@ -1994,6 +1989,7 @@ fn escape_script_data(value: &str) -> String {
 }
 
 fn browser_artifact_preload_links(route: &WebRoute) -> Vec<String> {
+    let mut preloaded = std::collections::BTreeSet::new();
     route
         .workers
         .iter()
@@ -2001,6 +1997,7 @@ fn browser_artifact_preload_links(route: &WebRoute) -> Vec<String> {
         .chain(route.islands.iter()
             .filter(|island| island.visibility_margin_px.is_none())
             .map(|island| island.artifact.as_str()))
+        .filter(|artifact| preloaded.insert(*artifact))
         .map(|artifact| {
             if artifact.ends_with(".mjs") {
                 return format!(

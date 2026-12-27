@@ -10,5 +10,5 @@ entry = "storefront_islands::storefront_server"
 default_route_mode = "server"
 
 [server.islands]
-separate_artifacts = true
+separate_artifacts = false
 preload = "route"

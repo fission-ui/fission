@@ -192,13 +192,13 @@ pub fn storefront_server() -> FissionServerApp {
         )
         .island_with_props(
             PATH,
-            WasmIsland::new(GALLERY_ID, "/assets/islands/gallery.mjs", GALLERY_ID)
+            WasmIsland::new(GALLERY_ID, "/assets/islands/storefront.mjs", GALLERY_ID)
                 .entry("storefront_islands::gallery_entry"),
             |ctx| Ok(gallery_seed(ctx)),
         )
         .island_with_props(
             PATH,
-            WasmIsland::new(PURCHASE_ID, "/assets/islands/purchase.mjs", PURCHASE_ID)
+            WasmIsland::new(PURCHASE_ID, "/assets/islands/storefront.mjs", PURCHASE_ID)
                 .entry("storefront_islands::purchase_entry"),
             |ctx| Ok(purchase_seed(ctx)),
         )
@@ -255,7 +255,7 @@ mod tests {
         for expected in [
             GALLERY_ID,
             PURCHASE_ID,
-            "/assets/islands/gallery.mjs",
+            "/assets/islands/storefront.mjs",
             "method=\"get\"",
             "/demo/photos/2.svg",
         ] {

@@ -73,7 +73,23 @@ product state on the server rather than making DOM changes another authority.
 )
 ```
 
-The mount ID should match the semantic region rendered by the server page. Each island has its own artifact, so the browser only downloads it on routes that need it.
+The mount ID should match the semantic region rendered by the server page.
+You can give each island its own artifact, or use one URL for several islands:
+
+```rust
+let gallery = WasmIsland::new("gallery", "/assets/shop.mjs", "gallery").entry("shop::gallery_entry");
+// Elsewhere on this route, or on another route:
+let cart = WasmIsland::new("cart", "/assets/shop.mjs", "cart").entry("shop::cart_entry");
+```
+
+The builder compiles that URL once. The browser initialises the module once
+per document, then calls the right Rust entry for each mount. Keep island
+IDs distinct on the page and use the same ID in `run_browser_island` and
+`BrowserIslandApp::new`. The two reducers, timers and pending jobs are still
+independent. If you want one bundle for the whole site, set
+`separate_artifacts = false` under `[server.islands]` to catch accidental
+extra URLs. Use separate URLs for large features that most visitors never
+open: a lazy mount sharing an eager module delays boot but not the download.
 
 Keep controls at the top of the page eager. For something further down, such
 as reviews, add `.hydrate_when_visible()` to `WasmIsland::new(...)`. The
@@ -278,7 +294,7 @@ Back/Forward while the gallery stays intact.
 fission server artifacts --project-dir tests/apps/pokemon-card-store
 ```
 
-The command creates shim crates and compiles one WASM output per worker or island. In development, files are served from `target/fission/server/assets/...`; packaging copies them into the server Docker image.
+The command creates shim crates and compiles one Wasm output per artifact URL. In development, files are served from `target/fission/server/assets/...`; packaging copies them into the server Docker image.
 
 `fission server check` builds these route-local artifacts too, so a broken worker or island fails before deployment.
 

@@ -1309,6 +1309,16 @@ self.onmessage=function(event){
     return sqliteReady;
   }
 
+  var islandModules=new Map();
+  function loadIslandModule(url){
+    if(!islandModules.has(url)){
+      var init=prepareBrowserSqlite().then(function(){return import(url);}).then(function(module){return module.default();});
+      islandModules.set(url,init);
+      init.catch(function(){islandModules.delete(url);});
+    }
+    return islandModules.get(url);
+  }
+
   function instantiateArtifact(config,kind,mount,signal){
     if(!config||!config.artifact)return Promise.resolve(null);
     var statusSemantics=(kind==='worker'?'worker-status:':'island-status:')+config.id;
@@ -1318,7 +1328,7 @@ self.onmessage=function(event){
     var artifact=new URL(config.artifact,window.location.href);
     var moduleArtifact=kind==='island'&&artifact.pathname.endsWith('.mjs');
     var load=moduleArtifact
-      ? prepareBrowserSqlite().then(function(){return import(artifact.href);}).then(function(module){return module.default();})
+      ? loadIslandModule(artifact.href)
       : fetch(artifact.href,{signal:signal}).then(function(response){
           if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
           return response.arrayBuffer();
@@ -1340,6 +1350,10 @@ self.onmessage=function(event){
         sequence:0,
         boundEvents:Object.create(null)
       };
+      var controller='fission_island_controller_'+config.id;
+      if(kind==='island'&&typeof exports[controller]==='function'){
+        bridge.entryExport=bridge.eventExport=controller;
+      }
       bridgeInstances.push(bridge);
       try{
         var boot=bridgeBootPayload(config,kind);

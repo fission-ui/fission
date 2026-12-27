@@ -1,6 +1,7 @@
 use crate::{FissionServerApp, ProgressiveWorker, WasmIsland};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ pub struct BrowserArtifactPlan {
     pub kind: BrowserArtifactKind,
     /// Rust entry path exported by the application package.
     pub entry: String,
+    /// Additional mount IDs exported from the same compiled island artifact.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub controllers: BTreeMap<String, String>,
     /// Public artifact path expected by the rendered document.
     pub artifact: String,
     /// Directory into which the generated shim crate is written.
@@ -59,13 +63,34 @@ pub struct BrowserArtifactBuild {
 impl BrowserArtifactBuild {
     /// Discovers and validates every worker and island registered by `app`.
     pub fn from_app(app: &FissionServerApp, options: &BrowserArtifactBuildOptions) -> Result<Self> {
-        let mut plans = Vec::new();
+        let mut plans: Vec<BrowserArtifactPlan> = Vec::new();
+        let mut outputs = BTreeMap::<PathBuf, usize>::new();
         for route in app.routes() {
-            for worker in route.workers {
-                plans.push(worker_plan(&worker, options)?);
+            let mut ids = BTreeSet::new();
+            let mut mounts = BTreeSet::new();
+            for island in &route.islands {
+                if !ids.insert(&island.id) || !mounts.insert(&island.mount_id) {
+                    bail!("duplicate island id or mount on route {}", route.path);
+                }
             }
-            for island in route.islands {
-                plans.push(island_plan(&island, options)?);
+            let workers = route
+                .workers
+                .iter()
+                .map(|worker| worker_plan(worker, options));
+            let islands = route
+                .islands
+                .iter()
+                .map(|island| island_plan(island, options));
+            for plan in workers.chain(islands) {
+                let plan = plan?;
+                let output = safe_artifact_output_path(&plan.artifact)
+                    .with_context(|| format!("invalid browser artifact path {}", plan.artifact))?;
+                if let Some(&index) = outputs.get(&output) {
+                    plans[index].merge_controller(plan)?;
+                } else {
+                    outputs.insert(output, plans.len());
+                    plans.push(plan);
+                }
             }
         }
         Ok(Self { plans })
@@ -83,6 +108,44 @@ impl BrowserArtifactBuild {
     }
 }
 
+impl BrowserArtifactPlan {
+    fn merge_controller(&mut self, next: Self) -> Result<()> {
+        if self.kind != next.kind {
+            bail!("worker and island use the same artifact {}", self.artifact);
+        }
+        let existing = if self.id == next.id {
+            Some(&self.entry)
+        } else {
+            self.controllers.get(&next.id)
+        };
+        if let Some(entry) = existing {
+            if entry != &next.entry {
+                bail!("conflicting entries for {} at {}", next.id, self.artifact);
+            }
+        } else if self.kind == BrowserArtifactKind::Island {
+            self.controllers.insert(next.id, next.entry);
+        } else if self.entry != next.entry {
+            bail!("conflicting worker entries for {}", self.artifact);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_island_bundle(app: &FissionServerApp, separate: bool) -> Result<()> {
+    if !separate {
+        let mut urls = app
+            .routes()
+            .into_iter()
+            .flat_map(|route| route.islands.into_iter().map(|island| island.artifact));
+        if let Some(url) = urls.next() {
+            if urls.any(|other| other != url) {
+                bail!("[server.islands].separate_artifacts = false requires one shared island artifact URL");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn worker_plan(
     worker: &ProgressiveWorker,
     options: &BrowserArtifactBuildOptions,
@@ -97,6 +160,7 @@ fn worker_plan(
     Ok(BrowserArtifactPlan {
         id: worker.id.clone(),
         kind: BrowserArtifactKind::Worker,
+        controllers: BTreeMap::new(),
         entry,
         artifact: worker.artifact.clone(),
         shim_dir: options
@@ -121,6 +185,7 @@ fn island_plan(
     Ok(BrowserArtifactPlan {
         id: island.id.clone(),
         kind: BrowserArtifactKind::Island,
+        controllers: BTreeMap::new(),
         entry,
         artifact: island.artifact.clone(),
         shim_dir: options
@@ -195,6 +260,19 @@ fn dependency_spec(
 }
 
 fn shim_source(plan: &BrowserArtifactPlan) -> String {
+    // Both names and paths were validated by island_plan. Per-controller
+    // exports avoid parsing every event twice just to route it by ID.
+    let mut controllers = String::new();
+    for (index, (id, path)) in plan.controllers.iter().enumerate() {
+        controllers.push_str(&format!(
+            r#"
+#[export_name = "fission_island_controller_{id}"]
+pub unsafe extern "C" fn controller_{index}(ptr: *const u8, len: usize) -> i32 {{
+    fission_invoke(ptr, len, |input| fission_store_output({path}(input)))
+}}
+"#
+        ));
+    }
     let entry_export = match plan.kind {
         BrowserArtifactKind::Worker => "fission_worker_entry",
         BrowserArtifactKind::Island => "fission_island_entry",
@@ -247,6 +325,10 @@ pub unsafe extern "C" fn {event_export}(ptr: *const u8, len: usize) -> i32 {{
 }}
 
 unsafe fn fission_call_entry(ptr: *const u8, len: usize) -> i32 {{
+    fission_invoke(ptr, len, |input| fission_store_output({entry}(input)))
+}}
+{controllers}
+unsafe fn fission_invoke(ptr: *const u8, len: usize, call: impl FnOnce(&str)) -> i32 {{
     let input = if len == 0 {{
         ""
     }} else if ptr.is_null() {{
@@ -261,8 +343,7 @@ unsafe fn fission_call_entry(ptr: *const u8, len: usize) -> i32 {{
             }}
         }}
     }};
-    let output = {entry}(input);
-    fission_store_output(output);
+    call(input);
     0
 }}
 
@@ -575,6 +656,43 @@ mod tests {
             Text::new("artifact page").into()
         }
     }
+    #[test]
+    fn shared_url_compiles_once_and_exports_separate_controllers() {
+        let options = BrowserArtifactBuildOptions {
+            project_dir: ".".into(),
+            output_dir: "target".into(),
+            package_name: "demo".into(),
+            package_default_features: false,
+            package_features: vec![],
+            release: false,
+            compile: false,
+        };
+        let badge = WasmIsland::new("badge", "/shop.mjs", "badge-root").entry("demo::badge");
+        let app = FissionServerApp::new("Shared")
+            .server_route_widget::<State, _>("/", "Home", None, Page)
+            .island("/", badge.clone())
+            .island(
+                "/",
+                WasmIsland::new("details-panel", "/shop.mjs", "panel").entry("demo::panel"),
+            )
+            .server_route_widget::<State, _>("/cart", "Cart", None, Page)
+            .island("/cart", badge);
+        validate_island_bundle(&app, false).unwrap();
+        let build = BrowserArtifactBuild::from_app(&app, &options).unwrap();
+        assert_eq!(build.plans.len(), 1);
+        let shim = shim_source(&build.plans[0]);
+        assert!(shim.contains("fission_island_controller_details-panel"));
+        assert!(shim.contains("demo::panel(input)"));
+        assert!(shim.contains("demo::badge(input)"));
+        let invalid = app
+            .server_route_widget::<State, _>("/oops", "Conflict", None, Page)
+            .island(
+                "/oops",
+                WasmIsland::new("badge", "/shop.mjs", "root").entry("demo::another"),
+            );
+        assert!(BrowserArtifactBuild::from_app(&invalid, &options).is_err());
+    }
+
     #[test]
     fn writes_one_shim_per_worker_and_island() {
         let root = std::env::temp_dir().join(format!("fission-artifacts-{}", std::process::id()));

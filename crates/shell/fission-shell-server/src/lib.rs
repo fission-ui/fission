@@ -104,11 +104,7 @@ pub fn run_from_cli(app: FissionServerApp) -> anyhow::Result<()> {
                     "[server.workers].separate_artifacts = false is not supported; server workers are compiled as route-local artifacts"
                 );
             }
-            if !config.islands.separate_artifacts {
-                anyhow::bail!(
-                    "[server.islands].separate_artifacts = false is not supported; server islands are compiled as route-local artifacts"
-                );
-            }
+            artifacts::validate_island_bundle(&app, config.islands.separate_artifacts)?;
             let output_dir = args
                 .output_dir
                 .unwrap_or_else(|| project_dir.join("target/fission/server"));

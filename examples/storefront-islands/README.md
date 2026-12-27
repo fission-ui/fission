@@ -5,6 +5,11 @@ quote form work before hydration and when scripts are disabled. Once the two
 islands load, you can browse the gallery or request delivery quotes without
 reloading the document.
 
+The gallery and purchase panel use the same `/assets/islands/storefront.mjs`
+URL with separate Rust entrypoints. This gives the page one Wasm download and
+two independent controllers. Set `[server.islands].separate_artifacts` to
+`true` and use different URLs if a later page should load only one of them.
+
 The example follows two common storefront interactions:
 
 - The gallery begins with three photos. Rust owns the selected photo, keyboard

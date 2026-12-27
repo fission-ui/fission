@@ -107,6 +107,8 @@ try {
   await cdp('Page.navigate', { url: new URL('/products/travel-tripod', site).href });
   await wait(`${selector('product-gallery')}?.dataset.fissionIslandLoaded && ${selector('product-purchase')}?.dataset.fissionIslandLoaded`, 'both Wasm islands');
   await evaluate('window.pageWitness = 17');
+  assert.equal(await evaluate(`performance.getEntriesByType('resource')
+    .filter(entry => new URL(entry.name).pathname.endsWith('/storefront_bg.wasm')).length`), 1);
   assert.match(await evaluate(text('gallery-count')), /1 \/ 3/);
   await click('gallery-next');
   assert.match(await evaluate(text('gallery-count')), /2 \/ 3/);
