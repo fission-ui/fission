@@ -29,7 +29,6 @@ mod paint;
 mod path_css;
 mod semantics;
 
-use layout::transparent_list_layout_style;
 pub use semantics::is_html_form_control;
 
 #[derive(Clone, Debug)]
@@ -628,6 +627,17 @@ impl StyleRegistry {
     /// Registers a complete trusted CSS rule under a deterministic dedup key.
     pub fn raw_rule(&mut self, key: impl Into<String>, rule: impl Into<String>) {
         self.raw_rules.insert(key.into(), rule.into());
+    }
+
+    // Widget ids repeat between pages and between independent island mounts.
+    // Scope generated selector rules by their contents, just like class_for.
+    // Templates here are generated from typed values, never application markup.
+    fn scoped_rules(&mut self, rules: String) -> String {
+        let class = format!("fs_rules_{:016x}", stable_hash(rules.as_bytes()));
+        self.raw_rules
+            .entry(class.clone())
+            .or_insert_with(|| rules.replace('&', &format!(".{class}")));
+        class
     }
 }
 

@@ -233,6 +233,10 @@ pub use box_style::{
     BoxAlignment, BoxGridPlacement, BoxPosition, BoxStyle, Length, OrderedLayoutUnit, Overflow,
 };
 
+#[path = "op_grid.rs"]
+mod grid;
+pub use grid::{GridBreakpoint, GridTemplate};
+
 #[path = "op_text.rs"]
 mod text;
 #[cfg(test)]
@@ -603,6 +607,12 @@ pub enum LayoutOp {
         /// Vertical fraction of the child's height placed before `y`.
         anchor_y: LayoutUnit,
     },
+    /// Resolves a layout for the same set of children at every width.
+    ResponsiveGrid {
+        base: Box<GridTemplate>,
+        breakpoints: Vec<GridBreakpoint>,
+        padding: [LayoutUnit; 4],
+    },
 }
 
 impl std::hash::Hash for LayoutOp {
@@ -858,6 +868,16 @@ impl std::hash::Hash for LayoutOp {
                 16.hash(state);
                 anchor.hash(state);
                 hash_unit(*padding, state);
+            }
+            Self::ResponsiveGrid {
+                base,
+                breakpoints,
+                padding,
+            } => {
+                20.hash(state);
+                base.hash(state);
+                breakpoints.hash(state);
+                hash_units(*padding, state);
             }
         }
     }

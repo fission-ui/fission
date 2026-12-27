@@ -374,7 +374,7 @@ fn layout_node_debug_name(id: WidgetId, op: &Op) -> String {
     let kind = match op {
         Op::Layout(LayoutOp::Box { .. }) => "LayoutBox",
         Op::Layout(LayoutOp::Flex { .. }) => "Flex",
-        Op::Layout(LayoutOp::Grid { .. }) => "Grid",
+        Op::Layout(LayoutOp::Grid { .. } | LayoutOp::ResponsiveGrid { .. }) => "Grid",
         Op::Layout(LayoutOp::Scroll { .. }) => "Scroll",
         Op::Layout(_) => "Layout",
         Op::Paint(PaintOp::DrawText { .. }) => "DrawText",
@@ -581,25 +581,9 @@ fn build_layout_nodes(ir: &CoreIR, ordered_ids: Vec<WidgetId>) -> Vec<LayoutInpu
                     *flex_grow,
                     *flex_shrink,
                 ),
-                LayoutOp::Grid {
-                    columns,
-                    rows,
-                    column_gap,
-                    row_gap,
-                    padding,
-                } => (
-                    LayoutOp::Grid {
-                        columns: columns.clone(),
-                        rows: rows.clone(),
-                        column_gap: *column_gap,
-                        row_gap: *row_gap,
-                        padding: *padding,
-                    },
-                    None,
-                    None,
-                    0.0,
-                    1.0,
-                ),
+                LayoutOp::Grid { .. } | LayoutOp::ResponsiveGrid { .. } => {
+                    (layout_op.clone(), None, None, 0.0, 1.0)
+                }
                 LayoutOp::GridItem {
                     row_start,
                     row_end,

@@ -1,5 +1,7 @@
 use super::*;
 
+mod grid;
+
 impl HtmlRenderer<'_> {
     pub(super) fn render_layout(&mut self, node: &CoreNode, layout: &LayoutOp) -> Result<String> {
         match layout {
@@ -139,15 +141,9 @@ impl HtmlRenderer<'_> {
                     style,
                 )
             }
-            LayoutOp::Grid {
-                columns,
-                rows,
-                column_gap,
-                row_gap,
-                padding,
-            } => {
-                let style = grid_layout_style(columns, rows, *column_gap, *row_gap, *padding);
-                self.render_element("div", node, "fission-site-node fission-site-grid", style)
+            LayoutOp::Grid { .. } | LayoutOp::ResponsiveGrid { .. } => {
+                let (class, style) = self.grid_style(node, layout);
+                self.render_element("div", node, &format!("fission-site-node {class}"), style)
             }
             LayoutOp::GridItem {
                 row_start,
@@ -592,42 +588,42 @@ fn grid_track(track: &GridTrack) -> String {
     }
 }
 
-pub(super) fn transparent_list_layout_style(
-    layout: &LayoutOp,
-) -> Option<(&'static str, Vec<String>)> {
-    match layout {
-        LayoutOp::Flex {
-            direction,
-            wrap,
-            flex_grow,
-            flex_shrink,
-            padding,
-            gap,
-            line_gap,
-            align_items,
-            justify_content,
-        } => Some(flex_layout_style(
-            *direction,
-            *wrap,
-            *flex_grow,
-            *flex_shrink,
-            *padding,
-            *gap,
-            *line_gap,
-            *align_items,
-            *justify_content,
-        )),
-        LayoutOp::Grid {
-            columns,
-            rows,
-            column_gap,
-            row_gap,
-            padding,
-        } => Some((
-            "fission-site-grid",
-            grid_layout_style(columns, rows, *column_gap, *row_gap, *padding),
-        )),
-        _ => None,
+impl HtmlRenderer<'_> {
+    pub(super) fn transparent_list_layout_style(
+        &mut self,
+        node: &CoreNode,
+        layout: &LayoutOp,
+    ) -> Option<(String, Vec<String>)> {
+        match layout {
+            LayoutOp::Flex {
+                direction,
+                wrap,
+                flex_grow,
+                flex_shrink,
+                padding,
+                gap,
+                line_gap,
+                align_items,
+                justify_content,
+            } => {
+                let (class, style) = flex_layout_style(
+                    *direction,
+                    *wrap,
+                    *flex_grow,
+                    *flex_shrink,
+                    *padding,
+                    *gap,
+                    *line_gap,
+                    *align_items,
+                    *justify_content,
+                );
+                Some((class.to_owned(), style))
+            }
+            LayoutOp::Grid { .. } | LayoutOp::ResponsiveGrid { .. } => {
+                Some(self.grid_style(node, layout))
+            }
+            _ => None,
+        }
     }
 }
 

@@ -300,7 +300,8 @@ impl HtmlRenderer<'_> {
         let Op::Layout(layout) = &layout_node.op else {
             return Ok(None);
         };
-        let Some((layout_class, style)) = transparent_list_layout_style(layout) else {
+        let Some((layout_class, style)) = self.transparent_list_layout_style(layout_node, layout)
+        else {
             return Ok(None);
         };
 
