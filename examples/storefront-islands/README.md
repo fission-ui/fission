@@ -92,8 +92,11 @@ to use an existing Chromium binary. Each engine gets a temporary profile.
 The test starts a local proxy for the SQLite isolation headers, then checks
 the same page without them. It verifies navigation, lazy mounting, shared
 state, resize and visibility events, file selection, cancellation, drag and
-drop, and reading back a SQLite write after reloading. The test generates a
-small, silent WebM clip locally. It checks play, pause, seek and stop from
+drop, and reading back a SQLite write after reloading. It holds a write in
+the queue during startup, replaces the controller, then checks that only
+the new controller's write reaches the database worker.
+
+The test generates a small, silent WebM clip locally. It checks play, pause, seek and stop from
 Rust, native playback updates back into Rust, and playback cleanup when the
 mount is replaced. No external video or media server is involved.
 

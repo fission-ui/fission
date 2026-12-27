@@ -206,6 +206,17 @@ async function checkCamera(page, name) {
   assert.equal(await page.evaluate(() => window.captureTracks.every(t => t.readyState === "ended")), true);
 }
 
+async function replaceController(page) {
+  await item(page, "checks").evaluate(el => {
+    const fresh = el.cloneNode(true);
+    fresh.removeAttribute("data-fission-island-loaded");
+    fresh.querySelector('[data-fission-semantics="ready"]').textContent = "waiting";
+    fresh.querySelector('[data-fission-semantics="status"]').textContent = "fresh";
+    el.replaceWith(fresh);
+  });
+  await expectText(page, "ready", "mounted");
+}
+
 async function checkUnmount(page) {
   // Hold a camera grant until after its owner has gone. This is separate
   // from the capture test, which verifies actual frame acquisition.
@@ -225,14 +236,7 @@ async function checkUnmount(page) {
   await page.waitForFunction(() => typeof window.grantCamera === "function");
   const [dialog] = await Promise.all([page.waitForEvent("filechooser"), click(page, "pick")]);
   assert.equal(await dialog.element().evaluate(el => el.isConnected), true);
-  await item(page, "checks").evaluate(el => {
-    const fresh = el.cloneNode(true);
-    fresh.removeAttribute("data-fission-island-loaded");
-    fresh.querySelector('[data-fission-semantics="ready"]').textContent = "waiting";
-    fresh.querySelector('[data-fission-semantics="status"]').textContent = "fresh";
-    el.replaceWith(fresh);
-  });
-  await expectText(page, "ready", "mounted");
+  await replaceController(page);
   assert.equal(await dialog.element().evaluate(el => el.isConnected), false);
   await page.evaluate(() => window.grantCamera());
   await page.waitForFunction(() => window.lateTrack.readyState === "ended");
@@ -263,6 +267,39 @@ async function checkNotification(page) {
     await page.evaluate(() => {
       if (window.previousNotification) Object.defineProperty(window, "Notification", window.previousNotification);
       else delete window.Notification;
+    });
+  }
+}
+
+async function checkQueuedWrite(page) {
+  // Withhold the open acknowledgement, not the database request: the real
+  // page-side bridge must keep the write queued until the owner disappears.
+  await page.evaluate(() => {
+    window.originalWorker = window.Worker;
+    window.sentToDatabase = [];
+    window.Worker = class extends Worker {
+      postMessage(message, ...rest) {
+        if (message.type === "open-database") {
+          window.allowOpen = () => super.postMessage(message, ...rest);
+          return;
+        }
+        if (message.request) window.sentToDatabase.push(message.request.operation);
+        super.postMessage(message, ...rest);
+      }
+    };
+  });
+  try {
+    await click(page, "save");
+    await page.waitForFunction(() => typeof window.allowOpen === "function");
+    await replaceController(page);
+    await page.evaluate(() => window.allowOpen());
+    await click(page, "save");
+    await expectText(page, "status", "committed");
+    assert.deepEqual(await page.evaluate(() => window.sentToDatabase), ["sql_transaction"]);
+  } finally {
+    await page.evaluate(() => {
+      window.Worker = window.originalWorker;
+      delete window.allowOpen;
     });
   }
 }
@@ -325,7 +362,7 @@ async function run(name) {
       await checkPage(page);
       assert.equal(bundles.length, 1, JSON.stringify(bundles));
       console.log(name, "PASS controller/observer/history/lazy state/module reuse");
-      for (const test of [checkVideo, checkFiles, checkCamera, checkNotification, checkPrint, checkUnmount, checkStorage]) {
+      for (const test of [checkVideo, checkFiles, checkCamera, checkNotification, checkPrint, checkUnmount, checkQueuedWrite, checkStorage]) {
         if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
         try {
           await test(page, name);
