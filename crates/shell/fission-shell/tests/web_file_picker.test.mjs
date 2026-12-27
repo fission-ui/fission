@@ -15,7 +15,51 @@ import {
   fissionReleaseWritableFile,
   fissionWritableFilePermission,
   fissionWritePickedFileChunk,
+  storedFileSystemHandle,
 } from "../src/web_host/web_file_picker.js";
+
+test("removing a file host during database open or write closes only its transaction", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  const opens = [];
+  const writes = [];
+  let closed = 0;
+  const database = {
+    close() { closed++; },
+    transaction() {
+      return {
+        objectStore() { return { put: () => { writes.push(this); return {}; } }; },
+        abort() { this.onabort(); },
+      };
+    },
+  };
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: {
+    open() {
+      const request = { result: database };
+      opens.push(request);
+      return request;
+    },
+  } });
+  try {
+    const late = new AbortController();
+    const removed = new AbortController();
+    const live = new AbortController();
+    const pending = [late, removed, live].map(({ signal }, index) =>
+      storedFileSystemHandle(String(index), {}, false, signal));
+    late.abort();
+    for (const request of opens) request.onsuccess();
+    await assert.rejects(pending[0], { name: "AbortError" });
+    assert.equal(writes.length, 2);
+    removed.abort();
+    await assert.rejects(pending[1], /transaction was aborted/);
+    assert.equal(closed, 2);
+    writes[1].oncomplete();
+    await pending[2];
+    assert.equal(closed, 3);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "indexedDB", previous);
+    else delete globalThis.indexedDB;
+  }
+});
 
 test("native drops grant one mount a single set of lazy picker streams", async () => {
   const { document, CSS } = globalThis;

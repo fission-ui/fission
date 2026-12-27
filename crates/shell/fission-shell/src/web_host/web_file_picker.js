@@ -45,11 +45,19 @@ function openHandleDatabase() {
   });
 }
 
-async function storedFileSystemHandle(key, value, remove) {
+export async function storedFileSystemHandle(key, value, remove, signal) {
+  requireActive(signal);
   const database = await openHandleDatabase();
+  let transaction;
+  const cancel = () => {
+    // Committed transactions cannot be rolled back.
+    try { transaction.abort(); } catch {}
+  };
   try {
+    requireActive(signal);
     return await new Promise((resolve, reject) => {
-      const transaction = database.transaction("handles", remove || value !== undefined ? "readwrite" : "readonly");
+      transaction = database.transaction("handles", remove || value !== undefined ? "readwrite" : "readonly");
+      signal?.addEventListener("abort", cancel, { once: true });
       const store = transaction.objectStore("handles");
       const request = remove ? store.delete(key) : (value !== undefined ? store.put(value, key) : store.get(key));
       let result;
@@ -60,15 +68,16 @@ async function storedFileSystemHandle(key, value, remove) {
       transaction.onabort = () => reject(transaction.error || new Error("file handle transaction was aborted"));
     });
   } finally {
+    signal?.removeEventListener("abort", cancel);
     database.close();
   }
 }
 
-function requireActive(signal) {
+export function requireActive(signal) {
   if (signal?.aborted) throw new DOMException("the file host was removed", "AbortError");
 }
 
-function registerHandle(handles, value, signal) {
+export function registerHandle(handles, value, signal) {
   requireActive(signal);
   const id = nextPickedFile;
   nextPickedFile = id >= 0xffffffff ? 1 : id + 1;
@@ -171,7 +180,7 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
       let persistentReference;
       try {
         const token = persistentReferenceToken();
-        await storedFileSystemHandle(openFileKey(token), handle, false);
+        await storedFileSystemHandle(openFileKey(token), handle, false, signal);
         persistentReference = { status: "available", token };
       } catch (error) {
         persistentReference = referenceUnavailable(
@@ -251,7 +260,7 @@ export async function fissionOpenPersistentFile(token, signal) {
   const key = openFileKey(token);
   let handle;
   try {
-    handle = await storedFileSystemHandle(key, undefined, false);
+    handle = await storedFileSystemHandle(key, undefined, false, signal);
   } catch (error) {
     throw Object.assign(
       new Error(error && error.message ? error.message : "the stored file reference could not be read"),
@@ -282,6 +291,7 @@ export async function fissionOpenPersistentFile(token, signal) {
       });
     }
   }
+  requireActive(signal);
   let file;
   try {
     file = await handle.getFile();
@@ -302,8 +312,8 @@ export async function fissionOpenPersistentFile(token, signal) {
   };
 }
 
-export async function fissionForgetPersistentFile(token) {
-  await storedFileSystemHandle(openFileKey(token), undefined, true);
+export async function fissionForgetPersistentFile(token, signal) {
+  await storedFileSystemHandle(openFileKey(token), undefined, true, signal);
 }
 
 export function fissionOpenPickedFileReader(fileId, preferredChunkBytes) {
@@ -313,8 +323,11 @@ export function fissionOpenPickedFileReader(fileId, preferredChunkBytes) {
   if (!file) throw Object.assign(new Error("the selected browser file is no longer available"), { name: "invalid_handle" });
   grant.release();
   const reader = openReader(file, preferredChunkBytes);
-  const { signal } = grant;
-  const cancel = () => reader.cancel();
+  return scopedFileReader(reader, grant.signal);
+}
+
+export function scopedFileReader(reader, signal) {
+  const cancel = () => reader.cancel().catch(() => undefined);
   signal?.addEventListener("abort", cancel, { once: true });
   return {
     async read() {
@@ -331,7 +344,7 @@ export function fissionOpenPickedFileReader(fileId, preferredChunkBytes) {
     },
     cancel() {
       signal?.removeEventListener("abort", cancel);
-      return reader.cancel();
+      return signal?.aborted ? Promise.resolve() : reader.cancel();
     },
   };
 }
@@ -392,6 +405,7 @@ export function fissionReleasePickedFile(fileId) {
 
 export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceKey = "", signal) {
   return (async () => {
+    requireActive(signal);
     if (!("showSaveFilePicker" in globalThis)) {
       throw Object.assign(new Error("the browser save-file picker is unavailable"), { name: "unsupported" });
     }
@@ -407,9 +421,10 @@ export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceK
       if (error && error.name === "AbortError") return null;
       throw error;
     }
+    requireActive(signal);
     const filePermission = await permission(handle, false);
     requireActive(signal);
-    if (persistenceKey) await storedFileSystemHandle(requireSaveFileKey(persistenceKey), handle, false);
+    if (persistenceKey) await storedFileSystemHandle(requireSaveFileKey(persistenceKey), handle, false, signal);
     const id = registerHandle(writableFiles, handle, signal);
     return { id, name: handle.name || options.suggestedName, permission: filePermission };
   })();
@@ -417,15 +432,15 @@ export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceK
 
 export async function fissionRestoreSaveFile(persistenceKey, signal) {
   const key = requireSaveFileKey(persistenceKey);
-  const handle = await storedFileSystemHandle(key, undefined, false);
+  const handle = await storedFileSystemHandle(key, undefined, false, signal);
   if (!handle) return null;
   const filePermission = await permission(handle, false);
   const id = registerHandle(writableFiles, handle, signal);
   return { id, name: handle.name || "selected-file", permission: filePermission };
 }
 
-export async function fissionForgetSaveFile(persistenceKey) {
-  await storedFileSystemHandle(requireSaveFileKey(persistenceKey), undefined, true);
+export async function fissionForgetSaveFile(persistenceKey, signal) {
+  await storedFileSystemHandle(requireSaveFileKey(persistenceKey), undefined, true, signal);
 }
 
 export function fissionReleaseWritableFile(fileId, signal) {
@@ -440,6 +455,11 @@ export async function fissionWritableFilePermission(fileId, request = false, sig
 
 export async function fissionOpenPickedFileWriter(fileId, signal) {
   const handle = writableHandle(fileId, signal);
+  return scopedFileWriter(handle, signal);
+}
+
+export async function scopedFileWriter(handle, signal) {
+  requireActive(signal);
   const writer = await handle.createWritable();
   const cancel = () => writer.abort().catch(() => undefined);
   if (signal?.aborted) {

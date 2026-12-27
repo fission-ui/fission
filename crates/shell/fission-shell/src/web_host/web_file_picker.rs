@@ -41,7 +41,10 @@ extern "C" {
         signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionForgetPersistentFile(token: &str) -> Result<Promise, JsValue>;
+    fn fissionForgetPersistentFile(
+        token: &str,
+        signal: Option<web_sys::AbortSignal>,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionPickSaveFile(
         suggested_name: &str,
@@ -55,7 +58,10 @@ extern "C" {
         signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionForgetSaveFile(persistence_key: &str) -> Result<Promise, JsValue>;
+    fn fissionForgetSaveFile(
+        persistence_key: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionWritableFilePermission(
         file_id: u32,
@@ -130,10 +136,13 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         FORGET_PERSISTENT_FILE,
-        |request: ForgetPersistentFileRequest, _| async move {
-            await_promise(fissionForgetPersistentFile(request.reference.host_token()))
-                .await
-                .map_err(persistent_file_error)?;
+        move |request: ForgetPersistentFileRequest, _| async move {
+            await_promise(fissionForgetPersistentFile(
+                request.reference.host_token(),
+                Some(scope.signal()),
+            ))
+            .await
+            .map_err(persistent_file_error)?;
             Ok(())
         },
     );
@@ -187,11 +196,14 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         FORGET_SAVE_FILE,
-        |request: ForgetSaveFileRequest, _| async move {
+        move |request: ForgetSaveFileRequest, _| async move {
             require_save_file_key(&request.persistence_key)?;
-            await_promise(fissionForgetSaveFile(&request.persistence_key))
-                .await
-                .map_err(file_system_error)?;
+            await_promise(fissionForgetSaveFile(
+                &request.persistence_key,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             Ok(())
         },
     );
@@ -381,7 +393,8 @@ async fn finish_open_picker(
                     persistent_reference_state(&value, retain_reference)
                 {
                     let _ =
-                        await_promise(fissionForgetPersistentFile(reference.host_token())).await;
+                        await_promise(fissionForgetPersistentFile(reference.host_token(), None))
+                            .await;
                 }
             }
             return Err(error);
