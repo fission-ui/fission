@@ -3394,11 +3394,14 @@ dependencies = [
  "fission-icons",
  "fission-ir",
  "fission-layout",
+ "fission-shell",
  "fission-theme",
  "fission-widgets",
  "serde",
  "serde_json",
  "toml 0.8.2",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

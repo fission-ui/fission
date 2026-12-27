@@ -89,6 +89,8 @@
   }
 
   function dispatchBridgeEvent(bridge,payload){
+    if(bridge.disposed)return null;
+    if(bridge.module&&payload.now_ms===undefined)payload.now_ms=Math.floor(performance.now());
     if(bridge.worker){
       bridge.worker.postMessage({kind:'event',payload:payload});
       return null;
@@ -110,8 +112,10 @@
   }
 
   function applyBridgeOutput(bridge,output){
-    normalizeMessages(output).forEach(function(message){applyMessage(bridge,message);});
-    normalizeBindings(output).forEach(function(binding){bindEvent(bridge,binding);});
+    var messages=normalizeMessages(output),bindings=normalizeBindings(output);
+    if(!messages.length&&!bindings.length)return;
+    messages.forEach(function(message){applyMessage(bridge,message);});
+    bindings.forEach(function(binding){bindEvent(bridge,binding);});
     bindFissionBrowserActions(bridge);
     positionFissionFlyouts(browserActionRoot(bridge)||document);
   }
@@ -185,8 +189,29 @@
       handleBridgeRequest(bridge,message);
       return;
     }
+    if(message.type==='island_timer'&&bridge.kind==='island'){
+      clearTimeout(bridge.timer);
+      if(Number.isFinite(message.delay_ms)&&message.delay_ms>=0){
+        bridge.timer=setTimeout(function(){
+          sendIslandLifecycle(bridge,'timer');
+        },Math.min(message.delay_ms,2147483647));
+      }
+      return;
+    }
+    if(message.type==='island_events'&&bridge.kind==='island'){
+      bindIslandEvents(bridge,Array.isArray(message.bindings)?message.bindings:[]);
+      return;
+    }
+    if(message.type==='island_hosts'&&bridge.kind==='island'){
+      bridge.preservedHosts=new Set((Array.isArray(message.targets)?message.targets:[]).filter(safeSemantics));
+      return;
+    }
     if(message.type==='navigate'){
-      if(message.url&&safeUrl(message.url)){
+      if(bridge.kind==='island'&&message.mode==='go'&&Number.isSafeInteger(message.delta)){
+        window.history.go(message.delta);
+      }else if(bridge.kind==='island'&&message.mode==='reload'){
+        window.location.reload();
+      }else if(message.url&&safeUrl(message.url)){
         if(message.mode==='replace')window.history.replaceState({},'',message.url);
         else if(message.mode==='full_document')window.location.href=message.url;
         else window.history.pushState({},'',message.url);
@@ -214,6 +239,14 @@
   function handleBridgeRequest(bridge,request){
     var requestId=request.request_id;
     if(!Number.isSafeInteger(requestId)||requestId<0)return;
+    if(request.kind==='island_dom'&&bridge.kind==='island'){
+      var error=null;
+      try{applyIslandDomCommand(bridge,request.payload);}catch(failure){error=failure.message;}
+      // Bridge calls can be synchronous. Don't re-enter Rust while applying
+      // the batch that issued the command.
+      queueMicrotask(function(){completeBridgeRequest(bridge,requestId,error===null,null,error);});
+      return;
+    }
     var clipboard=globalThis.navigator&&globalThis.navigator.clipboard;
     if(request.kind==='clipboard_write_text'){
       var text=request.payload&&typeof request.payload.text==='string'?request.payload.text:null;
@@ -243,14 +276,17 @@
     completeBridgeRequest(bridge,requestId,false,null,'unsupported browser request '+String(request.kind||''));
   }
 
-  function targetForOp(op){
-    if(op&&typeof op.semantics==='string')return bySemantics(op.semantics);
+  function targetForOp(op,bridge){
+    if(op&&typeof op.semantics==='string'){
+      if(bridge.kind==='island'&&bridge.mount)return islandTarget(bridge,op.semantics);
+      return bySemantics(op.semantics);
+    }
     return null;
   }
 
   function applyDomOp(bridge,op){
     if(!op||typeof op.op!=='string')return;
-    var el=targetForOp(op);
+    var el=targetForOp(op,bridge);
     switch(op.op){
       case'set_text_by_semantics': setElementText(el,op.text); break;
       case'set_attr_by_semantics': if(el&&safeAttrName(op.name)&&(!/^(href|src|xlink:href)$/i.test(op.name)||safeUrl(op.value)))el.setAttribute(op.name,String(op.value==null?'':op.value)); break;
@@ -284,10 +320,299 @@
   function replaceChildrenHtml(bridge,el,html){
     var focused=captureFocusedTextControl(el);
     var menuFocus=captureMenuFocus(el);
-    el.innerHTML=html;
+    var islandUi=bridge.kind==='island'?captureIslandUi(el):null;
+    if(islandUi&&el.childNodes){
+      var template=document.createElement('template');
+      template.innerHTML=html;
+      reconcileIslandChildren(el,template.content,bridge);
+    }else{
+      el.innerHTML=html;
+    }
     bindFissionBrowserActions(bridge);
+    if(islandUi)restoreIslandUi(el,islandUi);
     restoreFocusedTextControl(el,focused);
     restoreMenuFocus(bridge,el,menuFocus);
+  }
+
+  // Keep the native element (focus, media, and an in-progress touch target)
+  // when the renderer has emitted the same widget again. Keys are local to
+  // each parent; a result outside this mount cannot become one of its nodes.
+  function islandNodeKey(node){
+    return node.nodeType===1?(node.getAttribute('data-fission-node')||node.id||null):null;
+  }
+
+  function compatibleIslandNodes(current,next){
+    return current.nodeType===next.nodeType&&current.nodeName===next.nodeName&&
+      islandNodeKey(current)===islandNodeKey(next)&&
+      !(current.nodeName==='INPUT'&&current.type!==next.type);
+  }
+
+  function reconcileIslandChildren(parent,next,bridge){
+    var before=Array.from(parent.childNodes);
+    var keyed=new Map(before.map(function(node){return [islandNodeKey(node),node];}).filter(function(pair){return pair[0];}));
+    var kept=new Set();
+    var cursor=parent.firstChild;
+    Array.from(next.childNodes).forEach(function(fresh){
+      var key=islandNodeKey(fresh);
+      var old=key?keyed.get(key):cursor;
+      if(old&&!kept.has(old)&&compatibleIslandNodes(old,fresh)){
+        reconcileIslandNode(old,fresh,bridge);
+        if(old!==cursor)parent.insertBefore(old,cursor);
+        cursor=old.nextSibling;
+        kept.add(old);
+      }else{
+        parent.insertBefore(fresh.cloneNode(true),cursor);
+      }
+    });
+    before.forEach(function(node){
+      if(kept.has(node))return;
+      disposeProviderHosts(node,bridge);
+      node.remove();
+    });
+  }
+
+  function isProviderHost(node,bridge){
+    return node.nodeType===1&&bridge.preservedHosts?.has(node.getAttribute('data-fission-semantics'));
+  }
+
+  function disposeProviderHosts(node,bridge){
+    if(!bridge.preservedHosts||node.nodeType!==1)return;
+    var descendants=Array.from(node.querySelectorAll('[data-fission-semantics]'));
+    descendants.unshift(node);
+    descendants.filter(function(child){return isProviderHost(child,bridge);}).forEach(function(host){
+      host.dispatchEvent(new CustomEvent('fission:host-dispose',{bubbles:true}));
+    });
+  }
+
+  function reconcileIslandNode(old,next,bridge){
+    if(old.nodeType!==1){
+      if(old.nodeValue!==next.nodeValue)old.nodeValue=next.nodeValue;
+      return;
+    }
+    if(isProviderHost(old,bridge)&&isProviderHost(next,bridge))return;
+    var preserveDialog=old.tagName==='DIALOG'&&old.open;
+    Array.from(old.attributes).forEach(function(attr){
+      if(!next.hasAttribute(attr.name)&&!(preserveDialog&&attr.name==='open')){
+        old.removeAttribute(attr.name);
+      }
+    });
+    Array.from(next.attributes).forEach(function(attr){
+      if(old.getAttribute(attr.name)!==attr.value)old.setAttribute(attr.name,attr.value);
+    });
+    reconcileIslandChildren(old,next,bridge);
+    if(old.matches('[data-fission-browser-text-action="true"]')&&!old.__fissionBrowserComposing&&old.value!==next.value){
+      old.value=next.value;
+    }
+    if(old.matches('input[type="checkbox"],input[type="radio"]'))old.checked=next.checked;
+  }
+
+  function islandTarget(bridge,name){
+    var root=bridge.mount||browserActionRoot(bridge);
+    if(!root||!safeSemantics(name))return null;
+    if(root.getAttribute('data-fission-semantics')===name)return root;
+    return root.querySelector('[data-fission-semantics="'+cssEscape(name)+'"]');
+  }
+
+  function applyIslandDomCommand(bridge,command){
+    if(!command||typeof command.op!=='string')throw new Error('invalid island DOM command');
+    if(command.op==='history'){
+      var next=new URL(command.url,window.location.href);
+      if(next.origin!==window.location.origin||next.pathname!==window.location.pathname){
+        throw new Error('island history command must stay in the current document');
+      }
+      if(next.href!==window.location.href){
+        window.history[command.replace?'replaceState':'pushState']({},'',next.href);
+      }
+      return;
+    }
+    var target=islandTarget(bridge,command.target);
+    if(!target)throw new Error('island target is no longer mounted');
+    switch(command.op){
+      case 'focus':
+        if(target.tabIndex<0&&!target.hasAttribute('tabindex'))target.tabIndex=-1;
+        target.focus({preventScroll:true});
+        break;
+      case 'reveal':
+        target.scrollIntoView({block:command.nearest?'nearest':'start',inline:'nearest'});
+        break;
+      case 'show_modal':
+        if(typeof target.showModal!=='function')throw new Error('target is not a native dialog');
+        if(!target.open)target.showModal();
+        break;
+      case 'close_modal':
+        if(typeof target.close!=='function')throw new Error('target is not a native dialog');
+        if(target.open)target.close();
+        break;
+      case 'scroll_to_point':
+        if(!Number.isFinite(command.x)||!Number.isFinite(command.y))throw new Error('invalid scroll point');
+        target.scrollLeft=target.scrollWidth*Math.max(0,Math.min(1,command.x))-target.clientWidth/2;
+        target.scrollTop=target.scrollHeight*Math.max(0,Math.min(1,command.y))-target.clientHeight/2;
+        break;
+      case 'notify_host':
+        if(!isProviderHost(target,bridge)||!safeHostTopic(command.topic))throw new Error('invalid island provider message');
+        target.dispatchEvent(new CustomEvent(command.topic,{bubbles:true,detail:command.detail}));
+        break;
+      default: throw new Error('unsupported island DOM command');
+    }
+  }
+
+  function safeHostTopic(topic){
+    return typeof topic==='string'&&/^[a-z][a-z0-9_-]{0,40}:[a-z][a-z0-9_-]{0,40}$/.test(topic)&&!topic.startsWith('fission:');
+  }
+
+  function captureIslandUi(root){
+    var active=document.activeElement;
+    return {
+      focus:active&&root.contains(active)?active.getAttribute('data-fission-node'):null,
+      dialogs:Array.from(root.querySelectorAll('dialog[open][data-fission-node]')).map(function(el){
+        return el.getAttribute('data-fission-node');
+      }),
+      scroll:Array.from(root.querySelectorAll('[data-fission-node]')).filter(function(el){
+        return el.scrollLeft||el.scrollTop;
+      }).map(function(el){return [el.getAttribute('data-fission-node'),el.scrollLeft,el.scrollTop];})
+    };
+  }
+
+  function restoreIslandUi(root,saved){
+    function find(id){return root.querySelector('[data-fission-node="'+cssEscape(id)+'"]');}
+    saved.dialogs.forEach(function(id){
+      var dialog=find(id);
+      if(dialog&&typeof dialog.showModal==='function'&&!dialog.open)dialog.showModal();
+    });
+    saved.scroll.forEach(function(position){
+      var el=find(position[0]);
+      if(el){el.scrollLeft=position[1];el.scrollTop=position[2];}
+    });
+    if(saved.focus){
+      var el=find(saved.focus);
+      if(el&&document.activeElement!==el)el.focus({preventScroll:true});
+    }
+  }
+
+  function sendIslandEvent(bridge,event){
+    try{
+      dispatchBridgeEvent(bridge,{
+        type:'browser_event',
+        event:event,
+        sequence:++bridge.sequence
+      });
+    }catch(error){
+      setTextBySemantics(bridge.statusSemantics,'Island failed: '+error.message);
+    }
+  }
+
+  function bindIslandEvents(bridge,bindings){
+    bridge.islandBindings=bindings;
+    if(bridge.islandEventsBound||!bridge.mount)return;
+    bridge.islandEventsBound=true;
+    var root=bridge.mount;
+    var topics=new Set(bindings.filter(function(binding){
+      return binding.event==='host_message'&&safeHostTopic(binding.topic);
+    }).map(function(binding){return binding.topic;}));
+    topics.forEach(function(topic){
+      root.addEventListener(topic,function(event){
+        if(!(event instanceof CustomEvent))return;
+        var binding=bridge.islandBindings.find(function(binding){
+          return binding.event==='host_message'&&binding.topic===topic&&islandTarget(bridge,binding.target)===event.target;
+        });
+        if(binding)queueMicrotask(function(){
+          sendIslandEvent(bridge,{event:'host_message',target:binding.target,topic:topic,detail:event.detail??null});
+        });
+      });
+    });
+    function matching(kind,event){
+      return bridge.islandBindings.find(function(binding){
+        if(binding.event!==kind)return false;
+        var target=islandTarget(bridge,binding.target);
+        return target&&target.contains(event.target);
+      });
+    }
+    root.addEventListener('keydown',function(event){
+      if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
+      var binding=matching('key',event);
+      if(!binding||!binding.keys.includes(event.key))return;
+      event.preventDefault();
+      sendIslandEvent(bridge,{event:'key',target:binding.target,key:event.key});
+    });
+    function closeDialog(event){
+      var binding=matching('dialog_closed',event);
+      if(!binding||islandTarget(bridge,binding.target)!==event.target)return;
+      event.preventDefault();
+      sendIslandEvent(bridge,{event:'dialog_closed',target:binding.target});
+    }
+    root.addEventListener('cancel',closeDialog,true);
+    root.addEventListener('click',function(event){
+      if(event.target.tagName==='DIALOG'){closeDialog(event);return;}
+      if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      var binding=matching('point',event);
+      if(!binding)return;
+      var bounds=islandTarget(bridge,binding.target).getBoundingClientRect();
+      if(!bounds.width||!bounds.height)return;
+      sendIslandEvent(bridge,{
+        event:'point',target:binding.target,
+        x:(event.clientX-bounds.left)/bounds.width,y:(event.clientY-bounds.top)/bounds.height
+      });
+    });
+    bindIslandGestures(root,bridge,matching);
+  }
+
+  function bindIslandGestures(root,bridge,matching){
+    var swipe=null;
+    var pinch=null;
+    var pendingPinch=null;
+    var pinchFrame=null;
+    function flushPinch(){
+      var event=pendingPinch;
+      pendingPinch=null;
+      pinchFrame=null;
+      if(event)sendIslandEvent(bridge,event);
+    }
+    var distance=function(touches){
+      return Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY);
+    };
+    root.addEventListener('touchstart',function(event){
+      var binding=matching('swipe',event);
+      var point=event.touches[0];
+      swipe=binding&&event.touches.length===1
+        ?{target:binding.target,x:point.clientX,y:point.clientY}:null;
+      binding=matching('pinch',event);
+      if(!binding||event.touches.length!==2){pinch=null;return;}
+      var pane=islandTarget(bridge,binding.target);
+      var bounds=pane.getBoundingClientRect();
+      if(!bounds.width||!bounds.height)return;
+      pinch={
+        target:binding.target,distance:distance(event.touches),
+        x:((point.clientX+event.touches[1].clientX)/2-bounds.left+pane.scrollLeft)/Math.max(bounds.width,pane.scrollWidth),
+        y:((point.clientY+event.touches[1].clientY)/2-bounds.top+pane.scrollTop)/Math.max(bounds.height,pane.scrollHeight)
+      };
+    },{passive:true});
+    root.addEventListener('touchmove',function(event){
+      if(!pinch||!pinch.distance||event.touches.length!==2)return;
+      if(event.cancelable)event.preventDefault();
+      var current=distance(event.touches);
+      if(!current)return;
+      var scale=current/pinch.distance;
+      if(pendingPinch)pendingPinch.scale*=scale;
+      else pendingPinch={event:'pinch',target:pinch.target,scale:scale,x:pinch.x,y:pinch.y};
+      if(pinchFrame===null)pinchFrame=requestAnimationFrame(flushPinch);
+      pinch.distance=current;
+    },{passive:false});
+    root.addEventListener('touchend',function(event){
+      pinch=null;
+      var start=swipe;
+      swipe=null;
+      if(!start||!event.changedTouches.length)return;
+      var end=event.changedTouches[0];
+      var dx=end.clientX-start.x,dy=end.clientY-start.y;
+      if(Math.abs(dx)<40||Math.abs(dx)<1.5*Math.abs(dy))return;
+      if(event.cancelable)event.preventDefault();
+      sendIslandEvent(bridge,{event:'swipe',target:start.target,dx:dx,dy:dy});
+    },{passive:false});
+    root.addEventListener('touchcancel',function(){
+      if(pinchFrame!==null)cancelAnimationFrame(pinchFrame);
+      pendingPinch=null;pinchFrame=null;swipe=null;pinch=null;
+    });
   }
 
   // Replacing an island subtree destroys the browser's in-progress native
@@ -317,7 +642,7 @@
     if(!deferred)return;
     Object.keys(deferred).forEach(function(key){
       var op=deferred[key];
-      var el=targetForOp(op);
+      var el=targetForOp(op,bridge);
       if(el)replaceChildrenHtml(bridge,el,op.html);
     });
   }
@@ -341,7 +666,7 @@
       style.id=id;
       document.head.appendChild(style);
     }
-    style.textContent=css;
+    if(style.textContent!==css)style.textContent=css;
   }
 
   function bindEvent(bridge,binding){
@@ -587,7 +912,11 @@
       var composing=false;
       var compositionCommitValue=null;
       var pendingBeforeInput=null;
-      el.addEventListener('compositionstart',function(){composing=true;compositionCommitValue=null;});
+      el.addEventListener('compositionstart',function(){
+        composing=true;
+        el.__fissionBrowserComposing=true;
+        compositionCommitValue=null;
+      });
       el.addEventListener('beforeinput',function(domEvent){
         pendingBeforeInput={
           inputType:String(domEvent.inputType||''),
@@ -631,6 +960,7 @@
       };
       el.addEventListener('compositionend',function(domEvent){
         composing=false;
+        el.__fissionBrowserComposing=false;
         compositionCommitValue=String(el.value==null?'':el.value);
         dispatchTextInput(domEvent);
       });
@@ -688,6 +1018,38 @@
       locale:document.documentElement.lang||'en',
       props:config.props||{}
     };
+  }
+
+  function sendIslandLifecycle(bridge,type){
+    try{
+      dispatchBridgeEvent(bridge,{
+        type:type,
+        now_ms:Math.floor(performance.now()),
+        sequence:++bridge.sequence
+      });
+    }catch(error){
+      setTextBySemantics(bridge.statusSemantics,'Island failed: '+error.message);
+    }
+  }
+
+  function disposeIsland(bridge){
+    if(bridge.disposed)return;
+    clearTimeout(bridge.timer);
+    if(bridge.mount)disposeProviderHosts(bridge.mount,bridge);
+    sendIslandLifecycle(bridge,'dispose');
+    bridge.disposed=true;
+    var index=bridgeInstances.indexOf(bridge);
+    if(index>=0)bridgeInstances.splice(index,1);
+  }
+
+  function observeIslandLifecycle(){
+    if(typeof MutationObserver!=='function')return;
+    var observer=new MutationObserver(function(){
+      bridgeInstances.slice().forEach(function(bridge){
+        if(bridge.kind==='island'&&bridge.mount&&!bridge.mount.isConnected)disposeIsland(bridge);
+      });
+    });
+    observer.observe(document.documentElement,{childList:true,subtree:true});
   }
 
   function workerRuntimeSource(){
@@ -790,17 +1152,26 @@ self.onmessage=function(event){
     if(kind==='worker'&&typeof Worker==='function'){
       return instantiateWorkerArtifact(config,statusSemantics);
     }
-    return fetch(config.artifact).then(function(response){
-      if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
-      return response.arrayBuffer();
-    }).then(function(bytes){
-      return WebAssembly.instantiate(bytes,{});
-    }).then(function(result){
+    var artifact=new URL(config.artifact,window.location.href);
+    var moduleArtifact=kind==='island'&&artifact.pathname.endsWith('.mjs');
+    var load=moduleArtifact
+      ? import(artifact.href).then(function(module){return module.default();})
+      : fetch(artifact.href).then(function(response){
+          if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
+          return response.arrayBuffer();
+        }).then(function(bytes){
+          return WebAssembly.instantiate(bytes,{});
+        }).then(function(result){return result.instance.exports;});
+    return load.then(function(exports){
+      var mount=kind==='island'?(document.getElementById(config.mount_id)||bySemantics(config.mount_id)):null;
+      if(kind==='island'&&!mount)return null;
       var bridge={
         id:config.id,
         kind:kind,
         config:config,
-        exports:result.instance.exports,
+        exports:exports,
+        module:moduleArtifact,
+        mount:mount,
         entryExport:kind==='worker'?'fission_worker_entry':'fission_island_entry',
         eventExport:kind==='worker'?'fission_worker_event':'fission_island_event',
         statusSemantics:statusSemantics,
@@ -808,10 +1179,18 @@ self.onmessage=function(event){
         boundEvents:Object.create(null)
       };
       bridgeInstances.push(bridge);
-      callBridge(bridge,bridge.entryExport,bridgeBootPayload(config,kind));
+      try{
+        var boot=bridgeBootPayload(config,kind);
+        boot.now_ms=Math.floor(performance.now());
+        var output=callBridge(bridge,bridge.entryExport,boot);
+        var failure=normalizeMessages(output).find(function(message){return message.type==='error';});
+        if(failure)throw new Error(failure.message||'browser artifact boot failed');
+      }catch(error){
+        if(kind==='island')disposeIsland(bridge);
+        throw error;
+      }
       if(kind==='island'){
         setTextBySemantics(statusSemantics,'Island bridge ready');
-        var mount=document.getElementById(config.mount_id)||bySemantics(config.mount_id)||bySemantics(statusSemantics);
         if(mount)mount.setAttribute('data-fission-island-loaded','true');
       }
       return bridge;
@@ -824,11 +1203,46 @@ self.onmessage=function(event){
     var manifestEl=document.getElementById('fission-route-manifest');
     if(!manifestEl)return;
     try{currentManifest=JSON.parse(manifestEl.textContent||'{}');}catch(error){return;}
+    if((currentManifest.islands||[]).length)observeIslandLifecycle();
     (currentManifest.workers||[]).forEach(function(worker){
       instantiateArtifact(worker,'worker').catch(function(error){setTextBySemantics('worker-status:'+worker.id,'Worker failed: '+error.message);});
     });
     (currentManifest.islands||[]).forEach(function(island){
       instantiateArtifact(island,'island').catch(function(error){setTextBySemantics('island-status:'+island.id,'Island failed: '+error.message);});
+    });
+  });
+  window.addEventListener('fission:island-wake',function(event){
+    bridgeInstances.forEach(function(bridge){
+      if(bridge.kind!=='island'||bridge.id!==event.detail||bridge.wakeScheduled)return;
+      bridge.wakeScheduled=true;
+      queueMicrotask(function(){
+        bridge.wakeScheduled=false;
+        if(bridge.mount&&!bridge.mount.isConnected)disposeIsland(bridge);
+        if(!bridge.disposed)sendIslandLifecycle(bridge,'wake');
+      });
+    });
+  });
+  window.addEventListener('pagehide',function(event){
+    if(event.persisted)return;
+    bridgeInstances.slice().forEach(function(bridge){
+      if(bridge.kind==='island')disposeIsland(bridge);
+    });
+  });
+  window.addEventListener('popstate',function(){
+    bridgeInstances.forEach(function(bridge){
+      if(bridge.kind==='island'&&(bridge.islandBindings||[]).some(function(binding){return binding.event==='history';})){
+        sendIslandEvent(bridge,{
+          event:'history',path:window.location.pathname,
+          query:window.location.search,fragment:window.location.hash
+        });
+      }
+    });
+  });
+  document.addEventListener('visibilitychange',function(){
+    bridgeInstances.forEach(function(bridge){
+      if(bridge.kind==='island'&&(bridge.islandBindings||[]).some(function(binding){return binding.event==='visibility';})){
+        sendIslandEvent(bridge,{event:'visibility',hidden:document.hidden});
+      }
     });
   });
   window.addEventListener('resize',function(){positionFissionFlyouts(document);});

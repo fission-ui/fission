@@ -210,6 +210,9 @@ pub struct WasmIsland {
 
 impl WasmIsland {
     /// Creates an island declaration and its mount-point identifier.
+    ///
+    /// Use a `.wasm` URL for a raw, synchronous artifact or a `.mjs` URL to
+    /// generate a browser module for an island with Rust async jobs.
     pub fn new(
         id: impl Into<String>,
         artifact: impl Into<String>,

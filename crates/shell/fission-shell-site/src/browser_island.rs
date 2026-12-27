@@ -17,6 +17,16 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+mod async_host;
+mod dom;
+use async_host::{IslandAsyncHost, IslandEffects};
+pub use dom::{
+    BrowserIslandBinding, BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError,
+    BrowserIslandEvent, BROWSER_ISLAND_DOM,
+};
+/// The same typed job, service and capability registry used by the Web shell.
+pub use fission_shell::async_host::AsyncRegistry as BrowserIslandAsyncRegistry;
+
 thread_local! {
     static BROWSER_ISLANDS: RefCell<BTreeMap<String, Box<dyn Any>>> = RefCell::new(BTreeMap::new());
 }
@@ -27,8 +37,8 @@ thread_local! {
 /// The server shell compiles one WASM artifact per declared island. Each
 /// artifact keeps its own state in browser memory, runs normal Fission
 /// reducers for actions emitted by its widget tree, and returns renderer-owned
-/// DOM patches to the server browser bridge. Plain-text clipboard read and
-/// write effects use that same bridge; other host effects remain unsupported.
+/// DOM patches to the server browser bridge. Plain-text clipboard operations
+/// work in raw Wasm artifacts; module islands can also install an async host.
 pub struct BrowserIslandApp<S, W>
 where
     S: GlobalState,
@@ -41,6 +51,12 @@ where
     env: Env,
     current_route_path: String,
     pending_capabilities: BTreeMap<u64, PendingBrowserCapability>,
+    async_host: Option<Box<dyn IslandEffects>>,
+    last_browser_time: Option<u64>,
+    browser_bindings: Vec<BrowserIslandBinding>,
+    preserved_hosts: Vec<String>,
+    register_reducers: Option<Box<dyn Fn(&mut fission_core::ActionRegistry<S>)>>,
+    startup_action: Option<ActionEnvelope>,
     sync_env: Option<Box<dyn Fn(&S, &mut Env)>>,
     _state: std::marker::PhantomData<fn() -> S>,
 }
@@ -66,6 +82,12 @@ where
             env: Env::default(),
             current_route_path: "/".to_string(),
             pending_capabilities: BTreeMap::new(),
+            async_host: None,
+            last_browser_time: None,
+            browser_bindings: Vec::new(),
+            preserved_hosts: Vec::new(),
+            register_reducers: None,
+            startup_action: None,
             sync_env: None,
             _state: std::marker::PhantomData,
         }
@@ -111,8 +133,68 @@ where
         self
     }
 
+    /// Registers the same typed async handlers as a Fission Web app.
+    ///
+    /// Declare the island with a `.mjs` artifact URL so its generated module
+    /// can load browser imports and wake the island when work completes.
+    pub fn with_async(mut self, configure: impl FnOnce(&mut BrowserIslandAsyncRegistry)) -> Self {
+        let mut registry = BrowserIslandAsyncRegistry::new();
+        configure(&mut registry);
+        self.async_host = Some(Box::new(IslandAsyncHost::new(self.id.clone(), registry)));
+        self
+    }
+
+    /// Subscribes to additional browser events that ordinary widgets do not
+    /// consume. Register a `BrowserIslandEvent` reducer with `with_reducers`.
+    pub fn with_browser_events(
+        mut self,
+        bindings: impl IntoIterator<Item = BrowserIslandBinding>,
+    ) -> Self {
+        self.browser_bindings.extend(bindings);
+        self
+    }
+
+    /// Keeps the children of a stable semantic host element under the
+    /// provider's control while the island updates its surrounding widgets.
+    /// Register the provider in the document (for example a payment SDK); the
+    /// island exchanges JSON messages with it through browser events.
+    pub fn preserve_browser_host(mut self, target: impl Into<String>) -> Self {
+        self.preserved_hosts.push(target.into());
+        self
+    }
+
+    /// Registers island-wide reducers, including handlers for history and
+    /// gestures that are not tied to an individual widget's action binding.
+    pub fn with_reducers(
+        mut self,
+        register: impl Fn(&mut fission_core::ActionRegistry<S>) + 'static,
+    ) -> Self {
+        self.register_reducers = Some(Box::new(register));
+        self
+    }
+
+    /// Dispatches a registered action on hydration, once per mount. Use it
+    /// for effects such as loading an initial page or initializing a host SDK.
+    pub fn with_startup_action(mut self, action: impl Into<ActionEnvelope>) -> Self {
+        self.startup_action = Some(action.into());
+        self
+    }
+
     fn handle(&mut self, input: &str) -> Result<String> {
         let message = parse_bridge_message(input);
+        let turn = message.get("type").and_then(Value::as_str);
+        let mut timer_changed = false;
+        if self.async_host.is_some() {
+            if let Some(now) = message.get("now_ms").and_then(Value::as_u64) {
+                if let Some(previous) = self.last_browser_time {
+                    if now >= previous {
+                        let tick = self.runtime.tick(now - previous)?;
+                        timer_changed = tick.resource_actions_dispatched != 0;
+                    }
+                }
+                self.last_browser_time = Some(now.max(self.last_browser_time.unwrap_or(0)));
+            }
+        }
         if let Some(route) = message
             .get("route")
             .and_then(Value::as_str)
@@ -120,18 +202,42 @@ where
         {
             self.current_route_path = route.to_string();
         }
-        if is_action_event(&message) {
+        if turn == Some("browser_event") {
+            let event: BrowserIslandEvent = serde_json::from_value(
+                message
+                    .get("event")
+                    .cloned()
+                    .ok_or_else(|| anyhow!("browser event payload is missing"))?,
+            )?;
+            if !self
+                .browser_bindings
+                .iter()
+                .any(|binding| binding.accepts(&event))
+            {
+                return Ok(empty_bridge_output());
+            }
+            self.runtime
+                .dispatch(event.into(), WidgetId::from_u128(0))?;
+        } else if is_action_event(&message) {
             self.dispatch_browser_action(&message)?;
         } else if is_browser_response(&message) {
-            self.dispatch_browser_response(&message)?;
+            if !self.dispatch_browser_response(&message)? && !timer_changed {
+                return Ok(empty_bridge_output());
+            }
+        } else if turn == Some("wake") {
+            if let Some(host) = &mut self.async_host {
+                if !host.complete(&mut self.runtime) && !timer_changed {
+                    return Ok(empty_bridge_output());
+                }
+            }
+        } else if turn == Some("boot") {
+            if let Some(action) = self.startup_action.take() {
+                let initial = self.build_widget();
+                self.install_registry(initial.registry);
+                self.runtime.dispatch(action, WidgetId::from_u128(0))?;
+            }
         }
-        let capability_requests = self.take_browser_capability_requests()?;
-        let navigation = self.runtime.take_pending_navigation();
-        self.render_bridge_output(
-            message.get("sequence").and_then(Value::as_u64).unwrap_or(1),
-            navigation,
-            capability_requests,
-        )
+        self.render_bridge_output(message.get("sequence").and_then(Value::as_u64).unwrap_or(1))
     }
 
     fn dispatch_browser_action(&mut self, message: &Value) -> Result<()> {
@@ -286,12 +392,7 @@ where
         Ok(())
     }
 
-    fn render_bridge_output(
-        &mut self,
-        sequence: u64,
-        navigation: Vec<NavigationCommand>,
-        capability_requests: Vec<Value>,
-    ) -> Result<String> {
+    fn render_bridge_output(&mut self, sequence: u64) -> Result<String> {
         let output = self.build_widget();
         let ir = lower_browser_island_widget(
             output.node,
@@ -324,7 +425,22 @@ where
             },
             &mut styles,
         )?;
-        let mut messages = vec![json!({
+        if self.async_host.is_some() {
+            self.runtime.reconcile_resources(output.resources)?;
+        }
+        self.install_registry(output.registry);
+        let bridge_requests = self.take_browser_capability_requests()?;
+        if let Some(host) = &mut self.async_host {
+            host.process(&mut self.runtime);
+        }
+        let mut messages = Vec::new();
+        if !self.preserved_hosts.is_empty() {
+            messages.push(json!({ "type": "island_hosts", "targets": self.preserved_hosts }));
+        }
+        if !self.browser_bindings.is_empty() {
+            messages.push(json!({ "type": "island_events", "bindings": self.browser_bindings }));
+        }
+        messages.push(json!({
             "type": "dom_batch",
             "sequence": sequence,
             "transaction_id": self.id,
@@ -346,11 +462,19 @@ where
                     "value": "true"
                 }
             ]
-        })];
-        for command in navigation {
+        }));
+        for command in self.runtime.take_pending_navigation() {
             messages.extend(browser_navigation_messages(command));
         }
-        messages.extend(capability_requests);
+        messages.extend(bridge_requests);
+        if self.async_host.is_some() {
+            let now = self.runtime.clock().current_time();
+            let delay = self
+                .runtime
+                .next_timer_deadline()
+                .map(|deadline| deadline.saturating_sub(now));
+            messages.push(json!({ "type": "island_timer", "delay_ms": delay }));
+        }
         Ok(json!({
             "messages": messages,
             "bindings": []
@@ -374,7 +498,11 @@ where
         let video_registrations = ctx.take_video_registrations();
         let web_registrations = ctx.take_web_registrations();
         let portals = ctx.take_portals();
-        let registry = ctx.registry;
+        let resources = ctx.take_resources();
+        let mut registry = ctx.registry;
+        if let Some(register) = &self.register_reducers {
+            register(&mut registry);
+        }
         BrowserIslandBuildOutput {
             node,
             registry,
@@ -382,6 +510,7 @@ where
             video_registrations,
             web_registrations,
             portals,
+            resources,
             env,
         }
     }
@@ -396,6 +525,10 @@ where
         let mut requests = Vec::with_capacity(effects.len());
 
         for envelope in effects {
+            if self.async_host.is_some() && !is_bridge_capability(&envelope) {
+                self.runtime.pending_effects.push(envelope);
+                continue;
+            }
             let EffectEnvelope {
                 req_id,
                 effect,
@@ -429,6 +562,7 @@ where
             let kind = match operation.capability_name.as_str() {
                 name if name == WRITE_CLIPBOARD_TEXT.name => "clipboard_write_text",
                 name if name == READ_CLIPBOARD_TEXT.name => "clipboard_read_text",
+                name if name == BROWSER_ISLAND_DOM.name => "island_dom",
                 _ => {
                     return self.reject_unsupported_browser_effect(EffectEnvelope {
                         req_id,
@@ -484,24 +618,25 @@ where
         )
     }
 
-    fn dispatch_browser_response(&mut self, message: &Value) -> Result<()> {
+    fn dispatch_browser_response(&mut self, message: &Value) -> Result<bool> {
         let request_id = message
             .get("request_id")
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow!("browser island response is missing request_id"))?;
-        let pending = self
-            .pending_capabilities
-            .remove(&request_id)
-            .ok_or_else(|| {
-                anyhow!("browser island response references unknown request {request_id}")
-            })?;
         let ok = message
             .get("ok")
             .and_then(Value::as_bool)
             .ok_or_else(|| anyhow!("browser island response is missing ok"))?;
+        let Some(pending) = self.pending_capabilities.remove(&request_id) else {
+            // A late or duplicate response must not re-run a reducer or
+            // discard the callbacks for currently active requests.
+            return Ok(false);
+        };
 
         let (action, input) = if ok {
-            let payload = if pending.capability_name == WRITE_CLIPBOARD_TEXT.name {
+            let payload = if pending.capability_name == WRITE_CLIPBOARD_TEXT.name
+                || pending.capability_name == BROWSER_ISLAND_DOM.name
+            {
                 serde_json::to_vec(&())?
             } else {
                 serde_json::to_vec(message.get("payload").unwrap_or(&Value::Null))?
@@ -518,9 +653,15 @@ where
             let error = message
                 .get("error")
                 .and_then(Value::as_str)
-                .unwrap_or("clipboard request failed")
+                .unwrap_or("browser capability failed")
                 .to_string();
-            let payload = serde_json::to_vec(&ClipboardError::new("browser_error", &error))?;
+            let payload = if pending.capability_name == BROWSER_ISLAND_DOM.name {
+                serde_json::to_vec(&BrowserIslandDomError {
+                    message: error.clone(),
+                })?
+            } else {
+                serde_json::to_vec(&ClipboardError::new("browser_error", &error))?
+            };
             (
                 pending.on_err,
                 ActionInput::CapabilityErr {
@@ -535,9 +676,26 @@ where
         if let Some(action) = action {
             self.runtime
                 .dispatch_with_input(action, WidgetId::from_u128(0), &input)?;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
+}
+
+fn is_bridge_capability(envelope: &EffectEnvelope) -> bool {
+    envelope.resource.is_none()
+        && envelope.service_bindings.is_none()
+        && matches!(
+            &envelope.effect,
+            Effect::Capability(CapabilityInvocationPayload::Operation(operation))
+                if operation.capability_name == WRITE_CLIPBOARD_TEXT.name
+                    || operation.capability_name == READ_CLIPBOARD_TEXT.name
+                    || operation.capability_name == BROWSER_ISLAND_DOM.name
+        )
+}
+
+fn empty_bridge_output() -> String {
+    r#"{"messages":[],"bindings":[]}"#.to_owned()
 }
 
 struct PendingBrowserCapability {
@@ -565,10 +723,12 @@ fn browser_navigation_messages(command: NavigationCommand) -> Vec<Value> {
             })]
         }
         NavigationCommand::Open(_) => Vec::new(),
-        NavigationCommand::Back
-        | NavigationCommand::Forward
-        | NavigationCommand::Go(_)
-        | NavigationCommand::Reload => Vec::new(),
+        NavigationCommand::Back => vec![json!({ "type": "navigate", "mode": "go", "delta": -1 })],
+        NavigationCommand::Forward => vec![json!({ "type": "navigate", "mode": "go", "delta": 1 })],
+        NavigationCommand::Go(delta) => {
+            vec![json!({ "type": "navigate", "mode": "go", "delta": delta })]
+        }
+        NavigationCommand::Reload => vec![json!({ "type": "navigate", "mode": "reload" })],
     }
 }
 
@@ -626,6 +786,7 @@ struct BrowserIslandBuildOutput<S: GlobalState> {
     video_registrations: Vec<VideoRegistration>,
     web_registrations: Vec<WebRegistration>,
     portals: Vec<(Option<WidgetId>, Widget)>,
+    resources: Vec<fission_core::RuntimeResourceDeclaration>,
     env: Env,
 }
 
@@ -660,13 +821,23 @@ where
     F: FnOnce() -> BrowserIslandApp<S, W>,
 {
     let message = parse_bridge_message(input);
+    let turn = message.get("type").and_then(Value::as_str);
     let reset = !matches!(
-        message.get("type").and_then(Value::as_str),
-        Some("event" | "response")
+        turn,
+        Some("event" | "browser_event" | "response" | "wake" | "timer" | "dispose")
     );
 
     let result = BROWSER_ISLANDS.with(|instances| {
         let mut instances = instances.borrow_mut();
+        if turn == Some("dispose") {
+            instances.remove(id);
+            return Ok(empty_bridge_output());
+        }
+        if matches!(turn, Some("browser_event" | "response" | "wake" | "timer"))
+            && !instances.contains_key(id)
+        {
+            return Ok(empty_bridge_output());
+        }
         if reset || !instances.contains_key(id) {
             instances.insert(id.to_string(), Box::new(create()));
         }
@@ -776,1054 +947,4 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fission_core::op::Color;
-    use fission_core::ui::{SemanticsRegion, Slider, TextInput};
-    use fission_core::{
-        reduce, reduce_with, Action, ActionInput, ActionScope, ActionScopeId, Button,
-        ClipboardWriteTextRequest, Column, ReducerContext, StateField, Text,
-    };
-    use fission_ir::{semantics::TextInputType, Role};
-
-    #[test]
-    fn duplicate_identities_report_a_bridge_error_without_a_dom_replacement() {
-        let output = run_browser_island("duplicate-identity-test", r#"{"type":"boot"}"#, || {
-            let duplicate = WidgetId::explicit("island.duplicate");
-            let widget: Widget = Column {
-                children: vec![
-                    Text {
-                        id: Some(duplicate),
-                        ..Text::new("First")
-                    }
-                    .into(),
-                    Text {
-                        id: Some(duplicate),
-                        ..Text::new("Second")
-                    }
-                    .into(),
-                ],
-                ..Default::default()
-            }
-            .into();
-            BrowserIslandApp::new("duplicate-identity-test", "duplicate-mount", (), widget)
-        });
-        let output: Value = serde_json::from_str(&output).unwrap();
-        let messages = output["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0]["type"], "error");
-        assert!(messages[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("duplicate WidgetId"));
-        assert!(output["bindings"].as_array().unwrap().is_empty());
-    }
-
-    #[derive(Debug, Default, Clone)]
-    struct CounterState {
-        count: u32,
-    }
-    impl GlobalState for CounterState {}
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct Increment;
-    impl fission_core::Action for Increment {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.increment")
-        }
-    }
-
-    fn increment(
-        state: &mut CounterState,
-        _action: Increment,
-        _ctx: &mut ReducerContext<CounterState>,
-    ) {
-        state.count += 1;
-    }
-
-    #[derive(Clone)]
-    struct CounterIsland;
-
-    impl From<CounterIsland> for Widget {
-        fn from(_component: CounterIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<CounterState>();
-            let action = ctx.bind(Increment, reduce_with!(increment));
-            Button {
-                child: Some(
-                    Text::new(format!("{} clicks", view.state().count))
-                        .color(Color::BLACK)
-                        .into(),
-                ),
-                on_press: Some(action),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Debug, Clone)]
-    struct SliderState {
-        capacity: f32,
-    }
-    impl Default for SliderState {
-        fn default() -> Self {
-            Self { capacity: 10.0 }
-        }
-    }
-    impl GlobalState for SliderState {}
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct SetCapacity {
-        value: f32,
-    }
-    impl Action for SetCapacity {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.set-capacity")
-        }
-    }
-
-    fn set_capacity(
-        state: &mut SliderState,
-        action: SetCapacity,
-        _ctx: &mut ReducerContext<SliderState>,
-    ) {
-        state.capacity = action.value;
-    }
-
-    #[derive(Clone)]
-    struct SliderIsland;
-
-    impl From<SliderIsland> for Widget {
-        fn from(_component: SliderIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<SliderState>();
-            Column {
-                children: vec![
-                    Slider {
-                        id: Some(WidgetId::from_u128(910)),
-                        value: view.state().capacity,
-                        min: 1.0,
-                        max: 20.0,
-                        step: Some(1.0),
-                        on_change: Some(ctx.bind(
-                            SetCapacity {
-                                value: view.state().capacity,
-                            },
-                            reduce_with!(set_capacity),
-                        )),
-                        ..Default::default()
-                    }
-                    .into(),
-                    Text::new(format!("capacity={}", view.state().capacity)).into(),
-                ],
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Clone)]
-    struct LocaleIsland;
-
-    impl From<LocaleIsland> for Widget {
-        fn from(_component: LocaleIsland) -> Widget {
-            let (_, view) = fission_core::build::current::<CounterState>();
-            Text::new(format!("locale:{}", view.env().locale.0)).into()
-        }
-    }
-
-    #[derive(Clone)]
-    struct RouteLinkIsland;
-
-    impl From<RouteLinkIsland> for Widget {
-        fn from(_component: RouteLinkIsland) -> Widget {
-            SemanticsRegion::new(Text::new("Get started"))
-                .identifier("site-link:/get-started/")
-                .role(Role::Link)
-                .into()
-        }
-    }
-
-    #[derive(Debug, Default, Clone)]
-    struct FieldState {
-        field: String,
-        value: String,
-        observed_node: Option<WidgetId>,
-        observed_caret: usize,
-        observed_anchor: usize,
-        observed_source: TextEditSource,
-        observed_phase: fission_core::TextEditPhase,
-    }
-    impl GlobalState for FieldState {}
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct UpdateField(String);
-    impl Action for UpdateField {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.update-field")
-        }
-    }
-
-    fn update_field(
-        state: &mut FieldState,
-        action: UpdateField,
-        ctx: &mut ReducerContext<FieldState>,
-    ) {
-        let change = ctx
-            .input
-            .text_change()
-            .expect("browser text edit must carry ActionInput");
-        state.field = action.0;
-        state.value = change.new_text.clone();
-        state.observed_node = Some(change.node_id);
-        state.observed_caret = change.new_caret;
-        state.observed_anchor = change.new_anchor;
-        state.observed_source = change.source;
-        state.observed_phase = change.phase;
-    }
-
-    #[derive(Clone)]
-    struct FieldIsland;
-
-    impl From<FieldIsland> for Widget {
-        fn from(_component: FieldIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<FieldState>();
-            TextInput {
-                id: Some(WidgetId::from_u128(901)),
-                value: view.state().value.clone(),
-                on_input: Some(
-                    ctx.bind(UpdateField("smtp_host".into()), reduce_with!(update_field)),
-                ),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Clone)]
-    struct LocalFieldIsland;
-
-    fn update_local_field(
-        value: &mut String,
-        _action: UpdateField,
-        ctx: &mut ReducerContext<String>,
-    ) {
-        *value = ctx
-            .input
-            .text_change()
-            .expect("local browser text edit must carry ActionInput")
-            .new_text
-            .clone();
-    }
-
-    impl From<LocalFieldIsland> for Widget {
-        fn from(_component: LocalFieldIsland) -> Widget {
-            let (ctx, _) = fission_core::build::current::<()>();
-            let value = StateField::new("BrowserIslandField", "value", String::new());
-            TextInput {
-                id: Some(WidgetId::from_u128(902)),
-                value: value.get(),
-                on_input: Some(ctx.bind_local(
-                    UpdateField("smtp_host".into()),
-                    value,
-                    reduce!(update_local_field),
-                )),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Clone)]
-    struct NumberFieldIsland;
-
-    impl From<NumberFieldIsland> for Widget {
-        fn from(_component: NumberFieldIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<FieldState>();
-            TextInput {
-                id: Some(WidgetId::from_u128(903)),
-                value: view.state().value.clone(),
-                keyboard_type: TextInputType::Number,
-                on_input: Some(
-                    ctx.bind(UpdateField("smtp_port".into()), reduce_with!(update_field)),
-                ),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Clone)]
-    struct NonDispatchableFieldIsland {
-        read_only: bool,
-    }
-
-    #[derive(Debug, Default, Clone)]
-    struct ScopedFieldState {
-        scope: Option<u128>,
-        target: Option<WidgetId>,
-        value: String,
-    }
-    impl GlobalState for ScopedFieldState {}
-
-    fn update_scoped_field(
-        state: &mut ScopedFieldState,
-        _action: UpdateField,
-        ctx: &mut ReducerContext<ScopedFieldState>,
-    ) {
-        let ActionInput::ScopedRaw {
-            scope_id, target, ..
-        } = ctx.input
-        else {
-            panic!("browser text action must retain its enclosing scope");
-        };
-        state.scope = Some(*scope_id);
-        state.target = Some(*target);
-        state.value = ctx.input.text_change().unwrap().new_text.clone();
-    }
-
-    #[derive(Clone)]
-    struct ScopedFieldIsland;
-
-    impl From<ScopedFieldIsland> for Widget {
-        fn from(_component: ScopedFieldIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<ScopedFieldState>();
-            ActionScope::new(
-                ActionScopeId::from_u128(5150),
-                TextInput {
-                    id: Some(WidgetId::from_u128(905)),
-                    value: view.state().value.clone(),
-                    on_input: Some(ctx.bind(
-                        UpdateField("scoped".into()),
-                        reduce_with!(update_scoped_field),
-                    )),
-                    ..Default::default()
-                },
-            )
-            .into()
-        }
-    }
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct QueueUnsupportedEffect;
-    impl Action for QueueUnsupportedEffect {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.queue-unsupported-effect")
-        }
-    }
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct EffectFinished;
-    impl Action for EffectFinished {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.effect-finished")
-        }
-    }
-
-    fn effect_finished(
-        _state: &mut CounterState,
-        _action: EffectFinished,
-        _ctx: &mut ReducerContext<CounterState>,
-    ) {
-    }
-
-    fn queue_unsupported_effect(
-        _state: &mut CounterState,
-        _action: QueueUnsupportedEffect,
-        ctx: &mut ReducerContext<CounterState>,
-    ) {
-        let on_ok = ctx
-            .effects
-            .bind(EffectFinished, reduce_with!(effect_finished));
-        ctx.effects.cancel(77);
-        ctx.effects
-            .out
-            .last_mut()
-            .expect("cancel effect was queued")
-            .on_ok = Some(on_ok);
-    }
-
-    #[derive(Clone)]
-    struct EffectIsland;
-
-    impl From<EffectIsland> for Widget {
-        fn from(_component: EffectIsland) -> Widget {
-            let (ctx, _) = fission_core::build::current::<CounterState>();
-            Button {
-                on_press: Some(ctx.bind(
-                    QueueUnsupportedEffect,
-                    reduce_with!(queue_unsupported_effect),
-                )),
-                child: Some(Text::new("Queue effect").into()),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[derive(Debug, Default, Clone)]
-    struct ClipboardState {
-        status: String,
-    }
-    impl GlobalState for ClipboardState {}
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct CopyText;
-    impl Action for CopyText {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.copy-text")
-        }
-    }
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct CopyFinished;
-    impl Action for CopyFinished {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.copy-finished")
-        }
-    }
-
-    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-    struct CopyFailed;
-    impl Action for CopyFailed {
-        fn static_id() -> ActionId {
-            ActionId::from_name("fission.site.browser-island.copy-failed")
-        }
-    }
-
-    fn copy_text(
-        state: &mut ClipboardState,
-        _action: CopyText,
-        ctx: &mut ReducerContext<ClipboardState>,
-    ) {
-        let on_ok = ctx.effects.bind(CopyFinished, reduce_with!(copy_finished));
-        let on_err = ctx.effects.bind(CopyFailed, reduce_with!(copy_failed));
-        ctx.effects
-            .clipboard()
-            .write_text(ClipboardWriteTextRequest {
-                text: "licence-key".into(),
-            })
-            .on_ok(on_ok)
-            .on_err(on_err);
-        state.status = "Copying".into();
-    }
-
-    fn copy_finished(
-        state: &mut ClipboardState,
-        _action: CopyFinished,
-        ctx: &mut ReducerContext<ClipboardState>,
-    ) {
-        assert_eq!(ctx.input.capability_ok(WRITE_CLIPBOARD_TEXT), Some(()));
-        state.status = "Copied".into();
-    }
-
-    fn copy_failed(
-        state: &mut ClipboardState,
-        _action: CopyFailed,
-        ctx: &mut ReducerContext<ClipboardState>,
-    ) {
-        let error = ctx
-            .input
-            .capability_error(WRITE_CLIPBOARD_TEXT)
-            .expect("clipboard error is typed");
-        state.status = format!("Copy failed: {}", error.message);
-    }
-
-    #[derive(Clone)]
-    struct ClipboardIsland;
-
-    impl From<ClipboardIsland> for Widget {
-        fn from(_component: ClipboardIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<ClipboardState>();
-            Button {
-                id: Some(WidgetId::from_u128(906)),
-                on_press: Some(ctx.bind(CopyText, reduce_with!(copy_text))),
-                child: Some(Text::new(view.state().status.clone()).into()),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    impl From<NonDispatchableFieldIsland> for Widget {
-        fn from(component: NonDispatchableFieldIsland) -> Widget {
-            let (ctx, view) = fission_core::build::current::<FieldState>();
-            TextInput {
-                id: Some(WidgetId::from_u128(904)),
-                value: view.state().value.clone(),
-                read_only: component.read_only,
-                enabled: component.read_only,
-                on_input: Some(ctx.bind(UpdateField("blocked".into()), reduce_with!(update_field))),
-                ..Default::default()
-            }
-            .into()
-        }
-    }
-
-    #[test]
-    fn browser_island_runs_reducer_and_rerenders_html() {
-        let id = format!("counter-{}", std::process::id());
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
-            BrowserIslandApp::new(&id, "counter-mount", CounterState::default(), CounterIsland)
-        });
-        assert!(boot.contains("0 clicks"));
-        assert!(boot.contains("replace_children_html_by_semantics"));
-
-        let action_id = Increment::static_id().as_u128();
-        let payload_hex = test_hex_encode(&Increment.encode());
-        let event = format!(
-            r#"{{"type":"event","sequence":2,"binding":{{"message":{{"fission_browser_action":true,"action_id":"{action_id}","target_node":"1","payload_hex":"{payload_hex}"}}}}}}"#
-        );
-        let update = run_browser_island(&id, &event, || {
-            BrowserIslandApp::new(&id, "counter-mount", CounterState::default(), CounterIsland)
-        });
-        assert!(update.contains("1 clicks"));
-    }
-
-    #[test]
-    fn browser_island_native_range_updates_typed_action_and_sibling_content() {
-        let id = format!("slider-{}", std::process::id());
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
-            BrowserIslandApp::new(&id, "slider-mount", SliderState::default(), SliderIsland)
-        });
-        assert!(boot.contains("data-fission-browser-range-action"));
-        assert!(boot.contains("capacity=10"));
-
-        let event = r#"{"type":"event","sequence":2,"binding":{"event":"input","message":{"fission_browser_range_action":true,"target_node":"910"}},"value":"11.4"}"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(&id, "slider-mount", SliderState::default(), SliderIsland)
-        });
-        assert!(update.contains("capacity=11"));
-
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| {
-                    entry.downcast_ref::<BrowserIslandApp<SliderState, SliderIsland>>()
-                })
-                .unwrap();
-            assert_eq!(
-                island
-                    .runtime
-                    .get_global_state::<SliderState>()
-                    .unwrap()
-                    .capacity,
-                11.0
-            );
-        });
-    }
-
-    #[test]
-    fn browser_island_uses_seed_and_state_synchronized_environment() {
-        let id = format!("locale-{}", std::process::id());
-        let mut env = Env::default();
-        env.locale = "es".into();
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
-            BrowserIslandApp::new(&id, "locale-mount", CounterState::default(), LocaleIsland)
-                .with_env(env)
-                .with_sync_env(|state, env| {
-                    if state.count == 0 {
-                        env.locale = "es-MX".into();
-                    }
-                })
-        });
-
-        assert!(boot.contains("locale:es-MX"));
-    }
-
-    #[test]
-    fn browser_island_resolves_links_from_the_boot_route() {
-        let id = format!("route-link-{}", std::process::id());
-        let boot = run_browser_island(&id, r#"{"type":"boot","route":"/indexing/json/"}"#, || {
-            BrowserIslandApp::new(
-                &id,
-                "route-link-mount",
-                CounterState::default(),
-                RouteLinkIsland,
-            )
-        });
-
-        assert!(boot.contains("href=\\\"../../get-started/\\\""));
-    }
-
-    #[test]
-    fn browser_island_dispatches_text_with_static_context_and_utf8_selection() {
-        let id = format!("field-{}", std::process::id());
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(boot.contains("data-fission-browser-text-action"));
-
-        let event = r#"{
-            "type":"event",
-            "sequence":2,
-            "binding":{
-                "event":"input",
-                "message":{
-                    "fission_browser_text_action":true,
-                    "target_node":"901"
-                }
-            },
-            "value":"café",
-            "caret":5,
-            "anchor":3,
-            "input_type":"insertReplacementText"
-        }"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(!update.contains("browser island `"));
-        assert!(update.contains("value=\\\"café\\\""));
-
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| entry.downcast_ref::<BrowserIslandApp<FieldState, FieldIsland>>())
-                .unwrap();
-            let state = island.runtime.get_global_state::<FieldState>().unwrap();
-            assert_eq!(state.field, "smtp_host");
-            assert_eq!(state.value, "café");
-            assert_eq!(state.observed_node, Some(WidgetId::from_u128(901)));
-            assert_eq!(state.observed_caret, 5);
-            assert_eq!(state.observed_anchor, 3);
-            assert_eq!(state.observed_source, TextEditSource::Autocorrect);
-            assert_eq!(state.observed_phase, fission_core::TextEditPhase::Committed);
-        });
-
-        let composition_event = r#"{
-            "type":"event",
-            "sequence":3,
-            "binding":{
-                "event":"input",
-                "message":{
-                    "fission_browser_text_action":true,
-                    "target_node":"901"
-                }
-            },
-            "value":"café世",
-            "caret":8,
-            "anchor":8,
-            "input_type":"insertFromComposition"
-        }"#;
-        let update = run_browser_island(&id, composition_event, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(!update.contains("browser island `"));
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| entry.downcast_ref::<BrowserIslandApp<FieldState, FieldIsland>>())
-                .unwrap();
-            let state = island.runtime.get_global_state::<FieldState>().unwrap();
-            assert_eq!(state.observed_source, TextEditSource::Ime);
-            assert_eq!(
-                state.observed_phase,
-                fission_core::TextEditPhase::CompositionCommitted
-            );
-        });
-    }
-
-    #[test]
-    fn browser_island_number_input_dispatches_text_and_selection() {
-        let id = format!("field-number-{}", std::process::id());
-        let event = r#"{
-            "type":"event",
-            "binding":{"message":{
-                "fission_browser_text_action":true,
-                "target_node":"903"
-            }},
-            "value":"2525",
-            "caret":4,
-            "anchor":4
-        }"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), NumberFieldIsland)
-        });
-        assert!(!update.contains("browser island `"));
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| {
-                    entry.downcast_ref::<BrowserIslandApp<FieldState, NumberFieldIsland>>()
-                })
-                .unwrap();
-            let state = island.runtime.get_global_state::<FieldState>().unwrap();
-            assert_eq!(state.field, "smtp_port");
-            assert_eq!(state.value, "2525");
-            assert_eq!(state.observed_caret, 4);
-            assert_eq!(state.observed_anchor, 4);
-        });
-    }
-
-    #[test]
-    fn browser_island_rejects_disabled_and_read_only_text_events() {
-        for (read_only, expected) in [(true, "read-only"), (false, "disabled")] {
-            let id = format!("field-blocked-{read_only}-{}", std::process::id());
-            let event = r#"{
-                "type":"event",
-                "binding":{"message":{
-                    "fission_browser_text_action":true,
-                    "target_node":"904"
-                }},
-                "value":"must-not-dispatch",
-                "caret":17,
-                "anchor":17
-            }"#;
-            let output = run_browser_island(&id, event, || {
-                BrowserIslandApp::new(
-                    &id,
-                    "field-mount",
-                    FieldState::default(),
-                    NonDispatchableFieldIsland { read_only },
-                )
-            });
-            assert!(output.contains(expected), "unexpected output: {output}");
-        }
-    }
-
-    #[test]
-    fn browser_island_text_target_validation_requires_text_capability_and_change_action() {
-        let target = WidgetId::from_u128(42);
-        let generic = Semantics {
-            role: Role::Generic,
-            ..Default::default()
-        };
-        assert!(validate_browser_text_target(target, &generic)
-            .unwrap_err()
-            .to_string()
-            .contains("not a text input"));
-
-        let text_without_action = Semantics {
-            role: Role::TextInput,
-            ..Default::default()
-        };
-        assert!(validate_browser_text_target(target, &text_without_action)
-            .unwrap_err()
-            .to_string()
-            .contains("has no text-change action"));
-
-        let editable_combobox = Semantics {
-            role: Role::ComboBox,
-            text_editable: true,
-            actions: fission_ir::ActionSet {
-                entries: vec![fission_ir::ActionEntry {
-                    trigger: ActionTrigger::TextChanged,
-                    action_id: 1,
-                    payload_data: None,
-                }],
-            },
-            ..Default::default()
-        };
-        assert!(validate_browser_text_target(target, &editable_combobox).is_ok());
-
-        let noneditable_combobox = Semantics {
-            role: Role::ComboBox,
-            ..Default::default()
-        };
-        assert!(validate_browser_text_target(target, &noneditable_combobox)
-            .unwrap_err()
-            .to_string()
-            .contains("not a text input"));
-    }
-
-    #[test]
-    fn browser_island_rejects_selection_that_splits_utf8() {
-        let id = format!("field-invalid-{}", std::process::id());
-        let event = r#"{
-            "type":"event",
-            "binding":{
-                "message":{
-                    "fission_browser_text_action":true,
-                    "target_node":"901"
-                }
-            },
-            "value":"é",
-            "caret":1,
-            "anchor":0
-        }"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(update.contains("caret is not a UTF-8 boundary"));
-    }
-
-    #[test]
-    fn browser_island_text_dispatch_preserves_enclosing_action_scope() {
-        let id = format!("field-scoped-{}", std::process::id());
-        let event = r#"{
-            "type":"event",
-            "binding":{"message":{
-                "fission_browser_text_action":true,
-                "target_node":"905"
-            }},
-            "value":"scoped value",
-            "caret":12,
-            "anchor":12
-        }"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(
-                &id,
-                "field-mount",
-                ScopedFieldState::default(),
-                ScopedFieldIsland,
-            )
-        });
-        assert!(!update.contains("browser island `"));
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| {
-                    entry.downcast_ref::<BrowserIslandApp<ScopedFieldState, ScopedFieldIsland>>()
-                })
-                .unwrap();
-            let state = island
-                .runtime
-                .get_global_state::<ScopedFieldState>()
-                .unwrap();
-            assert_eq!(state.scope, Some(5150));
-            assert_eq!(state.target, Some(WidgetId::from_u128(905)));
-            assert_eq!(state.value, "scoped value");
-        });
-    }
-
-    #[test]
-    fn browser_island_sequential_text_edits_keep_field_identity() {
-        let id = format!("field-sequential-{}", std::process::id());
-        let first = r#"{
-            "type":"event",
-            "binding":{"message":{
-                "fission_browser_text_action":true,
-                "target_node":"901"
-            }},
-            "value":"green",
-            "caret":5,
-            "anchor":5
-        }"#;
-        let second = r#"{
-            "type":"event",
-            "binding":{"message":{
-                "fission_browser_text_action":true,
-                "target_node":"901"
-            }},
-            "value":"greenmail",
-            "caret":9,
-            "anchor":9
-        }"#;
-        let first_output = run_browser_island(&id, first, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(!first_output.contains("browser island `"));
-        let second_output = run_browser_island(&id, second, || {
-            BrowserIslandApp::new(&id, "field-mount", FieldState::default(), FieldIsland)
-        });
-        assert!(!second_output.contains("browser island `"));
-
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| entry.downcast_ref::<BrowserIslandApp<FieldState, FieldIsland>>())
-                .unwrap();
-            let state = island.runtime.get_global_state::<FieldState>().unwrap();
-            assert_eq!(state.field, "smtp_host");
-            assert_eq!(state.value, "greenmail");
-            assert_eq!(state.observed_caret, 9);
-            assert_eq!(state.observed_anchor, 9);
-        });
-    }
-
-    #[test]
-    fn browser_island_text_updates_bind_local_state() {
-        let id = format!("field-local-{}", std::process::id());
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, || {
-            BrowserIslandApp::new(&id, "field-mount", (), LocalFieldIsland)
-        });
-        assert!(boot.contains("data-fission-browser-text-action"));
-        let event = r#"{
-            "type":"event",
-            "binding":{"message":{
-                "fission_browser_text_action":true,
-                "target_node":"902"
-            }},
-            "value":"greenmail",
-            "caret":9,
-            "anchor":9
-        }"#;
-        let update = run_browser_island(&id, event, || {
-            BrowserIslandApp::new(&id, "field-mount", (), LocalFieldIsland)
-        });
-        assert!(!update.contains("browser island `"));
-        assert!(update.contains("value=\\\"greenmail\\\""));
-    }
-
-    #[test]
-    fn browser_island_rejects_and_discards_effects_and_callbacks() {
-        let mut island = BrowserIslandApp::new(
-            "effect-island",
-            "effect-mount",
-            CounterState::default(),
-            EffectIsland,
-        );
-        let action_id = QueueUnsupportedEffect::static_id().as_u128();
-        let payload_hex = test_hex_encode(&QueueUnsupportedEffect.encode());
-        let event = format!(
-            r#"{{"type":"event","binding":{{"message":{{"fission_browser_action":true,"action_id":"{action_id}","target_node":"1","payload_hex":"{payload_hex}"}}}}}}"#
-        );
-
-        let first = island.handle(&event).unwrap_err().to_string();
-        assert!(first.contains("discarded 2 effect envelope(s) and completion callback(s)"));
-        assert_eq!(island.runtime.discard_pending_effects(), 0);
-
-        let second = island.handle(&event).unwrap_err().to_string();
-        assert!(second.contains("discarded 2 effect envelope(s) and completion callback(s)"));
-        assert_eq!(island.runtime.discard_pending_effects(), 0);
-    }
-
-    #[test]
-    fn browser_island_clipboard_effect_round_trips_through_typed_completion() {
-        let mut island = BrowserIslandApp::new(
-            "clipboard-island",
-            "clipboard-mount",
-            ClipboardState::default(),
-            ClipboardIsland,
-        );
-        let action_id = CopyText::static_id().as_u128();
-        let payload_hex = test_hex_encode(&CopyText.encode());
-        let event = format!(
-            r#"{{"type":"event","sequence":4,"binding":{{"message":{{"fission_browser_action":true,"action_id":"{action_id}","target_node":"906","payload_hex":"{payload_hex}"}}}}}}"#
-        );
-
-        let request: Value = serde_json::from_str(&island.handle(&event).unwrap()).unwrap();
-        assert!(request.to_string().contains("Copying"));
-        let request = request["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|message| message["type"] == "request")
-            .unwrap();
-        assert_eq!(request["request_id"], 0);
-        assert_eq!(request["kind"], "clipboard_write_text");
-        assert_eq!(request["payload"]["text"], "licence-key");
-
-        let completion = island
-            .handle(r#"{"type":"response","request_id":0,"ok":true,"payload":{}}"#)
-            .unwrap();
-        assert!(completion.contains("Copied"));
-        assert!(island.pending_capabilities.is_empty());
-    }
-
-    #[test]
-    fn run_browser_island_preserves_clipboard_completion_across_response() {
-        let id = format!("clipboard-wrapper-{}", std::process::id());
-        let create = || {
-            BrowserIslandApp::new(
-                &id,
-                "clipboard-mount",
-                ClipboardState::default(),
-                ClipboardIsland,
-            )
-        };
-        let boot = run_browser_island(&id, r#"{"type":"boot"}"#, create);
-        assert!(boot.contains("data-fission-browser-action"));
-
-        let action_id = CopyText::static_id().as_u128();
-        let payload_hex = test_hex_encode(&CopyText.encode());
-        let event = format!(
-            r#"{{"type":"event","sequence":4,"binding":{{"message":{{"fission_browser_action":true,"action_id":"{action_id}","target_node":"906","payload_hex":"{payload_hex}"}}}}}}"#
-        );
-        let request = run_browser_island(&id, &event, create);
-        assert!(request.contains("clipboard_write_text"));
-        assert!(request.contains("Copying"));
-
-        let completion = run_browser_island(
-            &id,
-            r#"{"type":"response","request_id":0,"ok":true,"payload":{}}"#,
-            create,
-        );
-        assert!(completion.contains("Copied"));
-
-        BROWSER_ISLANDS.with(|instances| {
-            let instances = instances.borrow();
-            let island = instances
-                .get(&id)
-                .and_then(|entry| {
-                    entry.downcast_ref::<BrowserIslandApp<ClipboardState, ClipboardIsland>>()
-                })
-                .unwrap();
-            assert_eq!(
-                island
-                    .runtime
-                    .get_global_state::<ClipboardState>()
-                    .unwrap()
-                    .status,
-                "Copied"
-            );
-            assert!(island.pending_capabilities.is_empty());
-        });
-    }
-
-    #[test]
-    fn browser_island_clipboard_failure_dispatches_typed_error() {
-        let mut island = BrowserIslandApp::new(
-            "clipboard-island",
-            "clipboard-mount",
-            ClipboardState::default(),
-            ClipboardIsland,
-        );
-        let action_id = CopyText::static_id().as_u128();
-        let payload_hex = test_hex_encode(&CopyText.encode());
-        let event = format!(
-            r#"{{"type":"event","binding":{{"message":{{"fission_browser_action":true,"action_id":"{action_id}","target_node":"906","payload_hex":"{payload_hex}"}}}}}}"#
-        );
-        island.handle(&event).unwrap();
-
-        let completion = island
-            .handle(
-                r#"{"type":"response","request_id":0,"ok":false,"payload":null,"error":"permission denied"}"#,
-            )
-            .unwrap();
-        assert!(completion.contains("Copy failed: permission denied"));
-        assert!(island.pending_capabilities.is_empty());
-    }
-
-    #[test]
-    fn browser_island_navigation_requests_reload_the_server_route() {
-        assert_eq!(
-            browser_navigation_messages(NavigationCommand::Push("/account".into())),
-            vec![json!({
-                "type": "navigate",
-                "url": "/account",
-                "mode": "full_document"
-            })]
-        );
-        assert_eq!(
-            browser_navigation_messages(NavigationCommand::Replace("/signed-in".into())),
-            vec![
-                json!({
-                    "type": "navigate",
-                    "url": "/signed-in",
-                    "mode": "replace"
-                }),
-                json!({
-                    "type": "navigate",
-                    "url": "/signed-in",
-                    "mode": "full_document"
-                }),
-            ]
-        );
-    }
-
-    fn test_hex_encode(bytes: &[u8]) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(bytes.len() * 2);
-        for byte in bytes {
-            out.push(HEX[(byte >> 4) as usize] as char);
-            out.push(HEX[(byte & 0x0f) as usize] as char);
-        }
-        out
-    }
-}
+mod tests;

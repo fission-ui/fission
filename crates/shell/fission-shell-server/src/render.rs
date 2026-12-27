@@ -1979,6 +1979,12 @@ fn browser_artifact_preload_links(route: &WebRoute) -> Vec<String> {
         .map(|worker| worker.artifact.as_str())
         .chain(route.islands.iter().map(|island| island.artifact.as_str()))
         .map(|artifact| {
+            if artifact.ends_with(".mjs") {
+                return format!(
+                    "<link rel=\"modulepreload\" href=\"{}\">",
+                    html_escape_attr(artifact)
+                );
+            }
             format!(
                 "<link rel=\"preload\" href=\"{}\" as=\"fetch\" type=\"application/wasm\" crossorigin>",
                 html_escape_attr(artifact)

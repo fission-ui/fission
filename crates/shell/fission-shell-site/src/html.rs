@@ -2290,6 +2290,7 @@ impl HtmlRenderer<'_> {
             Role::Video => "div",
             Role::List => "ul",
             Role::ListItem => "li",
+            Role::Dialog if self.options.browser_action_bindings && semantics.modal => "dialog",
             Role::Dialog | Role::TabPanel => "section",
             Role::Text
             | Role::Generic

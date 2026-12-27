@@ -11,6 +11,7 @@ a:hover { text-decoration: underline; }
 img, svg { max-width: 100%; }
 .fission-site-root { min-height: 100vh; }
 .fission-site-node { min-width: 0; }
+.fission-browser-island-root dialog:not([open]) { display: none; }
 .fission-site-footer {
   position: static;
   flex: 0 0 auto;

@@ -279,6 +279,20 @@ fn fission_store_output(output: impl AsRef<str>) {{
 }
 
 fn compile_shim(plan: &BrowserArtifactPlan, options: &BrowserArtifactBuildOptions) -> Result<()> {
+    // The shim has its own workspace, but its browser imports must use the
+    // application's resolved wasm-bindgen version. Seed the lock graph,
+    // allowing Cargo to add the generated root package and prune unused deps.
+    if is_island_module(plan) {
+        if let Some(lock) = options
+            .project_dir
+            .ancestors()
+            .map(|path| path.join("Cargo.lock"))
+            .find(|path| path.is_file())
+        {
+            fs::copy(lock, plan.shim_dir.join("Cargo.lock"))
+                .context("failed to seed the island shim lockfile")?;
+        }
+    }
     let mut command = Command::new("cargo");
     command
         .arg("build")
@@ -339,6 +353,9 @@ fn copy_compiled_artifact(
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
+    if is_island_module(plan) {
+        return package_island_module(plan, wasm, &output);
+    }
     fs::copy(&wasm, &output).with_context(|| {
         format!(
             "failed to copy browser artifact {} to {}",
@@ -346,6 +363,67 @@ fn copy_compiled_artifact(
             output.display()
         )
     })?;
+    Ok(())
+}
+
+fn is_island_module(plan: &BrowserArtifactPlan) -> bool {
+    plan.kind == BrowserArtifactKind::Island && plan.artifact.ends_with(".mjs")
+}
+
+fn package_island_module(plan: &BrowserArtifactPlan, wasm: &Path, output: &Path) -> Result<()> {
+    let stem = output
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .context("invalid island module filename")?;
+    validate_artifact_id("island module", stem)?;
+    let dir = plan.shim_dir.join("bindgen");
+    fs::create_dir_all(&dir)?;
+    let status = Command::new("wasm-bindgen")
+        .args([
+            "--target",
+            "web",
+            "--no-typescript",
+            "--keep-lld-exports",
+            "--out-name",
+            stem,
+        ])
+        .arg("--out-dir")
+        .arg(&dir)
+        .arg(wasm)
+        .status()
+        .context(
+            "module islands require wasm-bindgen-cli matching the application's wasm-bindgen crate",
+        )?;
+    if !status.success() {
+        bail!("wasm-bindgen failed for island `{}`: {status}", plan.id);
+    }
+    let parent = output
+        .parent()
+        .context("island module path has no parent")?;
+    fs::copy(
+        dir.join(format!("{stem}_bg.wasm")),
+        parent.join(format!("{stem}_bg.wasm")),
+    )?;
+    let snippets = dir.join("snippets");
+    if snippets.is_dir() {
+        copy_island_snippets(&snippets, &parent.join("snippets"))?;
+    }
+    fs::copy(dir.join(format!("{stem}.js")), output)?;
+    Ok(())
+}
+
+fn copy_island_snippets(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let output = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_island_snippets(&entry.path(), &output)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), output)?;
+        }
+    }
     Ok(())
 }
 
