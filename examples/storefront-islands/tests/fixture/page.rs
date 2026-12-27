@@ -1,10 +1,26 @@
 use super::*;
+use crate::model::PhotoPage;
+use fission::server::ServerResponse;
 use fission::server::{FissionServerApp, ServerRenderPolicy, WasmIsland, WebRouteMode};
 
 pub fn server() -> FissionServerApp {
     const MODULE: &str = "/assets/islands/qualification.mjs";
     let mut server = FissionServerApp::new("Island browser checks")
         .with_browser_sqlite("fission-island-browser-check")
+        .http_handler("GET", "/checks/photos", |ctx| {
+            let Some(start) = ctx.request.query.get("start").and_then(|s| s.parse().ok()) else {
+                return Ok(ServerResponse::text(
+                    400,
+                    "text/plain",
+                    "Expected an offset",
+                ));
+            };
+            Ok(ServerResponse::text(
+                200,
+                "application/json",
+                serde_json::to_vec(&PhotoPage::at(start))?,
+            ))
+        })
         .head_html(
             r#"<style>[data-fission-semantics="below-fold"]{margin-top:200vh!important}</style>"#,
         );
@@ -21,6 +37,11 @@ pub fn server() -> FissionServerApp {
                 route,
                 WasmIsland::new(ROOT, MODULE, ROOT)
                     .entry("storefront_islands::qualification::controls"),
+            )
+            .island(
+                route,
+                WasmIsland::new(PAGES, MODULE, PAGES)
+                    .entry("storefront_islands::qualification::pages"),
             )
             .island(
                 route,
@@ -73,6 +94,9 @@ impl From<CheckPage> for Widget {
                 })
                 .identifier(ROOT)
                 .into(),
+                SemanticsRegion::new(Text::new("pending"))
+                    .identifier(PAGES)
+                    .into(),
                 SemanticsRegion::new(Text::new("waiting"))
                     .identifier(BADGE)
                     .into(),

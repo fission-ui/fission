@@ -9,7 +9,11 @@ A server-rendered page doesn’t need to turn into a giant browser app. Fission 
 
 A worker adds progressive enhancement. It runs as a small Rust-to-WASM module, receives browser events or startup messages, and sends constrained DOM commands through the generated bridge. Use it when you don’t need a full Fission widget app.
 
-An island is a focused interactive area that does need Fission widgets, state, and reducers in the browser. Use one for a cart drawer, configurator, chart editor, or media control when that interaction is worth a route-local WASM artifact.
+Use an island when you want Fission to run your reducers in the browser.
+If the server already returned the form you want, attach a controller to it.
+If changing the quantity should also change which controls are on screen,
+let a widget island build that part of the page. Both can run jobs, subscribe
+to page state and use the same browser providers.
 
 ## 1. Declare workers on the route that needs them
 
@@ -330,6 +334,14 @@ controls permission prompts; if a grant arrives after cancellation the
 provider stops its tracks without delivering a capture.
 `with_startup_action` dispatches a registered action once per mount if the
 island should fetch data as soon as it hydrates.
+
+For data that depends on what's on screen, declare a `JobResource` in
+`build.with_resources(...)` instead. Suppose the first three photos arrive
+and your reducer changes the offset from 0 to 3. Use that offset as the job's
+request and its `.deps(...)` value. The next build starts the second request;
+there's no need for a timer or another click. Stop declaring the resource
+when the server says there are no more photos. The [two-page test widget](https://github.com/fission-ui/fission/blob/main/examples/storefront-islands/tests/fixture/resources.rs)
+shows both requests and how to stop on an unexpected response.
 
 With `with_async`, an island gets the same built-in providers as a Web app.
 Use `with_async(|_| {})` if you only need the defaults, or register your own

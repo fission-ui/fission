@@ -50,6 +50,13 @@ async function expectText(page, id, expected) {
 
 async function checkPage(page) {
   await expectText(page, "ready", "mounted");
+  // No click, scroll, timer or refresh between dependent JobResources.
+  await expectText(page, "photo-pages", "6");
+  const starts = await page.evaluate(() => performance.getEntriesByType("resource")
+    .map(entry => new URL(entry.name))
+    .filter(url => url.pathname === "/checks/photos")
+    .map(url => url.searchParams.get("start")));
+  assert.deepEqual(starts, ["0", "3"]);
   assert.equal(await page.evaluate(() => crossOriginIsolated), true);
   await expectText(page, "visible", "true");
   await expectText(page, "width", /^\d+/);
@@ -361,7 +368,7 @@ async function run(name) {
     try {
       await checkPage(page);
       assert.equal(bundles.length, 1, JSON.stringify(bundles));
-      console.log(name, "PASS controller/observer/history/lazy state/module reuse");
+      console.log(name, "PASS chained resources/controller/observer/history/lazy state/module reuse");
       for (const test of [checkVideo, checkFiles, checkCamera, checkNotification, checkPrint, checkUnmount, checkQueuedWrite, checkStorage]) {
         if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
         try {

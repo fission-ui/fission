@@ -104,6 +104,11 @@ drop, and reading back a SQLite write after reloading. It holds a write in
 the queue during startup, replaces the controller, then checks that only
 the new controller's write reaches the database worker.
 
+Before the first click, a [widget](tests/fixture/resources.rs) loads three
+photos and declares a second `JobResource` for the next three. The browser
+must request offsets 0 and 3 exactly once and display a count of six without
+waiting for a pointer move, refresh or timer.
+
 The test generates a small, silent WebM clip locally. It checks play, pause, seek and stop from
 Rust, native playback updates back into Rust, and playback cleanup when the
 mount is replaced. No external video or media server is involved.
