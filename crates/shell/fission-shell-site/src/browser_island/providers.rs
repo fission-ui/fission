@@ -42,6 +42,11 @@ impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
         BarcodeScannerHost,
         register_barcode_scanner_capabilities
     );
+    host_builder!(
+        with_bluetooth_host,
+        BluetoothHost,
+        register_bluetooth_capabilities
+    );
     host_builder!(with_camera_host, CameraHost, register_camera_capabilities);
     host_builder!(
         with_geolocation_host,
@@ -54,5 +59,7 @@ impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
         MicrophoneHost,
         register_microphone_capabilities
     );
+    host_builder!(with_nfc_host, NfcHost, register_nfc_capabilities);
     host_builder!(with_volume_host, VolumeHost, register_volume_capabilities);
+    host_builder!(with_wifi_host, WifiHost, register_wifi_capabilities);
 }
