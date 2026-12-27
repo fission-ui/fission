@@ -148,7 +148,7 @@ globalThis.window = {
 };
 globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__ = true;
 
-const runtimeSource = '(function(){\n' + ['island-observers.js', 'server-runtime.js']
+const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'server-runtime.js']
   .map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n') + '\n}());';
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
@@ -322,6 +322,26 @@ test('a leaf patch touches only the text run and waits behind a deferred replace
   hooks.applyDomOp(bridge, {...op, text: 'after'});
   assert.equal(run.textContent, op.text);
   assert.equal(bridge.deferredDomReplacements.root.text.get('10').text, 'after');
+});
+
+test('controller activation delegates through descendants and leaves other clicks alone', () => {
+  const root = new MockControl('shell');
+  const child = { closest: () => null };
+  root.querySelector = () => ({contains: target => target === child});
+  const messages = [];
+  const bridge = {
+    sequence: 0, mount: root, listeners: new AbortController(),
+    islandBindings: [{event: 'activate', target: 'add'}],
+    worker: { postMessage({payload}) { messages.push(payload.event); } },
+  };
+  hooks.bindControllerControls(bridge);
+  let prevented = 0;
+  const click = {button: 0, target: child, preventDefault() { prevented++; }};
+  root.emit('click', {...click, ctrlKey: true});
+  root.emit('click', {...click, target: {}});
+  root.emit('click', click);
+  assert.equal(prevented, 1);
+  assert.deepEqual(messages, [{event: 'activate', target: 'add'}]);
 });
 
 function boundBridge(root, control) {

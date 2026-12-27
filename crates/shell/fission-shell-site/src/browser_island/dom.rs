@@ -6,6 +6,24 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum BrowserIslandEvent {
+    Activate {
+        target: String,
+    },
+    Input {
+        target: String,
+        value: String,
+    },
+    Change {
+        target: String,
+        value: String,
+        checked: Option<bool>,
+    },
+    /// String fields in form order, including repeated names. File controls
+    /// keep native form submission when they contain a file.
+    Submit {
+        target: String,
+        fields: Vec<(String, String)>,
+    },
     History {
         path: String,
         query: String,
@@ -77,6 +95,19 @@ impl Action for BrowserIslandEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum BrowserIslandBinding {
+    /// Handle an unmodified primary click, including keyboard activation.
+    Activate {
+        target: String,
+    },
+    Input {
+        target: String,
+    },
+    Change {
+        target: String,
+    },
+    Submit {
+        target: String,
+    },
     History,
     Visibility,
     Resize {
@@ -116,6 +147,12 @@ pub enum BrowserIslandBinding {
 impl BrowserIslandBinding {
     pub(super) fn accepts(&self, event: &BrowserIslandEvent) -> bool {
         match (self, event) {
+            (Self::Activate { target }, BrowserIslandEvent::Activate { target: actual })
+            | (Self::Input { target }, BrowserIslandEvent::Input { target: actual, .. })
+            | (Self::Change { target }, BrowserIslandEvent::Change { target: actual, .. })
+            | (Self::Submit { target }, BrowserIslandEvent::Submit { target: actual, .. }) => {
+                target == actual
+            }
             (Self::History, BrowserIslandEvent::History { .. }) => true,
             (Self::Visibility, BrowserIslandEvent::Visibility { .. }) => true,
             (Self::Connectivity, BrowserIslandEvent::Connectivity { .. }) => true,
@@ -181,6 +218,28 @@ impl BrowserIslandBinding {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BrowserIslandDomCommand {
+    /// Assign plain text to an existing semantic leaf, never HTML.
+    SetText {
+        target: String,
+        text: String,
+    },
+    SetHidden {
+        target: String,
+        hidden: bool,
+    },
+    SetValue {
+        target: String,
+        value: String,
+    },
+    SetChecked {
+        target: String,
+        checked: bool,
+    },
+    ToggleClass {
+        target: String,
+        class: String,
+        enabled: bool,
+    },
     /// Use [`super::BrowserIslandState`] for typed publication and removal.
     SharedState {
         key: String,

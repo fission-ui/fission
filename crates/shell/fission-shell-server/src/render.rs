@@ -42,6 +42,7 @@ pub const DEFAULT_SESSION_COOKIE_NAME: &str = "fission_session";
 const SERVER_BROWSER_RUNTIME_JS: &str = concat!(
     "(function(){\n",
     include_str!("../assets/island-observers.js"),
+    include_str!("../assets/island-controller.js"),
     include_str!("../assets/server-runtime.js"),
     "\n}());"
 );

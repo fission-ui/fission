@@ -188,6 +188,42 @@ The server must validate stock, price, account access, and quantity when a real
 cart mutation is submitted. This browser value resets with the island; use an
 explicit server-backed flow if it needs to survive navigation.
 
+### Attach behaviour to the HTML you already have
+
+If a page already has a working form, you probably don't want to build a
+second copy just to update one label. Give the form and label semantic
+identifiers. The island can then own the behaviour without owning the markup:
+
+```rust
+pub fn quote_entry(input: &str) -> String {
+    run_browser_island("quote", input, || {
+        BrowserIslandApp::controller("quote", "quote-panel", QuoteState::default())
+            .with_browser_events([BrowserIslandBinding::Submit {
+                target: "quote-form".into(),
+            }])
+            .with_reducers(|registry| {
+                registry.register::<BrowserIslandEvent, _>(reduce_with!(on_quote_event));
+            })
+            .with_async(register_quote_jobs)
+    })
+}
+```
+
+In `on_quote_event`, match `BrowserIslandEvent::Submit { fields, .. }`
+and dispatch the quote job. The fields are ordered name/value pairs, so a
+repeated name isn't lost. Forms containing selected files keep their normal
+submission. Use `Activate`, `Input` or `Change` to subscribe to individual
+controls. An unmodified activation and a handled submission replace the
+native action. Leave ordinary links alone if you want the browser to follow
+them.
+
+The success reducer can dispatch `BrowserIslandDomCommand::SetText` with
+the name of the price label and its new text via `BROWSER_ISLAND_DOM`.
+`SetHidden`, `SetChecked`, `SetValue` and `ToggleClass` work the same way.
+The targets belong to this mount. No widget tree is built, so there's
+no HTML reconciliation to undo browser or provider changes. Use
+`BrowserIslandApp::new` instead when Rust widgets should render the panel.
+
 ### Keep a route inside the current page
 
 Say the shop lives at `/shop` and selecting an item takes you to

@@ -116,7 +116,11 @@
     if(!messages.length&&!bindings.length)return;
     messages.forEach(function(message){applyMessage(bridge,message);});
     bindings.forEach(function(binding){bindEvent(bridge,binding);});
-    bindFissionBrowserActions(bridge);
+    if(bridge.controller)return;
+    // Widget replacements already bind their controls. No DOM scan is
+    // needed for a timer, effect acknowledgement or retained text patch.
+    if(bridge.kind==='island'&&!messages.some(function(m){return m.type==='dom_batch';}))return;
+    if(bridge.kind!=='island')bindFissionBrowserActions(bridge);
     positionFissionFlyouts(browserActionRoot(bridge)||document);
   }
 
@@ -174,6 +178,12 @@
 
   function applyMessage(bridge,message){
     if(!message||typeof message.type!=='string')return;
+    if(message.type==='island_controller'&&bridge.kind==='island'){
+      bridge.controller=true;
+      bindControllerControls(bridge);
+      refreshIslandObservers(bridge);
+      return;
+    }
     if(message.type==='island_route'&&bridge.kind==='island'){
       bindIslandRoute(bridge,message.scope);
       return;
@@ -561,6 +571,17 @@
     var target=islandTarget(bridge,command.target);
     if(!target)throw new Error('island target is no longer mounted');
     switch(command.op){
+      case 'set_text': setElementText(target,command.text); break;
+      case 'set_hidden': target.hidden=command.hidden; break;
+      case 'set_value':
+        if(!('value' in target)||target.type==='file')throw new Error('target is not a value control');
+        if(target.value!==command.value)target.value=command.value;
+        break;
+      case 'set_checked':
+        if(!('checked' in target))throw new Error('target is not a checkable control');
+        target.checked=command.checked;
+        break;
+      case 'toggle_class': target.classList.toggle(command.class,command.enabled); break;
       case 'focus':
         if(target.tabIndex<0&&!target.hasAttribute('tabindex'))target.tabIndex=-1;
         target.focus({preventScroll:true});
@@ -1126,7 +1147,7 @@
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
       scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
-      disposeIslandObservers:disposeIslandObservers
+      disposeIslandObservers:disposeIslandObservers,bindControllerControls:bindControllerControls
     };
   }
 
@@ -1175,6 +1196,7 @@
 
   function disposeIsland(bridge){
     if(bridge.disposed)return;
+    bridge.listeners?.abort();
     disposeIslandObservers(bridge);
     clearTimeout(bridge.timer);
     if(bridge.mount)disposeProviderHosts(bridge.mount,bridge);
@@ -1375,6 +1397,7 @@ self.onmessage=function(event){
         config:config,
         exports:exports,
         module:moduleArtifact,
+        listeners:new AbortController(),
         mount:mount,
         entryExport:kind==='worker'?'fission_worker_entry':'fission_island_entry',
         eventExport:kind==='worker'?'fission_worker_event':'fission_island_event',

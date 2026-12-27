@@ -47,8 +47,7 @@ impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
         self.env.current_route = location.clone();
         if self.route_scope.is_some() && (changed || boot) {
             if boot {
-                let initial = self.build_widget();
-                self.install_registry(initial.registry);
+                self.prepare_registry();
             }
             self.runtime.dispatch(
                 ShellRouteChanged { location }.into(),

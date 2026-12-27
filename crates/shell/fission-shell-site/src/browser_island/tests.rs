@@ -1121,6 +1121,48 @@ fn scoped_island_updates_env_and_dispatches_route_changes_once() {
 }
 
 #[test]
+fn controller_dispatches_only_declared_events_without_authoring_a_widget_tree() {
+    fn update(
+        state: &mut CounterState,
+        _: BrowserIslandEvent,
+        ctx: &mut ReducerContext<CounterState>,
+    ) {
+        state.count += 1;
+        ctx.effects
+            .capability(
+                BROWSER_ISLAND_DOM,
+                BrowserIslandDomCommand::SetText {
+                    target: "total".into(),
+                    text: state.count.to_string(),
+                },
+            )
+            .dispatch();
+    }
+    let mut island = BrowserIslandApp::controller("badge", "shop", CounterState::default())
+        .with_browser_events([BrowserIslandBinding::Activate {
+            target: "add".into(),
+        }])
+        .with_reducers(|registry| registry.register::<BrowserIslandEvent, _>(reduce_with!(update)));
+    let boot = island.handle(r#"{"type":"boot"}"#).unwrap();
+    assert!(boot.contains("island_controller"));
+    assert!(!boot.contains("dom_batch"));
+    let event = |name| {
+        json!({"type":"browser_event","event":{"event":"activate","target":name}}).to_string()
+    };
+    assert_eq!(
+        island.handle(&event("other")).unwrap(),
+        empty_bridge_output()
+    );
+    let output: Value = serde_json::from_str(&island.handle(&event("add")).unwrap()).unwrap();
+    assert_eq!(output["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        output["messages"][0]["payload"],
+        json!({"op":"set_text","target":"total","text":"1"})
+    );
+    assert!(island.rendered_ir.is_none());
+}
+
+#[test]
 fn shared_state_is_typed_and_only_registered_keys_dispatch() {
     const COUNT: BrowserIslandState<u64> = BrowserIslandState::new("cart.id");
     let mut island =

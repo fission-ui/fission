@@ -54,7 +54,9 @@ where
     runtime: Runtime,
     rendered_ir: Option<CoreIR>,
     frame: frame::IslandFrame,
-    widget: W,
+    widget: Option<W>,
+    registry_ready: bool,
+    mounted: bool,
     env: Env,
     current_route_path: String,
     route_scope: Option<String>,
@@ -70,6 +72,16 @@ where
     _state: std::marker::PhantomData<fn() -> S>,
 }
 
+impl<S: GlobalState> BrowserIslandApp<S, Widget> {
+    /// Attach reducers and browser effects to existing server markup. No
+    /// widget tree, stylesheet or replacement HTML is built on this path.
+    /// Subscribe with `with_browser_events` and update named elements through
+    /// `BROWSER_ISLAND_DOM`. Unsubscribed controls keep their native behaviour.
+    pub fn controller(id: impl Into<String>, mount_id: impl Into<String>, state: S) -> Self {
+        Self::from_root(id, mount_id, state, None)
+    }
+}
+
 impl<S, W> BrowserIslandApp<S, W>
 where
     S: GlobalState,
@@ -82,6 +94,15 @@ where
     /// semantic identifier rendered by the server page, because the browser
     /// bridge replaces that region with the island's current widget output.
     pub fn new(id: impl Into<String>, mount_id: impl Into<String>, state: S, widget: W) -> Self {
+        Self::from_root(id, mount_id, state, Some(widget))
+    }
+
+    fn from_root(
+        id: impl Into<String>,
+        mount_id: impl Into<String>,
+        state: S,
+        widget: Option<W>,
+    ) -> Self {
         let runtime = Runtime::default().with_global_state(state);
         Self {
             id: id.into(),
@@ -90,6 +111,8 @@ where
             rendered_ir: None,
             frame: frame::IslandFrame::default(),
             widget,
+            registry_ready: false,
+            mounted: false,
             env: Env::default(),
             current_route_path: "/".to_string(),
             route_scope: None,
@@ -204,6 +227,9 @@ where
     fn handle(&mut self, input: &str) -> Result<String> {
         let message = parse_bridge_message(input);
         let turn = message.get("type").and_then(Value::as_str);
+        if self.widget.is_none() {
+            self.prepare_registry();
+        }
         // A native control may already have changed in the DOM, even when
         // validation leaves the Rust value unmodified.
         if turn == Some("refresh")
@@ -249,6 +275,9 @@ where
             self.runtime
                 .dispatch(event.into(), WidgetId::from_u128(0))?;
         } else if is_action_event(&message) {
+            if self.widget.is_none() {
+                return Ok(empty_bridge_output());
+            }
             // Some direct bridge users send an action as their first turn.
             // Normal browser actions always use the exact IR and reducers
             // that produced the interactive controls in the previous frame.
@@ -275,8 +304,7 @@ where
             }
         } else if turn == Some("boot") {
             if let Some(action) = self.startup_action.take() {
-                let initial = self.build_widget();
-                self.install_registry(initial.registry);
+                self.prepare_registry();
                 self.runtime.dispatch(action, WidgetId::from_u128(0))?;
             }
         }
@@ -425,7 +453,7 @@ where
         Ok(())
     }
 
-    fn render_bridge_output(&mut self, sequence: u64) -> Result<String> {
+    fn render_widget_ops(&mut self) -> Result<Vec<Value>> {
         let output = self.build_widget();
         let ir = lower_browser_island_widget(
             output.node,
@@ -461,22 +489,23 @@ where
         }
         self.install_registry(output.registry);
         self.rendered_ir = Some(ir);
+        Ok(ops)
+    }
+
+    fn render_bridge_output(&mut self, sequence: u64) -> Result<String> {
+        let ops = if self.widget.is_some() {
+            self.render_widget_ops()?
+        } else {
+            Vec::new()
+        };
         let bridge_requests = self.take_browser_capability_requests()?;
         if let Some(host) = &mut self.async_host {
             host.process(&mut self.runtime);
         }
         let mut messages = Vec::new();
-        if !self.shared_state.is_empty() {
-            messages.push(json!({ "type": "island_state", "keys": self.shared_state.keys().collect::<Vec<_>>() }));
-        }
-        if let Some(scope) = &self.route_scope {
-            messages.push(json!({ "type": "island_route", "scope": scope }));
-        }
-        if !self.preserved_hosts.is_empty() {
-            messages.push(json!({ "type": "island_hosts", "targets": self.preserved_hosts }));
-        }
-        if !self.browser_bindings.is_empty() {
-            messages.push(json!({ "type": "island_events", "bindings": self.browser_bindings }));
+        if !self.mounted {
+            self.mount_messages(&mut messages);
+            self.mounted = true;
         }
         if !ops.is_empty() {
             messages.push(json!({
@@ -498,11 +527,25 @@ where
                 .map(|deadline| deadline.saturating_sub(now));
             messages.push(json!({ "type": "island_timer", "delay_ms": delay }));
         }
-        Ok(json!({
-            "messages": messages,
-            "bindings": []
-        })
-        .to_string())
+        Ok(json!({ "messages": messages, "bindings": [] }).to_string())
+    }
+
+    fn mount_messages(&self, messages: &mut Vec<Value>) {
+        if !self.shared_state.is_empty() {
+            messages.push(json!({ "type": "island_state", "keys": self.shared_state.keys().collect::<Vec<_>>() }));
+        }
+        if let Some(scope) = &self.route_scope {
+            messages.push(json!({ "type": "island_route", "scope": scope }));
+        }
+        if !self.preserved_hosts.is_empty() {
+            messages.push(json!({ "type": "island_hosts", "targets": self.preserved_hosts }));
+        }
+        if !self.browser_bindings.is_empty() {
+            messages.push(json!({ "type": "island_events", "bindings": self.browser_bindings }));
+        }
+        if self.widget.is_none() {
+            messages.push(json!({"type":"island_controller"}));
+        }
     }
 
     fn build_widget(&self) -> BrowserIslandBuildOutput<S> {
@@ -516,7 +559,11 @@ where
         }
         let view = View::new(state, &self.runtime.runtime_state, &env, None);
         let mut ctx = BuildCtx::<S>::new();
-        let node = fission_core::build::enter(&mut ctx, &view, || self.widget.clone().into());
+        let widget = self
+            .widget
+            .as_ref()
+            .expect("only widget islands render a tree");
+        let node = fission_core::build::enter(&mut ctx, &view, || widget.clone().into());
         let motion_declarations = ctx.take_motion_declarations();
         let video_registrations = ctx.take_video_registrations();
         let web_registrations = ctx.take_web_registrations();
@@ -538,7 +585,24 @@ where
         }
     }
 
+    fn prepare_registry(&mut self) {
+        if self.registry_ready {
+            return;
+        }
+        let registry = if self.widget.is_some() {
+            self.build_widget().registry
+        } else {
+            let mut registry = fission_core::ActionRegistry::new();
+            if let Some(register) = &self.register_reducers {
+                register(&mut registry);
+            }
+            registry
+        };
+        self.install_registry(registry);
+    }
+
     fn install_registry(&mut self, registry: fission_core::registry::ActionRegistry<S>) {
+        self.registry_ready = true;
         self.runtime.clear_reducers();
         self.runtime.absorb_registry(registry);
     }
