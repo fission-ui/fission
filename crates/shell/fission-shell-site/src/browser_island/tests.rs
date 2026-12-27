@@ -8,6 +8,33 @@ use fission_core::{
 use fission_ir::{semantics::TextInputType, Role};
 
 #[test]
+fn drop_subscriptions_require_a_stream_host_and_reject_json_handles() {
+    let binding = BrowserIslandBinding::FilesDropped {
+        target: "upload".into(),
+    };
+    let mut app = BrowserIslandApp::controller("uploader", "drop-region", ())
+        .with_browser_events([binding.clone()]);
+    assert!(app
+        .handle(r#"{"type":"boot"}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("with_async"));
+    let event = BrowserIslandEvent::FilesDropped {
+        target: "upload".into(),
+        files: vec![fission_core::PickedFile::default()],
+    };
+    assert!(!binding.accepts(&event));
+    let mut app = app.with_async(|_| {});
+    app.handle(r#"{"type":"boot"}"#).unwrap();
+    assert_eq!(
+        app.handle(&json!({"type":"browser_event","event":event}).to_string())
+            .unwrap(),
+        empty_bridge_output()
+    );
+    assert!(!app.receive_drop(&json!({"target":"unknown"})).unwrap());
+}
+
+#[test]
 fn duplicate_identities_report_a_bridge_error_without_a_dom_replacement() {
     let output = run_browser_island("duplicate-identity-test", r#"{"type":"boot"}"#, || {
         let duplicate = WidgetId::explicit("island.duplicate");

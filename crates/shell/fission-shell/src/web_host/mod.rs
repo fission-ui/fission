@@ -9,6 +9,8 @@ mod web_capabilities;
 mod web_file_download;
 #[cfg(target_arch = "wasm32")]
 mod web_file_picker;
+#[cfg(target_arch = "wasm32")]
+pub use web_file_picker::take_dropped_files;
 #[cfg(all(target_arch = "wasm32", feature = "web-filesystem"))]
 mod web_file_system;
 #[cfg(target_arch = "wasm32")]

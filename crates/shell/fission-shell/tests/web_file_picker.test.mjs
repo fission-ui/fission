@@ -5,6 +5,9 @@ import {
   fissionAbortPickedFileWriter,
   fissionClosePickedFileWriter,
   fissionPickOpenFiles,
+  fissionTakeDroppedFiles,
+  fissionOpenPickedFileReader,
+  fissionReadPickedFileChunk,
   fissionOpenPickedFileWriter,
   fissionPickSaveFile,
   fissionReleasePickedFile,
@@ -12,6 +15,33 @@ import {
   fissionWritableFilePermission,
   fissionWritePickedFileChunk,
 } from "../src/web_host/web_file_picker.js";
+
+test("native drops grant one mount a single set of lazy picker streams", async () => {
+  const { document, CSS } = globalThis;
+  const key = Symbol.for("fission.island.dropped-files");
+  const file = new Blob(["hello"], { type: "text/plain" });
+  file.name = "note.txt";
+  const root = { [key]: [file] };
+  try {
+    globalThis.CSS = { escape: s => s };
+    globalThis.document = { querySelector: s => s === '[data-fission-semantics="upload"]' ? root : null };
+    assert.deepEqual(fissionTakeDroppedFiles("other"), []);
+    const [info] = fissionTakeDroppedFiles("upload");
+    assert.deepEqual(fissionTakeDroppedFiles("upload"), []);
+    assert.equal(info.name, "note.txt");
+    assert.equal(info.byteLen, 5);
+    assert.equal(info.contentType, "text/plain");
+    const reader = fissionOpenPickedFileReader(info.fileId, 3);
+    const next = async () => new TextDecoder().decode((await fissionReadPickedFileChunk(reader)).value);
+    assert.equal(await next(), "hel");
+    assert.equal(await next(), "lo");
+    assert.equal((await fissionReadPickedFileChunk(reader)).done, true);
+    assert.throws(() => fissionOpenPickedFileReader(info.fileId, 3), { name: "invalid_handle" });
+  } finally {
+    if (document === undefined) delete globalThis.document; else globalThis.document = document;
+    if (CSS === undefined) delete globalThis.CSS; else globalThis.CSS = CSS;
+  }
+});
 
 test("a browser without a save picker does not claim to return a writable file", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker");

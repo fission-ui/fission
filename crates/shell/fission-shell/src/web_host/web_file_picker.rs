@@ -26,6 +26,8 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 #[wasm_bindgen(module = "/src/web_host/web_file_picker.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
+    fn fissionTakeDroppedFiles(mount_id: &str) -> Result<Array, JsValue>;
+    #[wasm_bindgen(catch)]
     fn fissionPickOpenFiles(
         allow_multiple: bool,
         accept: &str,
@@ -339,25 +341,55 @@ async fn finish_open_picker(
     };
     Ok(parsed
         .into_iter()
-        .map(|(value, file_id, persistent_reference)| {
-            let byte_len = f64_prop(&value, "byteLen")
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .map(|value| value as u64);
-            PickedFileWithReference {
-                file: PickedFile {
-                    name: string_prop(&value, "name").unwrap_or_else(|| "selected-file".into()),
-                    content_type: string_prop(&value, "contentType")
-                        .filter(|value| !value.is_empty()),
-                    byte_len,
-                    stream: ctx.register_data_stream(Box::pin(BrowserPickedFileStream::new(
-                        file_id,
-                        request.preferred_chunk_bytes,
-                    ))),
-                },
+        .map(
+            |(value, file_id, persistent_reference)| PickedFileWithReference {
+                file: picked_file(ctx, &value, file_id, request.preferred_chunk_bytes),
                 persistent_reference,
-            }
-        })
+            },
+        )
         .collect())
+}
+
+/// Import the files of the current native drop into this host's stream registry.
+/// A second call, or a call outside the drop event, receives no files.
+pub fn take_dropped_files(
+    registry: &AsyncRegistry,
+    mount_id: &str,
+) -> Result<Vec<PickedFile>, String> {
+    let files = fissionTakeDroppedFiles(mount_id).map_err(super::js_error_to_string)?;
+    let ids = files
+        .iter()
+        .map(|value| picked_file_id(&value))
+        .collect::<Option<Vec<_>>>();
+    let Some(ids) = ids else {
+        for id in files.iter().filter_map(|value| picked_file_id(&value)) {
+            fissionReleasePickedFile(id);
+        }
+        return Err("invalid browser file drop handle".into());
+    };
+    let ctx = registry.browser_stream_context();
+    Ok(files
+        .iter()
+        .zip(ids)
+        .map(|(value, id)| picked_file(&ctx, &value, id, None))
+        .collect())
+}
+
+fn picked_file(
+    ctx: &CapabilityCtx,
+    value: &JsValue,
+    file_id: u32,
+    chunk_bytes: Option<u32>,
+) -> PickedFile {
+    PickedFile {
+        name: string_prop(value, "name").unwrap_or_else(|| "selected-file".into()),
+        content_type: string_prop(value, "contentType").filter(|value| !value.is_empty()),
+        byte_len: f64_prop(value, "byteLen")
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| value as u64),
+        stream: ctx
+            .register_data_stream(Box::pin(BrowserPickedFileStream::new(file_id, chunk_bytes))),
+    }
 }
 
 fn picked_file_id(value: &JsValue) -> Option<u32> {

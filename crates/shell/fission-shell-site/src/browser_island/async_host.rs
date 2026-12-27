@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{mpsc, Arc};
 
 pub(super) trait IslandEffects {
+    fn dropped_files(&self, mount_id: &str) -> Result<Vec<fission_core::PickedFile>, String>;
     fn process(&mut self, runtime: &mut Runtime);
     fn complete(&mut self, runtime: &mut Runtime) -> bool;
 }
@@ -38,6 +39,16 @@ impl IslandAsyncHost {
 }
 
 impl IslandEffects for IslandAsyncHost {
+    fn dropped_files(&self, mount_id: &str) -> Result<Vec<fission_core::PickedFile>, String> {
+        #[cfg(target_arch = "wasm32")]
+        return fission_shell::web_host::take_dropped_files(&self.registry, mount_id);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = mount_id;
+            Ok(Vec::new())
+        }
+    }
+
     fn process(&mut self, runtime: &mut Runtime) {
         process_pending_effects(
             runtime,

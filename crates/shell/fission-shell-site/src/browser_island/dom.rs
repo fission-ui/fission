@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum BrowserIslandEvent {
+    /// Native files granted to this island. Consume or release each stream
+    /// in a job, just as for files selected through PICK_OPEN_FILES.
+    FilesDropped {
+        target: String,
+        files: Vec<fission_core::PickedFile>,
+    },
     Activate {
         target: String,
     },
@@ -95,6 +101,10 @@ impl Action for BrowserIslandEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum BrowserIslandBinding {
+    /// Receive dropped files in a module island configured with `with_async`.
+    FilesDropped {
+        target: String,
+    },
     /// Handle an unmodified primary click, including keyboard activation.
     Activate {
         target: String,

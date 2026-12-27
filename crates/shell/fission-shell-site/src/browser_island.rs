@@ -231,6 +231,17 @@ where
     fn handle(&mut self, input: &str) -> Result<String> {
         let message = parse_bridge_message(input);
         let turn = message.get("type").and_then(Value::as_str);
+        if turn == Some("boot")
+            && self.async_host.is_none()
+            && self
+                .browser_bindings
+                .iter()
+                .any(|b| matches!(b, BrowserIslandBinding::FilesDropped { .. }))
+        {
+            return Err(anyhow!(
+                "FilesDropped requires a .mjs island with with_async"
+            ));
+        }
         if self.widget.is_none() {
             self.prepare_registry();
         }
@@ -258,7 +269,11 @@ where
         if matches!(turn, Some("boot" | "route")) {
             self.sync_location(&message, turn == Some("boot"))?;
         }
-        if turn == Some("video_state") {
+        if turn == Some("file_drop") {
+            if !self.receive_drop(&message)? && !timer_changed {
+                return Ok(empty_bridge_output());
+            }
+        } else if turn == Some("video_state") {
             if !self.videos.receive(&mut self.runtime, &message)? && !timer_changed {
                 return Ok(empty_bridge_output());
             }
@@ -319,6 +334,31 @@ where
             }
         }
         self.render_bridge_output(message.get("sequence").and_then(Value::as_u64).unwrap_or(1))
+    }
+
+    fn receive_drop(&mut self, message: &Value) -> Result<bool> {
+        // Never accept stream handles from a JSON browser_event. Import
+        // them from the native drop on our own mount, exactly once.
+        let target = message["target"].as_str().unwrap_or_default();
+        if !self.browser_bindings.iter().any(|binding| {
+            matches!(binding, BrowserIslandBinding::FilesDropped { target: name } if name == target)
+        }) {
+            return Ok(false);
+        }
+        let host = self.async_host.as_ref().context("missing file drop host")?;
+        let files = host
+            .dropped_files(&self.mount_id)
+            .map_err(anyhow::Error::msg)?;
+        if files.is_empty() {
+            return Ok(false);
+        }
+        let event = BrowserIslandEvent::FilesDropped {
+            target: target.into(),
+            files,
+        };
+        self.runtime
+            .dispatch(event.into(), WidgetId::from_u128(0))?;
+        Ok(true)
     }
 
     fn dispatch_browser_action(&mut self, message: &Value) -> Result<()> {

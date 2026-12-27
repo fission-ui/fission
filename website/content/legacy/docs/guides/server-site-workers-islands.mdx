@@ -313,6 +313,13 @@ semantic name inside the island for each target. Scroll updates are limited
 to one per animation frame. `Connectivity` reports the initial browser hint
 and subsequent changes; still handle a request failing while online.
 
+Use `BrowserIslandBinding::FilesDropped { target }` on a named drop zone in
+a module island with `with_async`. Its `BrowserIslandEvent::FilesDropped`
+carries the same `PickedFile` values as the picker. Pass the stream handles to
+a job to read them in chunks, and release any streams you don't use. Only the
+drop zone handles file drags. Keep a file picker alongside it for keyboard
+and touch users.
+
 Give a `Video` a stable widget ID and use `ctx.video_controls(id)` for play,
 pause, stop, seek, playback rate, volume and mute. The island keeps the native
 player, so using its own controls also updates `view.video_state(id)`. Register a

@@ -72,6 +72,27 @@ function registerPickedFile(file) {
   return id;
 }
 
+// A drop is available only on its own mount, during synchronous dispatch.
+// Register the File objects, not their contents, in this Wasm module's picker.
+export function fissionTakeDroppedFiles(mountId) {
+  const mount = document.querySelector('[data-fission-semantics="' + CSS.escape(mountId) + '"]');
+  const key = Symbol.for("fission.island.dropped-files");
+  if (!mount?.[key]) return [];
+  const files = mount[key];
+  delete mount[key];
+  const selected = [];
+  try {
+    for (const file of files) {
+      selected.push({ name: file.name, contentType: file.type || null,
+        byteLen: file.size, fileId: registerPickedFile(file) });
+    }
+    return selected;
+  } catch (error) {
+    for (const file of selected) fissionReleasePickedFile(file.fileId);
+    throw error;
+  }
+}
+
 function persistentReferenceToken() {
   if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== "function") {
     throw Object.assign(new Error("secure random tokens are unavailable in this browser"), { name: "unsupported" });

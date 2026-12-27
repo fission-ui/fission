@@ -200,6 +200,10 @@ impl AsyncRegistry {
         self.data_streams.release(id)
     }
 
+    pub(crate) fn browser_stream_context(&self) -> CapabilityCtx {
+        CapabilityCtx::new_runtime(0, self.data_streams.clone())
+    }
+
     pub fn has_operation_capability<C: OperationCapability>(
         &self,
         capability: CapabilityType<C>,

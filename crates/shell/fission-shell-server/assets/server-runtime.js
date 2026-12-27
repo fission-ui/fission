@@ -686,6 +686,24 @@
         return target&&target.contains(event.target);
       });
     }
+    if(bridge.module&&bindings.some(function(b){return b.event==='files_dropped';})){
+      var receiveFiles=function(event){
+        if(event.defaultPrevented||!Array.from(event.dataTransfer?.types||[]).includes('Files'))return;
+        var binding=matching('files_dropped',event);
+        if(!binding)return;
+        event.preventDefault();
+        if(event.type==='dragover'){event.dataTransfer.dropEffect='copy';return;}
+        var key=Symbol.for('fission.island.dropped-files');
+        root[key]=event.dataTransfer.files;
+        try{
+          dispatchBridgeEvent(bridge,{type:'file_drop',target:binding.target,sequence:++bridge.sequence});
+        }finally{
+          delete root[key];
+        }
+      };
+      root.addEventListener('dragover',receiveFiles,{signal:bridge.listeners.signal});
+      root.addEventListener('drop',receiveFiles,{signal:bridge.listeners.signal});
+    }
     root.addEventListener('keydown',function(event){
       if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
       if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
