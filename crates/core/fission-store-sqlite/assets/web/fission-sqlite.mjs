@@ -318,6 +318,26 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
   return { applicationId, databaseName, request, close };
 }
 
+// A restricted storage policy can expose the OPFS methods but reject every
+// call. The nested SQLite proxy would otherwise wait for its startup timeout
+// and retry the same policy error for every worker. Check only on first use,
+// before acquiring a cross-tab lock or forwarding work to another owner.
+async function checkDatabaseAccess() {
+  try {
+    if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
+      throw new Error("Web SQLite requires cross-origin isolation (COOP: same-origin and COEP: require-corp).");
+    }
+    if (!navigator.storage?.getDirectory || !navigator.locks || !Atomics.waitAsync) {
+      throw new Error("Web SQLite requires OPFS, Web Locks and Atomics.waitAsync.");
+    }
+    await navigator.storage.getDirectory();
+  } catch (reason) {
+    const error = new Error(`Web SQLite unavailable: ${reason?.message || reason}`);
+    error.code = "unavailable";
+    throw error;
+  }
+}
+
 async function databaseDigest(name) {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
@@ -351,6 +371,7 @@ function createBridge(applicationId) {
     const key = name === undefined ? null : name;
     let database = databases.get(key);
     if (!database) {
+      await checkDatabaseAccess();
       const id = name === undefined ? null : await databaseDigest(name);
       if (closed) throw new Error("SQLite bridge closed");
       database = databases.get(key);

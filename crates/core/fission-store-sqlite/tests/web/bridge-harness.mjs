@@ -331,7 +331,8 @@ export function createHarness(options = {}) {
   async function page(name) {
     const context = vm.createContext({
       console, URL, TextEncoder, crypto: webcrypto, AbortController, setTimeout,
-      navigator: { locks: {
+      crossOriginIsolated: options.isolated ?? true,
+      navigator: { storage: options.storage ?? opfs.storage, locks: {
         request(lock, ...arguments_) {
           if (options.denyLifetimeLock && lock.includes(":client:")) {
             return Promise.reject(new Error("client lock denied"));

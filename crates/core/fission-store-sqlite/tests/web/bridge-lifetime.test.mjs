@@ -7,6 +7,19 @@ async function warm(page) {
   await deadline(page.request("sql_tx_rollback", transaction));
 }
 
+test("inaccessible OPFS and missing isolation fail before worker startup", async (t) => {
+  for (const [options, message] of [
+    [{ isolated: false }, /cross-origin isolation/],
+    [{ storage: { async getDirectory() { throw new Error("storage denied"); } } }, /storage denied/],
+  ]) {
+    const harness = createHarness(options);
+    t.after(() => harness.close());
+    const page = await harness.page("restricted");
+    await deadline(assert.rejects(page.request("sql_tx_begin"), { code: "unavailable", message }));
+    assert.equal(harness.workers.length, 0);
+  }
+});
+
 test("borrower close rolls back its transaction without killing the owner's worker", async (t) => {
   const harness = createHarness();
   t.after(() => harness.close());
