@@ -38,7 +38,7 @@ impl HtmlRenderer<'_> {
             "fission-site-svg-path"
         };
         let path_class = self.class_name(base, style);
-        let (svg_class, view_box) = match view_box {
+        let (mut svg_class, view_box) = match view_box {
             Some([width, height]) => (
                 self.class_name(
                     "fission-site-vector-path",
@@ -57,6 +57,7 @@ impl HtmlRenderer<'_> {
             ),
             None => ("fission-site-svg".to_string(), "0 0 24 24".to_string()),
         };
+        svg_class.push_str(&self.site_class(node.id));
         format!(
             "<svg class=\"{}\" viewBox=\"{}\" aria-hidden=\"true\" data-fission-node=\"{}\"><path class=\"{}\" d=\"{}\"></path></svg>",
             escape_attr(&svg_class),

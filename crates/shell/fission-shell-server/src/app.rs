@@ -283,6 +283,8 @@ pub struct FissionServerApp {
     pub(crate) form_actions: BTreeMap<(String, ActionId), ServerFormActionBinding>,
     pub(crate) cache_invalidation_endpoints: Vec<CacheInvalidationEndpoint>,
     pub(crate) static_mounts: Vec<StaticMount>,
+    #[cfg(feature = "store-sqlite-web")]
+    pub(crate) browser_sqlite_app_id: Option<String>,
     #[cfg(feature = "store")]
     pub(crate) store: Option<Arc<dyn fission_store::StoreProvider + Send + Sync>>,
     #[cfg(feature = "store-sql")]
@@ -328,6 +330,8 @@ impl FissionServerApp {
             form_actions: BTreeMap::new(),
             cache_invalidation_endpoints: Vec::new(),
             static_mounts: Vec::new(),
+            #[cfg(feature = "store-sqlite-web")]
+            browser_sqlite_app_id: None,
             #[cfg(all(feature = "store", not(feature = "store-sqlite-native")))]
             store: None,
             #[cfg(all(feature = "store-sql", not(feature = "store-sqlite-native")))]
@@ -524,6 +528,23 @@ impl FissionServerApp {
     /// Adds trusted markup near the end of `<body>` on every rendered route.
     pub fn body_end_html(self, html: impl Into<String>) -> Self {
         self.page_element(SitePageElement::body_end(html))
+    }
+
+    /// Serves Fission's browser SQLite worker and installs it before module
+    /// islands hydrate. Use a stable application ID; changing it changes the
+    /// browser storage namespace. Configure cross-origin isolation on the host
+    /// for routes using SQLite.
+    #[cfg(feature = "store-sqlite-web")]
+    pub fn with_browser_sqlite(mut self, application_id: impl Into<String>) -> Self {
+        self.browser_sqlite_app_id = Some(application_id.into());
+        self
+    }
+
+    pub(crate) fn browser_sqlite_app_id(&self) -> Option<&str> {
+        #[cfg(feature = "store-sqlite-web")]
+        return self.browser_sqlite_app_id.as_deref();
+        #[cfg(not(feature = "store-sqlite-web"))]
+        None
     }
 
     /// Appends a retained Fission footer to every server-rendered route.

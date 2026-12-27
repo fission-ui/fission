@@ -200,7 +200,8 @@ impl Default for ServerBrowserArtifactConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Build and preload configuration for WebAssembly islands.
 pub struct ServerIslandConfig {
-    /// Whether every island is compiled as its own browser artifact.
+    /// Permit multiple artifact URLs. When false, all islands must share
+    /// one URL; matching URLs always share a single compilation.
     pub separate_artifacts: bool,
     /// When island artifacts are preloaded.
     pub preload: ServerIslandPreload,

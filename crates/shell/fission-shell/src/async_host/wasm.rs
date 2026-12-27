@@ -12,6 +12,28 @@ use std::sync::{mpsc, Arc, Mutex};
 
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
+/// A browser can deliver an action well after the originating capability
+/// completed (e.g. tapping a notification). Keep the destination weak and
+/// wake the same runtime that issued the operation.
+pub(crate) struct BrowserActionSink {
+    pending: std::sync::Weak<Mutex<Vec<ActionEnvelope>>>,
+    wake: WakeFn,
+}
+
+impl BrowserActionSink {
+    pub(crate) fn send(self, action: impl Into<ActionEnvelope>) {
+        let Some(pending) = self.pending.upgrade() else {
+            return;
+        };
+        if let Ok(mut actions) = pending.lock() {
+            actions.push(action.into());
+        } else {
+            return;
+        }
+        (self.wake)();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum AsyncMessage {
     JobOk {
@@ -160,22 +182,56 @@ type JobHandler = dyn Fn(JobLaunch) + Send + Sync;
 type ServiceSpawner = dyn Fn(ServiceLaunch) -> RunningServiceHandle + Send + Sync;
 type CapabilitySpawner = dyn Fn(CapabilityLaunch) + Send + Sync;
 
+// A host (including an individual island inside a shared Wasm module) owns
+// these futures. Cooperative job cancellation alone does not wake a pending
+// capability or a service waiting indefinitely for its next command.
+async fn while_mounted<F: Future>(lifetime: &JobCancellationToken, task: F) -> Option<F::Output> {
+    let shutdown = lifetime.cancelled();
+    futures_util::pin_mut!(shutdown, task);
+    match futures_util::future::select(shutdown, task).await {
+        futures_util::future::Either::Left(_) => None,
+        futures_util::future::Either::Right((result, _)) => Some(result),
+    }
+}
+
+fn spawn_mounted(lifetime: JobCancellationToken, task: impl Future<Output = ()> + 'static) {
+    wasm_bindgen_futures::spawn_local(async move {
+        while_mounted(&lifetime, task).await;
+    });
+}
+
 pub struct AsyncRegistry {
+    browser_actions: Arc<Mutex<Vec<ActionEnvelope>>>,
     jobs: HashMap<String, Arc<JobHandler>>,
     services: HashMap<String, Arc<ServiceSpawner>>,
     operations: HashMap<String, Arc<CapabilitySpawner>>,
     data_streams: DataStreamRegistry,
     job_cancellations: Mutex<HashMap<u64, JobCancellationToken>>,
+    lifetime: JobCancellationToken,
+    cleanup: Vec<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl Drop for AsyncRegistry {
+    fn drop(&mut self) {
+        self.cancel_all_jobs();
+        self.lifetime.cancel();
+        for cleanup in self.cleanup.drain(..).rev() {
+            cleanup();
+        }
+    }
 }
 
 impl Default for AsyncRegistry {
     fn default() -> Self {
         let mut registry = Self {
+            browser_actions: Arc::default(),
             jobs: HashMap::new(),
             services: HashMap::new(),
             operations: HashMap::new(),
             data_streams: DataStreamRegistry::new(),
             job_cancellations: Mutex::new(HashMap::new()),
+            lifetime: JobCancellationToken::new(),
+            cleanup: Vec::new(),
         };
         registry.register_operation_capability(
             DOWNLOAD_FILE,
@@ -198,6 +254,16 @@ impl AsyncRegistry {
     /// Releases a runtime-owned stream that a host will not consume.
     pub fn release_data_stream(&self, id: fission_core::DataStreamId) -> bool {
         self.data_streams.release(id)
+    }
+
+    pub(crate) fn browser_stream_context(&self) -> CapabilityCtx {
+        CapabilityCtx::new_runtime(0, self.data_streams.clone())
+    }
+
+    /// Release resources owned by this browser host, not other hosts in the
+    /// same module. Called synchronously on disposal, in reverse order.
+    pub fn on_shutdown(&mut self, cleanup: impl FnOnce() + Send + Sync + 'static) {
+        self.cleanup.push(Box::new(cleanup));
     }
 
     pub fn has_operation_capability<C: OperationCapability>(
@@ -262,7 +328,52 @@ impl AsyncRegistry {
         F: Fn(C::Request, Prepared, CapabilityCtx) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
+        self.register_with_launch(capability, move |request, _| preflight(request), handler);
+    }
+
+    pub(super) fn take_browser_actions(&self) -> Vec<ActionEnvelope> {
+        self.browser_actions
+            .lock()
+            .map(|mut pending| std::mem::take(&mut *pending))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn register_with_response<C, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        handler: F,
+    ) where
+        C: OperationCapability,
+        F: Fn(C::Request, BrowserActionSink) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
+        let pending = Arc::downgrade(&self.browser_actions);
+        self.register_with_launch(
+            capability,
+            move |_, launch| {
+                Ok(BrowserActionSink {
+                    pending: pending.clone(),
+                    wake: launch.wake.clone(),
+                })
+            },
+            move |request, sink, _| handler(request, sink),
+        );
+    }
+
+    fn register_with_launch<C, P, Prepared, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        preflight: P,
+        handler: F,
+    ) where
+        C: OperationCapability,
+        P: Fn(&C::Request, &CapabilityLaunch) -> Result<Prepared, C::Err> + Send + Sync + 'static,
+        Prepared: 'static,
+        F: Fn(C::Request, Prepared, CapabilityCtx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
         let preflight = Arc::new(preflight);
+        let lifetime = self.lifetime.clone();
         let handler = Arc::new(handler);
         let data_streams = self.data_streams.clone();
         self.operations.insert(
@@ -280,7 +391,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                let prepared = match preflight(&request) {
+                let prepared = match preflight(&request, &launch) {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         let (payload, message) = serde_json::to_vec(&error)
@@ -294,7 +405,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                wasm_bindgen_futures::spawn_local(async move {
+                spawn_mounted(lifetime.clone(), async move {
                     match handler(
                         request,
                         prepared,
@@ -340,6 +451,7 @@ impl AsyncRegistry {
     {
         let handler = Arc::new(handler);
         let data_streams = self.data_streams.clone();
+        let lifetime = self.lifetime.clone();
         self.jobs.insert(
             job.name.to_string(),
             Arc::new(move |launch: JobLaunch| {
@@ -353,7 +465,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                wasm_bindgen_futures::spawn_local(async move {
+                spawn_mounted(lifetime.clone(), async move {
                     match handler(
                         request,
                         JobCtx::new_runtime_with_cancellation(
@@ -399,10 +511,12 @@ impl AsyncRegistry {
         Fut: Future<Output = Result<Box<dyn ServiceRunner<S>>, S::StartErr>> + 'static,
     {
         let starter = Arc::new(starter);
+        let lifetime = self.lifetime.clone();
         let data_streams = self.data_streams.clone();
         self.services.insert(
             service.name.to_string(),
             Arc::new(move |launch: ServiceLaunch| {
+                let lifetime = lifetime.clone();
                 let (control_tx, mut control_rx) = async_mpsc::unbounded();
                 let starter = starter.clone();
                 let data_streams = data_streams.clone();
@@ -462,7 +576,10 @@ impl AsyncRegistry {
                         emit,
                     );
 
-                    let mut runner = match starter(config, ctx.clone()).await {
+                    let Some(started) = while_mounted(&lifetime, starter(config, ctx.clone())).await else {
+                        return;
+                    };
+                    let mut runner = match started {
                         Ok(runner) => {
                             let _ = tx.send(AsyncMessage::ServiceStarted {
                                 service_name: service_name.clone(),
@@ -496,7 +613,7 @@ impl AsyncRegistry {
                         }
                     };
 
-                    while let Some(message) = control_rx.next().await {
+                    while let Some(Some(message)) = while_mounted(&lifetime, control_rx.next()).await {
                         match message {
                             ServiceControlMessage::Command {
                                 req_id,
@@ -522,7 +639,10 @@ impl AsyncRegistry {
                                     }
                                 };
 
-                                match runner.on_command(command, ctx.clone()).await {
+                                let Some(result) = while_mounted(&lifetime, runner.on_command(command, ctx.clone())).await else {
+                                    break;
+                                };
+                                match result {
                                     Ok(result) => {
                                         let message = match serde_json::to_vec(&result) {
                                             Ok(payload) => AsyncMessage::ServiceCommandOk {
@@ -576,21 +696,14 @@ impl AsyncRegistry {
                                 }
                                 wake();
                             }
-                            ServiceControlMessage::Stop => {
-                                runner.on_stop(ctx.clone()).await;
-                                let _ = tx.send(AsyncMessage::ServiceStopped {
-                                    service_name: service_name.clone(),
-                                    slot_key: slot_key.clone(),
-                                    instance_id,
-                                    resource: resource.clone(),
-                                });
-                                wake();
-                                return;
-                            }
+                            ServiceControlMessage::Stop => break,
                         }
                     }
 
                     runner.on_stop(ctx).await;
+                    if lifetime.is_cancelled() {
+                        return;
+                    }
                     let _ = tx.send(AsyncMessage::ServiceStopped {
                         service_name,
                         slot_key,
@@ -652,7 +765,7 @@ impl AsyncRegistry {
         };
         let data_streams = self.data_streams.clone();
         let name = job_name.to_string();
-        wasm_bindgen_futures::spawn_local(async move {
+        spawn_mounted(self.lifetime.clone(), async move {
             match inline
                 .run(
                     launch.payload,
@@ -714,6 +827,19 @@ impl AsyncRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&req_id)
             .is_some_and(|cancellation| cancellation.is_cancelled())
+    }
+
+    /// Signals cancellation to all jobs owned by this host.
+    pub fn cancel_all_jobs(&self) {
+        let jobs = std::mem::take(
+            &mut *self
+                .job_cancellations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for token in jobs.into_values() {
+            token.cancel();
+        }
     }
 
     pub fn spawn_capability(
@@ -954,6 +1080,90 @@ mod tests {
             next_message(&message_rx, &mut wake_rx).await,
             AsyncMessage::ServiceStopped { instance_id: 7, .. }
         ));
+    }
+
+    #[wasm_bindgen_test]
+    async fn disposing_one_host_drops_only_its_pending_operations() {
+        struct Guard(
+            u8,
+            futures_channel::mpsc::UnboundedSender<(u8, &'static str)>,
+        );
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.1.unbounded_send((self.0, "dropped")).unwrap();
+            }
+        }
+        let (events, mut rx) = futures_channel::mpsc::unbounded();
+        let host = |id| {
+            let mut registry = AsyncRegistry::new();
+            let cleanup = events.clone();
+            registry.on_shutdown(move || cleanup.unbounded_send((id, "cleanup")).unwrap());
+            let tx = events.clone();
+            registry.register_operation_capability(SYNC_PREFLIGHT_CAPABILITY, move |(), _| {
+                let guard = Guard(id, tx.clone());
+                async move {
+                    guard.1.unbounded_send((id, "started")).unwrap();
+                    std::future::pending::<()>().await;
+                    drop(guard);
+                    Ok(())
+                }
+            });
+            let (tx, _) = mpsc::channel();
+            assert!(registry.spawn_capability(
+                SYNC_PREFLIGHT_CAPABILITY.name,
+                1,
+                b"null".to_vec(),
+                None,
+                None,
+                None,
+                &tx,
+                Arc::new(|| panic!("late wake"))
+            ));
+            registry
+        };
+        let first = host(1);
+        assert_eq!(rx.next().await, Some((1, "started")));
+        let second = host(2);
+        assert_eq!(rx.next().await, Some((2, "started")));
+        drop(first);
+        assert_eq!(rx.next().await, Some((1, "cleanup")));
+        assert_eq!(rx.next().await, Some((1, "dropped")));
+        drop(second);
+        assert_eq!(rx.next().await, Some((2, "cleanup")));
+        assert_eq!(rx.next().await, Some((2, "dropped")));
+    }
+
+    #[wasm_bindgen_test]
+    async fn browser_window_command_reports_typed_unsupported_without_a_window_shell() {
+        use fission_core::{WindowCommand, WindowControlError, WINDOW_CONTROL};
+        let mut registry = AsyncRegistry::new();
+        crate::web_host::register_browser_capabilities(&mut registry, false);
+        let (tx, rx) = mpsc::channel();
+        let (wake_tx, mut wake_rx) = futures_channel::mpsc::unbounded();
+        assert!(registry.spawn_capability(
+            WINDOW_CONTROL.name,
+            7,
+            serde_json::to_vec(&WindowCommand::Minimize).unwrap(),
+            None,
+            None,
+            None,
+            &tx,
+            Arc::new(move || {
+                let _ = wake_tx.unbounded_send(());
+            }),
+        ));
+        let AsyncMessage::CapabilityErr {
+            req_id: 7,
+            payload: Some(payload),
+            ..
+        } = next_message(&rx, &mut wake_rx).await
+        else {
+            panic!("expected a typed window-control error");
+        };
+        assert_eq!(
+            serde_json::from_slice::<WindowControlError>(&payload).unwrap(),
+            WindowControlError::Unsupported
+        );
     }
 
     #[wasm_bindgen_test]

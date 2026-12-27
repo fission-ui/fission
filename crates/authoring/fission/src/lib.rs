@@ -464,8 +464,8 @@ pub use fission_core::env::{Env, LayoutDirection, MotionPreference, WidgetMotion
 // IR op types (Color, LayoutOp, PaintOp, etc.)
 pub use fission_ir::op;
 pub use fission_ir::op::{
-    BoxAlignment, BoxGridPlacement, BoxPosition, BoxStyle, GridPlacement, GridTrack, Length,
-    Overflow,
+    BoxAlignment, BoxGridPlacement, BoxPosition, BoxStyle, GridBreakpoint, GridPlacement,
+    GridTemplate, GridTrack, Length, Overflow,
 };
 
 // Layout types
@@ -646,9 +646,9 @@ pub mod prelude {
         PointerPhase, ScrollDeltaMode,
     };
     pub use fission_core::op::{
-        BoxAlignment, BoxGridPlacement, BoxPosition, BoxStyle, Color, Fill, GridPlacement,
-        GridTrack, Length, Overflow, PaintOp, TextAlign, TextDirection, TextParagraphLayoutStyle,
-        TextParagraphStyleSpan,
+        BoxAlignment, BoxGridPlacement, BoxPosition, BoxStyle, Color, Fill, GridBreakpoint,
+        GridPlacement, GridTemplate, GridTrack, Length, Overflow, PaintOp, TextAlign,
+        TextDirection, TextParagraphLayoutStyle, TextParagraphStyleSpan,
     };
     pub use fission_core::Bytes;
     pub use fission_core::{

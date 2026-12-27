@@ -9,7 +9,11 @@ A server-rendered page doesn’t need to turn into a giant browser app. Fission 
 
 A worker adds progressive enhancement. It runs as a small Rust-to-WASM module, receives browser events or startup messages, and sends constrained DOM commands through the generated bridge. Use it when you don’t need a full Fission widget app.
 
-An island is a focused interactive area that does need Fission widgets, state, and reducers in the browser. Use one for a cart drawer, configurator, chart editor, or media control when that interaction is worth a route-local WASM artifact.
+Use an island when you want Fission to run your reducers in the browser.
+If the server already returned the form you want, attach a controller to it.
+If changing the quantity should also change which controls are on screen,
+let a widget island build that part of the page. Both can run jobs, subscribe
+to page state and use the same browser providers.
 
 ## 1. Declare workers on the route that needs them
 
@@ -73,7 +77,39 @@ product state on the server rather than making DOM changes another authority.
 )
 ```
 
-The mount ID should match the semantic region rendered by the server page. Each island has its own artifact, so the browser only downloads it on routes that need it.
+The mount ID should match the semantic region rendered by the server page.
+You can give each island its own artifact, or use one URL for several islands:
+
+```rust
+let gallery = WasmIsland::new("gallery", "/assets/shop.mjs", "gallery").entry("shop::gallery_entry");
+// Elsewhere on this route, or on another route:
+let cart = WasmIsland::new("cart", "/assets/shop.mjs", "cart").entry("shop::cart_entry");
+```
+
+The builder compiles that URL once. The browser initialises the module once
+per document, then calls the right Rust entry for each mount. Keep island
+IDs distinct on the page and use the same ID in `run_browser_island` and
+`BrowserIslandApp::new`. The two reducers, timers and pending jobs are still
+independent. If you want one bundle for the whole site, set
+`separate_artifacts = false` under `[server.islands]` to catch accidental
+extra URLs. Use separate URLs for large features that most visitors never
+open: a lazy mount sharing an eager module delays boot but not the download.
+
+When you deploy `shop.mjs`, take the adjacent `shop-<hash>/` directory with
+it. That's where the Wasm, bindings and their relative imports live. Upload
+that directory first and the small `.mjs` entry last. You can cache the
+versioned files indefinitely, but have the browser revalidate `shop.mjs`.
+Keep the previous directory available for visitors who already loaded the
+old entry and haven't scrolled down to their first island yet.
+
+Keep controls at the top of the page eager. For something further down, such
+as reviews, add `.hydrate_when_visible()` to `WasmIsland::new(...)`. The
+server still renders the reviews, but the browser won't preload or start the
+island until it enters the viewport. Use `.hydrate_near_viewport(320)` to
+start 320 CSS pixels early. Without `IntersectionObserver`, the browser
+starts it immediately. If a mount disappears while the generated module is
+loading, its Wasm download continues only if another mount still needs it.
+Removing one of two galleries won't cancel the download for the other.
 
 On the server-rendered page, render a fallback region that remains readable if JavaScript or WASM fails:
 
@@ -160,10 +196,234 @@ The standard buttons provide keyboard, focus, and activation semantics. There
 is no reason to imitate a button with a generic semantic region here. The
 bridge dispatches the reducer and patches only the island's mount.
 
+If the state also records background work, you can often skip building the
+widgets altogether. A cart badge that shows a count in the selected language
+could use `.with_render_key(|s| (s.count, s.locale.clone()))`. Changing a
+request ID won't rebuild the badge. Its reducers, jobs and timers still run.
+Only do this if the key covers everything read by the view, including its
+bindings, resources and `with_sync_env` inputs. Leave it out if in doubt.
+Fission still builds after a native edit, navigation or explicit refresh and
+for widgets with retained local state or video players. When it does build,
+unchanged output needs no HTML, and simple text changes patch the text and
+accessible label in place.
+
 The 1–99 limit is a UI input constraint, not proof of stock or a valid order.
 The server must validate stock, price, account access, and quantity when a real
 cart mutation is submitted. This browser value resets with the island; use an
 explicit server-backed flow if it needs to survive navigation.
+
+For links that launch a page, use the same `with_deep_link_config` and
+`on_deep_link` as `WebApp`. The island checks the URL when it hydrates.
+An accepted URL arrives once as `DeepLinkReceived` with `cold_start` set.
+Subsequent in-page navigation goes to the route handler instead. If your host
+already knows which link or notification opened the page, pass it with
+`with_startup_deep_link` or `with_startup_notification_response`. Register
+`on_notification_response` to receive `NotificationResponseReceived`.
+
+When a mounted island shows a browser notification, it gets the delivery
+receipt first. Clicking the notification later sends the notification ID and
+optional deep link to that handler. You decide whether to navigate. Cancelling
+or unmounting clears only that island's notifications and timers. A scheduled
+notification runs in the page, not in a background push service.
+
+### Attach behaviour to the HTML you already have
+
+If a page already has a working form, you probably don't want to build a
+second copy just to update one label. Give the form and label semantic
+identifiers. The island can then own the behaviour without owning the markup:
+
+```rust
+pub fn quote_entry(input: &str) -> String {
+    run_browser_island("quote", input, || {
+        BrowserIslandApp::controller("quote", "quote-panel", QuoteState::default())
+            .with_browser_events([BrowserIslandBinding::Submit {
+                target: "quote-form".into(),
+            }])
+            .with_reducers(|registry| {
+                registry.register::<BrowserIslandEvent, _>(reduce_with!(on_quote_event));
+            })
+            .with_async(register_quote_jobs)
+    })
+}
+```
+
+In `on_quote_event`, match `BrowserIslandEvent::Submit { fields, .. }`
+and dispatch the quote job. The fields are ordered name/value pairs, so a
+repeated name isn't lost. Forms containing selected files keep their normal
+submission. Use `Activate`, `Input` or `Change` to subscribe to individual
+controls. An unmodified activation and a handled submission replace the
+native action. Leave ordinary links alone if you want the browser to follow
+them.
+
+The success reducer can dispatch `BrowserIslandDomCommand::SetText` with
+the name of the price label and its new text via `BROWSER_ISLAND_DOM`.
+`SetHidden`, `SetChecked`, `SetDisabled`, `SetValue` and `ToggleClass` work
+the same way. An SSR button with no action renders disabled. If the action
+only makes sense in the browser, bind `Activate` and send `SetDisabled`
+with `disabled: false` from your controller's startup action. That way the
+button only becomes usable once there's something listening for the click.
+The targets belong to this mount. No widget tree is built, so there's
+no HTML reconciliation to undo browser or provider changes. Use
+`BrowserIslandApp::new` instead when Rust widgets should render the panel.
+
+### Keep a route inside the current page
+
+Say the shop lives at `/shop` and selecting an item takes you to
+`/shop/42?tab=photos`. If the page around the item stays the same, give the
+island a `.with_route_scope("/shop")` and pass
+`view.env().current_route.pathname.clone()` to `Router::with_path`. If you
+keep the route in app state, register `.with_route_handler(on_route)` to
+receive `ShellRouteChanged` on boot and subsequent changes.
+
+An ordinary link in that island or a Fission push or replace now updates the
+address bar. Every mounted island whose scope matches the new path sees the
+same location, including Back, Forward, query and fragment changes. A link
+to `/shopping`, a different origin, a download or a new tab keeps its usual
+behaviour. Without a scope, navigation still loads a document. Serve the
+matching paths on the server too: someone opening a copied link won't have
+the previous page.
+
+### Update another island
+
+The cart drawer knows the new count after an item is added. The badge in
+the header needs the count too, but it doesn't need its own request.
+Declare a key in the Rust code the two islands share:
+
+```rust
+const CART_COUNT: BrowserIslandState<u32> = BrowserIslandState::new("cart.count.v1");
+```
+
+In the drawer's success reducer, publish the server's count:
+
+```rust
+if let Ok(command) = CART_COUNT.set(&cart.count) {
+    ctx.effects.capability(BROWSER_ISLAND_DOM, command).dispatch();
+}
+```
+
+On the badge, call `.with_shared_state(CART_COUNT, CountChanged)`, where
+`CountChanged(Option<u32>)` is an action handled by its reducer. If the badge
+mounts later it gets the latest value. Until the first publication it keeps
+its server-rendered count. Dispatch `CART_COUNT.clear()` the same way to send
+`None`. This is a snapshot, not an event log: identical writes are skipped
+and consecutive writes in a turn deliver only the last value. The state
+belongs to this document, not another tab or the next page load.
+
+### Load data without reloading the document
+
+Use a `.mjs` artifact URL when an island needs async jobs or other browser
+imports. Fission generates a wasm-bindgen module and serves its Wasm alongside
+it. Install `wasm-bindgen-cli` at the version in the application's lockfile.
+Existing synchronous islands can keep their smaller `.wasm` artifacts.
+
+Install jobs and services with `BrowserIslandApp::with_async`, using the same
+typed registry as Web. Queue work from a reducer with
+`ctx.effects.app(JOB, request)` and attach success and failure actions. The
+executor wakes the island when work completes, even if the user hasn't clicked
+anything else. Save the request ID if a later action may need to cancel it.
+On removal, the host drops in-flight futures and stops the island's services.
+To cancel a custom browser request too, create a
+`BrowserAbortScope::new(registry)` in the Wasm `with_async` callback. Pass
+`scope.signal()` to the browser's fetch options. Dropping a Rust future
+alone doesn't abort a browser request or undo a write already sent to a server.
+Use `registry.on_shutdown` to release other resources owned by this mount.
+The camera, microphone and barcode providers also handle
+`CANCEL_CAMERA_CAPTURE`, `CANCEL_MICROPHONE_CAPTURE` and `CANCEL_BARCODE_SCAN`.
+Cancelling one capture doesn't stop another island's camera. The browser
+controls permission prompts; if a grant arrives after cancellation the
+provider stops its tracks without delivering a capture.
+`with_startup_action` dispatches a registered action once per mount if the
+island should fetch data as soon as it hydrates.
+
+For data that depends on what's on screen, declare a `JobResource` in
+`build.with_resources(...)` instead. Suppose the first three photos arrive
+and your reducer changes the offset from 0 to 3. Use that offset as the job's
+request and its `.deps(...)` value. The next build starts the second request;
+there's no need for a timer or another click. Stop declaring the resource
+when the server says there are no more photos. The [two-page test widget](https://github.com/fission-ui/fission/blob/main/examples/storefront-islands/tests/fixture/resources.rs)
+shows both requests and how to stop on an unexpected response.
+
+With `with_async`, an island gets the same built-in providers as a Web app.
+Use `with_async(|_| {})` if you only need the defaults, or register your own
+handler in the closure to replace one. This includes clipboard, file picking
+and downloads, printing, geolocation, media capture, and other supported browser
+operations. Enable `filesystem` for the browser filesystem provider or
+`store-sqlite-web` for the default SQLite provider. Enable that feature in the
+SSR build as well, and call `with_browser_sqlite("your-app-id")` on
+`FissionServerApp`. The SSR host installs the bridge before islands hydrate.
+It opens the database on first use. Keep the ID stable across routes and
+deploy SQLite routes over HTTPS with `Cross-Origin-Opener-Policy: same-origin`
+and `Cross-Origin-Embedder-Policy: require-corp`.
+
+Suppose two islands are waiting to save a draft while SQLite starts up.
+Removing one island withdraws its queued write. The other island keeps its
+connection and can still save. Once the worker has received a write, removing
+the island doesn't undo it. Use a transaction for changes that belong together.
+
+If you already have a host for `WebApp`, you can pass it to the same builder
+on a widget or controller island. For instance, `.with_clipboard_host(host)`
+replaces text and rich clipboard operations for that island only. The traits
+in `fission::site::providers` are the same ones used by the Web shell. You
+can also supply camera, barcode scanner, microphone, volume, haptic,
+geolocation, Bluetooth, Wi-Fi, NFC, biometric, passkey and notification hosts.
+This doesn't give a browser access to system settings it cannot control. A
+volume host, for example, could adjust your app's mixer instead. If a shared
+reducer asks to minimise a desktop window, both browser hosts return
+`WindowControlError::Unsupported` through the usual error action.
+
+If you already supply a store to `WebApp`, pass the same type to
+`BrowserIslandApp::with_store_provider` (feature `store`) or
+`with_sql_store_provider` (feature `store-sql`). The former replaces only
+key/value operations. The latter handles both key/value and SQL requests.
+You can chain these calls with `with_async`; Fission installs defaults once
+and your last registration for an operation wins.
+
+Browser support, permissions, and user-activation requirements are the same as
+on Web. For example, request a file picker from the user's click handler,
+before awaiting other work. Raw `.wasm` islands retain the plain-text clipboard
+bridge and do not install these providers.
+
+For browser-native UI, subscribe to the specific events you need with
+`with_browser_events` and register a `BrowserIslandEvent` reducer. Use
+`BROWSER_ISLAND_DOM` for operations like opening a native modal, restoring
+focus, revealing a control, or changing the current document's query and
+fragment. The browser bridge scopes the target to the island's mount.
+
+Subscribe to `Resize { target }` to measure a panel's content box in CSS
+pixels, `Intersection { target }` to load more rows as a sentinel enters
+the viewport, or `Scroll { target }` to remember a scroll position. Use a
+semantic name inside the island for each target. Scroll updates are limited
+to one per animation frame. `Connectivity` reports the initial browser hint
+and subsequent changes; still handle a request failing while online.
+
+Use `BrowserIslandBinding::FilesDropped { target }` on a named drop zone in
+a module island with `with_async`. Its `BrowserIslandEvent::FilesDropped`
+carries the same `PickedFile` values as the picker. Pass the stream handles to
+a job to read them in chunks, and release any streams you don't use. Only the
+drop zone handles file drags. Keep a file picker alongside it for keyboard
+and touch users.
+
+On browsers with a native save picker, use `READ_PICKED_FILE` with the
+writable handle to get a new stream for the file as it is now. Reading does
+not consume the save handle. Release it when you're finished. A download
+doesn't grant a file handle and can't be read back this way.
+
+Give a `Video` a stable widget ID and use `ctx.video_controls(id)` for play,
+pause, stop, seek, playback rate, volume and mute. The island keeps the native
+player, so using its own controls also updates `view.video_state(id)`. Register a
+`BrowserIslandVideoChanged` reducer to act on progress, completion or a browser
+playback error. Autoplay starts muted and is subject to the browser's policy.
+
+For an embedded browser provider, keep its element identity stable and mark the
+region with `preserve_browser_host`. The bridge leaves the provider-owned DOM
+alone during island updates, and emits `fission:host-dispose` when the host is
+removed. Namespaced `NotifyHost` and `HostMessage` events let the Rust island
+coordinate with an existing browser SDK without taking over its DOM.
+
+The [Storefront Islands example](https://github.com/fission-ui/fission/tree/main/examples/storefront-islands)
+puts this together: an SSR gallery fetches more photos without preloading the
+whole set, and a separate purchase panel fetches a quote and responds to
+Back/Forward while the gallery stays intact.
 
 ## 3. Generate artifacts
 
@@ -171,7 +431,7 @@ explicit server-backed flow if it needs to survive navigation.
 fission server artifacts --project-dir tests/apps/pokemon-card-store
 ```
 
-The command creates shim crates and compiles one WASM output per worker or island. In development, files are served from `target/fission/server/assets/...`; packaging copies them into the server Docker image.
+The command creates shim crates and compiles one Wasm output per artifact URL. In development, files are served from `target/fission/server/assets/...`; packaging copies them into the server Docker image.
 
 `fission server check` builds these route-local artifacts too, so a broken worker or island fails before deployment.
 

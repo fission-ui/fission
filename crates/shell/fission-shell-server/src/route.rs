@@ -201,6 +201,10 @@ pub struct WasmIsland {
     pub entry: Option<String>,
     /// DOM element ID where the island mounts.
     pub mount_id: String,
+    /// Delay download and boot until this many pixels from the viewport.
+    /// Missing in eager and legacy manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_margin_px: Option<u16>,
     /// Human-readable purpose shown by tooling.
     pub description: Option<String>,
     /// Public initialization properties delivered in the island boot message.
@@ -210,6 +214,9 @@ pub struct WasmIsland {
 
 impl WasmIsland {
     /// Creates an island declaration and its mount-point identifier.
+    ///
+    /// Use a `.wasm` URL for a raw, synchronous artifact or a `.mjs` URL to
+    /// generate a browser module for an island with Rust async jobs.
     pub fn new(
         id: impl Into<String>,
         artifact: impl Into<String>,
@@ -220,9 +227,23 @@ impl WasmIsland {
             artifact: artifact.into(),
             entry: None,
             mount_id: mount_id.into(),
+            visibility_margin_px: None,
             description: None,
             props: BTreeMap::new(),
         }
+    }
+
+    /// Download and hydrate only when the server-rendered mount is visible.
+    /// Browsers without IntersectionObserver hydrate eagerly.
+    pub fn hydrate_when_visible(self) -> Self {
+        self.hydrate_near_viewport(0)
+    }
+
+    /// Start a little before the island enters the viewport. For example,
+    /// 320 starts loading when the mount is within 320 CSS pixels.
+    pub fn hydrate_near_viewport(mut self, margin_px: u16) -> Self {
+        self.visibility_margin_px = Some(margin_px);
+        self
     }
 
     /// Selects the artifact's exported entry function.

@@ -334,7 +334,7 @@ impl<S: GlobalState> ActionRegistry<S> {
 
 /// Registration data for a [`Video`](crate::ui::Video) widget collected during
 /// widget building.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VideoRegistration {
     /// The stable widget identity of the video node.
     pub node_id: WidgetId,
@@ -349,7 +349,7 @@ pub struct VideoRegistration {
 }
 
 /// Registration data for a platform web view collected during widget building.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WebRegistration {
     /// The stable widget identity of the web view node.
     pub node_id: WidgetId,

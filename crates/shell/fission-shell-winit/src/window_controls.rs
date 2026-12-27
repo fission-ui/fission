@@ -8,7 +8,7 @@ pub(crate) use desktop::{
     WinitWindowContext,
 };
 
-#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn register_unsupported(registry: &mut fission_shell::async_host::AsyncRegistry) {
     registry.register_operation_capability(fission_core::WINDOW_CONTROL, |_, _| async {
         Err(fission_core::WindowControlError::Unsupported)

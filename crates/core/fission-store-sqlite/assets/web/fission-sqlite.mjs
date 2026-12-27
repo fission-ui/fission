@@ -10,6 +10,7 @@ function defaultApplicationId() {
 function createDatabaseBridge(applicationId, databaseName, databaseId) {
   const workerUrl = new URL("./fission-sqlite-worker.mjs", import.meta.url);
   workerUrl.searchParams.set("fission_app_id", applicationId);
+  workerUrl.searchParams.set("fission_open_handshake", "1");
   if (databaseId) workerUrl.searchParams.set("fission_database_id", databaseId);
   const contextId = crypto.randomUUID();
   const databaseSuffix = databaseId ? `:db:${databaseId}` : "";
@@ -31,6 +32,7 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
   let terminalError = null;
   let clientLifetimeError = null;
   let workerRestartCount = 0;
+  let startupTimer;
   const pending = new Map();
   const relays = new Map();
   const waitingEnvelopes = [];
@@ -65,7 +67,8 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     for (let index = waitingEnvelopes.length - 1; index >= 0; index -= 1) {
       if (waitingEnvelopes[index].sender === clientId) waitingEnvelopes.splice(index, 1);
     }
-    worker?.postMessage({ type: "client-closed", clientId });
+    // Before the open handshake there are no forwarded requests to cancel.
+    if (workerReady) worker.postMessage({ type: "client-closed", clientId });
   }
 
   function watchClient(clientId) {
@@ -150,6 +153,7 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
 
   function failDatabaseWorker(currentWorker, reason) {
     if (worker !== currentWorker) return;
+    clearTimeout(startupTimer);
     workerReady = false;
     worker = null;
     currentWorker.terminate();
@@ -187,9 +191,22 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     }
     worker = currentWorker;
 
+    // A module worker can get stuck loading the engine or its nested OPFS
+    // proxy without emitting an error. Only retry before the worker gets
+    // permission to open (and possibly migrate) the persistent database.
+    startupTimer = setTimeout(() => {
+      failDatabaseWorker(currentWorker, "SQLite engine startup timed out");
+    }, 15_000);
+
     currentWorker.addEventListener("message", ({ data }) => {
       if (worker !== currentWorker) return;
+      if (data?.type === "engine-ready") {
+        clearTimeout(startupTimer);
+        currentWorker.postMessage({ type: "open-database" });
+        return;
+      }
       if (data?.type === "ready") {
+        clearTimeout(startupTimer);
         workerReady = true;
         terminalError = null;
         workerRestartCount = 0;
@@ -233,6 +250,10 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
           if (workerReady) forward(data);
           else waitingEnvelopes.push(data);
         }
+      } else if (data?.type === "cancel-request" && data.ownerId === contextId) {
+        const index = waitingEnvelopes.findIndex(envelope =>
+          envelope.sender === data.sender && envelope.requestId === data.requestId);
+        if (index >= 0) waitingEnvelopes.splice(index, 1);
       } else if (data?.type === "client-closed") {
         if (ownerId === contextId && data.ownerId === contextId) {
           disconnectClient(data.sender);
@@ -279,21 +300,43 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     startDatabaseWorker();
   }
 
-  const request = (value) =>
-    new Promise((resolve, reject) => {
-      if (clientLifetimeError || terminalError) {
-        reject(clientLifetimeError || terminalError);
-        return;
-      }
-      if (closed) {
-        reject(new Error("SQLite bridge closed"));
-        return;
-      }
-      const id = nextClientId++;
-      pending.set(id, { id, value, resolve, reject, ownerId: null });
-      if (ownerId) sendPendingToOwner();
-      else channel?.postMessage({ type: "discover-owner" });
-    });
+  async function request(value, signal) {
+    signal?.throwIfAborted();
+    let abort;
+    try {
+      return await new Promise((resolve, reject) => {
+        if (clientLifetimeError || terminalError) {
+          reject(clientLifetimeError || terminalError);
+          return;
+        }
+        if (closed) {
+          reject(new Error("SQLite bridge closed"));
+          return;
+        }
+        const id = nextClientId++;
+        const entry = { id, value, resolve, reject, ownerId: null };
+        pending.set(id, entry);
+        if (signal) {
+          // Remove this request only. Once posted to the database worker a
+          // write may already have committed: never interrupt or replay it.
+          abort = () => {
+            if (!pending.delete(id)) return;
+            if (entry.ownerId && entry.ownerId !== contextId) {
+              channel.postMessage({
+                type: "cancel-request", ownerId: entry.ownerId, sender: contextId, requestId: id,
+              });
+            }
+            reject(signal.reason);
+          };
+          signal.addEventListener("abort", abort, { once: true });
+        }
+        if (ownerId) sendPendingToOwner();
+        else channel?.postMessage({ type: "discover-owner" });
+      });
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+    }
+  }
 
   const close = () => {
     if (closed) return;
@@ -310,12 +353,34 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     for (const watcher of clientWatchers.values()) watcher.abort();
     clientWatchers.clear();
     ownershipAbort?.abort();
+    clearTimeout(startupTimer);
     worker?.terminate();
+    worker = null;
     releaseOwnership?.();
     channel?.close();
   };
 
   return { applicationId, databaseName, request, close };
+}
+
+// A restricted storage policy can expose the OPFS methods but reject every
+// call. The nested SQLite proxy would otherwise wait for its startup timeout
+// and retry the same policy error for every worker. Check only on first use,
+// before acquiring a cross-tab lock or forwarding work to another owner.
+async function checkDatabaseAccess() {
+  try {
+    if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
+      throw new Error("Web SQLite requires cross-origin isolation (COOP: same-origin and COEP: require-corp).");
+    }
+    if (!navigator.storage?.getDirectory || !navigator.locks || !Atomics.waitAsync) {
+      throw new Error("Web SQLite requires OPFS, Web Locks and Atomics.waitAsync.");
+    }
+    await navigator.storage.getDirectory();
+  } catch (reason) {
+    const error = new Error(`Web SQLite unavailable: ${reason?.message || reason}`);
+    error.code = "unavailable";
+    throw error;
+  }
 }
 
 async function databaseDigest(name) {
@@ -329,7 +394,8 @@ function createBridge(applicationId) {
   const databases = new Map();
   let closed = false;
 
-  async function request(value) {
+  async function request(value, signal) {
+    signal?.throwIfAborted();
     if (closed) throw new Error("SQLite bridge closed");
     if (!value || typeof value !== "object") {
       const error = new Error("invalid SQLite database request");
@@ -351,7 +417,9 @@ function createBridge(applicationId) {
     const key = name === undefined ? null : name;
     let database = databases.get(key);
     if (!database) {
+      await checkDatabaseAccess();
       const id = name === undefined ? null : await databaseDigest(name);
+      signal?.throwIfAborted();
       if (closed) throw new Error("SQLite bridge closed");
       database = databases.get(key);
       if (!database) {
@@ -361,7 +429,7 @@ function createBridge(applicationId) {
     }
 
     const { databaseName: _databaseName, ...databaseRequest } = value;
-    return database.request(databaseRequest);
+    return database.request(databaseRequest, signal);
   }
 
   function closeDatabase(name) {

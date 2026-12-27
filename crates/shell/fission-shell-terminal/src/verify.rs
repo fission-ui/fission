@@ -46,6 +46,7 @@ fn verify_layout(node_id: WidgetId, layout: &LayoutOp) -> Result<(), TerminalSup
         | LayoutOp::StyledBox { .. }
         | LayoutOp::Flex { .. }
         | LayoutOp::Grid { .. }
+        | LayoutOp::ResponsiveGrid { .. }
         | LayoutOp::GridItem { .. }
         | LayoutOp::Responsive { .. }
         | LayoutOp::Scroll { .. }

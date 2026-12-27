@@ -210,6 +210,32 @@ fn generic_semantics_hyperlinks_render_complete_anchor_metadata() {
 }
 
 #[test]
+fn hyperlinks_retain_widget_semantics_and_prefer_explicit_current_items() {
+    for identifier in ["view:2", "markdown-link:/?view=2"] {
+        let rendered = render_test_widget(
+            SemanticsRegion::new(Text::new("Details"))
+                .identifier(identifier)
+                .href("/?view=2")
+                .label("View details")
+                .current_item(fission_ir::CurrentItem::True),
+        );
+        let link = rendered
+            .body_html
+            .split_once("<a ")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(link.contains(&format!("data-fission-semantics=\"{identifier}\"")));
+        assert!(link.contains("aria-label=\"View details\""));
+        assert_eq!(link.matches("aria-label=").count(), 1);
+        assert!(link.contains("aria-current=\"true\""));
+        assert_eq!(link.matches("aria-current=").count(), 1);
+    }
+}
+
+#[test]
 fn navigational_link_is_static_html_not_an_interactive_action() {
     let rendered = render_test_component(|| fission_widgets::Link::to("Next", "/next").into());
     assert!(rendered.html.contains("<a "));
@@ -300,7 +326,10 @@ fn site_form_semantics_render_native_post_form() {
                 "fields": [
                     {"kind": "email", "name": "email", "label": "Email", "required": true, "maxLength": 320},
                     {"kind": "textarea", "name": "message", "label": "Message", "rows": 4},
-                    {"kind": "checkbox", "name": "agree", "label": "Agree"}
+                    {"kind": "checkbox", "name": "agree", "label": "Agree"},
+                    {"kind": "checkbox", "name": "legacy", "value": "true"},
+                    {"kind": "checkbox", "name": "delivery", "value": "courier", "checked": false},
+                    {"kind": "checkbox", "name": "custom", "value": "a\"b", "checked": true}
                 ]
             }"#
             .to_string(),
@@ -339,7 +368,14 @@ fn site_form_semantics_render_native_post_form() {
     assert!(rendered.html.contains("type=\"email\""));
     assert!(rendered.html.contains("name=\"message\""));
     assert!(rendered.html.contains("<textarea"));
-    assert!(rendered.html.contains("type=\"checkbox\""));
+    for attrs in [
+        r#"name="agree" type="checkbox" value="true""#,
+        r#"name="legacy" type="checkbox" checked value="true""#,
+        r#"name="delivery" type="checkbox" value="courier""#,
+        r#"name="custom" type="checkbox" checked value="a&quot;b""#,
+    ] {
+        assert!(rendered.html.contains(attrs), "missing {attrs}");
+    }
     assert!(rendered.html.contains(">Send</button>"));
 }
 
@@ -1113,6 +1149,62 @@ fn site_address_and_current_page_link_use_native_html_semantics() {
         .html
         .contains("data-fission-semantics=\"site-address\""));
     assert!(rendered.html.contains("aria-current=\"page\""));
+}
+
+#[test]
+fn responsive_grids_emit_one_list_and_scope_placement_to_the_template() {
+    use fission_ir::op::{BoxGridPlacement, GridBreakpoint, GridTemplate};
+
+    let render = |threshold| {
+        render_test_widget(
+            SemanticsRegion::new(Grid {
+                columns: vec![GridTrack::Fr(1.0)],
+                breakpoints: vec![
+                    GridBreakpoint::rem(
+                        threshold,
+                        GridTemplate {
+                            columns: vec![GridTrack::Fr(2.0), GridTrack::RootEm(18.0)],
+                            column_gap: Some(Length::vw(3.0)),
+                            placements: vec![
+                                BoxGridPlacement::cell(1, 2),
+                                BoxGridPlacement::cell(1, 1).span(2, 1),
+                            ],
+                            ..Default::default()
+                        },
+                    ),
+                    GridBreakpoint::points(
+                        1400.0,
+                        GridTemplate {
+                            columns: vec![GridTrack::Fr(1.0); 2],
+                            ..Default::default()
+                        },
+                    ),
+                ],
+                children: vec![
+                    generic_list_item("First item"),
+                    generic_list_item("Second item"),
+                ],
+                ..Default::default()
+            })
+            .role(Role::List),
+        )
+    };
+    let first = render(56.0);
+    let (ul, content) = rendered_list_parts(&first.body_html);
+    assert!(ul.contains("fission-site-grid"));
+    assert!(content.starts_with("<li "));
+    assert_eq!(content.matches("<li ").count(), 2);
+    assert!(first.css.contains("@media (min-width:56rem)"));
+    assert!(first.css.contains("column-gap:3vw"));
+    assert!(first
+        .css
+        .contains(":nth-child(2){grid-area:1/1/span 2/span 1}"));
+    assert!(first
+        .css
+        .contains(":nth-child(2){grid-area:auto/auto/auto/auto}"));
+    let other = render(60.0);
+    assert_ne!(ul, rendered_list_parts(&other.body_html).0);
+    assert_eq!(first.css, render(56.0).css);
 }
 
 #[test]

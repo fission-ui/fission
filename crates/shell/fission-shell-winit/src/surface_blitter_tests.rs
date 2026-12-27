@@ -1,6 +1,8 @@
 #[cfg(feature = "three-d")]
 #[path = "scene3d_composition_tests.rs"]
 mod scene3d;
+#[path = "scroll_compositor_tests.rs"]
+mod scroll_compositor;
 
 use super::SurfaceBlitter;
 use wgpu::{Device, Extent3d, Queue, Texture, TextureFormat};

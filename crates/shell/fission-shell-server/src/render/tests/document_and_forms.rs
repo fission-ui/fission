@@ -64,9 +64,12 @@ fn server_renderer_serves_site_css_and_enhancement_script() {
     assert!(css.contains(".fission-site-positioned > .fission-site-semantics"));
     assert!(css.contains("button.fission-site-semantics"));
     assert!(css.contains(".fission-site-retained-control-input"));
-    assert!(css.contains(
-        ".fission-browser-action>.fission-site-box,.fission-server-action>.fission-site-box{display:flex;align-items:center;}"
-    ));
+    assert!(css.contains(".fission-browser-action > .fission-site-box"));
+    assert!(css.contains(".fission-server-action > .fission-site-box"));
+    assert_eq!(
+        css.matches(".fission-browser-action:focus-visible").count(),
+        1
+    );
     assert!(css.contains(":root"));
 
     let js = renderer
@@ -288,6 +291,33 @@ fn server_renderer_applies_document_elements_with_static_site_filters() {
     assert!(!catalog.contains("home-head-end"));
     assert!(!catalog.contains("data-home-body-start"));
     assert!(catalog.contains("window.catalogReady"));
+}
+
+#[test]
+fn server_exports_native_form_styles_in_the_route_stylesheet() {
+    use crate::{SiteForm, SiteFormField, SiteStyle};
+    use fission_ir::op::{BoxStyle, Length};
+
+    let search = SiteForm::get("find", "/", "Find")
+        .field(SiteFormField::text("query", "Search"))
+        .submit_style(SiteStyle {
+            layout: BoxStyle::default().width(Length::percent(100.0)),
+            focus_outline_offset: Some(Length::rem(0.25)),
+            ..Default::default()
+        });
+    let renderer = ServerRenderer::new(
+        FissionServerApp::new("Test").server_route_widget::<TestState, _>(
+            "/",
+            "Catalogue",
+            None,
+            search,
+        ),
+    );
+    let page = renderer.render_route("/").unwrap();
+    assert!(page.html.contains("fission-site-form-submit fs_rules_"));
+    assert!(page.html.contains(&generated_stylesheet_href(&page.css)));
+    assert!(page.css.contains("width:100%"));
+    assert!(page.css.contains(":focus{outline-offset:0.250rem}"));
 }
 
 #[test]

@@ -62,15 +62,16 @@ use fission_core::authoring::LoweringContext;
 use fission_core::env::{VideoStatus, WindowInsets};
 use fission_core::internal::downcast_render_object;
 use fission_core::ui::VideoAudioOptions;
+use fission_core::ActionInput;
 use fission_core::{
     Action, ActionEnvelope, ActionId, ActionRegistry, DeepLink, DeepLinkConfig, DeepLinkReceived,
     Env, ExternalDragEvent, GlobalState, InputEvent, KeyCode, KeyEvent as FissionKeyEvent,
-    NotificationResponse, NotificationResponseReceived, OpenUrlRequest, PointerButton,
-    PointerEvent, PointerId, PointerKind, PointerPhase, Runtime, ScrollAlignment, ScrollAxis,
-    ScrollBehavior, ScrollDeltaMode, ScrollIntoViewRequest, ServiceBindings, View, Widget,
-    WidgetIdExt, OPEN_URL,
+    NotificationResponse, NotificationResponseReceived, PointerButton, PointerEvent, PointerId,
+    PointerKind, PointerPhase, Runtime, ScrollAlignment, ScrollAxis, ScrollBehavior,
+    ScrollDeltaMode, ScrollIntoViewRequest, ServiceBindings, View, Widget, WidgetIdExt,
 };
-use fission_core::{ActionInput, CapabilityInvocationPayload, Effect};
+#[cfg(not(target_arch = "wasm32"))]
+use fission_core::{OpenUrlRequest, OPEN_URL};
 use fission_diagnostics::prelude as diag;
 use fission_ir::semantics::{ActionTrigger, MouseCursor, Role, Semantics};
 use fission_ir::{CoreIR, Op, WidgetId};
@@ -79,9 +80,10 @@ use fission_render::{LayoutPoint, LayoutRect};
 use fission_render_vello::gpu::{ExternalTextureBindings, GpuSceneRenderer};
 use fission_render_vello::parley::FontContext;
 use fission_render_vello::VelloTextMeasurer;
-use fission_shell::async_host::{
-    AsyncMessage, AsyncRegistry, RunningServiceHandle, ServiceControlMessage,
+use fission_shell::async_host::effects::{
+    drain_effect_results, ActiveServiceHandle, ServiceBindingKey, ServiceKey,
 };
+use fission_shell::async_host::{AsyncMessage, AsyncRegistry};
 use fission_shell::{NativeSurfaceHandler, NativeSurfaceHost, VideoEvent, VideoPlayer};
 use fission_theme::fonts;
 use fontique::{
@@ -245,23 +247,12 @@ mod scene3d_renderer;
 #[cfg(target_arch = "wasm32")]
 use renderer_diagnostics::renderer_request_from_value;
 use renderer_diagnostics::{emit_renderer_report, RendererReport, RendererRequest};
-mod file_download;
 mod native_surface;
 #[cfg(target_arch = "wasm32")]
 mod web_console;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_data_stream;
-#[cfg(target_arch = "wasm32")]
-mod web_file_download;
-#[cfg(target_arch = "wasm32")]
-mod web_file_picker;
-#[cfg(all(target_arch = "wasm32", feature = "filesystem"))]
-mod web_file_system;
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_links;
-#[cfg(target_arch = "wasm32")]
-mod web_print;
 use native_surface::NativeSurfaceRegistry;
 mod navigation;
 pub use navigation::{WebNavigationConfig, WebRouteStrategy};
@@ -363,8 +354,6 @@ mod macos_file_picker;
 #[cfg(all(feature = "tray", target_os = "macos"))]
 mod macos_reopen;
 #[cfg(target_arch = "wasm32")]
-mod web_capabilities;
-#[cfg(target_arch = "wasm32")]
 mod web_test_control;
 
 #[inline(always)]
@@ -396,13 +385,6 @@ const fn web_test_diagnostic_is_poll_stage(stage: u32) -> bool {
 }
 
 type EffectResult = AsyncMessage;
-
-type ServiceKey = (String, String);
-type ServiceBindingKey = (String, String, u64);
-
-struct ActiveServiceHandle {
-    runtime: RunningServiceHandle,
-}
 
 #[cfg(any(test, target_os = "windows"))]
 fn windows_wide(value: &str) -> Result<Vec<u16>, String> {
@@ -469,40 +451,21 @@ fn open_host_url(url: &str, _in_app: bool) -> Result<(), String> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn open_host_url(url: &str, in_app: bool) -> Result<(), String> {
-    let window = web_sys::window().ok_or_else(|| "browser window is not available".to_string())?;
-    if in_app {
-        window.location().set_href(url).map_err(js_error_to_string)
-    } else {
-        window
-            .open_with_url_and_target(url, "_blank")
-            .map_err(js_error_to_string)?
-            .ok_or_else(|| format!("browser blocked opening url `{url}`"))?;
-        Ok(())
-    }
-}
-
 fn register_builtin_operation_capabilities(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(
-        OPEN_URL,
-        |request: OpenUrlRequest, _| async move {
-            open_host_url(&request.url, request.in_app)?;
-            Ok(())
-        },
-    );
     #[cfg(target_arch = "wasm32")]
-    {
-        web_file_download::register_web_download_file_capability(async_registry);
-        web_capabilities::register_web_operation_capabilities(async_registry);
-        web_file_picker::register_web_file_picker(async_registry);
-        web_print::register_web_print_capability(async_registry);
-        #[cfg(feature = "filesystem")]
-        web_file_system::register_web_file_system_capabilities(async_registry);
-    }
+    fission_shell::web_host::register_browser_capabilities(
+        async_registry,
+        cfg!(feature = "filesystem"),
+    );
+    #[cfg(all(feature = "store-sqlite-web", target_arch = "wasm32"))]
+    fission_shell::store_host::register_default_web_store(async_registry);
 
     #[cfg(not(target_arch = "wasm32"))]
     {
+        async_registry
+            .register_operation_capability(OPEN_URL, |request: OpenUrlRequest, _| async move {
+                open_host_url(&request.url, request.in_app)
+            });
         native_print::register_native_print_capability(async_registry);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         file_picker::register_file_picker_capability(async_registry);
@@ -2823,12 +2786,9 @@ fn process_pending_effects(
     service_bindings: &mut HashMap<ServiceBindingKey, ServiceBindings>,
     next_service_instance_id: &mut u64,
 ) -> bool {
-    let pending = std::mem::take(&mut runtime.pending_effects);
-    if pending.is_empty() {
+    if runtime.pending_effects.is_empty() {
         return false;
     }
-
-    let mut dispatched_callback = false;
     let wake = {
         let proxy = Arc::new(Mutex::new(event_proxy.clone()));
         Arc::new(move || {
@@ -2837,517 +2797,15 @@ fn process_pending_effects(
             }
         })
     };
-
-    for env in pending {
-        match env.effect {
-            Effect::Runtime(ref runtime_effect) => {
-                diag::emit(
-                    diag::DiagCategory::Input,
-                    diag::DiagLevel::Debug,
-                    diag::DiagEventKind::InputEvent {
-                        kind: format!("runtime_effect:{:?}", runtime_effect),
-                        target: None,
-                        position: None,
-                    },
-                );
-                if runtime.queue_runtime_effect(runtime_effect.clone()) {
-                    for req_id in runtime.take_pending_job_cancellations() {
-                        async_registry.cancel_job(req_id);
-                    }
-                    dispatched_callback = true;
-                    (wake)();
-                }
-            }
-            Effect::Capability(capability) => match capability {
-                CapabilityInvocationPayload::Operation(op) => {
-                    if !async_registry.spawn_capability(
-                        &op.capability_name,
-                        env.req_id,
-                        op.request,
-                        env.on_ok.clone(),
-                        env.on_err.clone(),
-                        env.resource.clone(),
-                        effect_tx,
-                        wake.clone(),
-                    ) {
-                        let _ = effect_tx.send(AsyncMessage::CapabilityErr {
-                            capability_name: op.capability_name,
-                            req_id: env.req_id,
-                            payload: None,
-                            on_err: env.on_err.clone(),
-                            message: Some(
-                                "no async operation capability handler registered".into(),
-                            ),
-                            resource: env.resource.clone(),
-                        });
-                        (wake)();
-                    }
-                }
-            },
-            Effect::Job(job) => {
-                if !async_registry.spawn_job(
-                    &job.job_name,
-                    job.inline,
-                    env.req_id,
-                    job.payload,
-                    env.on_ok.clone(),
-                    env.on_err.clone(),
-                    env.resource.clone(),
-                    effect_tx,
-                    wake.clone(),
-                ) {
-                    let _ = effect_tx.send(AsyncMessage::JobErr {
-                        job_name: job.job_name,
-                        req_id: env.req_id,
-                        payload: None,
-                        on_err: env.on_err.clone(),
-                        message: Some("no async job handler registered".into()),
-                        resource: env.resource.clone(),
-                    });
-                    (wake)();
-                }
-            }
-            Effect::StartService(start) => {
-                let key = (start.service_name.clone(), start.slot_key.clone());
-                if let Some(previous) = active_services.remove(&key) {
-                    let _ = previous
-                        .runtime
-                        .control_tx
-                        .send(ServiceControlMessage::Stop);
-                }
-
-                let instance_id = *next_service_instance_id;
-                *next_service_instance_id = next_service_instance_id.saturating_add(1);
-                let bindings = env.service_bindings.clone().unwrap_or_default();
-                service_bindings.insert(
-                    (
-                        start.service_name.clone(),
-                        start.slot_key.clone(),
-                        instance_id,
-                    ),
-                    bindings,
-                );
-
-                match async_registry.spawn_service(
-                    &start.service_name,
-                    &start.slot_key,
-                    instance_id,
-                    start.config,
-                    env.resource.clone(),
-                    effect_tx,
-                    wake.clone(),
-                ) {
-                    Some(handle) => {
-                        active_services.insert(key, ActiveServiceHandle { runtime: handle });
-                    }
-                    None => {
-                        let _ = service_bindings.remove(&(
-                            start.service_name.clone(),
-                            start.slot_key.clone(),
-                            instance_id,
-                        ));
-                        let _ = effect_tx.send(AsyncMessage::ServiceStartFailed {
-                            service_name: start.service_name,
-                            slot_key: start.slot_key,
-                            instance_id,
-                            payload: None,
-                            message: Some("no async service handler registered".into()),
-                            resource: env.resource.clone(),
-                        });
-                        (wake)();
-                    }
-                }
-            }
-            Effect::ServiceCommand(command) => {
-                let key = (command.service_name.clone(), command.slot_key.clone());
-                if let Some(handle) = active_services.get(&key) {
-                    let _ = handle
-                        .runtime
-                        .control_tx
-                        .send(ServiceControlMessage::Command {
-                            req_id: env.req_id,
-                            payload: command.payload,
-                            on_ok: env.on_ok.clone(),
-                            on_err: env.on_err.clone(),
-                        });
-                } else {
-                    let _ = effect_tx.send(AsyncMessage::ServiceCommandErr {
-                        service_name: command.service_name,
-                        slot_key: command.slot_key,
-                        instance_id: 0,
-                        req_id: env.req_id,
-                        payload: None,
-                        on_err: env.on_err.clone(),
-                        message: Some("service is not running".into()),
-                        resource: env.resource.clone(),
-                    });
-                    (wake)();
-                }
-            }
-            Effect::StopService(stop) => {
-                let key = (stop.service_name.clone(), stop.slot_key.clone());
-                if let Some(handle) = active_services.remove(&key) {
-                    let _ = handle.runtime.control_tx.send(ServiceControlMessage::Stop);
-                }
-            }
-        }
-    }
-
-    dispatched_callback
-}
-
-/// Drain completed background effect results from the channel and dispatch
-/// their continuations on the main thread.
-///
-/// Returns `true` if any continuation was dispatched (caller should redraw).
-fn drain_effect_results(
-    runtime: &mut Runtime,
-    effect_rx: &mpsc::Receiver<AsyncMessage>,
-    async_registry: &AsyncRegistry,
-    active_services: &mut HashMap<ServiceKey, ActiveServiceHandle>,
-    service_bindings: &mut HashMap<ServiceBindingKey, ServiceBindings>,
-) -> bool {
-    let mut dispatched = false;
-
-    while let Ok(message) = effect_rx.try_recv() {
-        match message {
-            AsyncMessage::JobOk {
-                job_name,
-                req_id,
-                payload,
-                on_ok,
-                resource,
-            } => {
-                if async_registry.finish_job(req_id) {
-                    continue;
-                }
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                if let Some(action) = on_ok {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::JobOk {
-                            job_name,
-                            req_id,
-                            payload,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-            AsyncMessage::JobErr {
-                job_name,
-                req_id,
-                payload,
-                on_err,
-                message,
-                resource,
-            } => {
-                if async_registry.finish_job(req_id) {
-                    continue;
-                }
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                if let Some(action) = on_err {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::JobErr {
-                            job_name,
-                            req_id,
-                            payload,
-                            message,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-            AsyncMessage::ServiceStarted {
-                service_name,
-                slot_key,
-                instance_id,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                let Some(current) = active_services.get(&key) else {
-                    continue;
-                };
-                if current.runtime.instance_id != instance_id {
-                    continue;
-                }
-                if let Some(bindings) =
-                    service_bindings.get(&(service_name.clone(), slot_key.clone(), instance_id))
-                {
-                    if let Some(action) = bindings.on_started.clone() {
-                        let _ = runtime.dispatch_with_input(
-                            action,
-                            WidgetId::from_u128(0),
-                            &ActionInput::ServiceStarted {
-                                service_name,
-                                slot_key,
-                                instance_id,
-                            },
-                        );
-                        dispatched = true;
-                    }
-                }
-            }
-            AsyncMessage::ServiceStartFailed {
-                service_name,
-                slot_key,
-                instance_id,
-                payload,
-                message,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        service_bindings.remove(&(service_name, slot_key, instance_id));
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                let should_dispatch = active_services
-                    .get(&key)
-                    .map(|current| current.runtime.instance_id == instance_id)
-                    .unwrap_or(true);
-                active_services.remove(&key);
-                let bindings =
-                    service_bindings.remove(&(service_name.clone(), slot_key.clone(), instance_id));
-                if should_dispatch {
-                    if let Some(action) = bindings.and_then(|bindings| bindings.on_start_failed) {
-                        let _ = runtime.dispatch_with_input(
-                            action,
-                            WidgetId::from_u128(0),
-                            &ActionInput::ServiceStartFailed {
-                                service_name,
-                                slot_key,
-                                payload,
-                                message,
-                            },
-                        );
-                        dispatched = true;
-                    }
-                }
-            }
-            AsyncMessage::ServiceEvent {
-                service_name,
-                slot_key,
-                instance_id,
-                payload,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                let Some(current) = active_services.get(&key) else {
-                    continue;
-                };
-                if current.runtime.instance_id != instance_id {
-                    continue;
-                }
-                if let Some(bindings) =
-                    service_bindings.get(&(service_name.clone(), slot_key.clone(), instance_id))
-                {
-                    if let Some(action) = bindings.on_event.clone() {
-                        let _ = runtime.dispatch_with_input(
-                            action,
-                            WidgetId::from_u128(0),
-                            &ActionInput::ServiceEvent {
-                                service_name,
-                                slot_key,
-                                instance_id,
-                                payload,
-                            },
-                        );
-                        dispatched = true;
-                    }
-                }
-            }
-            AsyncMessage::ServiceStopped {
-                service_name,
-                slot_key,
-                instance_id,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        service_bindings.remove(&(service_name, slot_key, instance_id));
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                let should_dispatch = active_services
-                    .get(&key)
-                    .map(|current| current.runtime.instance_id == instance_id)
-                    .unwrap_or(true);
-                if should_dispatch {
-                    active_services.remove(&key);
-                }
-                let bindings =
-                    service_bindings.remove(&(service_name.clone(), slot_key.clone(), instance_id));
-                if should_dispatch {
-                    if let Some(action) = bindings.and_then(|bindings| bindings.on_stopped) {
-                        let _ = runtime.dispatch_with_input(
-                            action,
-                            WidgetId::from_u128(0),
-                            &ActionInput::ServiceStopped {
-                                service_name,
-                                slot_key,
-                                instance_id,
-                            },
-                        );
-                        dispatched = true;
-                    }
-                }
-            }
-            AsyncMessage::ServiceCommandOk {
-                service_name,
-                slot_key,
-                instance_id,
-                req_id,
-                payload,
-                on_ok,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                let Some(current) = active_services.get(&key) else {
-                    continue;
-                };
-                if current.runtime.instance_id != instance_id {
-                    continue;
-                }
-                if let Some(action) = on_ok {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::ServiceCommandOk {
-                            service_name,
-                            slot_key,
-                            instance_id,
-                            req_id,
-                            payload,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-            AsyncMessage::ServiceCommandErr {
-                service_name,
-                slot_key,
-                instance_id,
-                req_id,
-                payload,
-                on_err,
-                message,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                let key = (service_name.clone(), slot_key.clone());
-                if instance_id != 0 {
-                    let Some(current) = active_services.get(&key) else {
-                        continue;
-                    };
-                    if current.runtime.instance_id != instance_id {
-                        continue;
-                    }
-                }
-                if let Some(action) = on_err {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::ServiceCommandErr {
-                            service_name,
-                            slot_key,
-                            instance_id,
-                            req_id,
-                            payload,
-                            message,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-            AsyncMessage::CapabilityOk {
-                capability_name,
-                req_id,
-                payload,
-                on_ok,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                if let Some(action) = on_ok {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::CapabilityOk {
-                            capability: capability_name,
-                            req_id,
-                            payload,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-            AsyncMessage::CapabilityErr {
-                capability_name,
-                req_id,
-                payload,
-                on_err,
-                message,
-                resource,
-            } => {
-                if let Some(resource) = resource.as_ref() {
-                    if !runtime.is_resource_current(resource) {
-                        continue;
-                    }
-                }
-                if let Some(action) = on_err {
-                    let _ = runtime.dispatch_with_input(
-                        action,
-                        WidgetId::from_u128(0),
-                        &ActionInput::CapabilityErr {
-                            capability: capability_name,
-                            req_id,
-                            payload,
-                            message,
-                        },
-                    );
-                    dispatched = true;
-                }
-            }
-        }
-    }
-
-    dispatched
+    fission_shell::async_host::effects::process_pending_effects(
+        runtime,
+        effect_tx,
+        wake,
+        async_registry,
+        active_services,
+        service_bindings,
+        next_service_instance_id,
+    )
 }
 
 fn focused_text_input_id(runtime: &Runtime, ir: Option<&CoreIR>) -> Option<WidgetId> {
@@ -3512,6 +2970,7 @@ fn texture_plan_fits_device_limits(
     plan: &crate::pipeline::CompositorTexturePlan,
     scale_factor: f64,
     max_texture_dimension_2d: u32,
+    remaining_bytes: &mut usize,
 ) -> bool {
     if plan.scene.is_some() {
         let width = ((plan.bounds.size.width as f64 * scale_factor).ceil() as u32).max(1);
@@ -3519,20 +2978,61 @@ fn texture_plan_fits_device_limits(
         if width > max_texture_dimension_2d || height > max_texture_dimension_2d {
             return false;
         }
+        // A scroll layer can be much taller than its viewport. Reserve both
+        // RGBA8 textures (the base and the composited layer) before allocating
+        // either; evicting visible content every frame defeats the cache.
+        let Some(remaining) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(8))
+            .and_then(|bytes| remaining_bytes.checked_sub(bytes))
+        else {
+            return false;
+        };
+        *remaining_bytes = remaining;
     }
-    plan.children
-        .iter()
-        .all(|child| texture_plan_fits_device_limits(child, scale_factor, max_texture_dimension_2d))
+    plan.children.iter().all(|child| {
+        texture_plan_fits_device_limits(
+            child,
+            scale_factor,
+            max_texture_dimension_2d,
+            remaining_bytes,
+        )
+    })
 }
 
 fn texture_plans_fit_device_limits(
     plans: &[crate::pipeline::CompositorTexturePlan],
     scale_factor: f64,
     max_texture_dimension_2d: u32,
+    mut remaining_bytes: usize,
 ) -> bool {
-    plans
-        .iter()
-        .all(|plan| texture_plan_fits_device_limits(plan, scale_factor, max_texture_dimension_2d))
+    plans.iter().all(|plan| {
+        texture_plan_fits_device_limits(
+            plan,
+            scale_factor,
+            max_texture_dimension_2d,
+            &mut remaining_bytes,
+        )
+    })
+}
+
+fn compositor_plans_for_frame(
+    pipeline: &mut Pipeline,
+    enabled: bool,
+    scale_factor: f64,
+    max_texture_dimension_2d: u32,
+    budget_bytes: usize,
+) -> &[crate::pipeline::CompositorTexturePlan] {
+    if !enabled || !pipeline.native_surfaces.is_empty() {
+        return &[];
+    }
+    let plans = pipeline.texture_compositor_plans_at_scale(scale_factor);
+    if texture_plans_fit_device_limits(plans, scale_factor, max_texture_dimension_2d, budget_bytes)
+    {
+        plans
+    } else {
+        &[]
+    }
 }
 
 pub type KeyHandler<S> = Arc<dyn Fn(&mut S, &fission_core::KeyCode, u8) -> bool + Send + Sync>;
@@ -4430,7 +3930,8 @@ where
     }
 
     fn run_inner(
-        mut self,
+        // Android and native SQLite install providers after the shell is built.
+        #[allow(unused_mut)] mut self,
         #[cfg(target_os = "android")] android_app: Option<AndroidApp>,
     ) -> Result<()> {
         #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -4468,8 +3969,6 @@ where
                 )?;
             }
         }
-        #[cfg(all(feature = "store-sqlite-web", target_arch = "wasm32"))]
-        fission_shell::store_host::register_default_web_store(&mut self.async_registry);
         #[cfg(target_arch = "wasm32")]
         set_web_global_json("__FISSION_RENDERED_FRAME_COUNT", &0_u64);
         diag::emit(
@@ -4704,9 +4203,9 @@ where
         let dispatcher_active_window = shared_active_window.clone();
 
         let context_event_proxy = event_proxy.clone();
-        let mut build_context = move |mut app: Self,
-                                      platform_window: ActivePlatformWindow,
-                                      _is_initial: bool|
+        let build_context = move |mut app: Self,
+                                  platform_window: ActivePlatformWindow,
+                                  _is_initial: bool|
               -> Result<(
             ActivePlatformWindow,
             Box<dyn FnMut(Event<TestEvent>, &EventLoopWindowTarget)>,
@@ -4880,7 +4379,9 @@ where
             let measurer = app.measurer;
             let effect_result_tx = app.effect_result_tx;
             let effect_result_rx = app.effect_result_rx;
-            let mut async_registry = app.async_registry;
+            let async_registry = app.async_registry;
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut async_registry = async_registry;
             #[cfg(all(
                 not(target_arch = "wasm32"),
                 not(target_os = "android"),
@@ -4894,7 +4395,7 @@ where
                 create_window_requests.clone(),
                 close_group.register(close_requests_enabled),
             );
-            #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             window_controls::register_unsupported(&mut async_registry);
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             let mut window_drag = window_controls::WindowDragState::default();
@@ -7093,8 +6594,6 @@ where
                                 | TestEvent::ImePreedit { .. }
                                 | TestEvent::ImeCommit { .. }
                                 | TestEvent::ImeCancel
-                                | TestEvent::Scroll { .. }
-                                | TestEvent::PointerScroll { .. }
                                 | TestEvent::Magnify { .. }
                                 | TestEvent::TapText { .. }
                                 | TestEvent::TapSelector { .. }
@@ -7134,7 +6633,15 @@ where
                             drain_pending_test_events();
                             return;
                         }
+                        let scroll_at = matches!(
+                            &test_event,
+                            TestEvent::Scroll { .. } | TestEvent::PointerScroll { .. }
+                        )
+                        .then(Instant::now);
                         handle_test_event(test_event);
+                        if let Some(at) = scroll_at.filter(|_| invalidations.any()) {
+                            pending_input_at.get_or_insert(at);
+                        }
                         if diagnostic_kind == 31 {
                             record_web_test_diagnostic(429, 1);
                         }
@@ -9447,32 +8954,17 @@ where
                                                             renderer,
                                                             texture_compositor,
                                                         } => {
-                                                            let texture_plans =
-                                                                pipeline.texture_compositor_plans();
-                                                            let texture_plans_fit_limits =
-                                                                texture_plans_fit_device_limits(
-                                                                    texture_plans,
-                                                                    scale_factor,
-                                                                    device_handle
-                                                                        .device
-                                                                        .limits()
-                                                                        .max_texture_dimension_2d,
+                                                            let root_transform = pipeline
+                                                                .texture_compositor_root_transform(
                                                                 );
-                                                            let has_active_scroll_offsets = runtime
-                                                                .runtime_state
-                                                                .scroll
-                                                                .offsets
-                                                                .values()
-                                                                .any(|offset| offset.abs() > 0.5);
-                                                            let enable_texture_compositor =
-                                                            web_bool_global(
-                                                                "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                            let texture_plans = compositor_plans_for_frame(
+                                                                &mut pipeline,
+                                                                web_bool_global("FISSION_ENABLE_TEXTURE_COMPOSITOR"),
+                                                                scale_factor,
+                                                                device_handle.device.limits().max_texture_dimension_2d,
+                                                                texture_compositor.texture_budget_bytes(),
                                                             );
-                                                            if !enable_texture_compositor
-                                                                || texture_plans.is_empty()
-                                                                || !texture_plans_fit_limits
-                                                                || has_active_scroll_offsets
-                                                            {
+                                                            if texture_plans.is_empty() {
                                                                 let retained_scene = pipeline
                                                                 .retained_scene()
                                                                 .expect(
@@ -9518,8 +9010,7 @@ where
                                                                             scale_factor,
                                                                             render_target_size.0,
                                                                             render_target_size.1,
-                                                                            pipeline
-                                                                                .texture_compositor_root_transform(),
+                                                                            root_transform,
                                                                             texture_plans,
                                                                             force_full_compositor_redraw,
                                                                             clear_color,
@@ -10041,35 +9532,23 @@ fission_render_vello::cpu::render_to_rgba8(
                                                     renderer,
                                                     texture_compositor,
                                                 } => {
-                                                    let texture_plans =
-                                                        pipeline.texture_compositor_plans();
-                                                    let texture_plans_fit_limits =
-                                                        texture_plans_fit_device_limits(
-                                                            texture_plans,
-                                                            scale_factor,
-                                                            device_handle
-                                                                .device
-                                                                .limits()
-                                                                .max_texture_dimension_2d,
-                                                        );
-                                                    let has_active_scroll_offsets = runtime
-                                                        .runtime_state
-                                                        .scroll
-                                                        .offsets
-                                                        .values()
-                                                        .any(|offset| offset.abs() > 0.5);
-                                                    let enable_texture_compositor = std::env::var(
-                                                        "FISSION_ENABLE_TEXTURE_COMPOSITOR",
-                                                    )
-                                                    .ok()
-                                                    .as_deref()
-                                                        == Some("1");
-                                                    let rendered = if !enable_texture_compositor
-                                                        || texture_plans.is_empty()
-                                                        || !texture_plans_fit_limits
-                                                        || has_active_scroll_offsets
-                                                        || !pipeline.native_surfaces.is_empty()
-                                                    {
+                                                    let root_transform = pipeline
+                                                        .texture_compositor_root_transform();
+                                                    let texture_plans = compositor_plans_for_frame(
+                                                        &mut pipeline,
+                                                        std::env::var(
+                                                            "FISSION_ENABLE_TEXTURE_COMPOSITOR",
+                                                        )
+                                                        .as_deref()
+                                                            == Ok("1"),
+                                                        scale_factor,
+                                                        device_handle
+                                                            .device
+                                                            .limits()
+                                                            .max_texture_dimension_2d,
+                                                        texture_compositor.texture_budget_bytes(),
+                                                    );
+                                                    let rendered = if texture_plans.is_empty() {
                                                         let retained_scene = pipeline
                                                         .retained_scene()
                                                         .expect(
@@ -10105,29 +9584,27 @@ fission_render_vello::cpu::render_to_rgba8(
                                                                 || invalidations.layout
                                                                 || invalidations.paint;
                                                         texture_compositor
-                                                        .render_layers(
-                                                            &device_handle.device,
-                                                            &device_handle.queue,
-                                                            renderer,
-                                                            measurer.clone(),
-                                                            scale_factor,
-                                                            render_target_size.0,
-                                                            render_target_size.1,
-                                                            pipeline
-                                                                .texture_compositor_root_transform(
-                                                                ),
-                                                            texture_plans,
-                                                            force_full_compositor_redraw,
-                                                            clear_color,
-                                                            &render_state.surface.target_view,
-                                                        )
-                                                        .inspect_err(|error| {
-                                                            report_frame_failure(
-                                                                "composite texture layers",
-                                                                error,
+                                                            .render_layers(
+                                                                &device_handle.device,
+                                                                &device_handle.queue,
+                                                                renderer,
+                                                                measurer.clone(),
+                                                                scale_factor,
+                                                                render_target_size.0,
+                                                                render_target_size.1,
+                                                                root_transform,
+                                                                texture_plans,
+                                                                force_full_compositor_redraw,
+                                                                clear_color,
+                                                                &render_state.surface.target_view,
                                                             )
-                                                        })
-                                                        .is_ok()
+                                                            .inspect_err(|error| {
+                                                                report_frame_failure(
+                                                                    "composite texture layers",
+                                                                    error,
+                                                                )
+                                                            })
+                                                            .is_ok()
                                                     };
                                                     render_state.last_raster =
                                                         if rendered { raster_key } else { None };
@@ -10667,7 +10144,7 @@ fission_render_vello::cpu::render_to_rgba8(
                                 }
                             }
                             WindowEvent::MouseWheel { delta, phase, .. } => {
-                                pending_input_at.get_or_insert_with(Instant::now);
+                                let input_at = Instant::now();
                                 if let Some(position) = last_cursor_position {
                                     let scale_factor = window.scale_factor();
                                     let point =
@@ -10708,6 +10185,11 @@ fission_render_vello::cpu::render_to_rgba8(
                                         &mut frame_trace,
                                         &mut invalidations,
                                     );
+                                    // Clamped scrolling must not leave the next timer-only
+                                    // frame looking like a delayed input response.
+                                    if invalidations.any() {
+                                        pending_input_at.get_or_insert(input_at);
+                                    }
                                 }
                             }
                             WindowEvent::PinchGesture { delta, phase, .. } => {
@@ -10748,7 +10230,8 @@ fission_render_vello::cpu::render_to_rgba8(
                                 );
                             }
                             WindowEvent::Touch(touch) => {
-                                pending_input_at.get_or_insert_with(Instant::now);
+                                let input_at = Instant::now();
+                                let moved = touch.phase == TouchPhase::Moved;
                                 let current_position = touch.location;
                                 // Some mobile backends report the end/cancel location after the
                                 // contact has already been cleared. Keep the last active touch
@@ -10911,6 +10394,9 @@ fission_render_vello::cpu::render_to_rgba8(
                                         );
                                         touch_positions.remove(&touch.id);
                                     }
+                                }
+                                if !moved || invalidations.any() {
+                                    pending_input_at.get_or_insert(input_at);
                                 }
                             }
                             WindowEvent::ModifiersChanged(modifiers) => {
@@ -11378,7 +10864,6 @@ fission_render_vello::cpu::render_to_rgba8(
             if let Ok(mut active_window) = dispatcher_active_window.lock() {
                 *active_window = Some(window_id);
             }
-            let mut build_context = build_context;
             let root_factory = root_factory;
             let create_window_requests = dispatcher_create_window_requests;
             let shared_active_window = dispatcher_active_window;

@@ -3301,18 +3301,23 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "fission-core",
+ "fission-diagnostics",
  "fission-ir",
  "fission-render",
  "fission-store",
  "fission-store-sqlite",
  "futures-channel",
+ "futures-core",
  "futures-util",
+ "js-sys",
  "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
@@ -3378,6 +3383,7 @@ dependencies = [
  "serde",
  "serde_html_form",
  "serde_json",
+ "tempfile",
  "tokio",
  "toml 0.8.2",
 ]
@@ -3393,11 +3399,14 @@ dependencies = [
  "fission-icons",
  "fission-ir",
  "fission-layout",
+ "fission-shell",
  "fission-theme",
  "fission-widgets",
  "serde",
  "serde_json",
  "toml 0.8.2",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -9055,6 +9064,19 @@ dependencies = [
  "pollster",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "storefront-islands"
+version = "0.16.0"
+dependencies = [
+ "anyhow",
+ "fission",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "web-sys",
 ]
 
 [[package]]

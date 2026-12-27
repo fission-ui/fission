@@ -17,7 +17,7 @@ readme = "README.md"
 [features]
 default = []
 store = ["fission-core/store", "dep:fission-shell", "fission-shell/store", "dep:fission-store"]
-store-sql = ["store", "fission-core/store-sql"]
+store-sql = ["store", "fission-core/store-sql", "fission-shell/store-sql"]
 store-sqlite-native = [
     "store-sql",
     "dep:fission-store-sqlite",

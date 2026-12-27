@@ -2,7 +2,9 @@ use crate::authoring::Lower;
 use crate::lowering::{IrBuilder, LoweringContext};
 use crate::ui::Widget;
 use fission_ir::{
-    op::{GridPlacement, GridTrack, LayoutOp, Op},
+    op::{
+        BoxAlignment, GridBreakpoint, GridPlacement, GridTemplate, GridTrack, LayoutOp, Length, Op,
+    },
     WidgetId,
 };
 use serde::{Deserialize, Serialize};
@@ -46,24 +48,44 @@ pub struct Grid {
     pub row_gap: Option<f32>,
     /// Padding `[left, right, top, bottom]`.
     pub padding: [f32; 4],
+    /// Alternate layouts for the same children, in ascending minimum-width order.
+    /// The last matching template wins. Unlike `Responsive`, this keeps a
+    /// single copy of each stateful control and each browser island.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breakpoints: Vec<GridBreakpoint>,
 }
 
-impl Grid {}
+impl Grid {
+    fn layout(&self) -> LayoutOp {
+        if self.breakpoints.is_empty() {
+            return LayoutOp::Grid {
+                columns: self.columns.clone(),
+                rows: self.rows.clone(),
+                column_gap: self.column_gap,
+                row_gap: self.row_gap,
+                padding: self.padding,
+            };
+        }
+        LayoutOp::ResponsiveGrid {
+            base: Box::new(GridTemplate {
+                columns: self.columns.clone(),
+                rows: self.rows.clone(),
+                column_gap: self.column_gap.map(Length::points),
+                row_gap: self.row_gap.map(Length::points),
+                align_items: BoxAlignment::Stretch,
+                placements: Vec::new(),
+            }),
+            breakpoints: self.breakpoints.clone(),
+            padding: self.padding,
+        }
+    }
+}
 
 impl Lower for Grid {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
         let builder = cx.with_scope(id, |cx| {
-            let mut builder = IrBuilder::new(
-                id,
-                Op::Layout(LayoutOp::Grid {
-                    columns: self.columns.clone(),
-                    rows: self.rows.clone(),
-                    column_gap: self.column_gap,
-                    row_gap: self.row_gap,
-                    padding: self.padding,
-                }),
-            );
+            let mut builder = IrBuilder::new(id, Op::Layout(self.layout()));
 
             for child in &self.children {
                 builder.add_child(child.lower(cx));

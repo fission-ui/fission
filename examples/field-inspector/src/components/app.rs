@@ -30,10 +30,16 @@ fission_component! {
                                 Container(Inspection(false)).flex_grow(1.0).flex_shrink(1.0),
                             ],
                         )
-                    } else if state.orders_visible {
-                        WorkOrders()
                     } else {
-                        Inspection(true)
+                        Container(
+                            if state.orders_visible {
+                                WorkOrders()
+                            } else {
+                                Inspection(true)
+                            },
+                        )
+                            .flex_grow(1.0)
+                            .min_height(0.0)
                     },
                 ],
             ),

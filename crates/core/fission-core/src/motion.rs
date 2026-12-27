@@ -922,7 +922,7 @@ impl RippleFx {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// Runtime declaration emitted by motion widgets during build.
 ///
 /// Shells consume declarations after a build and synchronize them into
@@ -965,7 +965,7 @@ fn make_tracks_instant(tracks: &mut [MotionTrack]) {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// Payload for a [`MotionDeclaration`].
 pub enum MotionDeclarationKind {
     /// Standard set of tracks applied to the declaration id.

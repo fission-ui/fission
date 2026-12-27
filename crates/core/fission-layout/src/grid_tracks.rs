@@ -1,4 +1,4 @@
-use fission_ir::op::GridTrack;
+use fission_ir::op::{GridTrack, Length};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum IntrinsicAxis {
@@ -18,6 +18,7 @@ impl TrackSizing {
     pub(crate) fn from_track(track: &GridTrack, available: Option<f32>) -> Self {
         match track {
             GridTrack::Points(value) => Self::fixed(*value),
+            GridTrack::RootEm(value) => Self::fixed(*value * Length::REFERENCE_ROOT_SIZE),
             GridTrack::Percent(value) => available
                 .map(|available| Self::fixed(available * *value / 100.0))
                 .unwrap_or_else(|| Self::intrinsic(IntrinsicAxis::Max)),
@@ -157,15 +158,35 @@ pub(crate) fn distribute_deficit(tracks: &mut [TrackSizing], start: usize, span:
 
 pub(crate) fn distribute_flex(tracks: &mut [TrackSizing], available: f32, gap: f32) {
     let gaps = gap * tracks.len().saturating_sub(1) as f32;
-    let used = tracks.iter().map(|track| track.base).sum::<f32>() + gaps;
-    let remaining = (available - used).max(0.0);
-    let total_flex = tracks.iter().map(|track| track.flex).sum::<f32>();
-    if remaining <= 0.0 || total_flex <= 0.0 {
-        return;
-    }
-    for track in tracks {
+    // A minmax() minimum is a floor, not space to add to the fraction.
+    // Freeze tracks that cannot fit their share and divide again.
+    let mut remaining = available - gaps;
+    let mut total_flex = 0.0;
+    for track in tracks.iter() {
         if track.flex > 0.0 {
-            track.grow_to(track.base + remaining * track.flex / total_flex);
+            total_flex += track.flex;
+        } else {
+            remaining -= track.base;
+        }
+    }
+    while remaining > 0.0 && total_flex > 0.0 {
+        let fraction = remaining / total_flex.max(1.0_f32);
+        let mut frozen = false;
+        for track in tracks.iter_mut() {
+            if track.flex > 0.0 && track.base > fraction * track.flex {
+                remaining -= track.base;
+                total_flex -= track.flex;
+                track.flex = 0.0;
+                frozen = true;
+            }
+        }
+        if !frozen {
+            for track in tracks {
+                if track.flex > 0.0 {
+                    track.grow_to(fraction * track.flex);
+                }
+            }
+            break;
         }
     }
 }
@@ -173,6 +194,7 @@ pub(crate) fn distribute_flex(tracks: &mut [TrackSizing], available: f32, gap: f
 fn repeat_minimum(track: &GridTrack, available: Option<f32>) -> f32 {
     match track {
         GridTrack::Points(value) => *value,
+        GridTrack::RootEm(value) => *value * Length::REFERENCE_ROOT_SIZE,
         GridTrack::Percent(value) => available.map_or(0.0, |size| size * *value / 100.0),
         GridTrack::MinMax(min, _) => repeat_minimum(min, available),
         GridTrack::Repeat { tracks, .. } => tracks
@@ -190,6 +212,17 @@ mod tests {
     use fission_ir::op::GridTrack;
 
     #[test]
+    fn root_relative_tracks_use_the_same_basis_as_box_lengths() {
+        let track = GridTrack::RootEm(1.5);
+        assert_eq!(TrackSizing::from_track(&track, None).base, 24.0);
+        let tracks = [GridTrack::auto_fill(track)];
+        assert_eq!(expand_tracks(&tracks, Some(50.0), 2.0, 3).len(), 2);
+        let limit = super::Length::min(vec![super::Length::rem(1.5), super::Length::dvh(50.0)]);
+        assert_eq!(limit.resolve(200.0, 100.0, 40.0), Some(20.0));
+        assert_eq!(limit.resolve(200.0, 100.0, 80.0), Some(24.0));
+    }
+
+    #[test]
     fn expands_repeat_and_auto_fit_tracks() {
         let tracks = vec![
             GridTrack::repeat(2, vec![GridTrack::Points(20.0)]),
@@ -202,6 +235,20 @@ mod tests {
         let expanded = expand_tracks(&tracks, Some(450.0), 10.0, 3);
 
         assert_eq!(expanded.len(), 5);
+    }
+
+    #[test]
+    fn fractional_tracks_share_space_until_a_minimum_binds() {
+        for (available, left, right) in [(1040.0, 600.0, 400.0), (840.0, 464.0, 336.0)] {
+            let mut tracks = [
+                GridTrack::Fr(3.0),
+                GridTrack::minmax(GridTrack::RootEm(21.0), GridTrack::Fr(2.0)),
+            ]
+            .map(|track| TrackSizing::from_track(&track, Some(available)));
+            distribute_flex(&mut tracks, available, 40.0);
+            assert_eq!(tracks[0].base, left);
+            assert_eq!(tracks[1].base, right);
+        }
     }
 
     #[test]

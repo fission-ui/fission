@@ -1,5 +1,6 @@
 use super::selectable_text::SelectableTextController;
 use super::{ControllerContext, InputController};
+use crate::env::ScrollUpdate;
 use crate::event::{ExternalDragEvent, GestureEvent, InputEvent, PointerEvent};
 use crate::scrollbar::{
     scrollbar_drag_offset, scrollbar_drag_offset_with_grab, scrollbar_geometry_for_node,
@@ -216,6 +217,17 @@ pub struct GestureController;
 
 impl InputController for GestureController {
     fn handle_event(&mut self, ctx: &mut ControllerContext, event: &InputEvent) -> bool {
+        self.handle_event_with_scroll(ctx, event, &mut ScrollUpdate::None)
+    }
+}
+
+impl GestureController {
+    pub(crate) fn handle_event_with_scroll(
+        &mut self,
+        ctx: &mut ControllerContext,
+        event: &InputEvent,
+        scroll: &mut ScrollUpdate,
+    ) -> bool {
         if cancel_unavailable_pointer_sequence(ctx.ir, ctx.gesture, ctx.interaction)
             && matches!(event, InputEvent::Pointer(_))
         {
@@ -377,7 +389,7 @@ impl InputController for GestureController {
                                     ),
                                     drag.pointer_to_thumb_start,
                                 );
-                                ctx.scroll.set_offset(drag.node_id, new_offset);
+                                *scroll = ctx.scroll.apply_input_offset(drag.node_id, new_offset);
                             }
                             ctx.gesture.last_point = Some(*point);
                             return true;
@@ -493,7 +505,8 @@ impl InputController for GestureController {
                                 }
 
                                 // Fallback to Scroll Panning if DragUpdate not handled
-                                if self.handle_pan_update(ctx, delta) {
+                                *scroll = self.handle_pan_update(ctx, delta);
+                                if *scroll != ScrollUpdate::None {
                                     return true;
                                 }
                             }
@@ -1380,7 +1393,7 @@ impl GestureController {
         None
     }
 
-    fn handle_pan_update(&self, ctx: &mut ControllerContext, delta: LayoutPoint) -> bool {
+    fn handle_pan_update(&self, ctx: &mut ControllerContext, delta: LayoutPoint) -> ScrollUpdate {
         if let Some(target) = ctx
             .interaction
             .gesture_pan_anchor
@@ -1392,7 +1405,7 @@ impl GestureController {
                 if let Some(node) = ctx.ir.nodes.get(&id) {
                     if let fission_ir::Op::Semantics(sem) = &node.op {
                         if sem.draggable {
-                            return false;
+                            return ScrollUpdate::None;
                         }
                     }
                     if let fission_ir::Op::Layout(fission_ir::op::LayoutOp::Scroll {
@@ -1418,8 +1431,7 @@ impl GestureController {
                             new_offset = new_offset.clamp(0.0, max_offset);
                         }
 
-                        ctx.scroll.set_offset(id, new_offset);
-                        return true;
+                        return ctx.scroll.apply_input_offset(id, new_offset);
                     }
                     current = node.parent;
                 } else {
@@ -1427,7 +1439,7 @@ impl GestureController {
                 }
             }
         }
-        false
+        ScrollUpdate::None
     }
 }
 

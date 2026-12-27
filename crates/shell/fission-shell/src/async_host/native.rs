@@ -754,6 +754,19 @@ impl AsyncRegistry {
             .is_some_and(|cancellation| cancellation.is_cancelled())
     }
 
+    /// Signals cancellation to all jobs owned by this host.
+    pub fn cancel_all_jobs(&self) {
+        let jobs = std::mem::take(
+            &mut *self
+                .job_cancellations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for token in jobs.into_values() {
+            token.cancel();
+        }
+    }
+
     pub fn spawn_capability(
         &self,
         capability_name: &str,

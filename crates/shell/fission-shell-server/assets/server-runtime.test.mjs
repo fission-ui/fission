@@ -148,9 +148,356 @@ globalThis.window = {
 };
 globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__ = true;
 
-const runtimeSource = readFileSync(new URL('./server-runtime.js', import.meta.url), 'utf8');
+const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'island-video.js', 'island-module.js', 'server-runtime.js']
+  .map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n') + '\n}());';
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
+
+test('native player reports progress without replaying seeks and ignores detached play results', async () => {
+  const target = '0123456789abcdef0123456789abcdef';
+  let rejectPlay;
+  const events = [];
+  const video = Object.assign(new EventTarget(), {
+    muted: false, volume: 1, duration: 10, playbackRate: 1, currentTime: 0,
+    paused: true, readyState: 4, getAttribute: () => 'clip.webm',
+    play() { this.paused = false; return new Promise((_, reject) => { rejectPlay = reject; }); },
+    pause() { this.paused = true; },
+  });
+  const bridge = {
+    sequence: 0, mount: { querySelector: () => video },
+    worker: { postMessage({payload}) { events.push(payload); } },
+  };
+  const command = {
+    target, reset: true, revision: 1, status: 'Playing', seek_ms: 500,
+    rate: 1.25, volume: 0.3, muted: true, playback_changed: true,
+  };
+  hooks.updateIslandVideo(bridge, command);
+  assert.equal(video.paused, false);
+  assert.equal(video.currentTime, 0.5);
+  video.currentTime = 2.5;
+  video.dispatchEvent(new Event('timeupdate'));
+  hooks.refreshIslandVideos(bridge);
+  assert.equal(video.currentTime, 2.5);
+  assert.equal(events[0].position_ms, 2500);
+  assert.equal(events[0].duration_ms, 10000);
+  assert.equal(events[0].status, 'Playing');
+  assert.equal(events[0].rate, 1.25);
+  assert.equal(events[0].volume, 0.3);
+  assert.equal(events[0].muted, true);
+  rejectPlay(new Error('play requires interaction'));
+  await Promise.resolve();
+  assert.equal(events[1].status, 'Error');
+  assert.match(events[1].error, /interaction/);
+  video.paused = true;
+  hooks.updateIslandVideo(bridge, { ...command, status: 'Playing', reset: false, revision: 2 });
+  hooks.disposeIslandVideos(bridge);
+  assert.equal(video.paused, true);
+  rejectPlay(new Error('discard after disposal'));
+  video.dispatchEvent(new Event('playing'));
+  await Promise.resolve();
+  assert.equal(events.length, 2);
+});
+
+test('scoped routes update participating mounts and preserve document navigation elsewhere', async () => {
+  const { location, history } = window;
+  const actions = [];
+  window.location = new URL('https://example.test/shop');
+  window.history = {
+    pushState(_, __, href) { actions.push('push'); window.location = new URL(href); },
+    replaceState(_, __, href) { actions.push('replace'); window.location = new URL(href); },
+  };
+  const messages = [];
+  const bridge = {
+    mount: new MockControl('route'), sequence: 0,
+    worker: { postMessage({payload}) { messages.push(payload); } },
+  };
+  hooks.bridgeInstances.push(bridge);
+  try {
+    hooks.bindIslandRoute(bridge, '/shop/');
+    assert.equal(hooks.navigateInScope(bridge, '/shopping', false), false);
+    assert.equal(hooks.navigateInScope(bridge, 'https://other.test/shop/1', false), false);
+    assert.equal(hooks.navigateInScope(bridge, '/shop/../orders', false), false);
+    assert.equal(hooks.navigateInScope(bridge, '/shop/42?tab=reviews#top', false), true);
+    await Promise.resolve();
+    assert.equal(messages[0].location.pathname, '/shop/42');
+    assert.equal(messages[0].location.search, '?tab=reviews');
+    assert.equal(messages[0].location.hash, '#top');
+    hooks.navigateInScope(bridge, '/shop/42?tab=photos', true);
+    await Promise.resolve();
+    assert.deepEqual(actions, ['push', 'replace']);
+    window.location = new URL('https://example.test/shop');
+    hooks.notifyIslandRoutes();
+    hooks.notifyIslandRoutes();
+    await Promise.resolve();
+    assert.equal(messages.length, 3);
+    assert.equal(messages[2].location.pathname, '/shop');
+  } finally {
+    hooks.bridgeInstances.pop();
+    Object.assign(window, { location, history });
+  }
+});
+
+test('typed page state coalesces, replays, clears and respects unmount', async () => {
+  const key = 'cart.last.v1';
+  const messages = [];
+  const mount = name => {
+    const bridge = {
+      sequence: 0, worker: { postMessage({payload}) { messages.push([name, payload.value]); } },
+    };
+    hooks.bridgeInstances.push(bridge);
+    hooks.subscribeState(bridge, [key]);
+    return bridge;
+  };
+  const length = hooks.bridgeInstances.length;
+  try {
+    const first = mount('first');
+    const send = value => hooks.applyIslandDomCommand(first, { op: 'shared_state', key, value });
+    hooks.applyIslandDomCommand(first, { op: 'shared_state', key: 'cart.other', value: '1' });
+    send('1');
+    send('18446744073709551615');
+    assert.deepEqual(messages, []);
+    await Promise.resolve();
+    assert.deepEqual(messages, [['first', '18446744073709551615']]);
+    mount('second');
+    hooks.subscribeState(first, [key]);
+    send('18446744073709551615');
+    await Promise.resolve();
+    assert.deepEqual(messages.slice(1), [['second', '18446744073709551615']]);
+    send(null);
+    first.disposed = true;
+    await Promise.resolve();
+    mount('late');
+    await Promise.resolve();
+    assert.deepEqual(messages.slice(2), [['second', null], ['late', null]]);
+  } finally {
+    hooks.bridgeInstances.splice(length);
+  }
+});
+
+test('a shared module aborts only after the last pending mount leaves and can then retry', async () => {
+  const requests = [];
+  const exports = {};
+  const url = 'https://example.test/one.mjs';
+  const load = hooks.islandModuleLoader(async () => ({
+    fissionIslandWasmUrl: 'https://example.test/one_bg.wasm',
+    default({ module_or_path: request }) {
+      requests.push(request);
+      if (requests.length > 1) return exports;
+      return new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => reject(request.signal.reason));
+      });
+    },
+  }));
+  const first = new AbortController();
+  const second = new AbortController();
+  const pending = load(url, first.signal);
+  assert.equal(load(url, second.signal), pending);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://example.test/one_bg.wasm');
+  first.abort();
+  assert.equal(requests[0].signal.aborted, false);
+  second.abort();
+  assert.equal(requests[0].signal.aborted, true);
+  const replacement = load(url, new AbortController().signal);
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(await replacement, exports);
+  assert.equal(await load(url, new AbortController().signal), exports);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].signal.aborted, false);
+});
+
+test('late module imports skip removed mounts and custom modules keep their initializer', async () => {
+  let init = 0;
+  const owner = new AbortController();
+  const load = hooks.islandModuleLoader(async () => {
+    owner.abort();
+    return { default(...args) { assert.deepEqual(args, []); return ++init; } };
+  });
+  assert.equal(await load('custom', owner.signal), null);
+  assert.equal(init, 0);
+  assert.equal(await load('custom', new AbortController().signal), 1);
+  assert.equal(await load('custom', new AbortController().signal), 1);
+});
+
+test('visible hydration starts once, skips detached mounts and cancels pending work', () => {
+  const saved = globalThis.IntersectionObserver;
+  const observers = [];
+  globalThis.IntersectionObserver = class {
+    constructor(callback, options) { Object.assign(this, {callback, options}); observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.stopped = true; }
+  };
+  try {
+    const root = { isConnected: true };
+    const starts = [];
+    const start = (mount, signal) => starts.push({mount, signal});
+    const cancel = hooks.scheduleHydration(root, 160, start);
+    const [observer] = observers;
+    assert.equal(observer.options.rootMargin, '160px');
+    assert.equal(observer.target, root);
+    observer.callback([{isIntersecting: false}]);
+    assert.equal(starts.length, 0);
+    observer.callback([{isIntersecting: true}]);
+    observer.callback([{isIntersecting: true}]);
+    assert.equal(observer.stopped, true);
+    assert.equal(starts.length, 1);
+    cancel();
+    assert.equal(starts[0].signal.aborted, true);
+    const skip = hooks.scheduleHydration(root, 0, start);
+    skip();
+    observers[1].callback([{isIntersecting: true}]);
+    assert.equal(starts.length, 1);
+    hooks.scheduleHydration({isConnected: false}, undefined, start);
+    assert.equal(starts.length, 1);
+    hooks.scheduleHydration(root, undefined, start);
+    assert.equal(starts.length, 2);
+    delete globalThis.IntersectionObserver;
+    hooks.scheduleHydration(root, 0, start);
+    assert.equal(starts.length, 3);
+  } finally {
+    globalThis.IntersectionObserver = saved;
+  }
+});
+
+test('subscriptions retain their observer until the element changes and ignore stale events', () => {
+  const saved = [globalThis.ResizeObserver, globalThis.IntersectionObserver];
+  const observers = [];
+  globalThis.ResizeObserver = globalThis.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.stopped = true; }
+  };
+  try {
+    let panel = {};
+    const received = [];
+    const bridge = {
+      sequence: 0,
+      worker: { postMessage({payload}) { received.push(payload.event); } },
+      mount: { isConnected: true, getAttribute() {}, querySelector: () => panel },
+      islandBindings: [{event: 'resize', target: 'panel'}, {event: 'intersection', target: 'panel'}],
+    };
+    hooks.refreshIslandObservers(bridge);
+    hooks.refreshIslandObservers(bridge);
+    assert.equal(observers.length, 2);
+    const size = [{contentRect: {width: 302, height: 190}}];
+    observers[0].callback(size);
+    observers[1].callback([{isIntersecting: true, intersectionRatio: 0.6}]);
+    assert.deepEqual(received, [
+      {event: 'resize', target: 'panel', width: 302, height: 190},
+      {event: 'intersection', target: 'panel', intersecting: true, ratio: 0.6},
+    ]);
+    panel = {};
+    hooks.refreshIslandObservers(bridge);
+    assert.equal(observers.length, 4);
+    assert.equal(observers[0].stopped, true);
+    observers[0].callback(size);
+    hooks.disposeIslandObservers(bridge);
+    observers[2].callback(size);
+    assert.equal(received.length, 2);
+    assert.ok(observers.every(observer => observer.stopped));
+  } finally {
+    [globalThis.ResizeObserver, globalThis.IntersectionObserver] = saved;
+  }
+});
+
+test('a mount resolved by HTML id owns its own patches even with a matching descendant', () => {
+  const mount = {
+    id: 'photos',
+    getAttribute: () => 'site-section:photos',
+    querySelector: () => ({ setAttribute: () => assert.fail('patched the descendant') }),
+    setAttribute(name, value) { this[name] = value; },
+  };
+  hooks.applyDomOp({ kind: 'island', mount }, {
+    op: 'set_attr_by_semantics', semantics: 'photos', name: 'data-fission-island-loaded', value: 'true'
+  });
+  assert.equal(mount['data-fission-island-loaded'], 'true');
+});
+
+test('a leaf patch touches only the text run and waits behind a deferred replacement', () => {
+  const run = { textContent: 'before' };
+  const span = { matches: () => true, querySelector: () => run };
+  const mount = { getAttribute: () => 'root', querySelector: () => span };
+  const bridge = { kind: 'island', mount };
+  const op = {op: 'set_island_text', semantics: 'root', node: '10', text: '<em>literal</em>'};
+  hooks.applyDomOp(bridge, op);
+  assert.equal(run.textContent, op.text);
+  bridge.deferredDomReplacements = { root: {html: ''} };
+  hooks.applyDomOp(bridge, {...op, text: 'after'});
+  assert.equal(run.textContent, op.text);
+  assert.equal(bridge.deferredDomReplacements.root.text.get('10').text, 'after');
+});
+
+test('a disposed control neither consumes clicks nor prevents rebinding on the same DOM node', () => {
+  const control = Object.assign(new EventTarget(), {
+    getAttribute: () => '1', matches: () => false,
+  });
+  const root = {
+    removeAttribute() {},
+    querySelectorAll: selector => selector === '[data-fission-browser-action="true"]' ? [control] : [],
+  };
+  const messages = [];
+  function bind(id) {
+    const bridge = {
+      id, kind: 'island', sequence: 0, mount: root, listeners: new AbortController(),
+      worker: { postMessage({payload}) { messages.push([id, payload.type]); } },
+    };
+    hooks.bindFissionBrowserActions(bridge);
+    hooks.bindFissionBrowserActions(bridge);
+    return bridge;
+  }
+  const click = () => control.dispatchEvent(new Event('click', {cancelable: true}));
+  const first = bind('first');
+  assert.equal(click(), false);
+  hooks.disposeIsland(first);
+  hooks.disposeIsland(first);
+  assert.equal(click(), true);
+  const second = bind('second');
+  assert.equal(click(), false);
+  assert.deepEqual(messages, [['first','event'], ['first','dispose'], ['second','event']]);
+  hooks.disposeIsland(second);
+});
+
+test('a controller can enable its SSR button after startup and disable it while busy', () => {
+  const root = new MockControl('shell');
+  const button = {
+    disabled: true, aria: 'true',
+    hasAttribute(name) { return name === 'aria-disabled'; },
+    setAttribute(name, value) { assert.equal(name, 'aria-disabled'); this.aria = value; },
+  };
+  root.querySelector = () => button;
+  const set = disabled => hooks.applyIslandDomCommand({mount: root}, {
+    op: 'set_disabled', target: 'submit', disabled,
+  });
+  set(false);
+  assert.equal(button.disabled, false);
+  assert.equal(button.aria, 'false');
+  set(true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.aria, 'true');
+  root.querySelector = () => ({});
+  assert.throws(() => set(false), /control/);
+});
+
+test('controller activation delegates through descendants and leaves other clicks alone', () => {
+  const root = new MockControl('shell');
+  const child = { closest: () => null };
+  root.querySelector = () => ({contains: target => target === child});
+  const messages = [];
+  const bridge = {
+    sequence: 0, mount: root, listeners: new AbortController(),
+    islandBindings: [{event: 'activate', target: 'add'}],
+    worker: { postMessage({payload}) { messages.push(payload.event); } },
+  };
+  hooks.bindControllerControls(bridge);
+  let prevented = 0;
+  const click = {button: 0, target: child, preventDefault() { prevented++; }};
+  root.emit('click', {...click, ctrlKey: true});
+  root.emit('click', {...click, target: {}});
+  root.emit('click', click);
+  assert.equal(prevented, 1);
+  assert.deepEqual(messages, [{event: 'activate', target: 'add'}]);
+});
 
 function boundBridge(root, control) {
   roots.set('mount', root);

@@ -127,6 +127,10 @@ pub struct TextureLayerCompositor {
 }
 
 impl TextureLayerCompositor {
+    pub(super) fn texture_budget_bytes(&self) -> usize {
+        self.texture_budget_bytes
+    }
+
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fission-compositor shader"),
@@ -185,7 +189,8 @@ impl TextureLayerCompositor {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    // Vello writes premultiplied RGBA, including antialiased edges.
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -300,9 +305,15 @@ impl TextureLayerCompositor {
         stats.damage_rect = union_layout_rects(stats.damage_rect, pruned_damage);
 
         let target_size_changed = self.last_target_size != Some((viewport_width, viewport_height));
+        // A translated content layer can expose background or translucent
+        // pixels anywhere inside its fixed clip. A load-and-blend pass leaves
+        // the old content behind. Clear the output and replay the cached quads;
+        // unlike force_full_redraw this does not rerasterize layer textures.
+        let has_fixed_clip_content = self.layers.values().any(|layer| !layer.transform_clip);
         let full_target_redraw = force_full_redraw
             || target_size_changed
             || removed_layers
+            || has_fixed_clip_content
             || stats.damage_rect.is_none();
         let damage_scissor = if full_target_redraw {
             None
@@ -1317,7 +1328,7 @@ fn ensure_base_texture(
         if base.width != width || base.height != height {
             *base = create_base_texture(device, width, height);
         }
-        base.scene_cache_key != scene_cache_key
+        scene_cache_key.is_none() || base.scene_cache_key != scene_cache_key
     };
     if needs_render {
         let base = cached
@@ -1514,7 +1525,7 @@ mod tests {
             transform_clip: true,
             clip,
             children: Vec::new(),
-            source_layer_path: None,
+            source: None,
         }
     }
 

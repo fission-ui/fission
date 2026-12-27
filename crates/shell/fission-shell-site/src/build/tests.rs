@@ -406,6 +406,74 @@ fn custom_site_routes_resolve_keyed_text_from_seeded_env() {
 }
 
 #[test]
+fn static_routes_share_generated_grid_and_native_control_styles() {
+    use crate::{SiteForm, SiteFormField, SiteStyle};
+    use fission_core::ui::Grid;
+    use fission_ir::op::{GridBreakpoint, GridTemplate, GridTrack, Length};
+
+    #[derive(Clone)]
+    struct SearchPage;
+    impl From<SearchPage> for Widget {
+        fn from(_: SearchPage) -> Widget {
+            let form = SiteForm::get("find", "/", "Find")
+                .field(SiteFormField::text("query", "Search"))
+                .submit_style(SiteStyle {
+                    focus_outline_offset: Some(Length::rem(0.25)),
+                    ..Default::default()
+                });
+            Grid {
+                columns: vec![GridTrack::Fr(1.0)],
+                breakpoints: vec![GridBreakpoint::rem(
+                    56.0,
+                    GridTemplate {
+                        columns: vec![GridTrack::Fr(1.0); 2],
+                        ..Default::default()
+                    },
+                )],
+                children: vec![Text::new("Catalogue").into(), form.into()],
+                ..Default::default()
+            }
+            .into()
+        }
+    }
+
+    let temp = std::env::temp_dir().join(format!(
+        "fission-site-grid-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&temp).unwrap();
+    let mut options = SiteBuildOptions::for_project(&temp, "Test site");
+    options.content_routes.clear();
+    let site = FissionSite::new()
+        .route_widget::<TestState, _>("/", "Home", None, SearchPage)
+        .route_widget::<TestState, _>("/products/", "Products", None, SearchPage);
+    build_site(&options, &site).unwrap();
+
+    let css = fs::read_to_string(options.output_dir.join("site.css")).unwrap();
+    assert_eq!(css.matches("@media (min-width:56rem)").count(), 1);
+    assert_eq!(css.matches(":focus{outline-offset:0.250rem}").count(), 1);
+    for path in ["index.html", "products/index.html"] {
+        let html = fs::read_to_string(options.output_dir.join(path)).unwrap();
+        assert!(html.contains("site.css"));
+        let classes: Vec<_> = html
+            .split([' ', '"'])
+            .filter(|s| s.starts_with("fs_rules_"))
+            .collect();
+        assert_eq!(classes.len(), 2, "{path}");
+        for class in classes {
+            assert!(
+                css.contains(&format!(".{class}")),
+                "{path}: missing {class}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(temp);
+}
+
+#[test]
 fn static_site_omits_packaged_fonts_by_default() {
     let temp = std::env::temp_dir().join(format!(
         "fission-site-font-none-test-{}",

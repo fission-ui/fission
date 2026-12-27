@@ -152,12 +152,39 @@ pub(super) fn window_physical_position_to_layout_point(
     )
 }
 
-pub(super) fn pointer_move_needs_build(
-    hover_changed: bool,
-    pointer_sequence_active: bool,
-    runtime_requires_build: bool,
-) -> bool {
-    hover_changed || pointer_sequence_active || runtime_requires_build
+/// Route wheel, finger and thumb motion through the same retained update policy.
+/// Never infer a scroll just from a pressed pointer: text selection, sliders and
+/// drag targets can all be active inside a scroll view.
+pub(super) fn pointer_motion_invalidation(
+    runtime: &mut Runtime,
+    ir: &CoreIR,
+    layout: &fission_layout::LayoutSnapshot,
+    event: PointerEvent,
+) -> InvalidationSet {
+    use fission_core::internal::ScrollUpdate;
+
+    let moving = matches!(event, PointerEvent::Move { .. });
+    let was_active = moving && pointer_sequence_active(&runtime.runtime_state.gesture);
+    let mut dirty = InvalidationSet::default();
+    match runtime.handle_input_with_scroll_outcome(InputEvent::Pointer(event), ir, layout) {
+        Ok((outcome, scroll)) => {
+            if outcome.requires_build
+                || (scroll == ScrollUpdate::None
+                    && moving
+                    && (was_active || pointer_sequence_active(&runtime.runtime_state.gesture)))
+            {
+                dirty.mark_build();
+            } else if matches!(scroll, ScrollUpdate::Moved(_)) {
+                dirty.mark_composite();
+            }
+        }
+        Err(error) => {
+            eprintln!("Pointer input error: {error:?}");
+            // An error may have occurred after a partial state change.
+            dirty.mark_build();
+        }
+    }
+    dirty
 }
 
 pub(super) fn text_input_focus_transition_can_be_coalesced(
@@ -270,43 +297,17 @@ pub(super) fn handle_cursor_moved(
     invalidations: &mut InvalidationSet,
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
-        let point = LayoutPoint { x, y };
-        let previous_hover_path = runtime.runtime_state.interaction.hovered_path().to_vec();
-        let previous_hovered_annotation = runtime
-            .runtime_state
-            .interaction
-            .hovered_rich_text_annotation()
-            .cloned();
-        let previous_cursor = runtime.runtime_state.interaction.cursor();
-        let pointer_sequence_was_active = pointer_sequence_active(&runtime.runtime_state.gesture);
-        let event = InputEvent::Pointer(PointerEvent::Move {
-            pointer_id,
-            kind,
-            point,
-            modifiers,
-        });
-        let input_needs_build = match runtime.handle_input_with_outcome(event, ir, layout) {
-            Ok(outcome) => {
-                let interaction = &runtime.runtime_state.interaction;
-                let hover_changed = previous_hover_path != interaction.hovered_path()
-                    || previous_hovered_annotation.as_ref()
-                        != interaction.hovered_rich_text_annotation()
-                    || previous_cursor != interaction.cursor();
-                let pointer_sequence_is_active = pointer_sequence_was_active
-                    || pointer_sequence_active(&runtime.runtime_state.gesture);
-                pointer_move_needs_build(
-                    hover_changed,
-                    pointer_sequence_is_active,
-                    outcome.requires_build,
-                )
-            }
-            Err(error) => {
-                eprintln!("Input handling error: {:?}", error);
-                // Input handling may have changed retained runtime state before
-                // failing. Keep the existing conservative redraw behavior.
-                true
-            }
-        };
+        let mut dirty = pointer_motion_invalidation(
+            runtime,
+            ir,
+            layout,
+            PointerEvent::Move {
+                pointer_id,
+                kind,
+                point: LayoutPoint { x, y },
+                modifiers,
+            },
+        );
         sync_window_cursor(window, runtime);
         let effects_need_build = process_pending_effects(
             runtime,
@@ -317,9 +318,11 @@ pub(super) fn handle_cursor_moved(
             service_bindings,
             next_service_instance_id,
         );
-        let needs_build = input_needs_build || effects_need_build;
-        if needs_build {
-            invalidations.mark_build();
+        if effects_need_build {
+            dirty.mark_build();
+        }
+        if dirty.any() {
+            invalidations.merge(dirty);
             request_redraw_logged(
                 window,
                 elwt,
@@ -622,25 +625,6 @@ pub(super) fn handle_mouse_button(
     }
 }
 
-pub(super) fn scroll_build_dependency_offsets(
-    ir: &CoreIR,
-    scroll: &fission_core::ScrollStateMap,
-) -> Vec<(WidgetId, f32)> {
-    ir.scroll_build_dependencies
-        .iter()
-        .map(|id| (*id, scroll.get_offset(*id)))
-        .collect()
-}
-
-pub(super) fn scroll_build_dependency_offsets_changed(
-    before: &[(WidgetId, f32)],
-    after: &fission_core::ScrollStateMap,
-) -> bool {
-    before
-        .iter()
-        .any(|(id, previous)| after.get_offset(*id).to_bits() != previous.to_bits())
-}
-
 /// Handle scroll — shared by WindowEvent::MouseWheel and TestEvent::Scroll.
 pub(super) fn handle_scroll(
     point_x: f32,
@@ -667,39 +651,20 @@ pub(super) fn handle_scroll(
     invalidations: &mut InvalidationSet,
 ) {
     if let (Some(ir), Some(layout)) = (&pipeline.prev_ir, &pipeline.last_snapshot) {
-        let build_dependency_offsets =
-            scroll_build_dependency_offsets(ir, &runtime.runtime_state.scroll);
-        let point = LayoutPoint {
-            x: point_x,
-            y: point_y,
-        };
-        let scroll_delta = LayoutPoint {
-            x: delta_x,
-            y: delta_y,
-        };
-        let event = InputEvent::Pointer(PointerEvent::Scroll {
-            point,
-            delta: scroll_delta,
-            delta_mode,
-            phase,
-            modifiers,
-        });
-        if let Err(e) = runtime.handle_input(event, ir, layout) {
-            eprintln!("Scroll error: {:?}", e);
-        }
-        sync_window_cursor(window, runtime);
-        let rebuild = scroll_build_dependency_offsets_changed(
-            &build_dependency_offsets,
-            &runtime.runtime_state.scroll,
+        let mut dirty = pointer_motion_invalidation(
+            runtime,
+            ir,
+            layout,
+            PointerEvent::Scroll {
+                point: LayoutPoint::new(point_x, point_y),
+                delta: LayoutPoint::new(delta_x, delta_y),
+                delta_mode,
+                phase,
+                modifiers,
+            },
         );
-        if rebuild {
-            invalidations.mark_build();
-        } else {
-            // The retained scene owns ordinary scroll translation and scrollbar
-            // presentation, so scrolling it needs no authored-tree rebuild.
-            invalidations.mark_composite();
-        }
-        if process_pending_effects(
+        sync_window_cursor(window, runtime);
+        let effects_need_build = process_pending_effects(
             runtime,
             effect_result_tx,
             event_proxy,
@@ -707,8 +672,12 @@ pub(super) fn handle_scroll(
             active_services,
             service_bindings,
             next_service_instance_id,
-        ) {
-            invalidations.mark_build();
+        );
+        if effects_need_build {
+            dirty.mark_build();
+        }
+        if dirty.any() {
+            invalidations.merge(dirty);
             request_redraw_logged(
                 window,
                 elwt,
@@ -716,18 +685,13 @@ pub(super) fn handle_scroll(
                 min_frame,
                 redraw_pending,
                 frame_trace,
-                "scroll:effects",
+                if effects_need_build {
+                    "scroll:effects"
+                } else {
+                    "scroll"
+                },
             );
         }
-        request_redraw_logged(
-            window,
-            elwt,
-            last_redraw_at,
-            min_frame,
-            redraw_pending,
-            frame_trace,
-            "scroll",
-        );
     }
 }
 

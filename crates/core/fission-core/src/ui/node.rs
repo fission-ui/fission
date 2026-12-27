@@ -23,6 +23,9 @@ pub struct Widget {
     /// semantics node after this retained subtree is lowered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     form_field_relationships: Option<Box<FormFieldRelationships>>,
+    #[cfg(feature = "site-style")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    site_style: Option<Box<fission_ir::site_style::SiteStyle>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,7 +217,18 @@ impl Widget {
         Self {
             kind: Box::new(kind),
             form_field_relationships: None,
+            #[cfg(feature = "site-style")]
+            site_style: None,
         }
+    }
+
+    /// Attach presentation to this widget's own HTML element. The site
+    /// shell exposes this on all widget builders through `SiteStyleExt`.
+    #[cfg(feature = "site-style")]
+    #[doc(hidden)]
+    pub fn with_site_style(mut self, style: fission_ir::site_style::SiteStyle) -> Self {
+        self.site_style = Some(Box::new(style));
+        self
     }
 
     /// Associates external form-field labels and messages with this subtree's
@@ -390,6 +404,8 @@ impl Widget {
                 child: Self {
                     kind,
                     form_field_relationships: None,
+                    #[cfg(feature = "site-style")]
+                    site_style: None,
                 },
             });
             return;
@@ -458,17 +474,16 @@ impl Widget {
     }
 
     pub(crate) fn into_text(self) -> Result<Text, Self> {
-        let Self {
-            kind,
-            form_field_relationships,
-        } = self;
-        match (*kind, form_field_relationships) {
-            (WidgetKind::Text(text), None) => Ok(text),
-            (kind, form_field_relationships) => Err(Self {
-                kind: Box::new(kind),
-                form_field_relationships,
-            }),
+        #[cfg(feature = "site-style")]
+        if self.site_style.is_some() {
+            return Err(self);
         }
+        if self.form_field_relationships.is_none() {
+            if let WidgetKind::Text(text) = *self.kind {
+                return Ok(text);
+            }
+        }
+        Err(self)
     }
 
     pub(crate) fn kind_name(&self) -> &'static str {
@@ -989,6 +1004,10 @@ impl Widget {
             cx.pop_form_field_context();
         }
         if !cx.widget_failed() {
+            #[cfg(feature = "site-style")]
+            if let Some(style) = &self.site_style {
+                cx.ir.site_styles.insert(root, (**style).clone());
+            }
             if let Some(relationships) = &self.form_field_relationships {
                 apply_form_field_relationships(&mut cx.ir, root, relationships);
             }

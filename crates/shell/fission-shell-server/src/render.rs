@@ -38,7 +38,16 @@ use std::time::{Duration, SystemTime};
 pub const MAX_SERVER_ACTION_BODY_BYTES: usize = 1024 * 1024;
 /// Default name used for Fission's signed session cookie.
 pub const DEFAULT_SESSION_COOKIE_NAME: &str = "fission_session";
-const SERVER_BROWSER_RUNTIME_JS: &str = include_str!("../assets/server-runtime.js");
+// Keep the runtime in one request and one private scope, without a JS build step.
+const SERVER_BROWSER_RUNTIME_JS: &str = concat!(
+    "(function(){\n",
+    include_str!("../assets/island-observers.js"),
+    include_str!("../assets/island-controller.js"),
+    include_str!("../assets/island-video.js"),
+    include_str!("../assets/island-module.js"),
+    include_str!("../assets/server-runtime.js"),
+    "\n}());"
+);
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -753,7 +762,12 @@ impl ServerRenderer {
         );
         if !route.route.workers.is_empty() || !route.route.islands.is_empty() {
             let (workers, islands) = route.browser_artifacts(&ctx)?;
-            body_end_html.push(route_manifest_script(&route.route, &workers, &islands)?);
+            body_end_html.push(route_manifest_script(
+                &route.route,
+                &workers,
+                &islands,
+                self.app.browser_sqlite_app_id(),
+            )?);
             body_end_html.push(server_browser_runtime_script());
         }
         let action_tokens = collect_server_action_tokens(
@@ -825,6 +839,12 @@ impl ServerRenderer {
     }
 
     fn handle_asset_request(&self, request_path: &str) -> Result<Option<ServerResponse>> {
+        #[cfg(feature = "store-sqlite-web")]
+        if self.app.browser_sqlite_app_id().is_some() {
+            if let Some(response) = crate::browser_sqlite::response(request_path) {
+                return Ok(Some(response));
+            }
+        }
         match request_path {
             "/site.css" => Ok(Some(self.site_css_response()?)),
             "/site-enhancement.js" => Ok(Some(ServerResponse::text(
@@ -852,9 +872,6 @@ impl ServerRenderer {
     fn site_css_response(&self) -> Result<ServerResponse> {
         let mut css = String::new();
         css.push_str(site_base_css());
-        css.push_str(
-            "\n.fission-browser-action{appearance:none;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;padding:0;text-align:inherit;user-select:none;display:inline-flex;align-items:center;justify-content:center;}\n.fission-browser-action>.fission-site-box,.fission-server-action>.fission-site-box{display:flex;align-items:center;}\n.fission-browser-action:focus-visible{outline:3px solid rgba(96,165,250,.85);outline-offset:3px;}\n",
-        );
         css.push('\n');
         if self.app.document.theme_switching() {
             let default_selector = match self
@@ -1323,12 +1340,7 @@ impl ServerRenderer {
                 "[server.workers].separate_artifacts = false is not supported; server workers are compiled as route-local artifacts"
             );
         }
-        if !self.islands_config.separate_artifacts {
-            anyhow::bail!(
-                "[server.islands].separate_artifacts = false is not supported; server islands are compiled as route-local artifacts"
-            );
-        }
-        Ok(())
+        crate::artifacts::validate_island_bundle(&self.app, self.islands_config.separate_artifacts)
     }
 
     fn env_for_route(
@@ -1922,12 +1934,15 @@ struct RouteManifest<'a> {
     mode: &'a str,
     workers: &'a [crate::ProgressiveWorker],
     islands: &'a [crate::WasmIsland],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_sqlite_app_id: Option<&'a str>,
 }
 
 fn route_manifest_script(
     route: &WebRoute,
     workers: &[crate::ProgressiveWorker],
     islands: &[crate::WasmIsland],
+    browser_sqlite_app_id: Option<&str>,
 ) -> Result<String> {
     let mode = match &route.mode {
         WebRouteMode::Static => "static",
@@ -1941,6 +1956,7 @@ fn route_manifest_script(
         mode,
         workers,
         islands,
+        browser_sqlite_app_id,
     };
     let json = escape_script_data(&serde_json::to_string(&manifest)?);
     Ok(format!(
@@ -1973,12 +1989,22 @@ fn escape_script_data(value: &str) -> String {
 }
 
 fn browser_artifact_preload_links(route: &WebRoute) -> Vec<String> {
+    let mut preloaded = std::collections::BTreeSet::new();
     route
         .workers
         .iter()
         .map(|worker| worker.artifact.as_str())
-        .chain(route.islands.iter().map(|island| island.artifact.as_str()))
+        .chain(route.islands.iter()
+            .filter(|island| island.visibility_margin_px.is_none())
+            .map(|island| island.artifact.as_str()))
+        .filter(|artifact| preloaded.insert(*artifact))
         .map(|artifact| {
+            if artifact.ends_with(".mjs") {
+                return format!(
+                    "<link rel=\"modulepreload\" href=\"{}\">",
+                    html_escape_attr(artifact)
+                );
+            }
             format!(
                 "<link rel=\"preload\" href=\"{}\" as=\"fetch\" type=\"application/wasm\" crossorigin>",
                 html_escape_attr(artifact)
@@ -3643,6 +3669,64 @@ same_site = "none"
         assert!(html.contains("src=\"/server-runtime.js\""));
         assert!(html.contains("filters"));
         assert!(html.contains("cart-root"));
+    }
+
+    #[test]
+    fn visible_island_artifacts_stay_in_manifest_but_out_of_preloads() {
+        let route = WebRoute {
+            path: "/".into(),
+            title: "Test".into(),
+            description: None,
+            mode: WebRouteMode::Static,
+            workers: vec![],
+            structured_data: vec![],
+            islands: vec![
+                WasmIsland::new("eager", "/eager.mjs", "top"),
+                WasmIsland::new("lazy", "/lazy.wasm", "bottom").hydrate_when_visible(),
+                WasmIsland::new("near", "/near.mjs", "aside").hydrate_near_viewport(320),
+            ],
+        };
+        let preloads = browser_artifact_preload_links(&route);
+        assert_eq!(preloads.len(), 1);
+        assert!(preloads[0].contains("/eager.mjs"));
+        let manifest = route_manifest_script(&route, &[], &route.islands, None).unwrap();
+        assert!(manifest.contains(r#""visibility_margin_px":0"#));
+        assert!(manifest.contains(r#""visibility_margin_px":320"#));
+        assert_eq!(manifest.matches("visibility_margin_px").count(), 2);
+    }
+
+    #[cfg(feature = "store-sqlite-web")]
+    #[test]
+    fn browser_sqlite_is_opt_in_and_uses_the_same_namespace_on_all_routes() {
+        let app = || FissionServerApp::new("Test");
+        let asset = || ServerRequest::get("/__fission/sqlite/fission-sqlite-worker.mjs");
+        assert_eq!(
+            ServerRenderer::new(app()).handle(asset()).unwrap().status,
+            404
+        );
+        let renderer = ServerRenderer::new(
+            app()
+                .with_browser_sqlite("test-shop")
+                .server_route_widget::<TestState, _>("/", "Home", None, TestPage("Home"))
+                .island(
+                    "/",
+                    WasmIsland::new("cart", "/islands/cart.mjs", "cart-root"),
+                )
+                .server_route_widget::<TestState, _>("/offer", "Offer", None, TestPage("Offer"))
+                .island(
+                    "/offer",
+                    WasmIsland::new("cart", "/islands/cart.mjs", "cart-root"),
+                ),
+        );
+        for path in ["/", "/offer"] {
+            let page = renderer.handle(ServerRequest::get(path)).unwrap();
+            assert!(page
+                .body_string()
+                .contains(r#""browser_sqlite_app_id":"test-shop""#));
+        }
+        let worker = renderer.handle(asset()).unwrap();
+        assert_eq!(worker.status, 200);
+        assert!(worker.body_string().contains("sqlite3.mjs"));
     }
 
     #[test]

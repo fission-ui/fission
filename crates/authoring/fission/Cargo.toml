@@ -38,6 +38,8 @@ filesystem = [
     "fission-shell-desktop?/filesystem",
     "fission-shell-mobile?/filesystem",
     "fission-shell-web?/filesystem",
+    "fission-shell-site?/filesystem",
+    "fission-shell-server?/filesystem",
 ]
 icons-reflection = ["fission-icons/reflection"]
 interactive-canvas = [
@@ -73,8 +75,8 @@ video = [
     "fission-shell-web?/video",
 ]
 web = ["dep:fission-shell-web", "interactive-canvas"]
-store = ["fission-core/store", "dep:fission-store"]
-store-sql = ["store", "fission-core/store-sql"]
+store = ["fission-core/store", "dep:fission-store", "fission-shell-site?/store"]
+store-sql = ["store", "fission-core/store-sql", "fission-shell-site?/store-sql"]
 store-sqlite-native = [
     "store-sql",
     "dep:fission-store-sqlite",
@@ -89,6 +91,8 @@ store-sqlite-web = [
     "dep:fission-store-sqlite",
     "fission-store-sqlite/web",
     "fission-shell-web?/store-sqlite-web",
+    "fission-shell-site?/store-sqlite-web",
+    "fission-shell-server?/store-sqlite-web",
 ]
 
 [dependencies]

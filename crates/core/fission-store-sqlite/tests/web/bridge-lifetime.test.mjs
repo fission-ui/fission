@@ -7,6 +7,48 @@ async function warm(page) {
   await deadline(page.request("sql_tx_rollback", transaction));
 }
 
+test("inaccessible OPFS and missing isolation fail before worker startup", async (t) => {
+  for (const [options, message] of [
+    [{ isolated: false }, /cross-origin isolation/],
+    [{ storage: { async getDirectory() { throw new Error("storage denied"); } } }, /storage denied/],
+  ]) {
+    const harness = createHarness(options);
+    t.after(() => harness.close());
+    const page = await harness.page("restricted");
+    await deadline(assert.rejects(page.request("sql_tx_begin"), { code: "unavailable", message }));
+    assert.equal(harness.workers.length, 0);
+  }
+});
+
+test("an aborted storage probe does not create a worker", async (t) => {
+  const harness = createHarness();
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const controller = new AbortController();
+  const write = page.request("sql_execute", { sql: "UPDATE stale" }, controller.signal);
+  controller.abort();
+  await deadline(assert.rejects(write, { name: "AbortError" }));
+  assert.equal(harness.workers.length, 0);
+});
+
+test("aborting a queued write leaves other users of the same database running", async (t) => {
+  let onOpen;
+  const opening = new Promise(resolve => { onOpen = resolve; });
+  const harness = createHarness({ onOpen });
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const controller = new AbortController();
+  const stale = page.request("sql_execute", { sql: "UPDATE stale" }, controller.signal);
+  const allowOpen = await deadline(opening);
+  const current = page.request("sql_execute", { sql: "UPDATE current" });
+  controller.abort();
+  await deadline(assert.rejects(stale, { name: "AbortError" }));
+  allowOpen();
+  await deadline(current);
+  assert.equal(harness.workers.length, 1);
+  assert.deepEqual(harness.workers[0].commands.filter(sql => sql.startsWith("UPDATE")), ["UPDATE current"]);
+});
+
 test("borrower close rolls back its transaction without killing the owner's worker", async (t) => {
   const harness = createHarness();
   t.after(() => harness.close());
@@ -108,6 +150,25 @@ test("an explicitly named PRAGMA rule can authorize intentional metadata changes
     ...transaction, statement: { sql: "PRAGMA user_version = 99", parameters: "None" },
   }));
   await deadline(owner.request("sql_tx_commit", transaction));
+});
+
+test("a silent engine restarts before opening and sends the pending request just once", async (t) => {
+  const harness = createHarness({
+    silentStarts: 1,
+    setTimeout: (callback, ms) => setTimeout(callback, Math.min(ms, 25)),
+  });
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const tx = await deadline(page.request("sql_tx_begin"));
+  const [stalled, running] = harness.workers;
+  assert.equal(stalled.terminated, true);
+  assert.deepEqual(stalled.commands, []);
+  // The timeout is for startup, not the database connection or its work.
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(harness.workers.length, 2);
+  assert.equal(running.terminated, false);
+  assert.equal(running.commands.filter(sql => /^BEGIN\b/i.test(sql)).length, 1);
+  await deadline(page.request("sql_tx_commit", tx));
 });
 
 test("worker startup failure rejects waiting borrowers and later requests within a bound", async (t) => {

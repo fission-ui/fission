@@ -5,8 +5,15 @@ use raw_window_handle::WindowHandle;
 use serde::{Deserialize, Serialize};
 
 pub mod async_host;
+pub mod providers;
 #[cfg(feature = "store")]
 pub mod store_host;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod web_host;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub mod web_host;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Platform {

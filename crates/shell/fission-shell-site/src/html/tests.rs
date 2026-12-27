@@ -1,4 +1,5 @@
 use super::*;
+mod site_style;
 use fission_core::authoring::BuildCtx;
 use fission_core::ui::widgets::text::{RichTextChild, RichTextSpan, WidgetSpan};
 use fission_core::ui::{
@@ -59,6 +60,52 @@ fn rendered_list_parts(html: &str) -> (&str, &str) {
     let (opening, after_opening) = list.split_once('>').expect("list opening tag");
     let (contents, _) = after_opening.split_once("</ul>").expect("list closing tag");
     (opening, contents)
+}
+
+#[test]
+fn inline_scrollports_preserve_wide_content_and_respect_scrollbar_visibility() {
+    let strip = render_test_widget(fission_core::ui::Scroll {
+        direction: FlexDirection::Row,
+        show_scrollbar: false,
+        child: Some(
+            fission_core::ui::Container::new(Text::new("Details"))
+                .width(1200.0)
+                .into(),
+        ),
+        ..Default::default()
+    });
+    assert!(strip.html.contains("fission-site-scroll-inline"));
+    assert!(strip.html.contains("fission-site-scroll-hidden"));
+    assert!(strip.css.contains("width:1200px"));
+    let column = render_test_widget(fission_core::ui::Scroll::default());
+    assert!(!column.html.contains("fission-site-scroll-inline"));
+    assert!(!column.html.contains("fission-site-scroll-hidden"));
+}
+
+#[test]
+fn document_relative_lengths_remain_live_in_the_browser() {
+    let rendered = render_test_widget(
+        fission_core::ui::Container::new(Grid {
+            columns: vec![GridTrack::minmax(
+                GridTrack::RootEm(21.0),
+                GridTrack::Fr(2.0),
+            )],
+            ..Default::default()
+        })
+        .max_height_length(Length::min(vec![Length::rem(30.0), Length::dvh(62.0)]))
+        .padding_lengths(Length::all(Length::clamp(
+            Length::rem(1.0),
+            Length::vw(4.0),
+            Length::rem(3.0),
+        ))),
+    );
+    assert!(
+        rendered.css.contains("minmax(21rem, 2fr)"),
+        "{}",
+        rendered.css
+    );
+    assert!(rendered.css.contains("min(30rem, 62dvh)"));
+    assert!(rendered.css.contains("clamp(1rem, 4vw, 3rem)"));
 }
 
 #[test]

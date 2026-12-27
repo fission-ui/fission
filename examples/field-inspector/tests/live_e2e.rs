@@ -1,7 +1,7 @@
 #![cfg(feature = "demo-hosts")]
 #[path = "../../../tests/support/desktop.rs"]
 mod desktop;
-use fission_test_driver::SelectorQuery;
+use fission_test_driver::{SelectorQuery, TestPointerKind};
 use std::process::Command;
 
 fn screenshot_dir() -> String {
@@ -13,6 +13,48 @@ fn screenshot_dir() -> String {
     });
     std::fs::create_dir_all(&dir).expect("create screenshot dir");
     dir
+}
+
+#[test]
+#[ignore = "requires a desktop display"]
+fn compact_inspection_scrolls_with_wheel_then_touch() -> anyhow::Result<()> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_field-inspector"));
+    command
+        .env("FISSION_FIELD_INSPECTOR_DEMO_HOSTS", "1")
+        .env("FISSION_ENABLE_TEXTURE_COMPOSITOR", "1");
+    let fixture = desktop::DesktopFixture::launch(&mut command)?;
+    let client = &fixture.client;
+    client.simulate_resize(390, 640)?;
+    client.pump()?;
+    let evidence = SelectorQuery::semantic_identifier("field-inspector.panel.evidence");
+    let start = client.resolve_selector(evidence.clone())?;
+    let check_offset = |expected: f32| -> anyhow::Result<()> {
+        let panel = client.resolve_selector(evidence.clone())?;
+        assert_eq!(panel.logical_bounds, start.logical_bounds);
+        let y = panel
+            .visible_bounds
+            .expect("evidence should remain visible")
+            .y;
+        let actual = start.logical_bounds.y - y;
+        assert!(
+            (actual - expected).abs() < 1.0,
+            "expected {expected}, got {actual}"
+        );
+        Ok(())
+    };
+    client.scroll(12.0, 340.0, 0.0, 80.0)?;
+    client.pump()?;
+    check_offset(80.0)?;
+
+    // Drag in the pane's margin so a button does not claim the contact.
+    let finger = TestPointerKind::Touch;
+    client.pointer_down(1, finger, 12.0, 510.0, 0)?;
+    client.pointer_move(1, finger, 12.0, 450.0, 0)?;
+    client.pointer_move(1, finger, 12.0, 390.0, 0)?;
+    client.pump()?;
+    check_offset(200.0)?;
+    client.pointer_up(1, finger, 12.0, 390.0, 0)?;
+    fixture.finish()
 }
 
 #[test]

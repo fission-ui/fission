@@ -250,6 +250,7 @@ export function createHarness(options = {}) {
       this.terminated = false;
       this.commands = [];
       workers.push(this);
+      if (workers.length <= (options.silentStarts ?? 0)) return;
       if (options.workerStartupFailure) {
         queueMicrotask(() => {
           this.listeners.get("error")?.forEach((callback) => callback({ message: "worker failed before ready" }));
@@ -321,6 +322,10 @@ export function createHarness(options = {}) {
     postMessage(data) {
       queueMicrotask(() => {
         if (this.terminated) return;
+        if (data?.type === "open-database" && options.onOpen) {
+          options.onOpen(() => this.onMessage({ data }));
+          return;
+        }
         if (data?.type === "client-closed") options.onWorkerClientClosed?.(data.clientId);
         this.onMessage({ data });
       });
@@ -330,8 +335,10 @@ export function createHarness(options = {}) {
 
   async function page(name) {
     const context = vm.createContext({
-      console, URL, TextEncoder, crypto: webcrypto, AbortController, setTimeout,
-      navigator: { locks: {
+      console, URL, TextEncoder, crypto: webcrypto, AbortController,
+      setTimeout: options.setTimeout ?? setTimeout, clearTimeout,
+      crossOriginIsolated: options.isolated ?? true,
+      navigator: { storage: options.storage ?? opfs.storage, locks: {
         request(lock, ...arguments_) {
           if (options.denyLifetimeLock && lock.includes(":client:")) {
             return Promise.reject(new Error("client lock denied"));
@@ -348,7 +355,8 @@ export function createHarness(options = {}) {
     module.namespace.installFissionSqlite({ appId: "sqlite-bridge-lifetime-test" });
     const page = {
       name,
-      request: (operation, request = {}) => context.__fissionSqliteRequest({ databaseName: "workspace", operation, request }),
+      request: (operation, request = {}, signal) =>
+        context.__fissionSqliteRequest({ databaseName: "workspace", operation, request }, signal),
       close: () => context.__fissionSqliteCloseDatabase("workspace"),
       shutdown: () => context.__FISSION_SQLITE_BRIDGE__.close(),
       destroy() {
