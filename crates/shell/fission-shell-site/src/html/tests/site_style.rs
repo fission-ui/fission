@@ -3,6 +3,63 @@ use crate::{SiteScroll, SiteStyle, SiteStyleExt};
 use fission_ir::op::BoxStyle;
 
 #[test]
+fn semantic_lists_retain_layout_styles_and_give_the_outer_host_precedence() {
+    let grid = Grid {
+        columns: vec![GridTrack::Fr(1.0); 2],
+        children: vec![generic_list_item("First"), generic_list_item("Second")],
+        ..Default::default()
+    }
+    .site_style(SiteStyle {
+        scroll: Some(SiteScroll::Horizontal),
+        radius: Some(Length::rem(1.0)),
+        ..Default::default()
+    });
+    let rendered = render_test_widget(SemanticsRegion::new(grid).role(Role::List).site_style(
+        SiteStyle {
+            radius: Some(Length::rem(2.0)),
+            ..Default::default()
+        },
+    ));
+    let (opening, content) = rendered_list_parts(&rendered.body_html);
+    assert!(opening.contains("fission-site-grid"));
+    assert!(opening.contains("fission-site-scroll-inline fs_rules_"));
+    assert!(content.starts_with("<li "));
+    assert!(content.contains("</li><li "));
+    let (_, after_inner) = rendered.css.split_once("border-radius:1rem").unwrap();
+    assert!(after_inner.contains("border-radius:2rem"));
+}
+
+#[test]
+fn vector_host_style_is_on_the_svg_and_not_the_path() {
+    let path = WidgetId::explicit("vector");
+    let mut ir = CoreIR::new();
+    ir.add_node(
+        path,
+        Op::Paint(PaintOp::DrawPath {
+            path: "M0 0 L10 10".into(),
+            fill: None,
+            stroke: None,
+            view_box: None,
+        }),
+        Vec::new(),
+    );
+    ir.set_root(path);
+    ir.site_styles.insert(
+        path,
+        SiteStyle {
+            layout: BoxStyle::default().width(Length::rem(2.0)),
+            ..Default::default()
+        },
+    );
+    let rendered = render_ir_to_html(&ir, &HtmlRenderOptions::default()).unwrap();
+    assert!(rendered
+        .body_html
+        .contains(r#"<svg class="fission-site-svg fs_rules_"#));
+    assert_eq!(rendered.body_html.matches("fs_rules_").count(), 1);
+    assert!(rendered.css.contains("width:2rem"));
+}
+
+#[test]
 fn container_separator_paints_only_the_requested_edge() {
     let rendered = render_test_widget(
         fission_core::ui::Container::new(Text::new("Details")).border_top(Color::BLACK, 1.0),

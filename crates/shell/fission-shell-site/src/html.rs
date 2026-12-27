@@ -886,7 +886,12 @@ impl HtmlRenderer<'_> {
             class_name.to_string()
         };
         let mut class_name = self.class_name(&class_name, style);
-        class_name.push_str(&self.site_class(rendered_node_id));
+        let extra = if rendered_node_id == node.id {
+            self.site_class(node.id)
+        } else {
+            self.list_site_class(node.id, rendered_node_id)
+        };
+        class_name.push_str(&extra);
         Ok(format!(
             "<{tag} class=\"{}\"{attrs} data-fission-node=\"{rendered_node_id}\">{children}</{tag}>",
             escape_attr(&class_name),

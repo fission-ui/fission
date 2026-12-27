@@ -99,6 +99,42 @@ impl HtmlRenderer<'_> {
     }
 
     pub(super) fn site_style_class(&mut self, style: &SiteStyle) -> String {
+        self.host_styles([style])
+    }
+
+    /// A semantic list absorbs its layout node to keep list items direct
+    /// children. Preserve both sets of properties on the single element.
+    /// The outer host wins conflicts, independent of stylesheet sort order.
+    pub(super) fn list_site_class(&mut self, layout: WidgetId, host: WidgetId) -> String {
+        let styles = &self.ir.site_styles;
+        self.host_styles(
+            [styles.get(&layout), styles.get(&host)]
+                .into_iter()
+                .flatten(),
+        )
+    }
+
+    fn host_styles<'a>(&mut self, styles: impl IntoIterator<Item = &'a SiteStyle>) -> String {
+        let mut rules = String::new();
+        let mut suffix = String::new();
+        for style in styles {
+            if matches!(
+                style.scroll,
+                Some(SiteScroll::Horizontal | SiteScroll::Both)
+            ) && suffix.is_empty()
+            {
+                suffix.push_str(" fission-site-scroll-inline");
+            }
+            self.push_host_rules(style, &mut rules);
+        }
+        if !rules.is_empty() {
+            suffix.push(' ');
+            suffix.push_str(&self.styles.scoped_rules(rules));
+        }
+        suffix
+    }
+
+    fn push_host_rules(&self, style: &SiteStyle, rules: &mut String) {
         let mut declarations = Vec::new();
         let layout = &style.layout;
         box_declarations(&mut declarations, layout);
@@ -133,11 +169,7 @@ impl HtmlRenderer<'_> {
         if style.underline {
             declarations.push("text-decoration:underline".into());
         }
-        let mut suffix = String::new();
         if let Some(scroll) = style.scroll {
-            if matches!(scroll, SiteScroll::Horizontal | SiteScroll::Both) {
-                suffix.push_str(" fission-site-scroll-inline");
-            }
             declarations.push(
                 match scroll {
                     SiteScroll::Horizontal => "overflow-x:auto",
@@ -150,7 +182,6 @@ impl HtmlRenderer<'_> {
 
         // Two class selectors intentionally outrank native control resets
         // such as button.fission-site-semantics, independent of load order.
-        let mut rules = String::new();
         if !declarations.is_empty() {
             write!(rules, "&&{{{}}}", declarations.join(";")).unwrap();
         }
@@ -160,10 +191,5 @@ impl HtmlRenderer<'_> {
         if let Some(color) = style.backdrop {
             write!(rules, "&::backdrop{{background:{}}}", self.color_css(color)).unwrap();
         }
-        if !rules.is_empty() {
-            suffix.push(' ');
-            suffix.push_str(&self.styles.scoped_rules(rules));
-        }
-        suffix
     }
 }
