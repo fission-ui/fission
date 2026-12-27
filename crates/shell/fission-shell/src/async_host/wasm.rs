@@ -160,12 +160,42 @@ type JobHandler = dyn Fn(JobLaunch) + Send + Sync;
 type ServiceSpawner = dyn Fn(ServiceLaunch) -> RunningServiceHandle + Send + Sync;
 type CapabilitySpawner = dyn Fn(CapabilityLaunch) + Send + Sync;
 
+// A host (including an individual island inside a shared Wasm module) owns
+// these futures. Cooperative job cancellation alone does not wake a pending
+// capability or a service waiting indefinitely for its next command.
+async fn while_mounted<F: Future>(lifetime: &JobCancellationToken, task: F) -> Option<F::Output> {
+    let shutdown = lifetime.cancelled();
+    futures_util::pin_mut!(shutdown, task);
+    match futures_util::future::select(shutdown, task).await {
+        futures_util::future::Either::Left(_) => None,
+        futures_util::future::Either::Right((result, _)) => Some(result),
+    }
+}
+
+fn spawn_mounted(lifetime: JobCancellationToken, task: impl Future<Output = ()> + 'static) {
+    wasm_bindgen_futures::spawn_local(async move {
+        while_mounted(&lifetime, task).await;
+    });
+}
+
 pub struct AsyncRegistry {
     jobs: HashMap<String, Arc<JobHandler>>,
     services: HashMap<String, Arc<ServiceSpawner>>,
     operations: HashMap<String, Arc<CapabilitySpawner>>,
     data_streams: DataStreamRegistry,
     job_cancellations: Mutex<HashMap<u64, JobCancellationToken>>,
+    lifetime: JobCancellationToken,
+    cleanup: Vec<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl Drop for AsyncRegistry {
+    fn drop(&mut self) {
+        self.cancel_all_jobs();
+        self.lifetime.cancel();
+        for cleanup in self.cleanup.drain(..).rev() {
+            cleanup();
+        }
+    }
 }
 
 impl Default for AsyncRegistry {
@@ -176,6 +206,8 @@ impl Default for AsyncRegistry {
             operations: HashMap::new(),
             data_streams: DataStreamRegistry::new(),
             job_cancellations: Mutex::new(HashMap::new()),
+            lifetime: JobCancellationToken::new(),
+            cleanup: Vec::new(),
         };
         registry.register_operation_capability(
             DOWNLOAD_FILE,
@@ -202,6 +234,12 @@ impl AsyncRegistry {
 
     pub(crate) fn browser_stream_context(&self) -> CapabilityCtx {
         CapabilityCtx::new_runtime(0, self.data_streams.clone())
+    }
+
+    /// Release resources owned by this browser host, not other hosts in the
+    /// same module. Called synchronously on disposal, in reverse order.
+    pub fn on_shutdown(&mut self, cleanup: impl FnOnce() + Send + Sync + 'static) {
+        self.cleanup.push(Box::new(cleanup));
     }
 
     pub fn has_operation_capability<C: OperationCapability>(
@@ -267,6 +305,7 @@ impl AsyncRegistry {
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
         let preflight = Arc::new(preflight);
+        let lifetime = self.lifetime.clone();
         let handler = Arc::new(handler);
         let data_streams = self.data_streams.clone();
         self.operations.insert(
@@ -298,7 +337,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                wasm_bindgen_futures::spawn_local(async move {
+                spawn_mounted(lifetime.clone(), async move {
                     match handler(
                         request,
                         prepared,
@@ -344,6 +383,7 @@ impl AsyncRegistry {
     {
         let handler = Arc::new(handler);
         let data_streams = self.data_streams.clone();
+        let lifetime = self.lifetime.clone();
         self.jobs.insert(
             job.name.to_string(),
             Arc::new(move |launch: JobLaunch| {
@@ -357,7 +397,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                wasm_bindgen_futures::spawn_local(async move {
+                spawn_mounted(lifetime.clone(), async move {
                     match handler(
                         request,
                         JobCtx::new_runtime_with_cancellation(
@@ -403,10 +443,12 @@ impl AsyncRegistry {
         Fut: Future<Output = Result<Box<dyn ServiceRunner<S>>, S::StartErr>> + 'static,
     {
         let starter = Arc::new(starter);
+        let lifetime = self.lifetime.clone();
         let data_streams = self.data_streams.clone();
         self.services.insert(
             service.name.to_string(),
             Arc::new(move |launch: ServiceLaunch| {
+                let lifetime = lifetime.clone();
                 let (control_tx, mut control_rx) = async_mpsc::unbounded();
                 let starter = starter.clone();
                 let data_streams = data_streams.clone();
@@ -466,7 +508,10 @@ impl AsyncRegistry {
                         emit,
                     );
 
-                    let mut runner = match starter(config, ctx.clone()).await {
+                    let Some(started) = while_mounted(&lifetime, starter(config, ctx.clone())).await else {
+                        return;
+                    };
+                    let mut runner = match started {
                         Ok(runner) => {
                             let _ = tx.send(AsyncMessage::ServiceStarted {
                                 service_name: service_name.clone(),
@@ -500,7 +545,7 @@ impl AsyncRegistry {
                         }
                     };
 
-                    while let Some(message) = control_rx.next().await {
+                    while let Some(Some(message)) = while_mounted(&lifetime, control_rx.next()).await {
                         match message {
                             ServiceControlMessage::Command {
                                 req_id,
@@ -526,7 +571,10 @@ impl AsyncRegistry {
                                     }
                                 };
 
-                                match runner.on_command(command, ctx.clone()).await {
+                                let Some(result) = while_mounted(&lifetime, runner.on_command(command, ctx.clone())).await else {
+                                    break;
+                                };
+                                match result {
                                     Ok(result) => {
                                         let message = match serde_json::to_vec(&result) {
                                             Ok(payload) => AsyncMessage::ServiceCommandOk {
@@ -580,21 +628,14 @@ impl AsyncRegistry {
                                 }
                                 wake();
                             }
-                            ServiceControlMessage::Stop => {
-                                runner.on_stop(ctx.clone()).await;
-                                let _ = tx.send(AsyncMessage::ServiceStopped {
-                                    service_name: service_name.clone(),
-                                    slot_key: slot_key.clone(),
-                                    instance_id,
-                                    resource: resource.clone(),
-                                });
-                                wake();
-                                return;
-                            }
+                            ServiceControlMessage::Stop => break,
                         }
                     }
 
                     runner.on_stop(ctx).await;
+                    if lifetime.is_cancelled() {
+                        return;
+                    }
                     let _ = tx.send(AsyncMessage::ServiceStopped {
                         service_name,
                         slot_key,
@@ -656,7 +697,7 @@ impl AsyncRegistry {
         };
         let data_streams = self.data_streams.clone();
         let name = job_name.to_string();
-        wasm_bindgen_futures::spawn_local(async move {
+        spawn_mounted(self.lifetime.clone(), async move {
             match inline
                 .run(
                     launch.payload,
@@ -971,6 +1012,57 @@ mod tests {
             next_message(&message_rx, &mut wake_rx).await,
             AsyncMessage::ServiceStopped { instance_id: 7, .. }
         ));
+    }
+
+    #[wasm_bindgen_test]
+    async fn disposing_one_host_drops_only_its_pending_operations() {
+        struct Guard(
+            u8,
+            futures_channel::mpsc::UnboundedSender<(u8, &'static str)>,
+        );
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.1.unbounded_send((self.0, "dropped")).unwrap();
+            }
+        }
+        let (events, mut rx) = futures_channel::mpsc::unbounded();
+        let host = |id| {
+            let mut registry = AsyncRegistry::new();
+            let cleanup = events.clone();
+            registry.on_shutdown(move || cleanup.unbounded_send((id, "cleanup")).unwrap());
+            let tx = events.clone();
+            registry.register_operation_capability(SYNC_PREFLIGHT_CAPABILITY, move |(), _| {
+                let guard = Guard(id, tx.clone());
+                async move {
+                    guard.1.unbounded_send((id, "started")).unwrap();
+                    std::future::pending::<()>().await;
+                    drop(guard);
+                    Ok(())
+                }
+            });
+            let (tx, _) = mpsc::channel();
+            assert!(registry.spawn_capability(
+                SYNC_PREFLIGHT_CAPABILITY.name,
+                1,
+                b"null".to_vec(),
+                None,
+                None,
+                None,
+                &tx,
+                Arc::new(|| panic!("late wake"))
+            ));
+            registry
+        };
+        let first = host(1);
+        assert_eq!(rx.next().await, Some((1, "started")));
+        let second = host(2);
+        assert_eq!(rx.next().await, Some((2, "started")));
+        drop(first);
+        assert_eq!(rx.next().await, Some((1, "cleanup")));
+        assert_eq!(rx.next().await, Some((1, "dropped")));
+        drop(second);
+        assert_eq!(rx.next().await, Some((2, "cleanup")));
+        assert_eq!(rx.next().await, Some((2, "dropped")));
     }
 
     #[wasm_bindgen_test]
