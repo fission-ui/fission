@@ -86,6 +86,7 @@ try {
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
     const originalFetch = window.fetch;
     window.quoteRequests = 0;
+    window.holdNextQuote = true;
     window.providerDisposals = 0;
     document.addEventListener('quote:ready', event => {
       const host = event.target;
@@ -97,14 +98,32 @@ try {
     });
     window.fetch = async (...args) => {
       const url = new URL(args[0].url ?? args[0], location.href);
+      if (url.pathname.endsWith('/storefront_bg.wasm') && !location.search && !window.loadingBundle) {
+        const signal = window.loadingBundle = args[0].signal;
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      }
       if (url.pathname === '/demo/quote') {
         window.quoteRequests++;
-        if (window.quoteRequests === 1) await new Promise(resolve => setTimeout(resolve, 2000));
+        if (window.holdNextQuote) {
+          window.holdNextQuote = false;
+          window.quoteSignal = args[1]?.signal ?? args[0].signal;
+          await new Promise(resolve => window.resumeQuote = resolve);
+        }
       }
       return originalFetch(...args);
     };
   ` });
   await cdp('Page.navigate', { url: new URL('/products/travel-tripod', site).href });
+  await wait('window.loadingBundle', 'shared Wasm download');
+  await evaluate(`(() => {
+    window.mounts = [${selector('product-gallery')}, ${selector('product-purchase')}];
+    window.slots = mounts.map(() => document.createComment('placeholder'));
+    mounts[0].replaceWith(slots[0]);
+  })()`);
+  assert.equal(await evaluate('window.loadingBundle.aborted'), false);
+  await evaluate('mounts[1].replaceWith(slots[1])');
+  await wait('window.loadingBundle.aborted', 'last mount cancels the shared download');
+  await evaluate('slots.forEach((slot, i) => slot.replaceWith(mounts[i]))');
   await wait(`${selector('product-gallery')}?.dataset.fissionIslandLoaded && ${selector('product-purchase')}?.dataset.fissionIslandLoaded`, 'both Wasm islands');
   await evaluate('window.pageWitness = 17');
   assert.equal(await evaluate(`performance.getEntriesByType('resource')
@@ -169,12 +188,13 @@ try {
   await click('purchase-review');
   await wait(`window.quoteRequests===1 && ${selector('purchase-cancel')}!==null`, 'first quote in flight');
   await click('purchase-cancel');
+  await wait('window.quoteSignal?.aborted', 'Cancel aborts the pending fetch');
   await click('purchase-courier');
   await click('purchase-review');
   await wait(`${text('purchase-quote')}?.includes('105.98 PLN')`, 'second quote committed');
   await wait(`${selector('purchase-provider-ready')} && ${selector('purchase-provider')}?.querySelector('[data-provider-test="10598"]')`, 'provider message and retained DOM');
   assert.equal(await evaluate('location.search.includes("step=review") && window.pageWitness===17'), true);
-  await sleep(2100);
+  await evaluate('window.resumeQuote()');
   assert.match(await evaluate(text('purchase-quote')), /105\.98 PLN/);
   await evaluate('history.back()');
   await wait(`${selector('purchase-review')}!==null && !location.search`, 'Back restores delivery controls');
@@ -182,6 +202,16 @@ try {
   await evaluate('history.forward()');
   await wait(`${text('purchase-quote')}?.includes('105.98 PLN')`, 'Forward reloads only the quote');
   assert.equal(await evaluate('window.pageWitness'), 17, 'no document reload');
+  await evaluate('history.back()');
+  await wait(`${selector('purchase-review')}!==null && !location.search`, 'return to delivery controls');
+  await evaluate('window.holdNextQuote = true');
+  await click('purchase-review');
+  await wait('window.quoteSignal?.aborted===false', 'another fetch in flight');
+  await evaluate(`${selector('product-purchase')}.remove()`);
+  await wait('window.quoteSignal.aborted', 'unmount aborts the pending fetch');
+  await evaluate('window.resumeQuote()');
+  await click('gallery-thumb-0');
+  await wait(`${text('gallery-count')}?.includes('1 / 6')`, 'sibling island remains interactive');
   await cdp('Page.navigate', {
     url: new URL('/products/travel-tripod?step=review&quantity=2&delivery=courier', site).href,
   });
