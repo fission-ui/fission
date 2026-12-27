@@ -76,15 +76,11 @@ h6.fission-site-semantics {
   .fission-site-root > .fission-site-box > .fission-site-column {
     align-items: stretch !important;
   }
-
-  .fission-site-root .fission-site-box,
-  .fission-site-root .fission-site-row,
-  .fission-site-root .fission-site-column {
-    max-width: 100% !important;
-  }
 }
 .fission-site-markdown-link { display: inline; }
 .fission-site-scroll { overflow: auto; }
+.fission-site-scroll-hidden { scrollbar-width: none; }
+.fission-site-scroll-hidden::-webkit-scrollbar { display: none; }
 .fission-site-text,
 .fission-site-rich-text { overflow-wrap: break-word; }
 .fission-site-rich-text span { white-space: pre-wrap; }
@@ -116,17 +112,12 @@ h6.fission-site-semantics {
   margin: 0;
 }
 
-.fission-server-action {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
+.fission-server-action,
+.fission-browser-action {
   cursor: pointer;
-  font: inherit;
-  padding: 0;
-  text-align: inherit;
 }
 
+.fission-server-action,
 button.fission-site-semantics {
   appearance: none;
   border: 0;
@@ -135,6 +126,22 @@ button.fission-site-semantics {
   font: inherit;
   padding: 0;
   text-align: inherit;
+}
+
+.fission-browser-action {
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fission-browser-action > .fission-site-box,
+.fission-server-action > .fission-site-box {
+  display: flex;
+  align-items: center;
+}
+.fission-browser-action:focus-visible {
+  outline: 3px solid rgba(96,165,250,.85);
+  outline-offset: 3px;
 }
 
 .fission-site-control,
@@ -510,11 +517,10 @@ textarea.fission-site-input,
   padding: 1rem;
 }
 
-.fission-site-box,
-.fission-site-grid,
-.fission-site-scroll,
-.fission-site-column,
-.fission-site-row {
+/* A responsive default, not an override of a box's own maximum. Children
+   of a horizontal scrollport must be allowed to exceed its inline size. */
+:where(.fission-site-box, .fission-site-grid, .fission-site-scroll,
+       .fission-site-column, .fission-site-row):not(:where(.fission-site-scroll-inline *)) {
   max-width: 100%;
 }
 

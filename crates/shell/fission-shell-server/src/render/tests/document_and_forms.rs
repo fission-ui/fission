@@ -64,9 +64,12 @@ fn server_renderer_serves_site_css_and_enhancement_script() {
     assert!(css.contains(".fission-site-positioned > .fission-site-semantics"));
     assert!(css.contains("button.fission-site-semantics"));
     assert!(css.contains(".fission-site-retained-control-input"));
-    assert!(css.contains(
-        ".fission-browser-action>.fission-site-box,.fission-server-action>.fission-site-box{display:flex;align-items:center;}"
-    ));
+    assert!(css.contains(".fission-browser-action > .fission-site-box"));
+    assert!(css.contains(".fission-server-action > .fission-site-box"));
+    assert_eq!(
+        css.matches(".fission-browser-action:focus-visible").count(),
+        1
+    );
     assert!(css.contains(":root"));
 
     let js = renderer

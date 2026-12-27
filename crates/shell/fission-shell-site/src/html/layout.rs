@@ -168,7 +168,7 @@ impl HtmlRenderer<'_> {
             }
             LayoutOp::Scroll {
                 direction,
-                show_scrollbar: _,
+                show_scrollbar,
                 width,
                 height,
                 min_width,
@@ -195,7 +195,14 @@ impl HtmlRenderer<'_> {
                 );
                 push_padding(&mut style, *padding);
                 push_flex_item(&mut style, *flex_grow, *flex_shrink);
-                self.render_element("div", node, "fission-site-node fission-site-scroll", style)
+                let mut class = String::from("fission-site-node fission-site-scroll");
+                if *direction == FlexDirection::Row {
+                    class.push_str(" fission-site-scroll-inline");
+                }
+                if !show_scrollbar {
+                    class.push_str(" fission-site-scroll-hidden");
+                }
+                self.render_element("div", node, &class, style)
             }
             LayoutOp::Embed {
                 kind,

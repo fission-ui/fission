@@ -62,6 +62,26 @@ fn rendered_list_parts(html: &str) -> (&str, &str) {
 }
 
 #[test]
+fn inline_scrollports_preserve_wide_content_and_respect_scrollbar_visibility() {
+    let strip = render_test_widget(fission_core::ui::Scroll {
+        direction: FlexDirection::Row,
+        show_scrollbar: false,
+        child: Some(
+            fission_core::ui::Container::new(Text::new("Details"))
+                .width(1200.0)
+                .into(),
+        ),
+        ..Default::default()
+    });
+    assert!(strip.html.contains("fission-site-scroll-inline"));
+    assert!(strip.html.contains("fission-site-scroll-hidden"));
+    assert!(strip.css.contains("width:1200px"));
+    let column = render_test_widget(fission_core::ui::Scroll::default());
+    assert!(!column.html.contains("fission-site-scroll-inline"));
+    assert!(!column.html.contains("fission-site-scroll-hidden"));
+}
+
+#[test]
 fn document_relative_lengths_remain_live_in_the_browser() {
     let rendered = render_test_widget(
         fission_core::ui::Container::new(Grid {
