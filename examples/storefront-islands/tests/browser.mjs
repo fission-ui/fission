@@ -72,7 +72,11 @@ try {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description);
     return result.result.value;
   }
-  const selector = id => `document.querySelector('[data-fission-semantics="${id}"]')`;
+  // The gallery is a linkable HTML section. The purchase panel uses a
+  // semantic mount inside a separate section. Exercise both lookup paths.
+  const selector = id => id === 'product-gallery'
+    ? 'document.getElementById("product-gallery")'
+    : `document.querySelector('[data-fission-semantics="${id}"]')`;
   const click = id => evaluate(`${selector(id)}.click()`);
   const text = id => `${selector(id)}?.textContent`;
   const wait = (script, description) => until(() => evaluate(script), description);
@@ -115,6 +119,17 @@ try {
   ` });
   await cdp('Page.navigate', { url: new URL('/products/travel-tripod', site).href });
   await wait('window.loadingBundle', 'shared Wasm download');
+  // Use what the browser would actually send before either island boots.
+  const nativeQuote = await evaluate(`(() => {
+    const form = document.querySelector('#buy-now form');
+    form.elements.quantity.value = '2';
+    form.elements.delivery.checked = true;
+    const url = new URL(form.action);
+    url.search = new URLSearchParams(new FormData(form));
+    form.reset();
+    return url.href;
+  })()`);
+  assert.equal(new URL(nativeQuote).searchParams.get('delivery'), 'courier');
   await evaluate(`(() => {
     window.mounts = [${selector('product-gallery')}, ${selector('product-purchase')}];
     window.slots = mounts.map(() => document.createComment('placeholder'));
@@ -125,6 +140,7 @@ try {
   await wait('window.loadingBundle.aborted', 'last mount cancels the shared download');
   await evaluate('slots.forEach((slot, i) => slot.replaceWith(mounts[i]))');
   await wait(`${selector('product-gallery')}?.dataset.fissionIslandLoaded && ${selector('product-purchase')}?.dataset.fissionIslandLoaded`, 'both Wasm islands');
+  assert.equal(await evaluate('document.querySelectorAll("[data-fission-island-loaded]").length'), 2);
   await evaluate('window.pageWitness = 17');
   assert.equal(await evaluate(`performance.getEntriesByType('resource')
     .filter(entry => new URL(entry.name).pathname.endsWith('/storefront_bg.wasm')).length`), 1);
@@ -212,9 +228,7 @@ try {
   await evaluate('window.resumeQuote()');
   await click('gallery-thumb-0');
   await wait(`${text('gallery-count')}?.includes('1 / 6')`, 'sibling island remains interactive');
-  await cdp('Page.navigate', {
-    url: new URL('/products/travel-tripod?step=review&quantity=2&delivery=courier', site).href,
-  });
+  await cdp('Page.navigate', { url: nativeQuote });
   await wait(`${text('purchase-quote')}?.includes('195.97 PLN') &&
     ${selector('purchase-provider-ready')} && ${selector('product-purchase')}?.dataset.fissionIslandLoaded`,
     'deep-linked server quote hydrates its provider');
@@ -222,6 +236,14 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
   });
+  await click('gallery-more');
+  await wait(`${selector('gallery-thumb-5')}!==null`, 'full mobile gallery');
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  await click('gallery-open');
+  await wait(`${selector('gallery-dialog')}.open`, 'mobile lightbox');
+  assert.ok(await evaluate(`${imageWidth} <= ${selector('gallery-zoom-pane')}.clientWidth + 1`),
+    'the unzoomed image fits the phone');
+  await click('gallery-close');
   assert.equal(await evaluate(`(() => {
     const gallery = ${selector('product-gallery')}.getBoundingClientRect();
     const button = ${selector('gallery-copy-link')}.getBoundingClientRect();

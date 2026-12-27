@@ -287,6 +287,8 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
                 Button {
                     id: Some(WidgetId::explicit(&name)),
                     child: Some(content.into()),
+                    variant: ButtonVariant::Ghost,
+                    padding: Some([tokens.spacing.xs; 4]),
                     on_press: Some(GalleryAction::Select(index).into()),
                     semantics: Some(Semantics {
                         role: Role::Button,
@@ -300,11 +302,15 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
                 .semantics_identifier(name)
                 .into()
             } else {
-                SemanticsRegion::new(content)
+                let link = SemanticsRegion::new(content)
                     .identifier(name)
                     .href(format!("{PATH}?photo={}#product-gallery", index + 1))
-                    .label(text)
-                    .into()
+                    .label(text);
+                if state.selected == index {
+                    link.current_item(fission::core::CurrentItem::True).into()
+                } else {
+                    link.into()
+                }
             }
         })
         .collect();
@@ -365,6 +371,7 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
                         .into(),
                     ),
                     disabled: state.pending,
+                    variant: ButtonVariant::LinkColor,
                     on_press: Some(GalleryAction::Load.into()),
                     ..Default::default()
                 }
@@ -375,15 +382,14 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
         if state.failed {
             children.push(Text::new(env.tr("gallery.error")).into());
         }
-        let zoomed = SemanticsRegion::new(
-            SemanticsRegion::new(
-                Image::network(url)
-                    .width((480.0 * state.zoom) as f32)
-                    .semantic_label(env.tr("product.name")),
-            )
-            .identifier(ZOOM_IMAGE),
-        )
-        .identifier(ZOOM_PANE);
+        let image = Image::network(url).semantic_label(env.tr("product.name"));
+        let image = if state.zoom > 1.0 {
+            image.width((480.0 * state.zoom) as f32)
+        } else {
+            image
+        };
+        let zoomed = SemanticsRegion::new(SemanticsRegion::new(image).identifier(ZOOM_IMAGE))
+            .identifier(ZOOM_PANE);
         children.push(
             SemanticsRegion::new(Column {
                 children: vec![
@@ -391,6 +397,7 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
                     Text::new(count).into(),
                     Row {
                         gap: Some(tokens.spacing.s),
+                        wrap: FlexWrap::Wrap,
                         children: vec![
                             control(
                                 env,
@@ -449,6 +456,8 @@ fn control(env: &Env, label: &str, id: &str, action: GalleryAction) -> Widget {
     Button {
         id: Some(WidgetId::explicit(id)),
         child: Some(Text::new(env.tr(label)).into()),
+        variant: ButtonVariant::Outline,
+        size: fission::theme::ComponentSize::Lg,
         on_press: Some(action.into()),
         ..Default::default()
     }

@@ -1,4 +1,5 @@
 use crate::{model::*, storefront_env};
+use fission::op::FlexWrap;
 use fission::prelude::*;
 use fission::site::{
     run_browser_island, BrowserIslandApp, BrowserIslandBinding, BrowserIslandDomCommand as Dom,
@@ -173,8 +174,10 @@ fn on_purchase(
             );
         }
         PurchaseAction::Select(delivery) => {
-            clear_quote(state, ctx);
-            state.delivery = delivery;
+            if delivery != state.delivery {
+                clear_quote(state, ctx);
+                state.delivery = delivery;
+            }
         }
         PurchaseAction::Invoice => state.invoice = !state.invoice,
         PurchaseAction::Quantity | PurchaseAction::Company => {
@@ -287,7 +290,7 @@ impl From<Purchase> for Widget {
         let state = view.state();
         let env = view.env();
         let gap = Some(env.theme.tokens.spacing.m);
-        let mut children = vec![Text::new(env.tr("purchase.title")).into()];
+        let mut children = Vec::new();
         if let Some(quote) = &state.quote {
             children.extend([
                 quote_summary(quote, env),
@@ -318,6 +321,7 @@ impl From<Purchase> for Widget {
                 Text::new(env.tr("purchase.delivery")).into(),
                 Row {
                     gap,
+                    wrap: FlexWrap::Wrap,
                     children: vec![
                         delivery_button(
                             state.delivery,
@@ -389,7 +393,6 @@ impl From<Purchase> for Widget {
                 );
             }
         }
-        children.push(Text::new(env.tr("purchase.demo")).into());
         Column {
             children,
             gap,
@@ -400,11 +403,26 @@ impl From<Purchase> for Widget {
 }
 
 fn delivery_button(current: Delivery, value: Delivery, env: &Env, label: &str, id: &str) -> Widget {
+    let label = match value {
+        Delivery::Courier => format!("{} +{}", env.tr(label), amount(COURIER_FEE)),
+        Delivery::Pickup => env.tr(label),
+    };
     Button {
         id: Some(WidgetId::explicit(id)),
-        child: Some(Text::new(env.tr(label)).into()),
-        disabled: current == value,
+        child: Some(Text::new(label.clone()).into()),
+        semantics: Some(Semantics {
+            role: Role::Button,
+            label: Some(label),
+            current_item: (current == value).then_some(fission::core::CurrentItem::True),
+            ..Default::default()
+        }),
+        variant: if current == value {
+            ButtonVariant::Filled
+        } else {
+            ButtonVariant::Outline
+        },
         on_press: Some(PurchaseAction::Select(value).into()),
+        size: fission::theme::ComponentSize::Lg,
         ..Default::default()
     }
     .semantics_identifier(id)
@@ -416,6 +434,8 @@ fn control(env: &Env, label: &str, id: &str, action: PurchaseAction) -> Widget {
         id: Some(WidgetId::explicit(id)),
         child: Some(Text::new(env.tr(label)).into()),
         on_press: Some(action.into()),
+        size: fission::theme::ComponentSize::Lg,
+        width_length: Some(Length::percent(100.0)),
         ..Default::default()
     }
     .semantics_identifier(id)
@@ -423,12 +443,10 @@ fn control(env: &Env, label: &str, id: &str, action: PurchaseAction) -> Widget {
 }
 
 pub(crate) fn quote_summary(quote: &Quote, env: &Env) -> Widget {
-    let amount = quote.total_minor;
     SemanticsRegion::new(Text::new(format!(
-        "{}: {}.{:02} PLN",
+        "{}: {}",
         env.tr("purchase.total"),
-        amount / 100,
-        amount % 100,
+        amount(quote.total_minor),
     )))
     .identifier(REVIEW)
     .role(Role::Status)

@@ -25,34 +25,67 @@ impl From<ProductPage> for Widget {
         let state = view.state();
         let env = view.env();
         let tokens = &env.theme.tokens;
-        Column {
-            gap: Some(tokens.spacing.l),
+        let typeface = &tokens.typography;
+        let intro = SemanticsRegion::new(Column {
+            gap: Some(tokens.spacing.s),
             children: vec![
-                SemanticsRegion::new(Text::new(env.tr("product.name")))
-                    .identifier("site-heading:1:product-name")
-                    .into(),
-                Text::new(env.tr("product.summary")).into(),
-                SemanticsRegion::new(gallery_widget(
-                    &GalleryState::new(state.gallery.clone(), false),
-                    env,
-                ))
-                .identifier(GALLERY_ID)
-                .into(),
                 SemanticsRegion::new(
-                    SemanticsRegion::new(purchase_fallback(&state.purchase, env))
-                        .identifier(PURCHASE_ID),
+                    Text::new(env.tr("product.name"))
+                        .size(typeface.heading1_size)
+                        .weight(typeface.font_weight_bold),
                 )
-                .identifier("site-anchor:buy-now")
+                .identifier("site-heading-1:product-name")
                 .into(),
+                Text::new(env.tr("product.summary"))
+                    .size(typeface.body_large_size)
+                    .color(tokens.colors.text_secondary)
+                    .into(),
+                Text::new(amount(UNIT_PRICE))
+                    .size(typeface.heading2_size)
+                    .weight(typeface.font_weight_semibold)
+                    .color(tokens.colors.primary)
+                    .into(),
             ],
             ..Default::default()
-        }
+        })
+        .identifier("site-header");
+        let gallery = SemanticsRegion::new(gallery_widget(
+            &GalleryState::new(state.gallery.clone(), false),
+            env,
+        ))
+        .identifier(format!("site-section:{GALLERY_ID}"));
+        let purchase = SemanticsRegion::new(Column {
+            gap: Some(tokens.spacing.m),
+            children: vec![
+                SemanticsRegion::new(
+                    Text::new(env.tr("purchase.title"))
+                        .size(typeface.heading2_size)
+                        .weight(typeface.font_weight_semibold),
+                )
+                .identifier("site-heading-2:delivery-quote")
+                .into(),
+                SemanticsRegion::new(purchase_fallback(&state.purchase, env))
+                    .identifier(PURCHASE_ID)
+                    .into(),
+                Text::new(env.tr("purchase.demo"))
+                    .color(tokens.colors.text_secondary)
+                    .into(),
+            ],
+            ..Default::default()
+        })
+        .identifier("site-section:buy-now");
+        SemanticsRegion::new(Column {
+            gap: Some(tokens.spacing.l),
+            children: vec![intro.into(), gallery.into(), purchase.into()],
+            ..Default::default()
+        })
+        .identifier("site-main")
         .into()
     }
 }
 
 fn purchase_fallback(state: &PurchaseSeed, env: &Env) -> Widget {
-    let mut children = vec![Text::new(env.tr("purchase.title")).into()];
+    let mut children = Vec::new();
     if let Some(quote) = &state.quote {
         children.push(quote_summary(quote, env));
         children.push(
@@ -74,7 +107,7 @@ fn purchase_fallback(state: &PurchaseSeed, env: &Env) -> Widget {
             "fields": [
                 { "kind": "hidden", "name": "step", "value": "review" },
                 { "kind": "text", "name": "quantity", "value": state.quantity.to_string(), "label": env.tr("purchase.quantity"), "required": true, "maxLength": 2 },
-                { "kind": "checkbox", "name": "delivery", "value": "courier", "label": env.tr("purchase.courier") }
+                { "kind": "checkbox", "name": "delivery", "value": "courier", "label": format!("{} +{}", env.tr("purchase.courier"), amount(COURIER_FEE)), "checked": state.delivery == Delivery::Courier }
             ],
             "submitLabel": env.tr("purchase.review")
         });
@@ -85,7 +118,6 @@ fn purchase_fallback(state: &PurchaseSeed, env: &Env) -> Widget {
                 .into(),
         );
     }
-    children.push(Text::new(env.tr("purchase.demo")).into());
     Column {
         children,
         gap: Some(env.theme.tokens.spacing.m),
@@ -258,8 +290,24 @@ mod tests {
             "/assets/islands/storefront.mjs",
             "method=\"get\"",
             "/demo/photos/2.svg",
+            "<h1 ",
+            "Foldaway phone tripod",
+            "Product photos",
+            "Review quote",
+            "89.99 PLN",
+            "Courier +15.99 PLN",
+            "id=\"product-gallery\"",
+            "id=\"buy-now\"",
         ] {
             assert!(html.contains(expected), "product page missing {expected}");
+        }
+        for key in [
+            "product.name",
+            "product.summary",
+            "purchase.title",
+            "gallery.view",
+        ] {
+            assert!(!html.contains(key), "untranslated storefront key: {key}");
         }
         assert!(!html.contains("/demo/photos/3.svg"));
     }

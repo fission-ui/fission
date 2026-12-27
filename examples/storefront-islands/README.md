@@ -50,6 +50,14 @@ close it. Pick Courier in the purchase panel and review the quote. The gallery's
 selected photo stays where you left it. Use the browser's Back and Forward
 buttons to verify that the purchase panel restores its step independently.
 
+Now turn off JavaScript and try two tripods with courier delivery. You should
+get the same **195.97 PLN** as before: two at 89.99 plus 15.99 for delivery.
+The native form sets `checked` separately from `value: "courier"`, so the
+browser sends the same delivery choice the quote endpoint expects. The
+gallery has its own HTML anchor, `#product-gallery`, to bring links back to
+the photo you picked. The title, price and explanation aren't part of either
+island. Updating a photo or the quantity never has to rebuild them.
+
 To run the Chromium check against that local server (Node 20):
 
 ```sh

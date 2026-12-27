@@ -6,6 +6,13 @@ pub(crate) const GALLERY_ID: &str = "product-gallery";
 pub(crate) const PURCHASE_ID: &str = "product-purchase";
 pub(crate) const INVENTORY: u32 = 8;
 pub(crate) const PHOTO_COUNT: usize = 6;
+#[cfg(feature = "server")]
+pub(crate) const UNIT_PRICE: u32 = 8_999;
+pub(crate) const COURIER_FEE: u32 = 1_599;
+
+pub(crate) fn amount(minor: u32) -> String {
+    format!("{}.{:02} PLN", minor / 100, minor % 100)
+}
 
 pub(crate) fn photo_url(index: usize) -> String {
     format!("/demo/photos/{index}.svg")
@@ -64,10 +71,10 @@ impl Quote {
         }
         let fee = match request.delivery {
             Delivery::Pickup => 0,
-            Delivery::Courier => 1_599,
+            Delivery::Courier => COURIER_FEE,
         };
         Some(Self {
-            total_minor: request.quantity * 8_999 + fee,
+            total_minor: request.quantity * UNIT_PRICE + fee,
             request,
         })
     }
