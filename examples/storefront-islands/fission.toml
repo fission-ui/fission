@@ -1,0 +1,14 @@
+targets = ["ssr"]
+
+[app]
+name = "Storefront Islands"
+app_id = "rs.fission.examples.storefront_islands"
+version = "0.16.0"
+
+[server]
+entry = "storefront_islands::storefront_server"
+default_route_mode = "server"
+
+[server.islands]
+separate_artifacts = true
+preload = "route"

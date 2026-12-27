@@ -1,0 +1,61 @@
+# Storefront islands
+
+The page still works as a server-rendered product page. The gallery links and
+quote form work before hydration and when scripts are disabled. Once the two
+islands load, you can browse the gallery or request delivery quotes without
+reloading the document.
+
+The example follows two common storefront interactions:
+
+- The gallery begins with three photos. Rust owns the selected photo, keyboard
+  and touch navigation, modal zoom, and the next page of photos. The browser
+  does the image loading, native dialog focus, and scrolling.
+- The purchase panel owns the input, invoice-field disclosure, delivery choice,
+  loading and error states. It asks a same-origin endpoint for a quote. Back
+  and Forward restore the step; a cancelled quote cannot overwrite the next
+  one. The server calculates the same price for the no-script form.
+
+The products and responses are local fixtures. There are no supplier requests,
+payments, external images, or real orders. A production integration would keep
+the payment provider's browser element behind its own adapter, independent of
+these two island reducers.
+
+To migrate an existing storefront, start with the gallery and purchase-panel
+mounts. Move gallery handlers into a reducer and replace checkout HTML fetching
+and swapping with a typed quote or step job against the existing server logic.
+Keep the POST/redirect fallback and preserve the payment provider's region with
+`preserve_browser_host`. Invoice and delivery display rules belong in the
+purchase reducer, but stock, shipping prices, and order transitions still
+belong on the server.
+
+## Run it
+
+Install the `wasm32-unknown-unknown` Rust target and the version of
+`wasm-bindgen-cli` matching the workspace lockfile. Then, from this example:
+
+```sh
+fission server serve --port 8124
+```
+
+Open [the product page](http://127.0.0.1:8124/products/travel-tripod).
+
+Use the **Load more photos** button, then open a photo and press Escape to
+close it. Pick Courier in the purchase panel and review the quote. The gallery's
+selected photo stays where you left it. Use the browser's Back and Forward
+buttons to verify that the purchase panel restores its step independently.
+
+To run the Chromium check against that local server (Node 20):
+
+```sh
+mkdir -p target/browser-tests
+STOREFRONT_TEST_DIR="$PWD/target/browser-tests" \
+  node --experimental-websocket tests/browser.mjs
+```
+
+## Where to start reading
+
+- [server.rs](src/server.rs) owns the SSR page, the initial island props, and the
+  JSON routes.
+- [gallery.rs](src/gallery.rs) couples gallery reducers and widgets.
+- [purchase.rs](src/purchase.rs) handles quote lifecycle and browser history.
+- [model.rs](src/model.rs) defines the typed job requests and responses.

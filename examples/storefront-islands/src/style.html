@@ -1,0 +1,13 @@
+<style>
+  [data-fission-semantics="product-gallery"] { max-inline-size: 46rem; }
+  [data-fission-semantics="gallery-stage"] img { display: block; width: 100%; max-height: 28rem; object-fit: contain; }
+  [data-fission-semantics="gallery-thumbnails"] { overflow-x: auto; }
+  [data-fission-semantics="gallery-thumbnails"] img { display: block; width: 5rem; height: auto; }
+  dialog[data-fission-semantics="gallery-dialog"] { max-inline-size: min(94vw, 52rem); max-block-size: 94dvh; }
+  dialog[data-fission-semantics="gallery-dialog"]:not([open]) { display: none; }
+  dialog[data-fission-semantics="gallery-dialog"]::backdrop { background: rgb(0 0 0 / 65%); }
+  [data-fission-semantics="gallery-zoom-pane"] { overflow: auto; max-inline-size: min(86vw, 48rem); max-block-size: 62dvh; }
+  [data-fission-semantics="gallery-zoom-pane"] img { max-inline-size: none; display: block; }
+  [data-fission-semantics="gallery-zoom-image"] .fission-site-box { max-width: none !important; }
+  [data-fission-semantics="purchase-quote"]:focus, [data-fission-semantics="purchase-error"]:focus { outline-offset: .25rem; }
+</style>

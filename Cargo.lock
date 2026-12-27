@@ -9062,6 +9062,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "storefront-islands"
+version = "0.16.0"
+dependencies = [
+ "anyhow",
+ "fission",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "web-sys",
+]
+
+[[package]]
 name = "str_indices"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
