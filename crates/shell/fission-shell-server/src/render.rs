@@ -753,7 +753,12 @@ impl ServerRenderer {
         );
         if !route.route.workers.is_empty() || !route.route.islands.is_empty() {
             let (workers, islands) = route.browser_artifacts(&ctx)?;
-            body_end_html.push(route_manifest_script(&route.route, &workers, &islands)?);
+            body_end_html.push(route_manifest_script(
+                &route.route,
+                &workers,
+                &islands,
+                self.app.browser_sqlite_app_id(),
+            )?);
             body_end_html.push(server_browser_runtime_script());
         }
         let action_tokens = collect_server_action_tokens(
@@ -825,6 +830,12 @@ impl ServerRenderer {
     }
 
     fn handle_asset_request(&self, request_path: &str) -> Result<Option<ServerResponse>> {
+        #[cfg(feature = "store-sqlite-web")]
+        if self.app.browser_sqlite_app_id().is_some() {
+            if let Some(response) = crate::browser_sqlite::response(request_path) {
+                return Ok(Some(response));
+            }
+        }
         match request_path {
             "/site.css" => Ok(Some(self.site_css_response()?)),
             "/site-enhancement.js" => Ok(Some(ServerResponse::text(
@@ -1922,12 +1933,15 @@ struct RouteManifest<'a> {
     mode: &'a str,
     workers: &'a [crate::ProgressiveWorker],
     islands: &'a [crate::WasmIsland],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_sqlite_app_id: Option<&'a str>,
 }
 
 fn route_manifest_script(
     route: &WebRoute,
     workers: &[crate::ProgressiveWorker],
     islands: &[crate::WasmIsland],
+    browser_sqlite_app_id: Option<&str>,
 ) -> Result<String> {
     let mode = match &route.mode {
         WebRouteMode::Static => "static",
@@ -1941,6 +1955,7 @@ fn route_manifest_script(
         mode,
         workers,
         islands,
+        browser_sqlite_app_id,
     };
     let json = escape_script_data(&serde_json::to_string(&manifest)?);
     Ok(format!(
@@ -3649,6 +3664,40 @@ same_site = "none"
         assert!(html.contains("src=\"/server-runtime.js\""));
         assert!(html.contains("filters"));
         assert!(html.contains("cart-root"));
+    }
+
+    #[cfg(feature = "store-sqlite-web")]
+    #[test]
+    fn browser_sqlite_is_opt_in_and_uses_the_same_namespace_on_all_routes() {
+        let app = || FissionServerApp::new("Test");
+        let asset = || ServerRequest::get("/__fission/sqlite/fission-sqlite-worker.mjs");
+        assert_eq!(
+            ServerRenderer::new(app()).handle(asset()).unwrap().status,
+            404
+        );
+        let renderer = ServerRenderer::new(
+            app()
+                .with_browser_sqlite("test-shop")
+                .server_route_widget::<TestState, _>("/", "Home", None, TestPage("Home"))
+                .island(
+                    "/",
+                    WasmIsland::new("cart", "/islands/cart.mjs", "cart-root"),
+                )
+                .server_route_widget::<TestState, _>("/offer", "Offer", None, TestPage("Offer"))
+                .island(
+                    "/offer",
+                    WasmIsland::new("cart", "/islands/cart.mjs", "cart-root"),
+                ),
+        );
+        for path in ["/", "/offer"] {
+            let page = renderer.handle(ServerRequest::get(path)).unwrap();
+            assert!(page
+                .body_string()
+                .contains(r#""browser_sqlite_app_id":"test-shop""#));
+        }
+        let worker = renderer.handle(asset()).unwrap();
+        assert_eq!(worker.status, 200);
+        assert!(worker.body_string().contains("sqlite3.mjs"));
     }
 
     #[test]

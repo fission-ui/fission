@@ -9,6 +9,8 @@ mod action_token;
 mod adapters;
 mod app;
 mod artifacts;
+#[cfg(feature = "store-sqlite-web")]
+mod browser_sqlite;
 mod cache;
 mod config;
 mod form;

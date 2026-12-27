@@ -22,6 +22,8 @@ hyper-adapter = []
 redis = ["dep:redis"]
 store = ["fission-core/store", "dep:fission-shell", "fission-shell/store", "dep:fission-store", "dep:futures-lite"]
 store-sql = ["store", "fission-core/store-sql"]
+filesystem = ["fission-shell-site/filesystem"]
+store-sqlite-web = ["dep:fission-store-sqlite", "fission-shell-site/store-sqlite-web"]
 store-sqlite-native = [
     "store-sql",
     "dep:fission-store-sqlite",

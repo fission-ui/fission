@@ -14,6 +14,10 @@ platforms = ["static-site"]
 homepage = "https://fission.rs"
 documentation = "https://fission.rs"
 readme = "README.md"
+[features]
+filesystem = ["fission-shell/web-filesystem"]
+store-sqlite-web = ["fission-shell/store-sqlite-web"]
+
 [dependencies]
 anyhow = "1.0"
 base64 = "0.22"

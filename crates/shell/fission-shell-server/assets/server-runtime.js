@@ -1146,6 +1146,17 @@ self.onmessage=function(event){
     return Promise.resolve(bridge);
   }
 
+  var sqliteReady;
+  function prepareBrowserSqlite(){
+    if(!currentManifest.browser_sqlite_app_id)return Promise.resolve();
+    if(!sqliteReady){
+      sqliteReady=import('/__fission/sqlite/fission-sqlite.mjs').then(function(module){
+        module.installFissionSqlite({appId:currentManifest.browser_sqlite_app_id});
+      });
+    }
+    return sqliteReady;
+  }
+
   function instantiateArtifact(config,kind){
     if(!config||!config.artifact)return Promise.resolve(null);
     var statusSemantics=(kind==='worker'?'worker-status:':'island-status:')+config.id;
@@ -1155,7 +1166,7 @@ self.onmessage=function(event){
     var artifact=new URL(config.artifact,window.location.href);
     var moduleArtifact=kind==='island'&&artifact.pathname.endsWith('.mjs');
     var load=moduleArtifact
-      ? import(artifact.href).then(function(module){return module.default();})
+      ? prepareBrowserSqlite().then(function(){return import(artifact.href);}).then(function(module){return module.default();})
       : fetch(artifact.href).then(function(response){
           if(!response.ok)throw new Error(config.artifact+' returned '+response.status);
           return response.arrayBuffer();

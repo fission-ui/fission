@@ -38,6 +38,8 @@ filesystem = [
     "fission-shell-desktop?/filesystem",
     "fission-shell-mobile?/filesystem",
     "fission-shell-web?/filesystem",
+    "fission-shell-site?/filesystem",
+    "fission-shell-server?/filesystem",
 ]
 icons-reflection = ["fission-icons/reflection"]
 interactive-canvas = [
@@ -89,6 +91,8 @@ store-sqlite-web = [
     "dep:fission-store-sqlite",
     "fission-store-sqlite/web",
     "fission-shell-web?/store-sqlite-web",
+    "fission-shell-site?/store-sqlite-web",
+    "fission-shell-server?/store-sqlite-web",
 ]
 
 [dependencies]

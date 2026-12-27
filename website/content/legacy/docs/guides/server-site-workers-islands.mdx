@@ -181,6 +181,23 @@ On removal, the host requests cancellation and stops the island's services.
 `with_startup_action` dispatches a registered action once per mount if the
 island should fetch data as soon as it hydrates.
 
+With `with_async`, an island gets the same built-in providers as a Web app.
+Use `with_async(|_| {})` if you only need the defaults, or register your own
+handler in the closure to replace one. This includes clipboard, file picking
+and downloads, printing, geolocation, media capture, and other supported browser
+operations. Enable `filesystem` for the browser filesystem provider or
+`store-sqlite-web` for the default SQLite provider. Enable that feature in the
+SSR build as well, and call `with_browser_sqlite("your-app-id")` on
+`FissionServerApp`. The SSR host serves and installs the worker before islands
+hydrate. Keep the ID stable across routes and deploy SQLite routes over HTTPS
+with `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`.
+
+Browser support, permissions, and user-activation requirements are the same as
+on Web. For example, request a file picker from the user's click handler,
+before awaiting other work. Raw `.wasm` islands retain the plain-text clipboard
+bridge and do not install these providers.
+
 For browser-native UI, subscribe to the specific events you need with
 `with_browser_events` and register a `BrowserIslandEvent` reducer. Use
 `BROWSER_ISLAND_DOM` for operations like opening a native modal, restoring

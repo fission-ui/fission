@@ -133,13 +133,21 @@ where
         self
     }
 
-    /// Registers the same typed async handlers as a Fission Web app.
+    /// Enables the Web shell's built-in browser providers and registers any
+    /// app-specific async handlers. An app handler can override a default.
     ///
     /// Declare the island with a `.mjs` artifact URL so its generated module
     /// can load browser imports and wake the island when work completes.
     pub fn with_async(mut self, configure: impl FnOnce(&mut BrowserIslandAsyncRegistry)) -> Self {
         let mut registry = BrowserIslandAsyncRegistry::new();
+        #[cfg(target_arch = "wasm32")]
+        fission_shell::web_host::register_browser_capabilities(
+            &mut registry,
+            cfg!(feature = "filesystem"),
+        );
         configure(&mut registry);
+        #[cfg(all(target_arch = "wasm32", feature = "store-sqlite-web"))]
+        fission_shell::store_host::register_default_web_store(&mut registry);
         self.async_host = Some(Box::new(IslandAsyncHost::new(self.id.clone(), registry)));
         self
     }
@@ -688,9 +696,7 @@ fn is_bridge_capability(envelope: &EffectEnvelope) -> bool {
         && matches!(
             &envelope.effect,
             Effect::Capability(CapabilityInvocationPayload::Operation(operation))
-                if operation.capability_name == WRITE_CLIPBOARD_TEXT.name
-                    || operation.capability_name == READ_CLIPBOARD_TEXT.name
-                    || operation.capability_name == BROWSER_ISLAND_DOM.name
+                if operation.capability_name == BROWSER_ISLAND_DOM.name
         )
 }
 
