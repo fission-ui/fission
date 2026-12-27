@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   fissionCapturePhoto, fissionCaptureAudio, fissionSetCameraTorch, fissionBarcodeScan,
+  fissionRequestPositionPermission, fissionCurrentPosition, fissionNfcScan, fissionPasskeyAuthenticate,
 } from "../src/web_host/web_capabilities.js";
 
 function fake(t, key, value) {
@@ -16,6 +17,63 @@ function fake(t, key, value) {
 function media(t, getUserMedia) {
   fake(t, "navigator", { mediaDevices: { getUserMedia } });
 }
+
+test("location requests clear the native watch on success, denial and disposal", async t => {
+  const cleared = [];
+  let count = 0;
+  fake(t, "navigator", { geolocation: {
+    watchPosition(success, failure, options) {
+      count++;
+      if (count === 1) {
+        assert.equal(options.enableHighAccuracy, true);
+        success({coords:{latitude:0,longitude:0},timestamp:1});
+      }
+      if (count === 2) failure({code:1,message:"denied"});
+      return count;
+    },
+    clearWatch(id) { cleared.push(id); },
+  } });
+  const controller = new AbortController();
+  assert.equal(await fissionRequestPositionPermission(true, true, controller.signal), "unsupported");
+  assert.equal(await fissionRequestPositionPermission(true, false, controller.signal), "granted");
+  assert.equal(await fissionRequestPositionPermission(false, false, controller.signal), "denied");
+  const pending = fissionCurrentPosition(false, 0, 0, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, {name:"AbortError"});
+  assert.deepEqual(cleared, [1,2,3]);
+});
+
+test("NFC stops a single scan after a read, timeout or cancellation", async t => {
+  const readers = [];
+  fake(t, "NDEFReader", class {
+    async scan({ signal }) { this.signal = signal; readers.push(this); }
+  });
+  const a = new AbortController(), b = new AbortController();
+  const cancelled = fissionNfcScan(5000, a.signal);
+  const pending = fissionNfcScan(5000, b.signal);
+  a.abort();
+  await assert.rejects(cancelled, {name:"AbortError"});
+  assert.ok(readers[0].signal.aborted);
+  assert.equal(readers[0].onreading, null);
+  assert.equal(readers[1].signal.aborted, false);
+  const data = new DataView(new Uint8Array([0,2,3,4]).buffer, 1, 2);
+  readers[1].onreading({message: {records: [{data}]}});
+  assert.deepEqual([...(await pending).records[0].data],[2,3]);
+  assert.ok(readers[1].signal.aborted);
+  await assert.rejects(fissionNfcScan(1, b.signal), {name:"timeout"});
+  assert.ok(readers[2].signal.aborted);
+});
+
+test("passkey cancellation reaches the browser operation", async t => {
+  const controller = new AbortController();
+  fake(t, "PublicKeyCredential", class {});
+  fake(t, "navigator", {credentials: { async get({signal}) {
+    assert.equal(signal,controller.signal);
+    controller.abort();
+    signal.throwIfAborted();
+  } }});
+  await assert.rejects(fissionPasskeyAuthenticate("{}",controller.signal), {name:"AbortError"});
+});
 
 function stream() {
   const track = { stops: 0, stop() { this.stops++; } };

@@ -1,6 +1,5 @@
 const fissionBluetoothDevices = new Map();
 const fissionBluetoothConnections = new Map();
-let fissionNfcAbortController = null;
 const fissionNotificationTimers = new Map();
 
 function unsupported(message) {
@@ -428,10 +427,26 @@ export function fissionGeolocationPermission() {
   return navigator.permissions.query({ name: "geolocation" }).then((result) => result.state).catch(() => "unknown");
 }
 
-export function fissionCurrentPosition(highAccuracy, timeoutMs, maximumAgeMs) {
+export async function fissionRequestPositionPermission(precise, background, signal) {
+  if (background || !navigator.geolocation) return "unsupported";
+  const current = await fissionGeolocationPermission();
+  if (current === "denied" || current === "granted") return current;
+  try {
+    await fissionCurrentPosition(precise, 10000, 0, signal);
+    return "granted";
+  } catch (error) {
+    if (error.name === "permission_denied") return "denied";
+    throw error;
+  }
+}
+
+export function fissionCurrentPosition(highAccuracy, timeoutMs, maximumAgeMs, signal) {
   if (!navigator.geolocation) return Promise.reject(unsupported("geolocation is not available"));
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
+  signal.throwIfAborted();
+  let watch;
+  // watchPosition can be cancelled; clear it after the first result.
+  const pending = new Promise((resolve, reject) => {
+    watch = navigator.geolocation.watchPosition(
       (position) => resolve({
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
@@ -449,6 +464,9 @@ export function fissionCurrentPosition(highAccuracy, timeoutMs, maximumAgeMs) {
         maximumAge: maximumAgeMs >= 0 ? maximumAgeMs : 0,
       },
     );
+  });
+  return untilAborted(pending, signal).finally(() => {
+    if (watch !== undefined) navigator.geolocation.clearWatch(watch);
   });
 }
 
@@ -565,52 +583,42 @@ export function fissionNfcAvailability() {
   return { supported, enabled: supported, read: supported, write: supported, cardEmulation: false };
 }
 
-export function fissionNfcScan(timeoutMs) {
-  if (!("NDEFReader" in globalThis)) return Promise.reject(unsupported("Web NFC is not available in this browser"));
-  return new Promise(async (resolve, reject) => {
-    const reader = new NDEFReader();
-    fissionNfcAbortController = new AbortController();
-    const timer = setTimeout(() => {
-      fissionNfcAbortController.abort();
-      reject(timeout("NFC scan timed out"));
-    }, timeoutMs > 0 ? timeoutMs : 30000);
-    reader.onreading = (event) => {
-      clearTimeout(timer);
-      const records = Array.from(event.message.records || []).map((record) => ({
-        recordType: record.recordType || "",
-        mediaType: record.mediaType || "",
-        id: new TextEncoder().encode(record.id || ""),
-        data: record.data ? new Uint8Array(record.data.buffer) : new Uint8Array(),
-      }));
-      resolve({ serialNumber: event.serialNumber || null, records });
-    };
-    reader.onreadingerror = () => {
-      clearTimeout(timer);
-      reject(new Error("failed to read NFC tag"));
-    };
-    try {
-      await reader.scan({ signal: fissionNfcAbortController.signal });
-    } catch (error) {
-      clearTimeout(timer);
-      reject(error);
-    }
-  });
+export async function fissionNfcScan(timeoutMs, signal) {
+  if (!("NDEFReader" in globalThis)) throw unsupported("Web NFC is not available in this browser");
+  signal.throwIfAborted();
+  const reader = new NDEFReader();
+  const scan = new AbortController();
+  let timer;
+  try {
+    const result = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(timeout("NFC scan timed out")), timeoutMs > 0 ? timeoutMs : 30000);
+      reader.onreading = resolve;
+      reader.onreadingerror = () => reject(new Error("failed to read NFC tag"));
+      reader.scan({ signal: scan.signal }).catch(reject);
+    });
+    const event = await untilAborted(result, signal);
+    const records = Array.from(event.message.records || []).map(record => ({
+      recordType: record.recordType || "",
+      mediaType: record.mediaType || "",
+      id: new TextEncoder().encode(record.id || ""),
+      data: record.data ? new Uint8Array(record.data.buffer, record.data.byteOffset, record.data.byteLength) : new Uint8Array(),
+    }));
+    return { serialNumber: event.serialNumber || null, records };
+  } finally {
+    clearTimeout(timer);
+    reader.onreading = reader.onreadingerror = null;
+    scan.abort();
+  }
 }
 
-export function fissionNfcWrite(recordsJson) {
+export function fissionNfcWrite(recordsJson, signal) {
   if (!("NDEFReader" in globalThis)) return Promise.reject(unsupported("Web NFC is not available in this browser"));
   return (async () => {
     const reader = new NDEFReader();
     const records = JSON.parse(recordsJson).map((record) => ({ recordType: "mime", mediaType: "application/octet-stream", data: new Uint8Array(record.payload || []) }));
-    await reader.write({ records });
+    await reader.write({ records }, { signal });
     return { sessionId: null, completed: true };
   })();
-}
-
-export function fissionNfcCancel() {
-  if (fissionNfcAbortController) fissionNfcAbortController.abort();
-  fissionNfcAbortController = null;
-  return Promise.resolve(true);
 }
 
 export function fissionBluetoothAvailability() {
@@ -680,7 +688,7 @@ export function fissionPasskeyAvailability() {
   ]).then(([platform, conditional]) => ({ supported: !!globalThis.isSecureContext, secureContext: !!globalThis.isSecureContext, platform, conditional, crossPlatform: true, reason: globalThis.isSecureContext ? null : "passkeys require a secure browser context" }));
 }
 
-export function fissionPasskeyRegister(requestJson) {
+export function fissionPasskeyRegister(requestJson, signal) {
   return (async () => {
     await publicKeyCredential();
     const request = JSON.parse(requestJson);
@@ -700,7 +708,7 @@ export function fissionPasskeyRegister(requestJson) {
         userVerification: userVerification(request.authenticator_selection.user_verification),
       };
     }
-    const credential = await navigator.credentials.create({ publicKey });
+    const credential = await navigator.credentials.create({ publicKey, signal });
     return {
       credentialId: new Uint8Array(credential.rawId),
       rawId: new Uint8Array(credential.rawId),
@@ -712,7 +720,7 @@ export function fissionPasskeyRegister(requestJson) {
   })();
 }
 
-export function fissionPasskeyAuthenticate(requestJson) {
+export function fissionPasskeyAuthenticate(requestJson, signal) {
   return (async () => {
     await publicKeyCredential();
     const request = JSON.parse(requestJson);
@@ -723,7 +731,7 @@ export function fissionPasskeyAuthenticate(requestJson) {
       userVerification: userVerification(request.user_verification),
       timeout: request.timeout_ms || undefined,
     };
-    const credential = await navigator.credentials.get({ publicKey: options, mediation: mediation(request.mediation) });
+    const credential = await navigator.credentials.get({ signal, publicKey: options, mediation: mediation(request.mediation) });
     return {
       credentialId: new Uint8Array(credential.rawId),
       rawId: new Uint8Array(credential.rawId),

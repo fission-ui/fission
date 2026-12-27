@@ -77,10 +77,17 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionGeolocationPermission() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
+    fn fissionRequestPositionPermission(
+        precise: bool,
+        background: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
     fn fissionCurrentPosition(
         high_accuracy: bool,
         timeout_ms: f64,
         maximum_age_ms: f64,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionVibrate(pattern: JsValue) -> Result<Promise, JsValue>;
@@ -123,11 +130,12 @@ extern "C" {
     ) -> Result<Promise, JsValue>;
     fn fissionNfcAvailability() -> JsValue;
     #[wasm_bindgen(catch)]
-    fn fissionNfcScan(timeout_ms: f64) -> Result<Promise, JsValue>;
+    fn fissionNfcScan(timeout_ms: f64, signal: &web_sys::AbortSignal) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionNfcWrite(records_json: &str) -> Result<Promise, JsValue>;
-    #[wasm_bindgen(catch)]
-    fn fissionNfcCancel() -> Result<Promise, JsValue>;
+    fn fissionNfcWrite(
+        records_json: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionBluetoothAvailability() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
@@ -153,9 +161,15 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionPasskeyAvailability() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionPasskeyRegister(request_json: &str) -> Result<Promise, JsValue>;
+    fn fissionPasskeyRegister(
+        request_json: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionPasskeyAuthenticate(request_json: &str) -> Result<Promise, JsValue>;
+    fn fissionPasskeyAuthenticate(
+        request_json: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
 }
 
 pub(crate) fn register_web_operation_capabilities(async_registry: &mut AsyncRegistry) {
@@ -321,6 +335,7 @@ mod clipboard_content_tests {
 }
 
 fn register_geolocation(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_GEOLOCATION_PERMISSION, move |(), _| async {
         let value = await_promise(fissionGeolocationPermission())
             .await
@@ -331,10 +346,14 @@ fn register_geolocation(async_registry: &mut AsyncRegistry) {
     });
     async_registry.register_operation_capability(
         REQUEST_GEOLOCATION_PERMISSION,
-        move |_request: GeolocationPermissionRequest, _| async {
-            let value = await_promise(fissionGeolocationPermission())
-                .await
-                .map_err(geolocation_error)?;
+        move |request: GeolocationPermissionRequest, _| async move {
+            let value = await_promise(fissionRequestPositionPermission(
+                request.precise,
+                request.background,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(geolocation_error)?;
             Ok(geolocation_permission(
                 &value.as_string().unwrap_or_default(),
             ))
@@ -350,6 +369,7 @@ fn register_geolocation(async_registry: &mut AsyncRegistry) {
                     .maximum_age_ms
                     .map(|value| value as f64)
                     .unwrap_or(-1.0),
+                &scope.signal(),
             ))
             .await
             .map_err(geolocation_error)?;
@@ -592,6 +612,7 @@ fn register_barcode(async_registry: &mut AsyncRegistry) {
 }
 
 fn register_nfc(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_NFC_AVAILABILITY, move |(), _| async {
         let value = fissionNfcAvailability();
         Ok(NfcAvailability {
@@ -606,6 +627,7 @@ fn register_nfc(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(SCAN_NFC_TAG, move |request, _| async move {
         let value = await_promise(fissionNfcScan(
             request.timeout_ms.map(|value| value as f64).unwrap_or(-1.0),
+            &scope.signal(),
         ))
         .await
         .map_err(nfc_error)?;
@@ -620,7 +642,7 @@ fn register_nfc(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(WRITE_NFC_TAG, move |request, _| async move {
         let records_json = serde_json::to_string(&request.records)
             .map_err(|error| NfcError::new("serialize_error", error.to_string()))?;
-        let value = await_promise(fissionNfcWrite(&records_json))
+        let value = await_promise(fissionNfcWrite(&records_json, &scope.signal()))
             .await
             .map_err(nfc_error)?;
         Ok(NfcSessionReceipt {
@@ -635,8 +657,8 @@ fn register_nfc(async_registry: &mut AsyncRegistry) {
             Err::<NfcSessionReceipt, _>(NfcError::unsupported("emulate_tag"))
         },
     );
-    async_registry.register_operation_capability(CANCEL_NFC_SESSION, move |(), _| async {
-        await_promise(fissionNfcCancel()).await.map_err(nfc_error)?;
+    async_registry.register_operation_capability(CANCEL_NFC_SESSION, move |(), _| async move {
+        scope.cancel();
         Ok(())
     });
 }
@@ -761,6 +783,7 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
 }
 
 fn register_passkeys(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_PASSKEY_AVAILABILITY, move |(), _| async {
         let value = await_promise(fissionPasskeyAvailability())
             .await
@@ -779,7 +802,7 @@ fn register_passkeys(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(REGISTER_PASSKEY, move |request, _| async move {
         let request_json = serde_json::to_string(&request)
             .map_err(|error| PasskeyError::new("serialize_error", error.to_string()))?;
-        let value = await_promise(fissionPasskeyRegister(&request_json))
+        let value = await_promise(fissionPasskeyRegister(&request_json, &scope.signal()))
             .await
             .map_err(passkey_error)?;
         Ok(PasskeyRegistrationResult {
@@ -806,7 +829,7 @@ fn register_passkeys(async_registry: &mut AsyncRegistry) {
         move |request, _| async move {
             let request_json = serde_json::to_string(&request)
                 .map_err(|error| PasskeyError::new("serialize_error", error.to_string()))?;
-            let value = await_promise(fissionPasskeyAuthenticate(&request_json))
+            let value = await_promise(fissionPasskeyAuthenticate(&request_json, &scope.signal()))
                 .await
                 .map_err(passkey_error)?;
             let user_handle = prop(&value, "userHandle").and_then(|value| {
@@ -827,9 +850,13 @@ fn register_passkeys(async_registry: &mut AsyncRegistry) {
         },
     );
 
-    async_registry.register_operation_capability(CANCEL_PASSKEY_OPERATION, move |(), _| async {
-        Err::<(), _>(PasskeyError::unsupported("cancel"))
-    });
+    async_registry.register_operation_capability(
+        CANCEL_PASSKEY_OPERATION,
+        move |(), _| async move {
+            scope.cancel();
+            Ok(())
+        },
+    );
 }
 
 fn register_unsupported_web_gaps(async_registry: &mut AsyncRegistry) {
