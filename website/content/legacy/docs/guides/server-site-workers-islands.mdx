@@ -313,6 +313,12 @@ semantic name inside the island for each target. Scroll updates are limited
 to one per animation frame. `Connectivity` reports the initial browser hint
 and subsequent changes; still handle a request failing while online.
 
+Give a `Video` a stable widget ID and use `ctx.video_controls(id)` for play,
+pause, stop, seek, playback rate, volume and mute. The island keeps the native
+player, so using its own controls also updates `view.video_state(id)`. Register a
+`BrowserIslandVideoChanged` reducer to act on progress, completion or a browser
+playback error. Autoplay starts muted and is subject to the browser's policy.
+
 For an embedded browser provider, keep its element identity stable and mark the
 region with `preserve_browser_host`. The bridge leaves the provider-owned DOM
 alone during island updates, and emits `fission:host-dispose` when the host is

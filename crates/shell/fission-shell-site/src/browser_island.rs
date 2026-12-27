@@ -22,6 +22,7 @@ mod dom;
 mod frame;
 mod routing;
 mod shared;
+mod video;
 use async_host::{IslandAsyncHost, IslandEffects};
 pub use dom::{
     BrowserIslandBinding, BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError,
@@ -31,6 +32,7 @@ pub use dom::{
 pub use fission_shell::async_host::AsyncRegistry as BrowserIslandAsyncRegistry;
 use routing::browser_navigation_messages;
 pub use shared::BrowserIslandState;
+pub use video::BrowserIslandVideoChanged;
 
 thread_local! {
     static BROWSER_ISLANDS: RefCell<BTreeMap<String, Box<dyn Any>>> = RefCell::new(BTreeMap::new());
@@ -39,8 +41,8 @@ thread_local! {
 /// A focused browser-side Fission widget tree mounted into a server-rendered
 /// page region.
 ///
-/// The server shell compiles one WASM artifact per declared island. Each
-/// artifact keeps its own state in browser memory, runs normal Fission
+/// Several islands can share a Wasm artifact. Each island keeps its own
+/// state in browser memory, runs normal Fission
 /// reducers for actions emitted by its widget tree, and returns renderer-owned
 /// DOM patches to the server browser bridge. Plain-text clipboard operations
 /// work in raw Wasm artifacts; module islands can also install an async host.
@@ -54,6 +56,7 @@ where
     runtime: Runtime,
     rendered_ir: Option<CoreIR>,
     frame: frame::IslandFrame,
+    videos: video::IslandVideos,
     widget: Option<W>,
     registry_ready: bool,
     mounted: bool,
@@ -110,6 +113,7 @@ where
             runtime,
             rendered_ir: None,
             frame: frame::IslandFrame::default(),
+            videos: video::IslandVideos::default(),
             widget,
             registry_ready: false,
             mounted: false,
@@ -254,7 +258,11 @@ where
         if matches!(turn, Some("boot" | "route")) {
             self.sync_location(&message, turn == Some("boot"))?;
         }
-        if turn == Some("shared_state") {
+        if turn == Some("video_state") {
+            if !self.videos.receive(&mut self.runtime, &message)? && !timer_changed {
+                return Ok(empty_bridge_output());
+            }
+        } else if turn == Some("shared_state") {
             if !self.receive_state(&message)? && !timer_changed {
                 return Ok(empty_bridge_output());
             }
@@ -283,6 +291,8 @@ where
             // that produced the interactive controls in the previous frame.
             if self.rendered_ir.is_none() {
                 let output = self.build_widget();
+                self.videos
+                    .sync(&mut self.runtime, &output.video_registrations);
                 self.rendered_ir = Some(lower_browser_island_widget(
                     output.node,
                     output.portals,
@@ -455,6 +465,8 @@ where
 
     fn render_widget_ops(&mut self) -> Result<Vec<Value>> {
         let output = self.build_widget();
+        self.videos
+            .sync(&mut self.runtime, &output.video_registrations);
         let ir = lower_browser_island_widget(
             output.node,
             output.portals,
@@ -515,6 +527,7 @@ where
                 "ops": ops
             }));
         }
+        self.videos.flush(&mut self.runtime, &mut messages);
         for command in self.runtime.take_pending_navigation() {
             messages.extend(browser_navigation_messages(command));
         }
@@ -590,7 +603,10 @@ where
             return;
         }
         let registry = if self.widget.is_some() {
-            self.build_widget().registry
+            let output = self.build_widget();
+            self.videos
+                .sync(&mut self.runtime, &output.video_registrations);
+            output.registry
         } else {
             let mut registry = fission_core::ActionRegistry::new();
             if let Some(register) = &self.register_reducers {

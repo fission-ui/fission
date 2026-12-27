@@ -20,7 +20,7 @@ mod tabs;
 pub use browser_island::{
     run_browser_island, BrowserIslandApp, BrowserIslandAsyncRegistry, BrowserIslandBinding,
     BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError, BrowserIslandEvent,
-    BrowserIslandState, BROWSER_ISLAND_DOM,
+    BrowserIslandState, BrowserIslandVideoChanged, BROWSER_ISLAND_DOM,
 };
 pub use build::{
     build_content_site, build_site, check_content_site, check_site, list_content_routes,

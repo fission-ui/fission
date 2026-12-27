@@ -148,10 +148,55 @@ globalThis.window = {
 };
 globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__ = true;
 
-const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'server-runtime.js']
+const runtimeSource = '(function(){\n' + ['island-observers.js', 'island-controller.js', 'island-video.js', 'server-runtime.js']
   .map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n') + '\n}());';
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
+
+test('native player reports progress without replaying seeks and ignores detached play results', async () => {
+  const target = '0123456789abcdef0123456789abcdef';
+  let rejectPlay;
+  const events = [];
+  const video = Object.assign(new EventTarget(), {
+    muted: false, volume: 1, duration: 10, playbackRate: 1, currentTime: 0,
+    paused: true, readyState: 4, getAttribute: () => 'clip.webm',
+    play() { this.paused = false; return new Promise((_, reject) => { rejectPlay = reject; }); },
+    pause() { this.paused = true; },
+  });
+  const bridge = {
+    sequence: 0, mount: { querySelector: () => video },
+    worker: { postMessage({payload}) { events.push(payload); } },
+  };
+  const command = {
+    target, reset: true, revision: 1, status: 'Playing', seek_ms: 500,
+    rate: 1.25, volume: 0.3, muted: true, playback_changed: true,
+  };
+  hooks.updateIslandVideo(bridge, command);
+  assert.equal(video.paused, false);
+  assert.equal(video.currentTime, 0.5);
+  video.currentTime = 2.5;
+  video.dispatchEvent(new Event('timeupdate'));
+  hooks.refreshIslandVideos(bridge);
+  assert.equal(video.currentTime, 2.5);
+  assert.equal(events[0].position_ms, 2500);
+  assert.equal(events[0].duration_ms, 10000);
+  assert.equal(events[0].status, 'Playing');
+  assert.equal(events[0].rate, 1.25);
+  assert.equal(events[0].volume, 0.3);
+  assert.equal(events[0].muted, true);
+  rejectPlay(new Error('play requires interaction'));
+  await Promise.resolve();
+  assert.equal(events[1].status, 'Error');
+  assert.match(events[1].error, /interaction/);
+  video.paused = true;
+  hooks.updateIslandVideo(bridge, { ...command, status: 'Playing', reset: false, revision: 2 });
+  hooks.disposeIslandVideos(bridge);
+  assert.equal(video.paused, true);
+  rejectPlay(new Error('discard after disposal'));
+  video.dispatchEvent(new Event('playing'));
+  await Promise.resolve();
+  assert.equal(events.length, 2);
+});
 
 test('scoped routes update participating mounts and preserve document navigation elsewhere', async () => {
   const { location, history } = window;

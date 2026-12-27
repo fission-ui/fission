@@ -178,6 +178,10 @@
 
   function applyMessage(bridge,message){
     if(!message||typeof message.type!=='string')return;
+    if(message.type==='island_video'&&bridge.kind==='island'){
+      updateIslandVideo(bridge,message);
+      return;
+    }
     if(message.type==='island_controller'&&bridge.kind==='island'){
       bridge.controller=true;
       bindControllerControls(bridge);
@@ -389,6 +393,7 @@
     }
     bindFissionBrowserActions(bridge);
     if(islandUi)refreshIslandObservers(bridge);
+    if(bridge.videos)refreshIslandVideos(bridge);
     if(islandUi)restoreIslandUi(el,islandUi);
     restoreFocusedTextControl(el,focused);
     restoreMenuFocus(bridge,el,menuFocus);
@@ -1147,7 +1152,8 @@
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
       scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
-      disposeIslandObservers:disposeIslandObservers,bindControllerControls:bindControllerControls
+      disposeIslandObservers:disposeIslandObservers,bindControllerControls:bindControllerControls,
+      updateIslandVideo,refreshIslandVideos,disposeIslandVideos
     };
   }
 
@@ -1198,6 +1204,7 @@
     if(bridge.disposed)return;
     bridge.listeners?.abort();
     disposeIslandObservers(bridge);
+    disposeIslandVideos(bridge);
     clearTimeout(bridge.timer);
     if(bridge.mount)disposeProviderHosts(bridge.mount,bridge);
     sendIslandLifecycle(bridge,'dispose');
