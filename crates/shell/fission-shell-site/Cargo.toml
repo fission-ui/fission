@@ -23,7 +23,7 @@ store-sqlite-web = ["store-sql", "fission-shell/store-sqlite-web"]
 [dependencies]
 anyhow = "1.0"
 base64 = "0.22"
-fission-core = { path = "../../core/fission-core", version = "0.16.0" }
+fission-core = { path = "../../core/fission-core", version = "0.16.0", features = ["site-style"] }
 fission-ir = { path = "../../core/fission-ir", version = "0.16.0" }
 fission-icons = { path = "../../authoring/fission-icons", version = "0.16.0" }
 fission-i18n = { path = "../../core/fission-i18n", version = "0.16.0" }

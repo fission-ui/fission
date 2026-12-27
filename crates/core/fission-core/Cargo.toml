@@ -18,6 +18,9 @@ readme = "README.md"
 [features]
 default = []
 interactive-canvas = []
+# Enabled by the HTML renderer. Native-only trees need no per-widget
+# storage for native DOM element styles.
+site-style = []
 store = ["dep:fission-store"]
 store-sql = ["store"]
 
