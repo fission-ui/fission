@@ -329,10 +329,15 @@ and downloads, printing, geolocation, media capture, and other supported browser
 operations. Enable `filesystem` for the browser filesystem provider or
 `store-sqlite-web` for the default SQLite provider. Enable that feature in the
 SSR build as well, and call `with_browser_sqlite("your-app-id")` on
-`FissionServerApp`. The SSR host serves and installs the worker before islands
-hydrate. Keep the ID stable across routes and deploy SQLite routes over HTTPS
-with `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`.
+`FissionServerApp`. The SSR host installs the bridge before islands hydrate.
+It opens the database on first use. Keep the ID stable across routes and
+deploy SQLite routes over HTTPS with `Cross-Origin-Opener-Policy: same-origin`
+and `Cross-Origin-Embedder-Policy: require-corp`.
+
+Suppose two islands are waiting to save a draft while SQLite starts up.
+Removing one island withdraws its queued write. The other island keeps its
+connection and can still save. Once the worker has received a write, removing
+the island doesn't undo it. Use a transaction for changes that belong together.
 
 If you already have a host for `WebApp`, you can pass it to the same builder
 on a widget or controller island. For instance, `.with_clipboard_host(host)`

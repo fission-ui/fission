@@ -250,6 +250,10 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
           if (workerReady) forward(data);
           else waitingEnvelopes.push(data);
         }
+      } else if (data?.type === "cancel-request" && data.ownerId === contextId) {
+        const index = waitingEnvelopes.findIndex(envelope =>
+          envelope.sender === data.sender && envelope.requestId === data.requestId);
+        if (index >= 0) waitingEnvelopes.splice(index, 1);
       } else if (data?.type === "client-closed") {
         if (ownerId === contextId && data.ownerId === contextId) {
           disconnectClient(data.sender);
@@ -296,21 +300,43 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     startDatabaseWorker();
   }
 
-  const request = (value) =>
-    new Promise((resolve, reject) => {
-      if (clientLifetimeError || terminalError) {
-        reject(clientLifetimeError || terminalError);
-        return;
-      }
-      if (closed) {
-        reject(new Error("SQLite bridge closed"));
-        return;
-      }
-      const id = nextClientId++;
-      pending.set(id, { id, value, resolve, reject, ownerId: null });
-      if (ownerId) sendPendingToOwner();
-      else channel?.postMessage({ type: "discover-owner" });
-    });
+  async function request(value, signal) {
+    signal?.throwIfAborted();
+    let abort;
+    try {
+      return await new Promise((resolve, reject) => {
+        if (clientLifetimeError || terminalError) {
+          reject(clientLifetimeError || terminalError);
+          return;
+        }
+        if (closed) {
+          reject(new Error("SQLite bridge closed"));
+          return;
+        }
+        const id = nextClientId++;
+        const entry = { id, value, resolve, reject, ownerId: null };
+        pending.set(id, entry);
+        if (signal) {
+          // Remove this request only. Once posted to the database worker a
+          // write may already have committed: never interrupt or replay it.
+          abort = () => {
+            if (!pending.delete(id)) return;
+            if (entry.ownerId && entry.ownerId !== contextId) {
+              channel.postMessage({
+                type: "cancel-request", ownerId: entry.ownerId, sender: contextId, requestId: id,
+              });
+            }
+            reject(signal.reason);
+          };
+          signal.addEventListener("abort", abort, { once: true });
+        }
+        if (ownerId) sendPendingToOwner();
+        else channel?.postMessage({ type: "discover-owner" });
+      });
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+    }
+  }
 
   const close = () => {
     if (closed) return;
@@ -368,7 +394,8 @@ function createBridge(applicationId) {
   const databases = new Map();
   let closed = false;
 
-  async function request(value) {
+  async function request(value, signal) {
+    signal?.throwIfAborted();
     if (closed) throw new Error("SQLite bridge closed");
     if (!value || typeof value !== "object") {
       const error = new Error("invalid SQLite database request");
@@ -392,6 +419,7 @@ function createBridge(applicationId) {
     if (!database) {
       await checkDatabaseAccess();
       const id = name === undefined ? null : await databaseDigest(name);
+      signal?.throwIfAborted();
       if (closed) throw new Error("SQLite bridge closed");
       database = databases.get(key);
       if (!database) {
@@ -401,7 +429,7 @@ function createBridge(applicationId) {
     }
 
     const { databaseName: _databaseName, ...databaseRequest } = value;
-    return database.request(databaseRequest);
+    return database.request(databaseRequest, signal);
   }
 
   function closeDatabase(name) {

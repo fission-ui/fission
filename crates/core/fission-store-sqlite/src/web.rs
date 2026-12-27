@@ -1253,10 +1253,45 @@ where
     await_response(start_request(database_name, operation, request)?).await
 }
 
+/// Dropping an operation while its worker is starting must not leave a
+/// queued write behind. Do not apply this to transaction/session control:
+/// cancellation there needs the eventual reply to release its exact handle.
+async fn provider_request<Q: Serialize, R: DeserializeOwned>(
+    database_name: Option<&str>,
+    operation: &str,
+    request: Q,
+) -> Result<R, WebSqliteError> {
+    struct AbortOnDrop(Option<web_sys::AbortController>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            if let Some(controller) = self.0.take() {
+                controller.abort();
+            }
+        }
+    }
+
+    let controller = web_sys::AbortController::new().map_err(js_error)?;
+    let promise =
+        start_request_with_signal(database_name, operation, request, &controller.signal())?;
+    let mut guard = AbortOnDrop(Some(controller));
+    let result = await_response(promise).await;
+    guard.0 = None;
+    result
+}
+
 fn start_request<Q: Serialize>(
     database_name: Option<&str>,
     operation: &str,
     request: Q,
+) -> Result<js_sys::Promise, WebSqliteError> {
+    start_request_with_signal(database_name, operation, request, &JsValue::UNDEFINED)
+}
+
+fn start_request_with_signal<Q: Serialize>(
+    database_name: Option<&str>,
+    operation: &str,
+    request: Q,
+    signal: &JsValue,
 ) -> Result<js_sys::Promise, WebSqliteError> {
     ensure_sqlite_bridge()?;
     #[derive(Serialize)]
@@ -1273,7 +1308,9 @@ fn start_request<Q: Serialize>(
         request,
     })
     .map_err(|error| WebSqliteError::new("serialization", error.to_string()))?;
-    call_sqlite_bridge(SQLITE_REQUEST_BRIDGE, &value)?
+    sqlite_bridge_function(SQLITE_REQUEST_BRIDGE)?
+        .call2(&js_sys::global(), &value, signal)
+        .map_err(js_error)?
         .dyn_into::<js_sys::Promise>()
         .map_err(|_| {
             WebSqliteError::new(
@@ -1374,7 +1411,7 @@ impl StoreProvider for WebSqliteStore {
     fn get(&self, request_value: StoreGet) -> StoreFuture<Result<Option<StoreValue>, StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_get", request_value)
+            provider_request(database_name.as_deref(), "store_get", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1383,7 +1420,7 @@ impl StoreProvider for WebSqliteStore {
     fn contains(&self, request_value: StoreContains) -> StoreFuture<Result<bool, StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_contains", request_value)
+            provider_request(database_name.as_deref(), "store_contains", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1392,7 +1429,7 @@ impl StoreProvider for WebSqliteStore {
     fn set(&self, request_value: StoreSet) -> StoreFuture<Result<(), StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_set", request_value)
+            provider_request(database_name.as_deref(), "store_set", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1401,7 +1438,7 @@ impl StoreProvider for WebSqliteStore {
     fn remove(&self, request_value: StoreRemove) -> StoreFuture<Result<bool, StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_remove", request_value)
+            provider_request(database_name.as_deref(), "store_remove", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1413,7 +1450,7 @@ impl StoreProvider for WebSqliteStore {
     ) -> StoreFuture<Result<StoreBatchResult, StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_batch", request_value)
+            provider_request(database_name.as_deref(), "store_batch", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1425,7 +1462,7 @@ impl StoreProvider for WebSqliteStore {
     ) -> StoreFuture<Result<Vec<StoreEntry>, StoreError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "store_list_prefix", request_value)
+            provider_request(database_name.as_deref(), "store_list_prefix", request_value)
                 .await
                 .map_err(store_error)
         })
@@ -1436,7 +1473,7 @@ impl SqlStoreProvider for WebSqliteStore {
     fn execute(&self, statement: SqlStatement) -> StoreFuture<Result<SqlExecuteResult, SqlError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "sql_execute", statement)
+            provider_request(database_name.as_deref(), "sql_execute", statement)
                 .await
                 .map_err(sql_error)
         })
@@ -1445,7 +1482,7 @@ impl SqlStoreProvider for WebSqliteStore {
     fn query(&self, query: SqlQuery) -> StoreFuture<Result<SqlRows, SqlError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "sql_query", query)
+            provider_request(database_name.as_deref(), "sql_query", query)
                 .await
                 .map_err(sql_error)
         })
@@ -1457,7 +1494,7 @@ impl SqlStoreProvider for WebSqliteStore {
     ) -> StoreFuture<Result<SqlTransactionResult, SqlError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "sql_transaction", transaction)
+            provider_request(database_name.as_deref(), "sql_transaction", transaction)
                 .await
                 .map_err(sql_error)
         })
@@ -1469,7 +1506,7 @@ impl SqlStoreProvider for WebSqliteStore {
     ) -> StoreFuture<Result<SqlMigrationResult, SqlError>> {
         let database_name = self.database_name.clone();
         Box::pin(async move {
-            request(database_name.as_deref(), "sql_migrate", migrations)
+            provider_request(database_name.as_deref(), "sql_migrate", migrations)
                 .await
                 .map_err(sql_error)
         })

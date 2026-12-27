@@ -322,6 +322,10 @@ export function createHarness(options = {}) {
     postMessage(data) {
       queueMicrotask(() => {
         if (this.terminated) return;
+        if (data?.type === "open-database" && options.onOpen) {
+          options.onOpen(() => this.onMessage({ data }));
+          return;
+        }
         if (data?.type === "client-closed") options.onWorkerClientClosed?.(data.clientId);
         this.onMessage({ data });
       });
@@ -351,7 +355,8 @@ export function createHarness(options = {}) {
     module.namespace.installFissionSqlite({ appId: "sqlite-bridge-lifetime-test" });
     const page = {
       name,
-      request: (operation, request = {}) => context.__fissionSqliteRequest({ databaseName: "workspace", operation, request }),
+      request: (operation, request = {}, signal) =>
+        context.__fissionSqliteRequest({ databaseName: "workspace", operation, request }, signal),
       close: () => context.__fissionSqliteCloseDatabase("workspace"),
       shutdown: () => context.__FISSION_SQLITE_BRIDGE__.close(),
       destroy() {

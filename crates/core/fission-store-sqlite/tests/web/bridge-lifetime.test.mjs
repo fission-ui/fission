@@ -20,6 +20,35 @@ test("inaccessible OPFS and missing isolation fail before worker startup", async
   }
 });
 
+test("an aborted storage probe does not create a worker", async (t) => {
+  const harness = createHarness();
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const controller = new AbortController();
+  const write = page.request("sql_execute", { sql: "UPDATE stale" }, controller.signal);
+  controller.abort();
+  await deadline(assert.rejects(write, { name: "AbortError" }));
+  assert.equal(harness.workers.length, 0);
+});
+
+test("aborting a queued write leaves other users of the same database running", async (t) => {
+  let onOpen;
+  const opening = new Promise(resolve => { onOpen = resolve; });
+  const harness = createHarness({ onOpen });
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const controller = new AbortController();
+  const stale = page.request("sql_execute", { sql: "UPDATE stale" }, controller.signal);
+  const allowOpen = await deadline(opening);
+  const current = page.request("sql_execute", { sql: "UPDATE current" });
+  controller.abort();
+  await deadline(assert.rejects(stale, { name: "AbortError" }));
+  allowOpen();
+  await deadline(current);
+  assert.equal(harness.workers.length, 1);
+  assert.deepEqual(harness.workers[0].commands.filter(sql => sql.startsWith("UPDATE")), ["UPDATE current"]);
+});
+
 test("borrower close rolls back its transaction without killing the owner's worker", async (t) => {
   const harness = createHarness();
   t.after(() => harness.close());
