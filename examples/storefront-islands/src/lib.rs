@@ -1,6 +1,9 @@
 mod gallery;
 mod model;
 mod purchase;
+#[cfg(feature = "browser-qa")]
+#[path = "../tests/fixture/mod.rs"]
+pub mod qualification;
 #[cfg(feature = "server")]
 mod server;
 

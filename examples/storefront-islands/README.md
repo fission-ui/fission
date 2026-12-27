@@ -65,3 +65,35 @@ STOREFRONT_TEST_DIR="$PWD/target/browser-tests" \
 - [gallery.rs](src/gallery.rs) couples gallery reducers and widgets.
 - [purchase.rs](src/purchase.rs) handles quote lifecycle and browser history.
 - [model.rs](src/model.rs) defines the typed job requests and responses.
+
+## Check providers in a browser
+
+The [test app](tests/fixture/mod.rs) uses a separate, opt-in feature. It has
+no shop, camera request or database in common with the normal product page.
+Run these commands from this example to build the test islands and serve them:
+
+```sh
+cargo run --features browser-qa -- artifacts --package-name storefront-islands \
+  --package-no-default-features --package-feature browser --package-feature browser-qa
+cargo run --features browser-qa -- serve --host 127.0.0.1 --port 44187
+```
+
+In another terminal, with Node and Playwright's browsers installed:
+
+```sh
+npm install --no-save --package-lock=false playwright-core
+npx playwright-core install chromium firefox webkit
+node tests/providers.mjs
+```
+
+Set `BROWSERS=firefox,webkit` to run a subset or `CHROMIUM=/path/to/chromium`
+to use an existing Chromium binary. Each engine gets a temporary profile.
+The test starts a local proxy for the SQLite isolation headers, then checks
+the same page without them. It verifies navigation, lazy mounting, shared
+state, resize and visibility events, file selection, cancellation, drag and
+drop, and reading back a SQLite write after reloading.
+
+Camera checks use synthetic tracks (a canvas stream in WebKit). The test
+opens a real PDF popup and intercepts the call to the system print dialog.
+If WebKitGTK interrupts PDF loading, the check reports that fact and verifies
+error handling and popup cleanup instead. Neither path sends a job to a printer.

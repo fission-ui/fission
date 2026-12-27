@@ -1,0 +1,265 @@
+// End to end: the SSR host, artifact builder, Wasm reducers and providers are real.
+// See README for the separate test-only feature and browser prerequisites.
+import assert from "node:assert/strict";
+import { createServer, request } from "node:http";
+import { once } from "node:events";
+
+const engines = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
+const origin = new URL(process.env.STOREFRONT_URL ?? "http://127.0.0.1:44187");
+assert.equal(origin.hostname, "127.0.0.1", "Run against a loopback test server only");
+
+// As on a production host, the whole page and its workers need isolation for
+// SQLite OPFS. Do not enable these headers by default on unrelated SSR pages.
+const proxy = createServer((req, res) => {
+  if (process.env.VERBOSE && req.url.includes("sqlite")) console.log("SQLite request", req.url);
+  const upstream = request({
+    hostname: origin.hostname, port: origin.port, path: req.url, method: req.method,
+    headers: req.headers,
+  }, reply => {
+    res.writeHead(reply.statusCode, {
+      ...reply.headers,
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    });
+    reply.pipe(res);
+  });
+  upstream.on("error", err => res.writeHead(502).end(err.message));
+  req.pipe(upstream);
+});
+proxy.listen(0, "127.0.0.1");
+await once(proxy, "listening");
+const url = "http://127.0.0.1:" + proxy.address().port + "/checks";
+const selector = id => '[data-fission-semantics="' + id + '"]';
+const item = (page, id) => page.locator(selector(id));
+const click = (page, id) => item(page, id).click();
+const text = (page, id) => item(page, id).textContent().then(s => s.trim());
+
+async function expectText(page, id, expected) {
+  const match = typeof expected === "string" ? new RegExp("^" + expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$") : expected;
+  await page.waitForFunction(([selector, pattern, flags]) => {
+    const value = document.querySelector(selector)?.textContent.trim();
+    return value !== undefined && (value.startsWith("error:") || new RegExp(pattern, flags).test(value));
+  }, [selector(id), match.source, match.flags]).catch(async error => {
+    throw new Error(id + ": got " + await text(page, id) + ", expected " + expected, { cause: error });
+  });
+  assert.match(await text(page, id), match);
+}
+
+async function checkPage(page) {
+  await expectText(page, "ready", "mounted");
+  assert.equal(await page.evaluate(() => crossOriginIsolated), true);
+  await expectText(page, "visible", "true");
+  await expectText(page, "width", /^\d+/);
+  const oldWidth = await text(page, "width");
+  await item(page, "drop").evaluate(el => el.style.setProperty("width", "111px", "important"));
+  await expectText(page, "width", "111");
+  assert.notEqual(oldWidth, "111");
+  await expectText(page, "connection", "true");
+  await page.evaluate(() => window.testDocument = 42);
+  await click(page, "next");
+  await expectText(page, "route", "/checks/next?tab=2#detail");
+  await page.goBack();
+  await expectText(page, "route", "/checks");
+  await page.goForward();
+  await expectText(page, "route", "/checks/next?tab=2#detail");
+  assert.equal(await page.evaluate(() => window.testDocument), 42);
+
+  await click(page, "publish");
+  await expectText(page, "below-fold", "waiting");
+  await item(page, "below-fold").scrollIntoViewIfNeeded();
+  await expectText(page, "below-fold", "18446744073709551615");
+  await expectText(page, "visible", "false");
+  await click(page, "clear");
+  await expectText(page, "below-fold", "cleared");
+  await expectText(page, "visible", "true");
+}
+
+async function checkFiles(page) {
+  const [dialog] = await Promise.all([page.waitForEvent("filechooser"), click(page, "pick")]);
+  await dialog.setFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("abc🚲xyz") });
+  await expectText(page, "status", "note.txt:abc🚲xyz");
+  const [cancel] = await Promise.all([page.waitForEvent("filechooser"), click(page, "pick")]);
+  await cancel.setFiles([]);
+  await expectText(page, "status", "cancelled");
+  const accepted = await item(page, "drop").evaluate(el => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["drop contents"], "drop.txt", { type: "text/plain" }));
+    const event = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer });
+    return !el.dispatchEvent(event);
+  });
+  assert.equal(accepted, true);
+  await expectText(page, "status", "drop.txt:drop contents");
+}
+
+async function checkPrint(page, name) {
+  // Keep the PDF Blob, iframe and popup real. Intercept only the OS dialog.
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const popup = open.apply(window, args);
+      popup.print = () => {
+        window.printCheck = {
+          title: popup.document.title,
+          src: popup.document.querySelector("iframe")?.src,
+        };
+      };
+      return popup;
+    };
+  });
+  // WebKitGTK can advertise a PDF viewer but interrupt Blob frame loads.
+  // Only accept that limitation if the browser confirms an interrupted PDF
+  // request, no print call was made and the provider cleaned up the popup.
+  let interrupted = false;
+  const record = req => {
+    if (req.url().startsWith("blob:") && req.failure()?.errorText === "Frame load interrupted") {
+      interrupted = true;
+    }
+  };
+  page.context().on("requestfailed", record);
+  const [popup] = await Promise.all([page.waitForEvent("popup"), click(page, "print")]);
+  try {
+    await page.waitForFunction(sel => /^(Presented|error:)/.test(document.querySelector(sel)?.textContent.trim()),
+      selector("status"), { timeout: 35000 });
+    const result = await page.evaluate(() => window.printCheck);
+    if (name === "webkit" && interrupted && !result) {
+      await expectText(page, "status", /^error:print_load_(timeout|failed)$/);
+      if (!popup.isClosed()) await popup.waitForEvent("close");
+      console.warn(name, "PDF viewer interrupted the Blob; verified error and cleanup, not presentation");
+    } else {
+      await expectText(page, "status", "Presented");
+      assert.equal(result.title, "Browser check");
+      assert.match(result.src, /^blob:/);
+      console.log(name, "PDF reached print handoff (system dialog intercepted)");
+    }
+  } finally {
+    page.context().off("requestfailed", record);
+    if (!popup.isClosed()) await popup.close();
+  }
+  await page.evaluate(() => window.open = () => null);
+  await click(page, "print");
+  await expectText(page, "status", "error:popup_blocked");
+}
+
+async function checkCamera(page, name) {
+  if (name === "webkit") {
+    // MiniBrowser has no capture device: supply a real MediaStream from a canvas.
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const paint = canvas.getContext("2d");
+      paint.fillStyle = "#00795d";
+      navigator.mediaDevices.getUserMedia = async () => {
+        const stream = canvas.captureStream(12);
+        const draw = () => {
+          if (!stream.active) return;
+          paint.fillRect(0, 0, canvas.width, canvas.height);
+          requestAnimationFrame(draw);
+        };
+        draw();
+        return stream;
+      };
+    });
+  }
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const get = media.getUserMedia.bind(media);
+    media.getUserMedia = async constraints => {
+      const stream = await get(constraints);
+      window.captureTracks = stream.getTracks();
+      return stream;
+    };
+  });
+  await click(page, "photo");
+  await expectText(page, "status", /^jpeg:[1-9]\d{2,}$/);
+  assert.equal(await page.evaluate(() => window.captureTracks.every(t => t.readyState === "ended")), true);
+}
+
+async function checkStorage(page) {
+  await click(page, "save");
+  await expectText(page, "status", "committed");
+  await page.reload();
+  await expectText(page, "ready", "mounted");
+  await click(page, "load");
+  await expectText(page, "status", "persisted");
+  await page.goto(new URL("/checks", origin).href);
+  await expectText(page, "ready", "mounted");
+  assert.equal(await page.evaluate(() => crossOriginIsolated), false);
+  await click(page, "save");
+  await expectText(page, "status", /^error:.*cross-origin isolation/i);
+  await click(page, "next");
+  await expectText(page, "route", "/checks/next?tab=2#detail");
+}
+
+const settings = {
+  chromium: {
+    executablePath: process.env.CHROMIUM || undefined,
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  },
+  firefox: { firefoxUserPrefs: {
+    "pdfjs.disabled": false,
+    "media.navigator.streams.fake": true,
+    "media.navigator.permission.disabled": true,
+  } },
+  webkit: {},
+};
+
+async function run(name) {
+  // Use a clean, disk-backed temporary profile. Private browsing mode can
+  // reject OPFS directory access even when the API is present.
+  const context = await engines[name].launchPersistentContext("", {
+    headless: true, viewport: { width: 900, height: 800 }, ...settings[name],
+  });
+  try {
+    console.log(name, context.browser()?.version());
+    const page = context.pages()[0] || await context.newPage();
+    page.setDefaultTimeout(25000);
+    const errors = [];
+    const bundles = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("response", res => {
+      if (res.status() >= 400 && !res.url().endsWith("/favicon.ico")) {
+        errors.push(res.status() + " " + res.url());
+      }
+    });
+    page.on("request", req => {
+      if (/qualification.*wasm/.test(req.url())) bundles.push(req.url());
+    });
+    page.on("console", msg => {
+      if (msg.type() === "error" || process.env.VERBOSE) console.log(name, msg.type(), msg.text().slice(0, 360));
+    });
+    await page.goto(url);
+    try {
+      await checkPage(page);
+      assert.equal(bundles.length, 1, JSON.stringify(bundles));
+      console.log(name, "PASS controller/observer/history/lazy state/module reuse");
+      for (const test of [checkFiles, checkCamera, checkPrint, checkStorage]) {
+        if (process.env.CHECK && !process.env.CHECK.includes(test.name)) continue;
+        try {
+          await test(page, name);
+          console.log(name, "PASS", test.name);
+        } catch (error) {
+          console.error(name, "FAIL", test.name, error.message.slice(0, 900));
+          process.exitCode = 1;
+        }
+      }
+    } finally {
+      if (errors.length) console.error(name, errors);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  for (const name of (process.env.BROWSERS ?? "chromium,firefox,webkit").split(",")) {
+    await run(name).catch(error => {
+      console.error(name, error);
+      process.exitCode = 1;
+    });
+  }
+} finally {
+  proxy.close();
+  proxy.closeAllConnections();
+}

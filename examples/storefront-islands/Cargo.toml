@@ -9,6 +9,8 @@ publish = false
 default = ["server"]
 server = ["fission/server"]
 browser = []
+# Opt in only for tests/providers.mjs. Does not change the normal storefront.
+browser-qa = ["fission/filesystem", "fission/store-sqlite-web"]
 
 [dependencies]
 anyhow = "1.0"

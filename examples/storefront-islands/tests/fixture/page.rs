@@ -1,0 +1,78 @@
+use super::*;
+use fission::server::{FissionServerApp, ServerRenderPolicy, WasmIsland, WebRouteMode};
+
+pub fn server() -> FissionServerApp {
+    const MODULE: &str = "/assets/islands/qualification.mjs";
+    let mut server = FissionServerApp::new("Island browser checks")
+        .with_browser_sqlite("fission-island-browser-check")
+        .head_html(
+            r#"<style>[data-fission-semantics="below-fold"]{margin-top:200vh!important}</style>"#,
+        );
+    for route in ["/checks", "/checks/next"] {
+        server = server
+            .route_widget::<CheckState, _>(
+                route,
+                "Island browser checks",
+                None,
+                WebRouteMode::Server(ServerRenderPolicy::default()),
+                CheckPage,
+            )
+            .island(
+                route,
+                WasmIsland::new(ROOT, MODULE, ROOT)
+                    .entry("storefront_islands::qualification::controls"),
+            )
+            .island(
+                route,
+                WasmIsland::new(BADGE, MODULE, BADGE)
+                    .entry("storefront_islands::qualification::badge")
+                    .hydrate_when_visible(),
+            );
+    }
+    server
+}
+
+#[derive(Clone)]
+struct CheckPage;
+
+impl From<CheckPage> for Widget {
+    fn from(_: CheckPage) -> Widget {
+        let mut controls: Vec<Widget> = ACTIONS
+            .into_iter()
+            .map(|name| {
+                Button {
+                    child: Some(Text::new(name).into()),
+                    ..Default::default()
+                }
+                .semantics_identifier(name)
+                .into()
+            })
+            .collect();
+        for id in [
+            "ready",
+            "status",
+            "route",
+            "drop",
+            "width",
+            "visible",
+            "connection",
+        ] {
+            controls.push(SemanticsRegion::new(Text::new(id)).identifier(id).into());
+        }
+        Column {
+            children: vec![
+                SemanticsRegion::new(Column {
+                    children: controls,
+                    ..Default::default()
+                })
+                .identifier(ROOT)
+                .into(),
+                SemanticsRegion::new(Text::new("waiting"))
+                    .identifier(BADGE)
+                    .into(),
+            ],
+            ..Default::default()
+        }
+        .into()
+    }
+}
