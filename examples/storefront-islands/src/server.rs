@@ -53,34 +53,91 @@ impl From<ProductPage> for Widget {
             &GalleryState::new(state.gallery.clone(), false),
             env,
         ))
-        .identifier(format!("site-section:{GALLERY_ID}"));
-        let purchase = SemanticsRegion::new(Column {
-            gap: Some(tokens.spacing.m),
-            children: vec![
-                SemanticsRegion::new(
-                    Text::new(env.tr("purchase.title"))
-                        .size(typeface.heading2_size)
-                        .weight(typeface.font_weight_semibold),
-                )
-                .identifier("site-heading-2:delivery-quote")
-                .into(),
-                SemanticsRegion::new(purchase_fallback(&state.purchase, env))
-                    .identifier(PURCHASE_ID)
+        .identifier(format!("site-section:{GALLERY_ID}"))
+        .site_style(section_style());
+        let purchase = SemanticsRegion::new(
+            Container::new(Column {
+                gap: Some(tokens.spacing.m),
+                children: vec![
+                    SemanticsRegion::new(
+                        Text::new(env.tr("purchase.title"))
+                            .size(typeface.heading2_size)
+                            .weight(typeface.font_weight_semibold),
+                    )
+                    .identifier("site-heading-2:delivery-quote")
                     .into(),
-                Text::new(env.tr("purchase.demo"))
-                    .color(tokens.colors.text_secondary)
-                    .into(),
-            ],
+                    SemanticsRegion::new(purchase_fallback(&state.purchase, env))
+                        .identifier(PURCHASE_ID)
+                        .into(),
+                    Text::new(env.tr("purchase.demo"))
+                        .color(tokens.colors.text_secondary)
+                        .into(),
+                ],
+                ..Default::default()
+            })
+            .border_top(tokens.colors.border, 1.0)
+            .padding_lengths([
+                Length::points(0.0),
+                Length::points(0.0),
+                Length::rem(1.5),
+                Length::points(0.0),
+            ]),
+        )
+        .identifier("site-section:buy-now")
+        .site_style(section_style());
+        let layout = Grid {
+            columns: vec![GridTrack::minmax(
+                GridTrack::Points(0.0),
+                GridTrack::Fr(1.0),
+            )],
+            row_gap: Some(tokens.spacing.l),
+            children: vec![intro.into(), gallery, purchase],
+            breakpoints: vec![GridBreakpoint::rem(
+                56.0,
+                GridTemplate {
+                    columns: vec![
+                        GridTrack::minmax(GridTrack::Points(0.0), GridTrack::Fr(3.0)),
+                        GridTrack::minmax(GridTrack::RootEm(21.0), GridTrack::Fr(2.0)),
+                    ],
+                    rows: vec![GridTrack::Auto, GridTrack::Fr(1.0)],
+                    row_gap: Some(Length::points(tokens.spacing.l)),
+                    column_gap: Some(Length::clamp(
+                        Length::rem(2.0),
+                        Length::vw(4.0),
+                        Length::rem(4.0),
+                    )),
+                    align_items: BoxAlignment::Start,
+                    // Document and keyboard order stays title, gallery, purchase.
+                    placements: vec![
+                        BoxGridPlacement::cell(1, 2),
+                        BoxGridPlacement::cell(1, 1).span(2, 1),
+                        BoxGridPlacement::cell(2, 2),
+                    ],
+                },
+            )],
             ..Default::default()
-        })
-        .identifier("site-section:buy-now");
-        SemanticsRegion::new(Column {
-            gap: Some(tokens.spacing.l),
-            children: vec![intro.into(), gallery.into(), purchase.into()],
-            ..Default::default()
-        })
-        .identifier("site-main")
-        .into()
+        };
+        SemanticsRegion::new(layout)
+            .identifier("site-main")
+            .site_style(SiteStyle {
+                layout: BoxStyle::default()
+                    .max_width(Length::rem(74.0))
+                    .margin_symmetric(Length::Auto, Length::points(0.0))
+                    .padding_all(Length::clamp(
+                        Length::rem(1.0),
+                        Length::vw(4.0),
+                        Length::rem(3.0),
+                    )),
+                system_font: true,
+                ..Default::default()
+            })
+    }
+}
+
+fn section_style() -> SiteStyle {
+    SiteStyle {
+        scroll_margin_block: Some(Length::rem(1.0)),
+        ..Default::default()
     }
 }
 
@@ -101,22 +158,25 @@ fn purchase_fallback(state: &PurchaseSeed, env: &Env) -> Widget {
                     .into(),
             );
         }
-        let form = serde_json::json!({
-            "action": PATH,
-            "method": "get",
-            "fields": [
-                { "kind": "hidden", "name": "step", "value": "review" },
-                { "kind": "text", "name": "quantity", "value": state.quantity.to_string(), "label": env.tr("purchase.quantity"), "required": true, "maxLength": 2 },
-                { "kind": "checkbox", "name": "delivery", "value": "courier", "label": format!("{} +{}", env.tr("purchase.courier"), amount(COURIER_FEE)), "checked": state.delivery == Delivery::Courier }
-            ],
-            "submitLabel": env.tr("purchase.review")
-        });
-        children.push(
-            SemanticsRegion::new(Text::new(env.tr("purchase.review")))
-                .identifier("site-form:product-quote")
-                .value(form.to_string())
-                .into(),
-        );
+        let form = SiteForm::get("product-quote", PATH, env.tr("purchase.review"))
+            .field(SiteFormField::hidden("step", "review"))
+            .field(SiteFormField {
+                value: Some(state.quantity.to_string()),
+                required: true,
+                max_length: Some(2),
+                ..SiteFormField::text("quantity", env.tr("purchase.quantity"))
+            })
+            .field(SiteFormField::checkbox(
+                "delivery",
+                format!("{} +{}", env.tr("purchase.courier"), amount(COURIER_FEE)),
+                "courier",
+                state.delivery == Delivery::Courier,
+            ))
+            .submit_style(SiteStyle {
+                layout: BoxStyle::default().width(Length::percent(100.0)),
+                ..Default::default()
+            });
+        children.push(form.into());
     }
     Column {
         children,
@@ -207,7 +267,6 @@ fn photo_svg(index: usize) -> String {
 pub fn storefront_server() -> FissionServerApp {
     FissionServerApp::new("Storefront Islands")
         .with_env(storefront_env())
-        .head_html(include_str!("style.html"))
         .http_handler("GET", "/", |_| Ok(ServerResponse::found(PATH)))
         .route_widget_with_state::<ProductPageState, _, _>(
             PATH,
@@ -298,6 +357,9 @@ mod tests {
             "Courier +15.99 PLN",
             "id=\"product-gallery\"",
             "id=\"buy-now\"",
+            "aria-current=\"true\"",
+            "fission-site-grid",
+            "fission-site-form-submit fs_rules_",
         ] {
             assert!(html.contains(expected), "product page missing {expected}");
         }
@@ -310,6 +372,12 @@ mod tests {
             assert!(!html.contains(key), "untranslated storefront key: {key}");
         }
         assert!(!html.contains("/demo/photos/3.svg"));
+        // All presentation on the initial document comes from the site
+        // renderer, including the responsive grid and the native form.
+        assert!(!html.contains("<style"));
+        assert!(!html.contains(" style=\""));
+        assert_eq!(html.matches("aria-current=\"true\"").count(), 1);
+        assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
     }
 
     #[test]

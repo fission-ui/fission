@@ -58,6 +58,37 @@ gallery has its own HTML anchor, `#product-gallery`, to bring links back to
 the photo you picked. The title, price and explanation aren't part of either
 island. Updating a photo or the quantity never has to rebuild them.
 
+## Where does the styling come from?
+
+Resize the page with the second photo selected. At 56rem the title moves
+alongside the photo and the quote sits below the title. The photo doesn't
+change. [ProductPage](src/server.rs) uses one `Grid` and a `GridBreakpoint`
+to rearrange its three children. The server sends the layout rules with
+the first HTML response. You don't need a resize handler or a second set
+of controls for a phone.
+
+Use the ordinary widget properties for layout and paint. When you need
+to style the **browser element itself**, call `.site_style(...)`. For
+example, the [photo dialog](src/gallery/photo_dialog.rs) gives the pane
+a maximum height and lets the browser scroll in both directions:
+
+```rust
+let pane = SemanticsRegion::new(image).site_style(SiteStyle {
+    layout: BoxStyle::default().max_height(Length::dvh(62.0)),
+    scroll: Some(SiteScroll::Both),
+    ..Default::default()
+});
+```
+
+The [thumbnails](src/gallery/thumbnails.rs) apply their border and padding
+to real links before boot and buttons afterwards. The quote uses
+`SiteForm::get` and `.submit_style(...)` to size the native submit button.
+These settings use the same lengths and theme colors as other widgets.
+Fission generates and shares the rules; the app has no stylesheet to load
+or selectors to keep in sync with generated markup.
+
+## Check the storefront
+
 To run the Chromium check against that local server (Node 20):
 
 ```sh
@@ -70,7 +101,8 @@ STOREFRONT_TEST_DIR="$PWD/target/browser-tests" \
 
 - [server.rs](src/server.rs) owns the SSR page, the initial island props, and the
   JSON routes.
-- [gallery.rs](src/gallery.rs) couples gallery reducers and widgets.
+- [gallery.rs](src/gallery.rs) connects gallery state and actions to the
+  [stage](src/gallery/stage.rs), thumbnails and photo dialog.
 - [purchase.rs](src/purchase.rs) handles quote lifecycle and browser history.
 - [model.rs](src/model.rs) defines the typed job requests and responses.
 

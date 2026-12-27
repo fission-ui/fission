@@ -1,3 +1,7 @@
+mod photo_dialog;
+mod stage;
+mod thumbnails;
+
 use crate::{model::*, storefront_env};
 use fission::op::FlexWrap;
 use fission::prelude::*;
@@ -5,7 +9,10 @@ use fission::site::{
     run_browser_island, BrowserIslandApp, BrowserIslandBinding, BrowserIslandDomCommand as Dom,
     BrowserIslandEvent, BROWSER_ISLAND_DOM,
 };
+use photo_dialog::PhotoDialog;
 use serde::{Deserialize, Serialize};
+use stage::GalleryStage;
+use thumbnails::Thumbnails;
 
 const STAGE: &str = "gallery-stage";
 const MAIN_IMAGE: &str = "gallery-main";
@@ -253,76 +260,17 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
     let Some(url) = state.photos.get(state.selected) else {
         return Text::new(env.tr("gallery.error")).into();
     };
-    let image = SemanticsRegion::new(Image::network(url).semantic_label(env.tr("product.name")))
-        .identifier(MAIN_IMAGE);
     let count = format!("{} / {}", state.selected + 1, state.photos.len());
-    let mut stage = vec![
-        image.into(),
-        Text::new(count.clone())
-            .semantics_identifier("gallery-count")
-            .into(),
-    ];
-    if state.hydrated {
-        stage.push(control(env, "gallery.open", OPEN, GalleryAction::Open));
-    }
     children.push(
-        SemanticsRegion::new(Column {
-            children: stage,
-            ..Default::default()
-        })
-        .identifier(STAGE)
-        .role(Role::Group)
-        .label(env.tr("gallery.title"))
+        GalleryStage {
+            env,
+            photo: url,
+            count: &count,
+            interactive: state.hydrated,
+        }
         .into(),
     );
-    let thumbs = state
-        .photos
-        .iter()
-        .enumerate()
-        .map(|(index, url)| {
-            let name = format!("gallery-thumb-{index}");
-            let text = format!("{} {}", env.tr("gallery.view"), index + 1);
-            let content = Image::network(url).semantic_label(text.clone());
-            if state.hydrated {
-                Button {
-                    id: Some(WidgetId::explicit(&name)),
-                    child: Some(content.into()),
-                    variant: ButtonVariant::Ghost,
-                    padding: Some([tokens.spacing.xs; 4]),
-                    on_press: Some(GalleryAction::Select(index).into()),
-                    semantics: Some(Semantics {
-                        role: Role::Button,
-                        label: Some(text),
-                        current_item: (state.selected == index)
-                            .then_some(fission::core::CurrentItem::True),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }
-                .semantics_identifier(name)
-                .into()
-            } else {
-                let link = SemanticsRegion::new(content)
-                    .identifier(name)
-                    .href(format!("{PATH}?photo={}#product-gallery", index + 1))
-                    .label(text);
-                if state.selected == index {
-                    link.current_item(fission::core::CurrentItem::True).into()
-                } else {
-                    link.into()
-                }
-            }
-        })
-        .collect();
-    children.push(
-        SemanticsRegion::new(Row {
-            children: thumbs,
-            gap: Some(tokens.spacing.s),
-            ..Default::default()
-        })
-        .identifier("gallery-thumbnails")
-        .into(),
-    );
+    children.push(Thumbnails { env, state }.into());
     if state.hydrated {
         children.push(
             Row {
@@ -382,65 +330,24 @@ pub(crate) fn gallery_widget(state: &GalleryState, env: &Env) -> Widget {
         if state.failed {
             children.push(Text::new(env.tr("gallery.error")).into());
         }
-        let image = Image::network(url).semantic_label(env.tr("product.name"));
-        let image = if state.zoom > 1.0 {
-            image.width((480.0 * state.zoom) as f32)
-        } else {
-            image
-        };
-        let zoomed = SemanticsRegion::new(SemanticsRegion::new(image).identifier(ZOOM_IMAGE))
-            .identifier(ZOOM_PANE);
         children.push(
-            SemanticsRegion::new(Column {
-                children: vec![
-                    zoomed.into(),
-                    Text::new(count).into(),
-                    Row {
-                        gap: Some(tokens.spacing.s),
-                        wrap: FlexWrap::Wrap,
-                        children: vec![
-                            control(
-                                env,
-                                "gallery.previous",
-                                "gallery-dialog-prev",
-                                GalleryAction::Step(-1),
-                            ),
-                            control(
-                                env,
-                                "gallery.next",
-                                "gallery-dialog-next",
-                                GalleryAction::Step(1),
-                            ),
-                            control(
-                                env,
-                                if state.zoom > 1.0 {
-                                    "gallery.fit"
-                                } else {
-                                    "gallery.zoom"
-                                },
-                                "gallery-zoom",
-                                GalleryAction::Zoom,
-                            ),
-                            control(env, "gallery.close", "gallery-close", GalleryAction::Close),
-                        ],
-                        ..Default::default()
-                    }
-                    .into(),
-                ],
-                gap: Some(tokens.spacing.s),
-                ..Default::default()
-            })
-            .identifier(MODAL)
-            .role(Role::Dialog)
-            .modal(true)
-            .label(env.tr("gallery.title"))
+            PhotoDialog {
+                env,
+                photo: url,
+                count,
+                zoom: state.zoom,
+            }
             .into(),
         );
     } else if state.photos.len() < PHOTO_COUNT {
         children.push(
             SemanticsRegion::new(Text::new(env.tr("gallery.more")))
                 .href(format!("{PATH}?photos=all#product-gallery"))
-                .into(),
+                .site_style(SiteStyle {
+                    foreground: Some(tokens.colors.primary),
+                    underline: true,
+                    ..Default::default()
+                }),
         );
     }
     SemanticsRegion::new(Column {

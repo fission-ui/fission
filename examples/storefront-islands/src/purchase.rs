@@ -389,7 +389,7 @@ impl From<Purchase> for Widget {
                     SemanticsRegion::new(Text::new(env.tr("purchase.error")))
                         .role(Role::Alert)
                         .identifier("purchase-error")
-                        .into(),
+                        .site_style(feedback_style()),
                 );
             }
         }
@@ -442,6 +442,13 @@ fn control(env: &Env, label: &str, id: &str, action: PurchaseAction) -> Widget {
     .into()
 }
 
+fn feedback_style() -> SiteStyle {
+    SiteStyle {
+        focus_outline_offset: Some(Length::rem(0.25)),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn quote_summary(quote: &Quote, env: &Env) -> Widget {
     SemanticsRegion::new(Text::new(format!(
         "{}: {}",
@@ -450,7 +457,7 @@ pub(crate) fn quote_summary(quote: &Quote, env: &Env) -> Widget {
     )))
     .identifier(REVIEW)
     .role(Role::Status)
-    .into()
+    .site_style(feedback_style())
 }
 
 pub fn purchase_entry(input: &str) -> String {

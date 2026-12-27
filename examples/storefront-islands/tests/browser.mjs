@@ -119,6 +119,11 @@ try {
   ` });
   await cdp('Page.navigate', { url: new URL('/products/travel-tripod', site).href });
   await wait('window.loadingBundle', 'shared Wasm download');
+  assert.equal(await evaluate(`${selector('gallery-thumb-0')}.getAttribute('aria-current')`), 'true');
+  assert.equal(await evaluate(`(() => {
+    const form = document.querySelector('#buy-now form');
+    return form.querySelector('button').clientWidth >= form.clientWidth - 2;
+  })()`), true, 'native submit fills its form before boot');
   // Use what the browser would actually send before either island boots.
   const nativeQuote = await evaluate(`(() => {
     const form = document.querySelector('#buy-now form');
@@ -147,6 +152,24 @@ try {
   assert.match(await evaluate(text('gallery-count')), /1 \/ 3/);
   await click('gallery-next');
   assert.match(await evaluate(text('gallery-count')), /2 \/ 3/);
+  await evaluate(`window.firstGallery = ${selector('product-gallery')}`);
+  for (const width of [895, 896, 1440]) {
+    await cdp('Emulation.setDeviceMetricsOverride', {
+      width, height: 1000, deviceScaleFactor: 1, mobile: false,
+    });
+    const layout = await evaluate(`(() => {
+      const gallery = firstGallery.getBoundingClientRect();
+      const intro = ${selector('site-header')}.getBoundingClientRect();
+      const buy = document.querySelector('#buy-now').getBoundingClientRect();
+      return {
+        stacked: intro.bottom <= gallery.top && gallery.bottom <= buy.top,
+        split: gallery.right < intro.left && intro.left === buy.left && intro.top === gallery.top,
+        sameMount: firstGallery === ${selector('product-gallery')},
+      };
+    })()`);
+    assert.deepEqual(layout, { stacked: width < 896, split: width >= 896, sameMount: true });
+    assert.match(await evaluate(text('gallery-count')), /2 \/ 3/);
+  }
   await click('gallery-open');
   await wait(`${selector('gallery-dialog')}?.open`, 'native modal');
   await click('gallery-zoom');
@@ -238,11 +261,24 @@ try {
   });
   await click('gallery-more');
   await wait(`${selector('gallery-thumb-5')}!==null`, 'full mobile gallery');
+  assert.ok(await evaluate(`(() => {
+    const strip = ${selector('gallery-thumbnails')};
+    strip.scrollLeft = strip.scrollWidth;
+    return strip.scrollLeft > 0 && ${selector('gallery-thumb-5')}.getBoundingClientRect().right
+      <= strip.getBoundingClientRect().right + 1;
+  })()`), 'the mobile strip scrolls independently to its last button');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
   await click('gallery-open');
   await wait(`${selector('gallery-dialog')}.open`, 'mobile lightbox');
   assert.ok(await evaluate(`${imageWidth} <= ${selector('gallery-zoom-pane')}.clientWidth + 1`),
     'the unzoomed image fits the phone');
+  await click('gallery-zoom');
+  assert.ok(await evaluate(`(() => {
+    const pane = ${selector('gallery-zoom-pane')};
+    return pane.scrollWidth > pane.clientWidth && pane.scrollHeight > pane.clientHeight;
+  })()`), 'the zoomed image scrolls on both axes at phone width');
+  await click('gallery-zoom');
+  assert.ok(await evaluate(`${imageWidth} <= ${selector('gallery-zoom-pane')}.clientWidth + 1`));
   await click('gallery-close');
   assert.equal(await evaluate(`(() => {
     const gallery = ${selector('product-gallery')}.getBoundingClientRect();
