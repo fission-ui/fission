@@ -8,6 +8,17 @@ use fission_core::{
 use fission_ir::{semantics::TextInputType, Role};
 
 #[test]
+fn async_configuration_keeps_earlier_registrations() {
+    let _app = BrowserIslandApp::controller("form", "contact", ())
+        .with_async(|registry| {
+            registry.register_operation_capability(WRITE_CLIPBOARD_TEXT, |_, _| async { Ok(()) });
+        })
+        .with_async(|registry| {
+            assert!(registry.has_operation_capability(WRITE_CLIPBOARD_TEXT));
+        });
+}
+
+#[test]
 fn drop_subscriptions_require_a_stream_host_and_reject_json_handles() {
     let binding = BrowserIslandBinding::FilesDropped {
         target: "upload".into(),

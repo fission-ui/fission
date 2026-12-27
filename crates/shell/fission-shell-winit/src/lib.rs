@@ -457,6 +457,8 @@ fn register_builtin_operation_capabilities(async_registry: &mut AsyncRegistry) {
         async_registry,
         cfg!(feature = "filesystem"),
     );
+    #[cfg(all(feature = "store-sqlite-web", target_arch = "wasm32"))]
+    fission_shell::store_host::register_default_web_store(async_registry);
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -3966,8 +3968,6 @@ where
                 )?;
             }
         }
-        #[cfg(all(feature = "store-sqlite-web", target_arch = "wasm32"))]
-        fission_shell::store_host::register_default_web_store(&mut self.async_registry);
         #[cfg(target_arch = "wasm32")]
         set_web_global_json("__FISSION_RENDERED_FRAME_COUNT", &0_u64);
         diag::emit(
