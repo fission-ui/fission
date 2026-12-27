@@ -96,7 +96,9 @@ node tests/providers.mjs
 ```
 
 Set `BROWSERS=firefox,webkit` to run a subset or `CHROMIUM=/path/to/chromium`
-to use an existing Chromium binary. Each engine gets a temporary profile.
+to use an existing Chromium binary. Run `NARROW=1 node tests/providers.mjs`
+to repeat the suite in a 390 × 844 viewport with touch enabled. This emulates
+the viewport, not a physical phone. Each engine gets a temporary profile.
 The test starts a local proxy for the SQLite isolation headers, then checks
 the same page without them. It verifies navigation, lazy mounting, shared
 state, resize and visibility events, file selection, cancellation, drag and

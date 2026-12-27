@@ -37,12 +37,12 @@ const item = (page, id) => page.locator(selector(id));
 const click = (page, id) => item(page, id).click();
 const text = (page, id) => item(page, id).textContent().then(s => s.trim());
 
-async function expectText(page, id, expected) {
+async function expectText(page, id, expected, options) {
   const match = typeof expected === "string" ? new RegExp("^" + expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$") : expected;
   await page.waitForFunction(([selector, pattern, flags]) => {
     const value = document.querySelector(selector)?.textContent.trim();
     return value !== undefined && (value.startsWith("error:") || new RegExp(pattern, flags).test(value));
-  }, [selector(id), match.source, match.flags]).catch(async error => {
+  }, [selector(id), match.source, match.flags], options).catch(async error => {
     throw new Error(id + ": got " + await text(page, id) + ", expected " + expected, { cause: error });
   });
   assert.match(await text(page, id), match);
@@ -278,6 +278,11 @@ async function checkNotification(page) {
   }
 }
 
+// A fresh Firefox profile can spend most of the UI deadline just obtaining
+// its OPFS directory. Allow the worker its own bounded startup retries too.
+// Explicit errors still fail immediately; ordinary controls keep the UI limit.
+const storageWait = { timeout: 75_000 };
+
 async function checkQueuedWrite(page) {
   // Withhold the open acknowledgement, not the database request: the real
   // page-side bridge must keep the write queued until the owner disappears.
@@ -297,11 +302,15 @@ async function checkQueuedWrite(page) {
   });
   try {
     await click(page, "save");
-    await page.waitForFunction(() => typeof window.allowOpen === "function");
+    await page.waitForFunction(status =>
+      typeof window.allowOpen === "function" || document.querySelector(status)?.textContent.trim().startsWith("error:"),
+      selector("status"), storageWait);
+    assert.equal(await text(page, "status"), "pending");
+    assert.deepEqual(await page.evaluate(() => window.sentToDatabase), []);
     await replaceController(page);
     await page.evaluate(() => window.allowOpen());
     await click(page, "save");
-    await expectText(page, "status", "committed");
+    await expectText(page, "status", "committed", storageWait);
     assert.deepEqual(await page.evaluate(() => window.sentToDatabase), ["sql_transaction"]);
   } finally {
     await page.evaluate(() => {
@@ -313,11 +322,11 @@ async function checkQueuedWrite(page) {
 
 async function checkStorage(page) {
   await click(page, "save");
-  await expectText(page, "status", "committed");
+  await expectText(page, "status", "committed", storageWait);
   await page.reload();
   await expectText(page, "ready", "mounted");
   await click(page, "load");
-  await expectText(page, "status", "persisted");
+  await expectText(page, "status", "persisted", storageWait);
   await page.goto(new URL("/checks", origin).href);
   await expectText(page, "ready", "mounted");
   assert.equal(await page.evaluate(() => crossOriginIsolated), false);
@@ -341,10 +350,15 @@ const settings = {
 };
 
 async function run(name) {
+  const narrow = process.env.NARROW === "1";
   // Use a clean, disk-backed temporary profile. Private browsing mode can
   // reject OPFS directory access even when the API is present.
   const context = await engines[name].launchPersistentContext("", {
-    headless: true, viewport: { width: 900, height: 800 }, ...settings[name],
+    headless: true,
+    viewport: narrow ? { width: 390, height: 844 } : { width: 900, height: 800 },
+    hasTouch: narrow,
+    isMobile: narrow && name !== "firefox",
+    ...settings[name],
   });
   try {
     console.log(name, context.browser()?.version());
