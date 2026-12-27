@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   fissionCapturePhoto, fissionCaptureAudio, fissionSetCameraTorch, fissionBarcodeScan,
   fissionRequestPositionPermission, fissionCurrentPosition, fissionNfcScan, fissionPasskeyAuthenticate,
+  fissionBluetoothScan, fissionBluetoothConnect, fissionBluetoothRead, fissionBluetoothWrite,
+  fissionScheduleNotification, fissionCancelAllNotifications,
 } from "../src/web_host/web_capabilities.js";
 
 function fake(t, key, value) {
@@ -17,6 +19,58 @@ function fake(t, key, value) {
 function media(t, getUserMedia) {
   fake(t, "navigator", { mediaDevices: { getUserMedia } });
 }
+
+test("notification timers are scoped even when hosts use the same id", async t => {
+  const delivered = [];
+  fake(t, "Notification", class {
+    static permission = "granted";
+    constructor(name) { delivered.push(name); }
+  });
+  const a = new AbortController(), b = new AbortController();
+  await fissionScheduleNotification("update","A","",true,1,a.signal);
+  await fissionScheduleNotification("update","B","",true,1,b.signal);
+  await fissionCancelAllNotifications(a.signal);
+  await fissionScheduleNotification("again","A again","",true,1,a.signal);
+  a.abort();
+  await new Promise(done => setTimeout(done,5));
+  assert.deepEqual(delivered,["B"]);
+  b.abort();
+});
+
+test("Bluetooth grants and connection teardown are scoped to the selecting host", async t => {
+  const writes = [];
+  const server = {
+    connected: false,
+    disconnect() { this.connected = false; },
+    async connect() { this.connected = true; return this; },
+    async getPrimaryService() { return this; },
+    async getCharacteristic() { return this; },
+    async readValue() { return new DataView(new Uint8Array([0,5,6,0]).buffer,1,2); },
+    async writeValueWithoutResponse(value) { writes.push(value); },
+  };
+  fake(t,"navigator",{ bluetooth:{ requestDevice: async () => ({id:"meter",gatt:server}) } });
+  const a = new AbortController(), b = new AbortController();
+  await fissionBluetoothScan([],a.signal);
+  const connection = await fissionBluetoothConnect("meter",[],a.signal);
+  await assert.rejects(fissionBluetoothConnect("meter",[],b.signal), /scan first/);
+  await fissionBluetoothScan([],b.signal);
+  await fissionBluetoothConnect("meter",[],b.signal);
+  a.abort();
+  assert.ok(server.connected);
+  const id = connection.connectionId;
+  assert.deepEqual([...await fissionBluetoothRead(id,"a","b",b.signal)],[5,6]);
+  const pending = fissionBluetoothWrite(id,"a","b",[1],false,b.signal);
+  b.abort();
+  await assert.rejects(pending, {name:"AbortError"});
+  assert.deepEqual(writes,[]);
+  assert.equal(server.connected,false);
+  const late = new AbortController();
+  await fissionBluetoothScan([],late.signal);
+  const delayed = fissionBluetoothConnect("meter",[],late.signal);
+  late.abort();
+  await assert.rejects(delayed,{name:"AbortError"});
+  assert.equal(server.connected,false);
+});
 
 test("location requests clear the native watch on success, denial and disposal", async t => {
   const cleared = [];

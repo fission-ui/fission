@@ -1,6 +1,31 @@
-const fissionBluetoothDevices = new Map();
-const fissionBluetoothConnections = new Map();
-const fissionNotificationTimers = new Map();
+// Multiple island registries can share one Wasm module. Timers and device
+// identifiers are meaningful only to the registry which acquired them.
+const browserSessions = new WeakMap();
+const gattOwners = new WeakMap();
+
+function session(signal) {
+  signal.throwIfAborted();
+  let state = browserSessions.get(signal);
+  if (!state) {
+    state = { devices: new Map(), connections: new Map(), timers: new Map() };
+    browserSessions.set(signal, state);
+    signal.addEventListener("abort", () => {
+      for (const timer of state.timers.values()) clearTimeout(timer);
+      for (const entry of state.connections.values()) disconnectGatt(entry.server, signal);
+      state.devices.clear();
+      state.connections.clear();
+      state.timers.clear();
+      browserSessions.delete(signal);
+    }, { once: true });
+  }
+  return state;
+}
+
+function disconnectGatt(server, signal) {
+  const owners = gattOwners.get(server);
+  owners?.delete(signal);
+  if (!owners?.size && server.connected) server.disconnect();
+}
 
 function unsupported(message) {
   const error = new Error(message);
@@ -279,46 +304,36 @@ async function ensureNotificationPermission() {
   }
 }
 
-export function fissionShowNotification(id, title, body, silent) {
-  return (async () => {
-    await ensureNotificationPermission();
-    const notification = new Notification(title, { body, tag: id, silent });
-    return { id, delivered: true };
-  })();
+export async function fissionShowNotification(id, title, body, silent, signal) {
+  await ensureNotificationPermission();
+  signal.throwIfAborted();
+  new Notification(title, { body, tag: id, silent });
+  return { id, delivered: true };
 }
 
-export function fissionScheduleNotification(id, title, body, silent, delayMs) {
-  return (async () => {
-    await ensureNotificationPermission();
-    if (fissionNotificationTimers.has(id)) {
-      clearTimeout(fissionNotificationTimers.get(id));
-      fissionNotificationTimers.delete(id);
-    }
-    const delay = Math.max(0, Number(delayMs || 0));
-    const timer = setTimeout(() => {
-      try {
-        new Notification(title, { body, tag: id, silent });
-      } finally {
-        fissionNotificationTimers.delete(id);
-      }
-    }, delay);
-    fissionNotificationTimers.set(id, timer);
-    return { id, scheduled: delay > 0, delivered: delay === 0 };
-  })();
+export async function fissionScheduleNotification(id, title, body, silent, delayMs, signal) {
+  await ensureNotificationPermission();
+  const { timers } = session(signal);
+  if (timers.has(id)) clearTimeout(timers.get(id));
+  const delay = Math.max(0, Number(delayMs || 0));
+  const timer = setTimeout(() => {
+    timers.delete(id);
+    if (!signal.aborted) new Notification(title, { body, tag: id, silent });
+  }, delay);
+  timers.set(id, timer);
+  return { id, scheduled: delay > 0, delivered: delay === 0 };
 }
 
-export function fissionCancelNotification(id) {
-  if (fissionNotificationTimers.has(id)) {
-    clearTimeout(fissionNotificationTimers.get(id));
-    fissionNotificationTimers.delete(id);
-  }
-  return Promise.resolve();
+export async function fissionCancelNotification(id, signal) {
+  const { timers } = session(signal);
+  if (timers.has(id)) clearTimeout(timers.get(id));
+  timers.delete(id);
 }
 
-export function fissionCancelAllNotifications() {
-  for (const timer of fissionNotificationTimers.values()) clearTimeout(timer);
-  fissionNotificationTimers.clear();
-  return Promise.resolve();
+export async function fissionCancelAllNotifications(signal) {
+  const { timers } = session(signal);
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
 }
 
 export function fissionSetAppBadge(count) {
@@ -629,53 +644,69 @@ export function fissionBluetoothAvailability() {
   return Promise.resolve({ supported: true, enabled: true });
 }
 
-export function fissionBluetoothScan(services) {
+export function fissionBluetoothScan(services, signal) {
   if (!navigator.bluetooth || !navigator.bluetooth.requestDevice) return Promise.reject(unsupported("Web Bluetooth is not available"));
   const serviceList = Array.from(services || []);
   const options = serviceList.length
     ? { filters: serviceList.map((service) => ({ services: [service] })), optionalServices: serviceList }
     : { acceptAllDevices: true, optionalServices: [] };
   return navigator.bluetooth.requestDevice(options).then((device) => {
-    fissionBluetoothDevices.set(device.id, device);
+    session(signal).devices.set(device.id, device);
     return [{ id: device.id, name: device.name || null, address: null, rssi: null, paired: false, modes: ["LowEnergy"] }];
   });
 }
 
-export function fissionBluetoothConnect(deviceId, services) {
-  const device = fissionBluetoothDevices.get(deviceId);
-  if (!device) return Promise.reject(new Error(`Bluetooth device ${deviceId} is not known; scan first`));
-  if (!device.gatt) return Promise.reject(unsupported("Bluetooth GATT is not available for this device"));
-  return device.gatt.connect().then((server) => {
-    const connectionId = `web:${device.id}`;
-    fissionBluetoothConnections.set(connectionId, { device, server });
-    return { connectionId, device: { id: device.id, name: device.name || null, address: null, rssi: null, paired: false, modes: ["LowEnergy"] } };
-  });
+export async function fissionBluetoothConnect(deviceId, services, signal) {
+  const state = session(signal);
+  const device = state.devices.get(deviceId);
+  if (!device) throw new Error("Bluetooth device is not known; scan first");
+  if (!device.gatt) throw unsupported("Bluetooth GATT is not available for this device");
+  const server = await device.gatt.connect();
+  if (signal.aborted) {
+    disconnectGatt(server, signal);
+    signal.throwIfAborted();
+  }
+  const connectionId = "web:" + device.id;
+  const previous = state.connections.get(connectionId);
+  if (previous && previous.server !== server) disconnectGatt(previous.server, signal);
+  if (!gattOwners.has(server)) gattOwners.set(server, new Set());
+  gattOwners.get(server).add(signal);
+  state.connections.set(connectionId, { device, server });
+  return { connectionId, device: { id: device.id, name: device.name || null, address: null, rssi: null, paired: false, modes: ["LowEnergy"] } };
 }
 
-export function fissionBluetoothDisconnect(connectionId) {
-  const entry = fissionBluetoothConnections.get(connectionId);
-  if (entry && entry.device && entry.device.gatt && entry.device.gatt.connected) entry.device.gatt.disconnect();
-  fissionBluetoothConnections.delete(connectionId);
-  return Promise.resolve(true);
+export async function fissionBluetoothDisconnect(connectionId, signal) {
+  const { connections } = session(signal);
+  const entry = connections.get(connectionId);
+  if (entry) disconnectGatt(entry.server, signal);
+  connections.delete(connectionId);
+  return true;
 }
 
-export function fissionBluetoothRead(connectionId, serviceUuid, characteristicUuid) {
-  const entry = fissionBluetoothConnections.get(connectionId);
-  if (!entry) return Promise.reject(new Error(`Bluetooth connection ${connectionId} is not known`));
-  return entry.server.getPrimaryService(serviceUuid)
-    .then((service) => service.getCharacteristic(characteristicUuid))
-    .then((characteristic) => characteristic.readValue())
-    .then((value) => new Uint8Array(value.buffer));
+async function bluetoothCharacteristic(connectionId, serviceUuid, characteristicUuid, signal) {
+  const { connections } = session(signal);
+  const entry = connections.get(connectionId);
+  if (!entry) throw new Error("Bluetooth connection is not known");
+  const service = await entry.server.getPrimaryService(serviceUuid);
+  signal.throwIfAborted();
+  const characteristic = await service.getCharacteristic(characteristicUuid);
+  signal.throwIfAborted();
+  if (connections.get(connectionId) !== entry) throw new Error("Bluetooth connection has changed");
+  return characteristic;
 }
 
-export function fissionBluetoothWrite(connectionId, serviceUuid, characteristicUuid, value, withResponse) {
-  const entry = fissionBluetoothConnections.get(connectionId);
-  if (!entry) return Promise.reject(new Error(`Bluetooth connection ${connectionId} is not known`));
-  return entry.server.getPrimaryService(serviceUuid)
-    .then((service) => service.getCharacteristic(characteristicUuid))
-    .then((characteristic) => withResponse && characteristic.writeValueWithResponse
-      ? characteristic.writeValueWithResponse(value)
-      : characteristic.writeValue(value));
+export async function fissionBluetoothRead(connectionId, serviceUuid, characteristicUuid, signal) {
+  const characteristic = await bluetoothCharacteristic(connectionId, serviceUuid, characteristicUuid, signal);
+  const value = await characteristic.readValue();
+  return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+}
+
+export async function fissionBluetoothWrite(connectionId, serviceUuid, characteristicUuid, value, withResponse, signal) {
+  const characteristic = await bluetoothCharacteristic(connectionId, serviceUuid, characteristicUuid, signal);
+  signal.throwIfAborted();
+  if (withResponse && characteristic.writeValueWithResponse) return characteristic.writeValueWithResponse(value);
+  if (!withResponse && characteristic.writeValueWithoutResponse) return characteristic.writeValueWithoutResponse(value);
+  return characteristic.writeValue(value);
 }
 
 export function fissionPasskeyAvailability() {

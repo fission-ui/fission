@@ -51,6 +51,7 @@ extern "C" {
         title: &str,
         body: &str,
         silent: bool,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionScheduleNotification(
@@ -59,11 +60,15 @@ extern "C" {
         body: &str,
         silent: bool,
         delay_ms: f64,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionCancelNotification(id: &str) -> Result<Promise, JsValue>;
+    fn fissionCancelNotification(
+        id: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionCancelAllNotifications() -> Result<Promise, JsValue>;
+    fn fissionCancelAllNotifications(signal: &web_sys::AbortSignal) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionSetAppBadge(count: JsValue) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
@@ -139,16 +144,27 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionBluetoothAvailability() -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionBluetoothScan(services: &Array) -> Result<Promise, JsValue>;
+    fn fissionBluetoothScan(
+        services: &Array,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionBluetoothConnect(device_id: &str, services: &Array) -> Result<Promise, JsValue>;
+    fn fissionBluetoothConnect(
+        device_id: &str,
+        services: &Array,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionBluetoothDisconnect(connection_id: &str) -> Result<Promise, JsValue>;
+    fn fissionBluetoothDisconnect(
+        connection_id: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionBluetoothRead(
         connection_id: &str,
         service_uuid: &str,
         characteristic_uuid: &str,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionBluetoothWrite(
@@ -157,6 +173,7 @@ extern "C" {
         characteristic_uuid: &str,
         value: &Uint8Array,
         with_response: bool,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionPasskeyAvailability() -> Result<Promise, JsValue>;
@@ -187,6 +204,7 @@ pub(crate) fn register_web_operation_capabilities(async_registry: &mut AsyncRegi
 }
 
 fn register_notifications(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_NOTIFICATION_SETTINGS, move |(), _| async {
         Ok(notification_settings_from_permission(
             &fissionNotificationPermission(),
@@ -215,6 +233,7 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
             &request.title,
             &request.body,
             silent,
+            &scope.signal(),
         ))
         .await
         .map_err(notification_error)?;
@@ -235,6 +254,7 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
                     &request.title,
                     &request.body,
                     silent,
+                    &scope.signal(),
                 ))
                 .await
                 .map_err(notification_error)?;
@@ -252,6 +272,7 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
                     &request.body,
                     silent,
                     delay_ms as f64,
+                    &scope.signal(),
                 ))
                 .await
                 .map_err(notification_error)?;
@@ -267,18 +288,21 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(
         CANCEL_NOTIFICATION,
         move |request, _| async move {
-            await_promise(fissionCancelNotification(&request.id.0))
+            await_promise(fissionCancelNotification(&request.id.0, &scope.signal()))
                 .await
                 .map_err(notification_error)?;
             Ok(())
         },
     );
-    async_registry.register_operation_capability(CANCEL_ALL_NOTIFICATIONS, move |(), _| async {
-        await_promise(fissionCancelAllNotifications())
-            .await
-            .map_err(notification_error)?;
-        Ok(())
-    });
+    async_registry.register_operation_capability(
+        CANCEL_ALL_NOTIFICATIONS,
+        move |(), _| async move {
+            await_promise(fissionCancelAllNotifications(&scope.signal()))
+                .await
+                .map_err(notification_error)?;
+            Ok(())
+        },
+    );
     async_registry.register_operation_capability(SET_BADGE_COUNT, move |request, _| async move {
         let count = request
             .count
@@ -664,6 +688,7 @@ fn register_nfc(async_registry: &mut AsyncRegistry) {
 }
 
 fn register_bluetooth(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_BLUETOOTH_AVAILABILITY, move |(), _| async {
         let value = await_promise(fissionBluetoothAvailability())
             .await
@@ -698,9 +723,12 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(
         SCAN_BLUETOOTH_DEVICES,
         move |request, _| async move {
-            let value = await_promise(fissionBluetoothScan(&string_array(&request.service_uuids)))
-                .await
-                .map_err(bluetooth_error)?;
+            let value = await_promise(fissionBluetoothScan(
+                &string_array(&request.service_uuids),
+                &scope.signal(),
+            ))
+            .await
+            .map_err(bluetooth_error)?;
             Ok(BluetoothScanResult {
                 devices: bluetooth_devices(&value),
             })
@@ -713,6 +741,7 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
             let value = await_promise(fissionBluetoothConnect(
                 &request.device_id,
                 &string_array(&request.service_uuids),
+                &scope.signal(),
             ))
             .await
             .map_err(bluetooth_error)?;
@@ -728,9 +757,12 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
     async_registry.register_operation_capability(
         DISCONNECT_BLUETOOTH_DEVICE,
         move |request, _| async move {
-            await_promise(fissionBluetoothDisconnect(&request.connection_id))
-                .await
-                .map_err(bluetooth_error)?;
+            await_promise(fissionBluetoothDisconnect(
+                &request.connection_id,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(bluetooth_error)?;
             Ok(())
         },
     );
@@ -742,6 +774,7 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
                 &request.connection_id,
                 &request.service_uuid,
                 &request.characteristic_uuid,
+                &scope.signal(),
             ))
             .await
             .map_err(bluetooth_error)?;
@@ -761,6 +794,7 @@ fn register_bluetooth(async_registry: &mut AsyncRegistry) {
                 &request.characteristic_uuid,
                 &value,
                 request.with_response,
+                &scope.signal(),
             ))
             .await
             .map_err(bluetooth_error)?;
