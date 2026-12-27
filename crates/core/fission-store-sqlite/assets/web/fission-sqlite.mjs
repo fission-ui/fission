@@ -10,6 +10,7 @@ function defaultApplicationId() {
 function createDatabaseBridge(applicationId, databaseName, databaseId) {
   const workerUrl = new URL("./fission-sqlite-worker.mjs", import.meta.url);
   workerUrl.searchParams.set("fission_app_id", applicationId);
+  workerUrl.searchParams.set("fission_open_handshake", "1");
   if (databaseId) workerUrl.searchParams.set("fission_database_id", databaseId);
   const contextId = crypto.randomUUID();
   const databaseSuffix = databaseId ? `:db:${databaseId}` : "";
@@ -31,6 +32,7 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
   let terminalError = null;
   let clientLifetimeError = null;
   let workerRestartCount = 0;
+  let startupTimer;
   const pending = new Map();
   const relays = new Map();
   const waitingEnvelopes = [];
@@ -65,7 +67,8 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     for (let index = waitingEnvelopes.length - 1; index >= 0; index -= 1) {
       if (waitingEnvelopes[index].sender === clientId) waitingEnvelopes.splice(index, 1);
     }
-    worker?.postMessage({ type: "client-closed", clientId });
+    // Before the open handshake there are no forwarded requests to cancel.
+    if (workerReady) worker.postMessage({ type: "client-closed", clientId });
   }
 
   function watchClient(clientId) {
@@ -150,6 +153,7 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
 
   function failDatabaseWorker(currentWorker, reason) {
     if (worker !== currentWorker) return;
+    clearTimeout(startupTimer);
     workerReady = false;
     worker = null;
     currentWorker.terminate();
@@ -187,9 +191,22 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     }
     worker = currentWorker;
 
+    // A module worker can get stuck loading the engine or its nested OPFS
+    // proxy without emitting an error. Only retry before the worker gets
+    // permission to open (and possibly migrate) the persistent database.
+    startupTimer = setTimeout(() => {
+      failDatabaseWorker(currentWorker, "SQLite engine startup timed out");
+    }, 15_000);
+
     currentWorker.addEventListener("message", ({ data }) => {
       if (worker !== currentWorker) return;
+      if (data?.type === "engine-ready") {
+        clearTimeout(startupTimer);
+        currentWorker.postMessage({ type: "open-database" });
+        return;
+      }
       if (data?.type === "ready") {
+        clearTimeout(startupTimer);
         workerReady = true;
         terminalError = null;
         workerRestartCount = 0;
@@ -310,7 +327,9 @@ function createDatabaseBridge(applicationId, databaseName, databaseId) {
     for (const watcher of clientWatchers.values()) watcher.abort();
     clientWatchers.clear();
     ownershipAbort?.abort();
+    clearTimeout(startupTimer);
     worker?.terminate();
+    worker = null;
     releaseOwnership?.();
     channel?.close();
   };

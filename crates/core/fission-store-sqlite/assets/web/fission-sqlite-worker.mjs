@@ -98,6 +98,20 @@ async function migrateLegacyDatabase() {
   });
 }
 
+// The page can discard a stalled Wasm or OPFS startup. Wait for its
+// acknowledgement before touching persistent files so an expired watchdog
+// can never terminate this worker part way through a database migration.
+// Standalone workers and older bridges do not request the handshake.
+if (new URL(globalThis.location.href).searchParams.has("fission_open_handshake")) {
+  await new Promise((resolve, reject) => {
+    self.addEventListener("message", ({ data }) => {
+      if (data?.type === "open-database") resolve();
+      else reject(new Error("Expected SQLite database open acknowledgement"));
+    }, { once: true });
+    self.postMessage({ type: "engine-ready" });
+  });
+}
+
 // The legacy store.sqlite3 belongs to the application's default database.
 // Named workspace databases always start independently and must never import
 // the default database's tables or data.

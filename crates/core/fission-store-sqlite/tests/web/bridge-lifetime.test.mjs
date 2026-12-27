@@ -123,6 +123,25 @@ test("an explicitly named PRAGMA rule can authorize intentional metadata changes
   await deadline(owner.request("sql_tx_commit", transaction));
 });
 
+test("a silent engine restarts before opening and sends the pending request just once", async (t) => {
+  const harness = createHarness({
+    silentStarts: 1,
+    setTimeout: (callback, ms) => setTimeout(callback, Math.min(ms, 25)),
+  });
+  t.after(() => harness.close());
+  const page = await harness.page("owner");
+  const tx = await deadline(page.request("sql_tx_begin"));
+  const [stalled, running] = harness.workers;
+  assert.equal(stalled.terminated, true);
+  assert.deepEqual(stalled.commands, []);
+  // The timeout is for startup, not the database connection or its work.
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(harness.workers.length, 2);
+  assert.equal(running.terminated, false);
+  assert.equal(running.commands.filter(sql => /^BEGIN\b/i.test(sql)).length, 1);
+  await deadline(page.request("sql_tx_commit", tx));
+});
+
 test("worker startup failure rejects waiting borrowers and later requests within a bound", async (t) => {
   const harness = createHarness({ workerStartupFailure: true });
   t.after(() => harness.close());

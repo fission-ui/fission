@@ -250,6 +250,7 @@ export function createHarness(options = {}) {
       this.terminated = false;
       this.commands = [];
       workers.push(this);
+      if (workers.length <= (options.silentStarts ?? 0)) return;
       if (options.workerStartupFailure) {
         queueMicrotask(() => {
           this.listeners.get("error")?.forEach((callback) => callback({ message: "worker failed before ready" }));
@@ -330,7 +331,8 @@ export function createHarness(options = {}) {
 
   async function page(name) {
     const context = vm.createContext({
-      console, URL, TextEncoder, crypto: webcrypto, AbortController, setTimeout,
+      console, URL, TextEncoder, crypto: webcrypto, AbortController,
+      setTimeout: options.setTimeout ?? setTimeout, clearTimeout,
       crossOriginIsolated: options.isolated ?? true,
       navigator: { storage: options.storage ?? opfs.storage, locks: {
         request(lock, ...arguments_) {
