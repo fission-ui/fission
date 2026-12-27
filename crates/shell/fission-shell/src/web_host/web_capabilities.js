@@ -7,14 +7,13 @@ function session(signal) {
   signal.throwIfAborted();
   let state = browserSessions.get(signal);
   if (!state) {
-    state = { devices: new Map(), connections: new Map(), timers: new Map() };
+    state = { devices: new Map(), connections: new Map(), notifications: new Map() };
     browserSessions.set(signal, state);
     signal.addEventListener("abort", () => {
-      for (const timer of state.timers.values()) clearTimeout(timer);
+      for (const entry of state.notifications.values()) entry.cancel();
       for (const entry of state.connections.values()) disconnectGatt(entry.server, signal);
       state.devices.clear();
       state.connections.clear();
-      state.timers.clear();
       browserSessions.delete(signal);
     }, { once: true });
   }
@@ -304,36 +303,55 @@ async function ensureNotificationPermission() {
   }
 }
 
+function notify(session, id, title, body, silent, delay) {
+  const { notifications } = session;
+  notifications.get(id)?.cancel();
+  let resolve;
+  const clicked = new Promise(done => { resolve = done; });
+  let timer, notification;
+  const finish = (activated, close) => {
+    if (notifications.get(id) !== entry) return;
+    notifications.delete(id);
+    clearTimeout(timer);
+    if (notification) {
+      notification.onclick = notification.onclose = notification.onerror = null;
+      if (close) notification.close?.();
+    }
+    resolve(activated);
+  };
+  const entry = { cancel: () => finish(false, true) };
+  notifications.set(id, entry);
+  const show = () => {
+    try {
+      notification = new Notification(title, { body, silent });
+      notification.onclick = () => finish(true, true);
+      notification.onclose = notification.onerror = () => finish(false, false);
+    } catch (error) {
+      finish(false, false);
+      if (!delay) throw error;
+    }
+  };
+  if (delay) timer = setTimeout(show, delay);
+  else show();
+  return { id, delivered: !delay, scheduled: Boolean(delay), clicked };
+}
+
 export async function fissionShowNotification(id, title, body, silent, signal) {
   await ensureNotificationPermission();
-  signal.throwIfAborted();
-  new Notification(title, { body, tag: id, silent });
-  return { id, delivered: true };
+  return notify(session(signal), id, title, body, silent, 0);
 }
 
 export async function fissionScheduleNotification(id, title, body, silent, delayMs, signal) {
   await ensureNotificationPermission();
-  const { timers } = session(signal);
-  if (timers.has(id)) clearTimeout(timers.get(id));
-  const delay = Math.max(0, Number(delayMs || 0));
-  const timer = setTimeout(() => {
-    timers.delete(id);
-    if (!signal.aborted) new Notification(title, { body, tag: id, silent });
-  }, delay);
-  timers.set(id, timer);
-  return { id, scheduled: delay > 0, delivered: delay === 0 };
+  return notify(session(signal), id, title, body, silent, Math.max(0, Number(delayMs || 0)));
 }
 
 export async function fissionCancelNotification(id, signal) {
-  const { timers } = session(signal);
-  if (timers.has(id)) clearTimeout(timers.get(id));
-  timers.delete(id);
+  session(signal).notifications.get(id)?.cancel();
 }
 
 export async function fissionCancelAllNotifications(signal) {
-  const { timers } = session(signal);
-  for (const timer of timers.values()) clearTimeout(timer);
-  timers.clear();
+  for (const entry of session(signal).notifications.values()) entry.cancel();
 }
 
 export function fissionSetAppBadge(count) {

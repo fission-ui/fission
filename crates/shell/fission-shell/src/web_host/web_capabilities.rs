@@ -223,67 +223,18 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
         },
     );
 
-    async_registry.register_operation_capability(SHOW_NOTIFICATION, move |request, _| async move {
-        if !matches!(request.schedule, NotificationSchedule::Immediate) {
-            return Err(NotificationError::unsupported("schedule"));
-        }
-        let silent = matches!(request.sound, fission_core::NotificationSound::Silent);
-        await_promise(fissionShowNotification(
-            &request.id.0,
-            &request.title,
-            &request.body,
-            silent,
-            &scope.signal(),
-        ))
-        .await
-        .map_err(notification_error)?;
-        Ok(NotificationReceipt {
-            id: request.id,
-            scheduled: false,
-            delivered: true,
-        })
-    });
-
-    async_registry.register_operation_capability(
-        SCHEDULE_NOTIFICATION,
-        move |request, _| async move {
-            if matches!(request.schedule, NotificationSchedule::Immediate) {
-                let silent = matches!(request.sound, fission_core::NotificationSound::Silent);
-                await_promise(fissionShowNotification(
-                    &request.id.0,
-                    &request.title,
-                    &request.body,
-                    silent,
-                    &scope.signal(),
-                ))
-                .await
-                .map_err(notification_error)?;
-                Ok(NotificationReceipt {
-                    id: request.id,
-                    scheduled: false,
-                    delivered: true,
-                })
-            } else {
-                let delay_ms = notification_delay_ms(&request.schedule);
-                let silent = matches!(request.sound, fission_core::NotificationSound::Silent);
-                await_promise(fissionScheduleNotification(
-                    &request.id.0,
-                    &request.title,
-                    &request.body,
-                    silent,
-                    delay_ms as f64,
-                    &scope.signal(),
-                ))
-                .await
-                .map_err(notification_error)?;
-                Ok(NotificationReceipt {
-                    id: request.id,
-                    scheduled: true,
-                    delivered: false,
-                })
+    async_registry.register_with_response(
+        SHOW_NOTIFICATION,
+        move |request, responses| async move {
+            if !matches!(request.schedule, NotificationSchedule::Immediate) {
+                return Err(NotificationError::unsupported("schedule"));
             }
+            deliver_notification(request, scope, responses).await
         },
     );
+    async_registry.register_with_response(SCHEDULE_NOTIFICATION, move |request, responses| {
+        deliver_notification(request, scope, responses)
+    });
 
     async_registry.register_operation_capability(
         CANCEL_NOTIFICATION,
@@ -323,6 +274,57 @@ fn register_notifications(async_registry: &mut AsyncRegistry) {
         .register_operation_capability(UNREGISTER_PUSH_NOTIFICATIONS, move |(), _| async {
             Err::<(), _>(NotificationError::unsupported("unregister_push"))
         });
+}
+
+async fn deliver_notification(
+    request: fission_core::NotificationRequest,
+    scope: super::BrowserAbortScope,
+    responses: crate::async_host::BrowserActionSink,
+) -> Result<NotificationReceipt, NotificationError> {
+    let delay = notification_delay_ms(&request.schedule);
+    let silent = matches!(request.sound, fission_core::NotificationSound::Silent);
+    let signal = scope.signal();
+    let result = if delay == 0 {
+        fissionShowNotification(
+            &request.id.0,
+            &request.title,
+            &request.body,
+            silent,
+            &signal,
+        )
+    } else {
+        fissionScheduleNotification(
+            &request.id.0,
+            &request.title,
+            &request.body,
+            silent,
+            delay as f64,
+            &signal,
+        )
+    };
+    let receipt = await_promise(result).await.map_err(notification_error)?;
+    let clicked = prop(&receipt, "clicked")
+        .and_then(|value| value.dyn_into::<Promise>().ok())
+        .ok_or_else(|| NotificationError::new("invalid_result", "missing notification response"))?;
+    let response = fission_core::NotificationResponse {
+        notification_id: request.id.clone(),
+        deep_link: request.deep_link,
+        ..Default::default()
+    };
+    // Report delivery now. A click is a separate host action, not a second
+    // completion of the original request. Closing the host resolves false.
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(value) = JsFuture::from(clicked).await {
+            if value.as_bool() == Some(true) && !signal.aborted() {
+                responses.send(fission_core::NotificationResponseReceived { response });
+            }
+        }
+    });
+    Ok(NotificationReceipt {
+        id: request.id,
+        scheduled: delay != 0,
+        delivered: delay == 0,
+    })
 }
 
 fn notification_delay_ms(schedule: &NotificationSchedule) -> u64 {

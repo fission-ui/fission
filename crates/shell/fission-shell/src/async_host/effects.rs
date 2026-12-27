@@ -211,6 +211,12 @@ pub fn drain_effect_results(
 ) -> bool {
     let mut dispatched = false;
 
+    #[cfg(target_arch = "wasm32")]
+    for action in async_registry.take_browser_actions() {
+        let _ = runtime.dispatch(action, WidgetId::from_u128(0));
+        dispatched = true;
+    }
+
     while let Ok(message) = effect_rx.try_recv() {
         match message {
             AsyncMessage::JobOk {

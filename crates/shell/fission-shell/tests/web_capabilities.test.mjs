@@ -4,7 +4,7 @@ import {
   fissionCapturePhoto, fissionCaptureAudio, fissionSetCameraTorch, fissionBarcodeScan,
   fissionRequestPositionPermission, fissionCurrentPosition, fissionNfcScan, fissionPasskeyAuthenticate,
   fissionBluetoothScan, fissionBluetoothConnect, fissionBluetoothRead, fissionBluetoothWrite,
-  fissionScheduleNotification, fissionCancelAllNotifications,
+  fissionShowNotification, fissionScheduleNotification, fissionCancelNotification, fissionCancelAllNotifications,
 } from "../src/web_host/web_capabilities.js";
 
 function fake(t, key, value) {
@@ -19,6 +19,33 @@ function fake(t, key, value) {
 function media(t, getUserMedia) {
   fake(t, "navigator", { mediaDevices: { getUserMedia } });
 }
+
+test("notification clicks, replacement and cancellation are isolated by host", async t => {
+  const delivered = [];
+  fake(t, "Notification", class {
+    static permission = "granted";
+    constructor() { delivered.push(this); }
+    close() { this.closed = true; }
+  });
+  const a = new AbortController(), b = new AbortController();
+  const first = await fissionShowNotification("item", "A", "", true, a.signal);
+  const other = await fissionShowNotification("item", "B", "", true, b.signal);
+  const stale = delivered[0].onclick;
+  const replacement = await fissionShowNotification("item", "A2", "", true, a.signal);
+  stale();
+  assert.equal(await first.clicked, false);
+  assert.equal(delivered[0].closed, true);
+  assert.equal(delivered[1].closed, undefined);
+  delivered[1].onclick();
+  assert.equal(await other.clicked, true);
+  assert.equal(delivered[1].onclick, null);
+  await fissionCancelNotification("item", a.signal);
+  assert.equal(await replacement.clicked, false);
+  const last = await fissionShowNotification("last", "A3", "", true, a.signal);
+  a.abort();
+  assert.equal(await last.clicked, false);
+  assert.equal(delivered[3].onclick, null);
+});
 
 test("notification timers are scoped even when hosts use the same id", async t => {
   const delivered = [];

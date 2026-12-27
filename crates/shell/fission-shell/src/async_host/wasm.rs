@@ -12,6 +12,28 @@ use std::sync::{mpsc, Arc, Mutex};
 
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
+/// A browser can deliver an action well after the originating capability
+/// completed (e.g. tapping a notification). Keep the destination weak and
+/// wake the same runtime that issued the operation.
+pub(crate) struct BrowserActionSink {
+    pending: std::sync::Weak<Mutex<Vec<ActionEnvelope>>>,
+    wake: WakeFn,
+}
+
+impl BrowserActionSink {
+    pub(crate) fn send(self, action: impl Into<ActionEnvelope>) {
+        let Some(pending) = self.pending.upgrade() else {
+            return;
+        };
+        if let Ok(mut actions) = pending.lock() {
+            actions.push(action.into());
+        } else {
+            return;
+        }
+        (self.wake)();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum AsyncMessage {
     JobOk {
@@ -179,6 +201,7 @@ fn spawn_mounted(lifetime: JobCancellationToken, task: impl Future<Output = ()> 
 }
 
 pub struct AsyncRegistry {
+    browser_actions: Arc<Mutex<Vec<ActionEnvelope>>>,
     jobs: HashMap<String, Arc<JobHandler>>,
     services: HashMap<String, Arc<ServiceSpawner>>,
     operations: HashMap<String, Arc<CapabilitySpawner>>,
@@ -201,6 +224,7 @@ impl Drop for AsyncRegistry {
 impl Default for AsyncRegistry {
     fn default() -> Self {
         let mut registry = Self {
+            browser_actions: Arc::default(),
             jobs: HashMap::new(),
             services: HashMap::new(),
             operations: HashMap::new(),
@@ -304,6 +328,50 @@ impl AsyncRegistry {
         F: Fn(C::Request, Prepared, CapabilityCtx) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
     {
+        self.register_with_launch(capability, move |request, _| preflight(request), handler);
+    }
+
+    pub(super) fn take_browser_actions(&self) -> Vec<ActionEnvelope> {
+        self.browser_actions
+            .lock()
+            .map(|mut pending| std::mem::take(&mut *pending))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn register_with_response<C, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        handler: F,
+    ) where
+        C: OperationCapability,
+        F: Fn(C::Request, BrowserActionSink) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
+        let pending = Arc::downgrade(&self.browser_actions);
+        self.register_with_launch(
+            capability,
+            move |_, launch| {
+                Ok(BrowserActionSink {
+                    pending: pending.clone(),
+                    wake: launch.wake.clone(),
+                })
+            },
+            move |request, sink, _| handler(request, sink),
+        );
+    }
+
+    fn register_with_launch<C, P, Prepared, F, Fut>(
+        &mut self,
+        capability: CapabilityType<C>,
+        preflight: P,
+        handler: F,
+    ) where
+        C: OperationCapability,
+        P: Fn(&C::Request, &CapabilityLaunch) -> Result<Prepared, C::Err> + Send + Sync + 'static,
+        Prepared: 'static,
+        F: Fn(C::Request, Prepared, CapabilityCtx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<C::Ok, C::Err>> + 'static,
+    {
         let preflight = Arc::new(preflight);
         let lifetime = self.lifetime.clone();
         let handler = Arc::new(handler);
@@ -323,7 +391,7 @@ impl AsyncRegistry {
                     }
                 };
 
-                let prepared = match preflight(&request) {
+                let prepared = match preflight(&request, &launch) {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         let (payload, message) = serde_json::to_vec(&error)

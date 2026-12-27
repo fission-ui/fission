@@ -207,6 +207,12 @@ already knows which link or notification opened the page, pass it with
 `with_startup_deep_link` or `with_startup_notification_response`. Register
 `on_notification_response` to receive `NotificationResponseReceived`.
 
+When a mounted island shows a browser notification, it gets the delivery
+receipt first. Clicking the notification later sends the notification ID and
+optional deep link to that handler. You decide whether to navigate. Cancelling
+or unmounting clears only that island's notifications and timers. A scheduled
+notification runs in the page, not in a background push service.
+
 ### Attach behaviour to the HTML you already have
 
 If a page already has a working form, you probably don't want to build a
