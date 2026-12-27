@@ -7,82 +7,10 @@ use js_sys::{Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-#[wasm_bindgen(inline_js = r#"
-export function fissionOpenPrintWindow() {
-  const popup = globalThis.open("about:blank", "_blank");
-  if (!popup) {
-    const error = new Error("The browser blocked the print window. Allow popups and try again.");
-    error.name = "popup_blocked";
-    throw error;
-  }
-  return popup;
-}
-
-export function fissionClosePrintWindow(popup) {
-  if (popup && !popup.closed) popup.close();
-}
-
-export function fissionShowPdfPrintWindow(popup, bytes, title) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const checkClosed = setInterval(() => {
-      if (popup.closed) finish("Cancelled");
-    }, 100);
-    const loadTimeout = setTimeout(() => {
-      const error = new Error("The browser did not load the PDF print frame.");
-      error.name = "print_load_timeout";
-      finish(null, error);
-    }, 30000);
-    const finish = (outcome, error) => {
-      if (settled) return;
-      settled = true;
-      clearInterval(checkClosed);
-      clearTimeout(loadTimeout);
-      if (error) reject(error); else resolve(outcome);
-    };
-
-    try {
-      const document = popup.document;
-      document.open();
-      document.write(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8">
-    <title></title>
-    <style>html,body{height:100%;margin:0}iframe{display:block;width:100%;height:100%;border:0}</style>
-  </head>
-  <body></body>
-</html>`);
-      document.close();
-      document.title = title || "Print PDF";
-      popup.addEventListener("unload", () => URL.revokeObjectURL(url), { once: true });
-
-      const frame = document.createElement("iframe");
-      frame.title = title ? `PDF to print: ${title}` : "PDF to print";
-      frame.addEventListener("load", () => {
-        if (popup.closed) return finish("Cancelled");
-        try {
-          popup.focus();
-          popup.print();
-          // Browser print APIs do not report whether the user accepted or
-          // cancelled the dialog, so report presentation rather than completion.
-          finish("Presented");
-        } catch (error) {
-          finish(null, error);
-        }
-      }, { once: true });
-      frame.src = url;
-      document.body.append(frame);
-    } catch (error) {
-      finish(null, error);
-    }
-  });
-}
-"#)]
+#[wasm_bindgen(module = "/src/web_host/web_print.js")]
 extern "C" {
     #[wasm_bindgen(catch, js_name = fissionOpenPrintWindow)]
-    fn open_print_window() -> Result<JsValue, JsValue>;
+    fn open_print_window(signal: &web_sys::AbortSignal) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(catch, js_name = fissionClosePrintWindow)]
     fn close_print_window(popup: &JsValue) -> Result<(), JsValue>;
@@ -96,16 +24,17 @@ extern "C" {
 }
 
 pub(crate) fn register_web_print_capability(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability_with_sync_preflight(
         PRINT_PDF,
-        |request: &PrintPdfRequest| {
+        move |request: &PrintPdfRequest| {
             request.validate()?;
             validate_browser_print_options(request)?;
 
             // This preflight runs synchronously from the user's activation
             // event. Browser popup policy can block `window.open` after the
             // operation has been scheduled onto the async executor.
-            open_print_window().map_err(js_error)
+            open_print_window(&scope.signal()).map_err(js_error)
         },
         |request: PrintPdfRequest, popup, ctx: CapabilityCtx| async move {
             let bytes = match request.pdf {

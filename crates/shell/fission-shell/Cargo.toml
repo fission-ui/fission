@@ -51,7 +51,7 @@ futures-channel = "0.3"
 futures-core = "0.3"
 futures-util = "0.3"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Location", "Window"] }
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Location", "Window"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

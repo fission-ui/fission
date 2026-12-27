@@ -4,6 +4,11 @@ mod file_download;
 mod web_data_stream;
 
 #[cfg(target_arch = "wasm32")]
+mod lifetime;
+#[cfg(target_arch = "wasm32")]
+pub use lifetime::BrowserAbortScope;
+
+#[cfg(target_arch = "wasm32")]
 mod web_capabilities;
 #[cfg(target_arch = "wasm32")]
 mod web_file_download;

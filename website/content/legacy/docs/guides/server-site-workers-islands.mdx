@@ -279,7 +279,12 @@ typed registry as Web. Queue work from a reducer with
 `ctx.effects.app(JOB, request)` and attach success and failure actions. The
 executor wakes the island when work completes, even if the user hasn't clicked
 anything else. Save the request ID if a later action may need to cancel it.
-On removal, the host requests cancellation and stops the island's services.
+On removal, the host drops in-flight futures and stops the island's services.
+To cancel a custom browser request too, create a
+`BrowserAbortScope::new(registry)` in the Wasm `with_async` callback. Pass
+`scope.signal()` to the browser's fetch options. Dropping a Rust future
+alone doesn't abort a browser request or undo a write already sent to a server.
+Use `registry.on_shutdown` to release other resources owned by this mount.
 `with_startup_action` dispatches a registered action once per mount if the
 island should fetch data as soon as it hydrates.
 
