@@ -3930,7 +3930,8 @@ where
     }
 
     fn run_inner(
-        mut self,
+        // Android and native SQLite install providers after the shell is built.
+        #[allow(unused_mut)] mut self,
         #[cfg(target_os = "android")] android_app: Option<AndroidApp>,
     ) -> Result<()> {
         #[cfg(all(feature = "tray", target_os = "macos"))]
@@ -4202,9 +4203,9 @@ where
         let dispatcher_active_window = shared_active_window.clone();
 
         let context_event_proxy = event_proxy.clone();
-        let mut build_context = move |mut app: Self,
-                                      platform_window: ActivePlatformWindow,
-                                      _is_initial: bool|
+        let build_context = move |mut app: Self,
+                                  platform_window: ActivePlatformWindow,
+                                  _is_initial: bool|
               -> Result<(
             ActivePlatformWindow,
             Box<dyn FnMut(Event<TestEvent>, &EventLoopWindowTarget)>,
@@ -10861,7 +10862,6 @@ fission_render_vello::cpu::render_to_rgba8(
             if let Ok(mut active_window) = dispatcher_active_window.lock() {
                 *active_window = Some(window_id);
             }
-            let mut build_context = build_context;
             let root_factory = root_factory;
             let create_window_requests = dispatcher_create_window_requests;
             let shared_active_window = dispatcher_active_window;
