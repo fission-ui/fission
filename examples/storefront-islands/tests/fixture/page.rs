@@ -20,10 +20,7 @@ pub fn server() -> FissionServerApp {
                 "application/json",
                 serde_json::to_vec(&PhotoPage::at(start))?,
             ))
-        })
-        .head_html(
-            r#"<style>[data-fission-semantics="below-fold"]{margin-top:200vh!important}</style>"#,
-        );
+        });
     for route in ["/checks", "/checks/next"] {
         server = server
             .route_widget::<CheckState, _>(
@@ -99,7 +96,15 @@ impl From<CheckPage> for Widget {
                     .into(),
                 SemanticsRegion::new(Text::new("waiting"))
                     .identifier(BADGE)
-                    .into(),
+                    .site_style(SiteStyle {
+                        layout: BoxStyle::default().margin([
+                            Length::points(0.0),
+                            Length::points(0.0),
+                            Length::vh(200.0),
+                            Length::points(0.0),
+                        ]),
+                        ..Default::default()
+                    }),
                 SemanticsRegion::new(Text::new("player"))
                     .identifier(PLAYER)
                     .into(),

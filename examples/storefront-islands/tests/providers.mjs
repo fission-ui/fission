@@ -61,9 +61,13 @@ async function checkPage(page) {
   await expectText(page, "visible", "true");
   await expectText(page, "width", /^\d+/);
   const oldWidth = await text(page, "width");
-  await item(page, "drop").evaluate(el => el.style.setProperty("width", "111px", "important"));
-  await expectText(page, "width", "111");
-  assert.notEqual(oldWidth, "111");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, width: viewport.width - 40 });
+  const resized = await item(page, "drop").evaluate(el => el.getBoundingClientRect().width);
+  assert.notEqual(Number(oldWidth), resized);
+  await expectText(page, "width", String(resized));
+  await page.setViewportSize(viewport);
+  await expectText(page, "width", oldWidth);
   await expectText(page, "connection", "true");
   await click(page, "level");
   await expectText(page, "status", "37");
