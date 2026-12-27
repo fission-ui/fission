@@ -237,6 +237,12 @@ pub enum BrowserIslandDomCommand {
         target: String,
         hidden: bool,
     },
+    /// Change a native form control's disabled state. A controller can keep
+    /// controls disabled in the SSR fallback until its startup action runs.
+    SetDisabled {
+        target: String,
+        disabled: bool,
+    },
     SetValue {
         target: String,
         value: String,

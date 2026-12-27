@@ -219,7 +219,11 @@ them.
 
 The success reducer can dispatch `BrowserIslandDomCommand::SetText` with
 the name of the price label and its new text via `BROWSER_ISLAND_DOM`.
-`SetHidden`, `SetChecked`, `SetValue` and `ToggleClass` work the same way.
+`SetHidden`, `SetChecked`, `SetDisabled`, `SetValue` and `ToggleClass` work
+the same way. An SSR button with no action renders disabled. If the action
+only makes sense in the browser, bind `Activate` and send `SetDisabled`
+with `disabled: false` from your controller's startup action. That way the
+button only becomes usable once there's something listening for the click.
 The targets belong to this mount. No widget tree is built, so there's
 no HTML reconciliation to undo browser or provider changes. Use
 `BrowserIslandApp::new` instead when Rust widgets should render the panel.

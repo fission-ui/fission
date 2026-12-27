@@ -399,6 +399,27 @@ test('a disposed control neither consumes clicks nor prevents rebinding on the s
   hooks.disposeIsland(second);
 });
 
+test('a controller can enable its SSR button after startup and disable it while busy', () => {
+  const root = new MockControl('shell');
+  const button = {
+    disabled: true, aria: 'true',
+    hasAttribute(name) { return name === 'aria-disabled'; },
+    setAttribute(name, value) { assert.equal(name, 'aria-disabled'); this.aria = value; },
+  };
+  root.querySelector = () => button;
+  const set = disabled => hooks.applyIslandDomCommand({mount: root}, {
+    op: 'set_disabled', target: 'submit', disabled,
+  });
+  set(false);
+  assert.equal(button.disabled, false);
+  assert.equal(button.aria, 'false');
+  set(true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.aria, 'true');
+  root.querySelector = () => ({});
+  assert.throws(() => set(false), /control/);
+});
+
 test('controller activation delegates through descendants and leaves other clicks alone', () => {
   const root = new MockControl('shell');
   const child = { closest: () => null };

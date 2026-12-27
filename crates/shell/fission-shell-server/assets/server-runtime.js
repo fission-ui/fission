@@ -594,6 +594,11 @@
     switch(command.op){
       case 'set_text': setElementText(target,command.text); break;
       case 'set_hidden': target.hidden=command.hidden; break;
+      case 'set_disabled':
+        if(!('disabled' in target))throw new Error('target is not a disableable control');
+        target.disabled=command.disabled;
+        if(target.hasAttribute('aria-disabled'))target.setAttribute('aria-disabled',String(command.disabled));
+        break;
       case 'set_value':
         if(!('value' in target)||target.type==='file')throw new Error('target is not a value control');
         if(target.value!==command.value)target.value=command.value;
