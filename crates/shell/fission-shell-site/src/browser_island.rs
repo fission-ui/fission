@@ -1,4 +1,4 @@
-use crate::{render_ir_to_html_with_styles, CssVariableMap, HtmlRenderOptions, StyleRegistry};
+use crate::{CssVariableMap, HtmlRenderOptions, StyleRegistry};
 use anyhow::{anyhow, Context, Result};
 use fission_core::authoring::BuildCtx;
 use fission_core::authoring::LoweringContext;
@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 mod async_host;
 mod dom;
+mod frame;
 mod routing;
 mod shared;
 use async_host::{IslandAsyncHost, IslandEffects};
@@ -52,6 +53,7 @@ where
     mount_id: String,
     runtime: Runtime,
     rendered_ir: Option<CoreIR>,
+    frame: frame::IslandFrame,
     widget: W,
     env: Env,
     current_route_path: String,
@@ -86,6 +88,7 @@ where
             mount_id: mount_id.into(),
             runtime,
             rendered_ir: None,
+            frame: frame::IslandFrame::default(),
             widget,
             env: Env::default(),
             current_route_path: "/".to_string(),
@@ -201,6 +204,15 @@ where
     fn handle(&mut self, input: &str) -> Result<String> {
         let message = parse_bridge_message(input);
         let turn = message.get("type").and_then(Value::as_str);
+        // A native control may already have changed in the DOM, even when
+        // validation leaves the Rust value unmodified.
+        if turn == Some("refresh")
+            || is_browser_text_action(&message)
+            || is_browser_range_action(&message)
+            || message.get("checked").is_some_and(Value::is_boolean)
+        {
+            self.frame.invalidate();
+        }
         let mut timer_changed = false;
         if self.async_host.is_some() {
             if let Some(now) = message.get("now_ms").and_then(Value::as_u64) {
@@ -422,30 +434,28 @@ where
             &self.runtime.runtime_state,
         )?;
 
-        let mut styles = StyleRegistry::default();
-        let rendered = render_ir_to_html_with_styles(
-            &ir,
-            &HtmlRenderOptions {
-                document_title: self.id.clone(),
-                root_class: "fission-browser-island-root".to_string(),
-                css_variables: CssVariableMap::from_theme(&output.env.theme),
-                browser_action_bindings: true,
-                current_route_path: self.current_route_path.clone(),
-                motion_declarations: output.motion_declarations,
-                video_registrations: output
-                    .video_registrations
-                    .into_iter()
-                    .map(|registration| (registration.node_id, registration))
-                    .collect(),
-                web_registrations: output
-                    .web_registrations
-                    .into_iter()
-                    .map(|registration| (registration.node_id, registration))
-                    .collect(),
-                ..Default::default()
-            },
-            &mut styles,
-        )?;
+        let options = HtmlRenderOptions {
+            document_title: self.id.clone(),
+            root_class: "fission-browser-island-root".to_string(),
+            css_variables: CssVariableMap::from_theme(&output.env.theme),
+            browser_action_bindings: true,
+            current_route_path: self.current_route_path.clone(),
+            motion_declarations: output.motion_declarations,
+            video_registrations: output
+                .video_registrations
+                .into_iter()
+                .map(|registration| (registration.node_id, registration))
+                .collect(),
+            web_registrations: output
+                .web_registrations
+                .into_iter()
+                .map(|registration| (registration.node_id, registration))
+                .collect(),
+            ..Default::default()
+        };
+        let ops = self
+            .frame
+            .update(self.rendered_ir.as_ref(), &ir, options, &self.mount_id)?;
         if self.async_host.is_some() {
             self.runtime.reconcile_resources(output.resources)?;
         }
@@ -468,29 +478,14 @@ where
         if !self.browser_bindings.is_empty() {
             messages.push(json!({ "type": "island_events", "bindings": self.browser_bindings }));
         }
-        messages.push(json!({
-            "type": "dom_batch",
-            "sequence": sequence,
-            "transaction_id": self.id,
-            "ops": [
-                {
-                    "op": "set_stylesheet",
-                    "id": format!("fission-island-{}", self.id),
-                    "css": rendered.css
-                },
-                {
-                    "op": "replace_children_html_by_semantics",
-                    "semantics": self.mount_id,
-                    "html": rendered.body_html
-                },
-                {
-                    "op": "set_attr_by_semantics",
-                    "semantics": self.mount_id,
-                    "name": "data-fission-island-loaded",
-                    "value": "true"
-                }
-            ]
-        }));
+        if !ops.is_empty() {
+            messages.push(json!({
+                "type": "dom_batch",
+                "sequence": sequence,
+                "transaction_id": self.id,
+                "ops": ops
+            }));
+        }
         for command in self.runtime.take_pending_navigation() {
             messages.extend(browser_navigation_messages(command));
         }

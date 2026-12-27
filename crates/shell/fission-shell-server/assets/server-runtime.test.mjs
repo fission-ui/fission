@@ -310,6 +310,20 @@ test('subscriptions retain their observer until the element changes and ignore s
   }
 });
 
+test('a leaf patch touches only the text run and waits behind a deferred replacement', () => {
+  const run = { textContent: 'before' };
+  const span = { matches: () => true, querySelector: () => run };
+  const mount = { getAttribute: () => 'root', querySelector: () => span };
+  const bridge = { kind: 'island', mount };
+  const op = {op: 'set_island_text', semantics: 'root', node: '10', text: '<em>literal</em>'};
+  hooks.applyDomOp(bridge, op);
+  assert.equal(run.textContent, op.text);
+  bridge.deferredDomReplacements = { root: {html: ''} };
+  hooks.applyDomOp(bridge, {...op, text: 'after'});
+  assert.equal(run.textContent, op.text);
+  assert.equal(bridge.deferredDomReplacements.root.text.get('10').text, 'after');
+});
+
 function boundBridge(root, control) {
   roots.set('mount', root);
   const posted = [];

@@ -224,31 +224,8 @@ pub fn render_ir_to_html_with_styles(
     options: &HtmlRenderOptions,
     styles: &mut StyleRegistry,
 ) -> Result<RenderedHtml> {
-    validate_static_ir(
-        ir,
-        options.server_action_post_path.is_some() || options.browser_action_bindings,
-    )?;
-    let root = ir
-        .root
-        .ok_or_else(|| anyhow!("site render failed: Core IR has no root node"))?;
-    let mut renderer = HtmlRenderer {
-        ir,
-        options,
-        styles,
-        has_code_blocks: false,
-    };
-    renderer.register_interaction_motion_styles();
-    let body = renderer.render_node(root)?;
-    let has_code_blocks = renderer.has_code_blocks;
-    let direction_attr = match ir.layout_direction {
-        fission_ir::LayoutDirection::LeftToRight => "",
-        fission_ir::LayoutDirection::RightToLeft => " dir=\"rtl\"",
-    };
-    let body_html = format!(
-        "<div class=\"{}\"{direction_attr}>{body}</div>",
-        escape_attr(&options.root_class)
-    );
-    let css = renderer.styles.to_css();
+    let (body_html, has_code_blocks) = render_ir_fragment(ir, options, styles, None)?;
+    let css = styles.to_css();
     let generated_stylesheet_href = (options.separate_generated_stylesheet && !css.is_empty())
         .then(|| generated_stylesheet_href(&css));
     let html = render_document(
@@ -263,6 +240,40 @@ pub fn render_ir_to_html_with_styles(
         css,
         generated_stylesheet_href,
     })
+}
+
+pub(crate) fn render_ir_fragment(
+    ir: &CoreIR,
+    options: &HtmlRenderOptions,
+    styles: &mut StyleRegistry,
+    text_targets: Option<&mut HashSet<WidgetId>>,
+) -> Result<(String, bool)> {
+    validate_static_ir(
+        ir,
+        options.server_action_post_path.is_some() || options.browser_action_bindings,
+    )?;
+    let root = ir
+        .root
+        .ok_or_else(|| anyhow!("site render failed: Core IR has no root node"))?;
+    let mut renderer = HtmlRenderer {
+        ir,
+        options,
+        styles,
+        has_code_blocks: false,
+        text_targets,
+    };
+    renderer.register_interaction_motion_styles();
+    let body = renderer.render_node(root)?;
+    let has_code_blocks = renderer.has_code_blocks;
+    let direction_attr = match ir.layout_direction {
+        fission_ir::LayoutDirection::LeftToRight => "",
+        fission_ir::LayoutDirection::RightToLeft => " dir=\"rtl\"",
+    };
+    let body_html = format!(
+        "<div class=\"{}\"{direction_attr}>{body}</div>",
+        escape_attr(&options.root_class)
+    );
+    Ok((body_html, has_code_blocks))
 }
 
 /// Returns the relative, content-addressed URL used by generated font CSS.
@@ -802,6 +813,7 @@ struct HtmlRenderer<'a> {
     options: &'a HtmlRenderOptions,
     styles: &'a mut StyleRegistry,
     has_code_blocks: bool,
+    text_targets: Option<&'a mut HashSet<WidgetId>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -2018,6 +2030,9 @@ impl HtmlRenderer<'_> {
                 paragraph_style,
                 ..
             } => {
+                if let Some(targets) = &mut self.text_targets {
+                    targets.insert(node.id);
+                }
                 let mut style = self.text_style(*size, *color, *underline, *wrap);
                 if paragraph_needs_text_box(paragraph_style.as_ref()) {
                     style.push("display:block".to_string());
@@ -2056,6 +2071,15 @@ impl HtmlRenderer<'_> {
                     .rich_text_annotations(node.id)
                     .map(|annotations| annotations.to_vec())
                     .unwrap_or_default();
+                if annotations.is_empty()
+                    && runs.len() == 1
+                    && !runs[0].text.is_empty()
+                    && node.children.is_empty()
+                {
+                    if let Some(targets) = &mut self.text_targets {
+                        targets.insert(node.id);
+                    }
+                }
                 let content = self.render_rich_text_runs(node, runs, &annotations)?;
                 let class_name = self.class_name("fission-site-rich-text", style);
                 let direction = direction_attribute(paragraph_style.as_ref());
@@ -2811,6 +2835,11 @@ impl HtmlRenderer<'_> {
         }
         if !self.push_browser_default_action_attrs(node, semantics, &mut attrs) {
             return Ok(None);
+        }
+        if semantics.role == Role::Button {
+            if let Some(targets) = &mut self.text_targets {
+                targets.insert(node.id);
+            }
         }
         let children = self.render_children(&node.children, &HashSet::new())?;
         Ok(Some(format!(

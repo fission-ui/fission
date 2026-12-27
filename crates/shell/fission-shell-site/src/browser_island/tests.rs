@@ -489,6 +489,38 @@ fn browser_island_runs_reducer_and_rerenders_html() {
 }
 
 #[test]
+fn unchanged_frames_skip_html_and_text_only_frames_do_not_resend_css() {
+    let mut island = BrowserIslandApp::new("leaf", "mount", CounterState::default(), CounterIsland);
+    let first = island.handle(r#"{"type":"boot"}"#).unwrap();
+    assert!(first.contains("set_stylesheet"));
+    let unchanged = island.handle(r#"{"type":"timer"}"#).unwrap();
+    assert!(!unchanged.contains("dom_batch"));
+    island
+        .runtime
+        .dispatch(Increment.into(), WidgetId::from_u128(0))
+        .unwrap();
+    let update = island.handle(r#"{"type":"timer"}"#).unwrap();
+    assert!(
+        update.contains("set_island_text"),
+        "{}",
+        &update[..update.len().min(300)]
+    );
+    assert!(!update.contains("set_stylesheet"));
+    assert!(update.contains("set_island_label"));
+    assert!(!update.contains("replace_children_html_by_semantics"));
+    assert!(update.len() < first.len() / 2);
+    assert!(island
+        .handle(r#"{"type":"refresh"}"#)
+        .unwrap()
+        .contains("set_stylesheet"));
+    island.current_route_path = "/different/".into();
+    assert!(island
+        .handle(r#"{"type":"timer"}"#)
+        .unwrap()
+        .contains("set_stylesheet"));
+}
+
+#[test]
 fn ordinary_events_only_build_the_resulting_frame() {
     #[derive(Clone)]
     struct CountBuilds(std::rc::Rc<std::cell::Cell<u32>>);

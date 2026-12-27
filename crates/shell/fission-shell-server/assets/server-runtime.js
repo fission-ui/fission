@@ -308,6 +308,15 @@
     if(!op||typeof op.op!=='string')return;
     var el=targetForOp(op,bridge);
     switch(op.op){
+      case'set_island_label':
+      case'set_island_text':
+        if(bridge.kind==='island'&&el&&typeof op.node==='string'){
+          var deferred=bridge.deferredDomReplacements?.[op.semantics];
+          if(deferred){
+            (deferred.text??=new Map()).set(op.node,op);
+          }else patchIslandText(bridge,el,op);
+        }
+        break;
       case'set_text_by_semantics': setElementText(el,op.text); break;
       case'set_attr_by_semantics': if(el&&safeAttrName(op.name)&&(!/^(href|src|xlink:href)$/i.test(op.name)||safeUrl(op.value)))el.setAttribute(op.name,String(op.value==null?'':op.value)); break;
       case'remove_attr_by_semantics': if(el&&safeAttrName(op.name))el.removeAttribute(op.name); break;
@@ -335,6 +344,26 @@
       case'replace_history': if(safeUrl(op.url))window.history.replaceState({},'',op.url); break;
       case'announce': announce(op.text,op.politeness); break;
     }
+  }
+
+  function patchIslandText(bridge,root,op){
+    var span=root.querySelector('[data-fission-node="'+cssEscape(op.node)+'"]');
+    if(op.op==='set_island_label'&&span?.matches('button.fission-browser-action')){
+      if(op.text==null)span.removeAttribute('aria-label');
+      else span.setAttribute('aria-label',op.text);
+      return;
+    }
+    if(op.op==='set_island_text'&&span?.matches('.fission-site-text,.fission-site-rich-text')){
+      setElementText(span,op.text);
+      return;
+    }
+    // External DOM changes must not leave the browser permanently behind.
+    if(bridge.refreshPending)return;
+    bridge.refreshPending=true;
+    queueMicrotask(function(){
+      bridge.refreshPending=false;
+      if(!bridge.disposed&&root.isConnected)sendIslandLifecycle(bridge,'refresh');
+    });
   }
 
   function replaceChildrenHtml(bridge,el,html){
@@ -747,7 +776,10 @@
     Object.keys(deferred).forEach(function(key){
       var op=deferred[key];
       var el=targetForOp(op,bridge);
-      if(el)replaceChildrenHtml(bridge,el,op.html);
+      if(el){
+        replaceChildrenHtml(bridge,el,op.html);
+        op.text?.forEach(function(patch){patchIslandText(bridge,el,patch);});
+      }
     });
   }
 
@@ -1003,7 +1035,7 @@
             }
           },
           value:null,
-          checked:null,
+          checked:nativeCheckable?!!el.checked:null,
           sequence:++bridge.sequence
         };
         try{dispatchBridgeEvent(bridge,payload);}catch(error){setTextBySemantics(bridge.statusSemantics,bridge.kind+' failed: '+error.message);}
