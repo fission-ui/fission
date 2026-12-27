@@ -8,6 +8,7 @@ import {
   fissionTakeDroppedFiles,
   fissionOpenPickedFileReader,
   fissionReadPickedFileChunk,
+  fissionReadSavedFile,
   fissionOpenPickedFileWriter,
   fissionPickSaveFile,
   fissionReleasePickedFile,
@@ -40,6 +41,29 @@ test("native drops grant one mount a single set of lazy picker streams", async (
   } finally {
     if (document === undefined) delete globalThis.document; else globalThis.document = document;
     if (CSS === undefined) delete globalThis.CSS; else globalThis.CSS = CSS;
+  }
+});
+
+test("reading a saved snapshot does not consume the writable handle", async () => {
+  const original = globalThis.showSaveFilePicker;
+  try {
+    let text = "draft";
+    globalThis.showSaveFilePicker = async () => ({ getFile: async () => new Blob([text]) });
+    const handle = await fissionPickSaveFile("draft.txt", "[]");
+    const first = await fissionReadSavedFile(handle.id);
+    text = "approved";
+    const second = await fissionReadSavedFile(handle.id);
+    assert.equal(first.byteLen, 5);
+    assert.equal(second.byteLen, 8);
+    fissionReleaseWritableFile(handle.id);
+    await assert.rejects(fissionReadSavedFile(handle.id), { name: "invalid_handle" });
+    for (const [file, expected] of [[first, "draft"], [second, "approved"]]) {
+      const reader = fissionOpenPickedFileReader(file.fileId, 20);
+      assert.equal(new TextDecoder().decode((await reader.read()).value), expected);
+    }
+  } finally {
+    if (original === undefined) delete globalThis.showSaveFilePicker;
+    else globalThis.showSaveFilePicker = original;
   }
 });
 

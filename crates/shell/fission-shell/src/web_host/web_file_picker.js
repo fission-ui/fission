@@ -389,6 +389,14 @@ export async function fissionOpenPickedFileWriter(fileId) {
   return handle.createWritable();
 }
 
+export async function fissionReadSavedFile(fileId) {
+  const handle = writableFiles.get(Number(fileId));
+  if (!handle) throw Object.assign(new Error("the selected browser save destination is no longer active"), { name: "invalid_handle" });
+  if (!handle.getFile) throw Object.assign(new Error("this destination cannot be read"), { name: "unsupported" });
+  const file = await handle.getFile();
+  return { fileId: registerPickedFile(file), byteLen: file.size };
+}
+
 export function fissionWritePickedFileChunk(writable, bytes) {
   return writable.write(bytes);
 }

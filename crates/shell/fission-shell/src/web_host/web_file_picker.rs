@@ -62,6 +62,8 @@ extern "C" {
     fn fissionCancelPickedFileReader(reader: &JsValue) -> Result<Promise, JsValue>;
     fn fissionReleasePickedFile(file_id: u32);
     #[wasm_bindgen(catch)]
+    fn fissionReadSavedFile(file_id: u32) -> Result<Promise, JsValue>;
+    #[wasm_bindgen(catch)]
     fn fissionOpenPickedFileWriter(file_id: u32) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionWritePickedFileChunk(
@@ -240,8 +242,22 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         READ_PICKED_FILE,
-        |_request: ReadPickedFileRequest, _| async move {
-            Err::<ReadPickedFileResult, _>(FileSystemError::unsupported("read_picked_file"))
+        |request: ReadPickedFileRequest, ctx| async move {
+            let id = save_file_id(request.file.id)?;
+            let value = await_promise(fissionReadSavedFile(id))
+                .await
+                .map_err(file_system_error)?;
+            let stream_id = picked_file_id(&value).ok_or_else(|| {
+                FileSystemError::new(
+                    "invalid_result",
+                    "missing stream for the selected save destination",
+                )
+            })?;
+            let file = picked_file(&ctx, &value, stream_id, request.preferred_chunk_bytes);
+            Ok(ReadPickedFileResult {
+                stream: file.stream,
+                byte_len: file.byte_len,
+            })
         },
     );
     async_registry.register_operation_capability_with_sync_preflight(

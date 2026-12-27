@@ -325,6 +325,11 @@ a job to read them in chunks, and release any streams you don't use. Only the
 drop zone handles file drags. Keep a file picker alongside it for keyboard
 and touch users.
 
+On browsers with a native save picker, use `READ_PICKED_FILE` with the
+writable handle to get a new stream for the file as it is now. Reading does
+not consume the save handle. Release it when you're finished. A download
+doesn't grant a file handle and can't be read back this way.
+
 Give a `Video` a stable widget ID and use `ctx.video_controls(id)` for play,
 pause, stop, seek, playback rate, volume and mute. The island keeps the native
 player, so using its own controls also updates `view.video_state(id)`. Register a
