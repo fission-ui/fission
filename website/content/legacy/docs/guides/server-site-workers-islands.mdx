@@ -285,6 +285,11 @@ To cancel a custom browser request too, create a
 `scope.signal()` to the browser's fetch options. Dropping a Rust future
 alone doesn't abort a browser request or undo a write already sent to a server.
 Use `registry.on_shutdown` to release other resources owned by this mount.
+The camera, microphone and barcode providers also handle
+`CANCEL_CAMERA_CAPTURE`, `CANCEL_MICROPHONE_CAPTURE` and `CANCEL_BARCODE_SCAN`.
+Cancelling one capture doesn't stop another island's camera. The browser
+controls permission prompts; if a grant arrives after cancellation the
+provider stops its tracks without delivering a capture.
 `with_startup_action` dispatches a registered action once per mount if the
 island should fetch data as soon as it hydrates.
 

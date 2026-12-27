@@ -28,6 +28,19 @@ impl BrowserAbortScope {
         Self(id)
     }
 
+    /// Abort operations already using this scope. New calls to `signal`
+    /// receive a fresh signal unless the owning host has been disposed.
+    pub fn cancel(self) {
+        let previous = CONTROLLERS.with(|items| {
+            let mut items = items.borrow_mut();
+            let controller = items.get_mut(&self.0)?;
+            Some(std::mem::replace(controller, AbortController::new().ok()?))
+        });
+        if let Some(previous) = previous {
+            previous.abort();
+        }
+    }
+
     /// Requests made after teardown must not accidentally start new work.
     pub fn signal(self) -> AbortSignal {
         CONTROLLERS
@@ -49,8 +62,14 @@ fn abort_signals_are_isolated_by_registry() {
     let active = owner.signal();
     let other = BrowserAbortScope::new(&mut second).signal();
     assert!(!active.aborted());
+    owner.cancel();
+    assert!(active.aborted());
+    let active = owner.signal();
+    assert!(!active.aborted());
     drop(first);
     assert!(active.aborted());
+    assert!(owner.signal().aborted());
+    owner.cancel();
     assert!(owner.signal().aborted());
     assert!(!other.aborted());
     drop(second);

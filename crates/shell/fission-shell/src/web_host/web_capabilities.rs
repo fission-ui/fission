@@ -87,7 +87,7 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionMediaAvailability(kind: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionRequestMedia(kind: &str) -> Result<Promise, JsValue>;
+    fn fissionRequestMedia(kind: &str, signal: &web_sys::AbortSignal) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionCapturePhoto(
         facing: &str,
@@ -95,11 +95,18 @@ extern "C" {
         height: u32,
         mime_type: &str,
         quality: u8,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionSetCameraTorch(enabled: bool) -> Result<Promise, JsValue>;
+    fn fissionSetCameraTorch(
+        enabled: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionCaptureAudio(duration_ms: u32) -> Result<Promise, JsValue>;
+    fn fissionCaptureAudio(
+        duration_ms: u32,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     fn fissionBarcodeAvailable() -> bool;
     #[wasm_bindgen(catch)]
     fn fissionBarcodeDecode(
@@ -112,6 +119,7 @@ extern "C" {
         formats: &Array,
         timeout_ms: f64,
         allow_multiple: bool,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     fn fissionNfcAvailability() -> JsValue;
     #[wasm_bindgen(catch)]
@@ -388,6 +396,7 @@ fn register_haptics(async_registry: &mut AsyncRegistry) {
 }
 
 fn register_camera(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_CAMERA_AVAILABILITY, move |(), _| async {
         let value = await_promise(fissionMediaAvailability("videoinput"))
             .await
@@ -412,8 +421,8 @@ fn register_camera(async_registry: &mut AsyncRegistry) {
 
     async_registry.register_operation_capability(
         REQUEST_CAMERA_PERMISSION,
-        move |_request: CameraPermissionRequest, _| async {
-            let value = await_promise(fissionRequestMedia("videoinput"))
+        move |_request: CameraPermissionRequest, _| async move {
+            let value = await_promise(fissionRequestMedia("videoinput", &scope.signal()))
                 .await
                 .map_err(camera_error)?;
             Ok(camera_permission(&value.as_string().unwrap_or_default()))
@@ -431,6 +440,7 @@ fn register_camera(async_registry: &mut AsyncRegistry) {
             height,
             camera_mime_type(request.format),
             request.quality.unwrap_or(92),
+            &scope.signal(),
         ))
         .await
         .map_err(camera_error)?;
@@ -453,21 +463,25 @@ fn register_camera(async_registry: &mut AsyncRegistry) {
         })
     });
 
+    let torch = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(
         SET_CAMERA_FLASHLIGHT,
         move |request: CameraFlashlightRequest, _| async move {
-            await_promise(fissionSetCameraTorch(request.enabled))
+            torch.cancel();
+            await_promise(fissionSetCameraTorch(request.enabled, &torch.signal()))
                 .await
                 .map_err(camera_error)?;
             Ok(())
         },
     );
-    async_registry.register_operation_capability(CANCEL_CAMERA_CAPTURE, move |(), _| async {
-        Err::<(), _>(CameraError::unsupported("cancel_capture"))
+    async_registry.register_operation_capability(CANCEL_CAMERA_CAPTURE, move |(), _| async move {
+        scope.cancel();
+        Ok(())
     });
 }
 
 fn register_microphone(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(GET_MICROPHONE_AVAILABILITY, move |(), _| async {
         let value = await_promise(fissionMediaAvailability("audioinput"))
             .await
@@ -490,8 +504,8 @@ fn register_microphone(async_registry: &mut AsyncRegistry) {
 
     async_registry.register_operation_capability(
         REQUEST_MICROPHONE_PERMISSION,
-        move |_request: MicrophonePermissionRequest, _| async {
-            let value = await_promise(fissionRequestMedia("audioinput"))
+        move |_request: MicrophonePermissionRequest, _| async move {
+            let value = await_promise(fissionRequestMedia("audioinput", &scope.signal()))
                 .await
                 .map_err(microphone_error)?;
             Ok(microphone_permission(
@@ -504,7 +518,7 @@ fn register_microphone(async_registry: &mut AsyncRegistry) {
         CAPTURE_MICROPHONE_AUDIO,
         move |request, ctx| async move {
             let duration = request.duration_ms.min(u32::MAX as u64) as u32;
-            let value = await_promise(fissionCaptureAudio(duration))
+            let value = await_promise(fissionCaptureAudio(duration, &scope.signal()))
                 .await
                 .map_err(microphone_error)?;
             let bytes = bytes_prop(&value, "bytes");
@@ -523,17 +537,23 @@ fn register_microphone(async_registry: &mut AsyncRegistry) {
         },
     );
 
-    async_registry.register_operation_capability(CANCEL_MICROPHONE_CAPTURE, move |(), _| async {
-        Err::<(), _>(MicrophoneError::unsupported("cancel_capture"))
-    });
+    async_registry.register_operation_capability(
+        CANCEL_MICROPHONE_CAPTURE,
+        move |(), _| async move {
+            scope.cancel();
+            Ok(())
+        },
+    );
 }
 
 fn register_barcode(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(SCAN_BARCODE, move |request, _| async move {
         let value = await_promise(fissionBarcodeScan(
             &barcode_format_array(&request.formats),
             request.timeout_ms.map(|value| value as f64).unwrap_or(-1.0),
             request.allow_multiple,
+            &scope.signal(),
         ))
         .await
         .map_err(barcode_error)?;
@@ -565,8 +585,9 @@ fn register_barcode(async_registry: &mut AsyncRegistry) {
         },
     );
 
-    async_registry.register_operation_capability(CANCEL_BARCODE_SCAN, move |(), _| async {
-        Err::<(), _>(BarcodeScannerError::unsupported("cancel_scan"))
+    async_registry.register_operation_capability(CANCEL_BARCODE_SCAN, move |(), _| async move {
+        scope.cancel();
+        Ok(())
     });
 }
 

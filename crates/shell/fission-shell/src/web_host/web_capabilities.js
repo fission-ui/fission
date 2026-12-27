@@ -1,7 +1,6 @@
 const fissionBluetoothDevices = new Map();
 const fissionBluetoothConnections = new Map();
 let fissionNfcAbortController = null;
-let fissionTorchStream = null;
 const fissionNotificationTimers = new Map();
 
 function unsupported(message) {
@@ -120,34 +119,45 @@ function videoConstraints(facing, width, height) {
   return { video: Object.keys(video).length ? video : true };
 }
 
-async function captureVideoFrame(facing, width, height, mimeType, quality) {
+// Some browser APIs cannot dismiss an open permission sheet. Settle the
+// operation now and release any resource the API supplies after cancellation.
+function untilAborted(promise, signal, discard) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("Operation cancelled", "AbortError"));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(promise).then(value => {
+      signal.removeEventListener("abort", abort);
+      if (signal.aborted) discard?.(value);
+      else resolve(value);
+    }, error => {
+      signal.removeEventListener("abort", abort);
+      reject(error);
+    });
+  });
+}
+
+async function acquireMedia(constraints, signal) {
   const devices = await mediaDevices();
-  const stream = await devices.getUserMedia(videoConstraints(facing, width, height));
+  signal.throwIfAborted();
+  return untilAborted(devices.getUserMedia(constraints), signal, stopStream);
+}
+
+async function withVideo(constraints, signal, use) {
+  const stream = await acquireMedia(constraints, signal);
+  let video;
   try {
-    const video = document.createElement("video");
+    signal.throwIfAborted();
+    video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = resolve;
-      video.onerror = () => reject(new Error("video metadata failed to load"));
-      video.play().catch(reject);
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = width > 0 ? width : (video.videoWidth || 640);
-    canvas.height = height > 0 ? height : (video.videoHeight || 480);
-    const context = canvas.getContext("2d");
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL(mimeType || "image/png", quality > 0 ? quality / 100 : undefined);
-    const payload = dataUrlToBytes(dataUrl);
-    return {
-      bytes: payload.bytes,
-      contentType: payload.contentType,
-      width: canvas.width,
-      height: canvas.height,
-      deviceId: (stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings().deviceId) || null,
-    };
+    // Metadata alone is too early to draw a frame on several engines.
+    await untilAborted(video.play(), signal);
+    signal.throwIfAborted();
+    return await use(video, stream);
   } finally {
+    if (video) video.srcObject = null;
     stopStream(stream);
   }
 }
@@ -452,69 +462,76 @@ export function fissionMediaAvailability(kind) {
   return enumerateMedia(kind).then((devices) => ({ permission: devices.some((device) => !!device.label) ? "granted" : "unknown", devices }));
 }
 
-export function fissionRequestMedia(kind) {
-  return mediaDevices().then((devices) => devices.getUserMedia(kind === "audioinput" ? { audio: true } : { video: true }))
-    .then((stream) => { stopStream(stream); return "granted"; });
+export async function fissionRequestMedia(kind, signal) {
+  const stream = await acquireMedia(kind === "audioinput" ? { audio: true } : { video: true }, signal);
+  stopStream(stream);
+  signal.throwIfAborted();
+  return "granted";
 }
 
-export function fissionCapturePhoto(facing, width, height, mimeType, quality) {
-  return captureVideoFrame(facing, width, height, mimeType, quality);
+export function fissionCapturePhoto(facing, width, height, mimeType, quality, signal) {
+  return withVideo(videoConstraints(facing, width, height), signal, (video, stream) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width > 0 ? width : (video.videoWidth || 640);
+    canvas.height = height > 0 ? height : (video.videoHeight || 480);
+    const context = canvas.getContext("2d");
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL(mimeType || "image/png", quality > 0 ? quality / 100 : undefined);
+    const payload = dataUrlToBytes(url);
+    return {
+      bytes: payload.bytes, contentType: payload.contentType, width: canvas.width, height: canvas.height,
+      deviceId: stream.getVideoTracks()[0]?.getSettings?.().deviceId || null,
+    };
+  });
 }
 
-export function fissionSetCameraTorch(enabled) {
-  return (async () => {
-    if (!enabled) {
-      stopStream(fissionTorchStream);
-      fissionTorchStream = null;
-      return true;
-    }
-    stopStream(fissionTorchStream);
-    fissionTorchStream = await (await mediaDevices()).getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-    const track = fissionTorchStream.getVideoTracks()[0];
-    if (!track) {
-      stopStream(fissionTorchStream);
-      fissionTorchStream = null;
-      throw unsupported("camera torch track is not available");
-    }
-    const capabilities = track.getCapabilities ? track.getCapabilities() : {};
-    if (!capabilities || !capabilities.torch || !track.applyConstraints) {
-      stopStream(fissionTorchStream);
-      fissionTorchStream = null;
+// The host rotates this signal when the torch is switched off or replaced.
+export async function fissionSetCameraTorch(enabled, signal) {
+  if (!enabled) return true;
+  const stream = await acquireMedia({ video: { facingMode: { ideal: "environment" } } }, signal);
+  try {
+    signal.throwIfAborted();
+    const track = stream.getVideoTracks()[0];
+    if (!track?.getCapabilities?.().torch || !track.applyConstraints) {
       throw unsupported("camera torch is not available in this browser/device");
     }
-    await track.applyConstraints({ advanced: [{ torch: true }] });
+    await untilAborted(track.applyConstraints({ advanced: [{ torch: true }] }), signal);
+    signal.throwIfAborted();
+    signal.addEventListener("abort", () => stopStream(stream), { once: true });
     return true;
-  })();
+  } catch (error) {
+    stopStream(stream);
+    throw error;
+  }
 }
 
-export function fissionCaptureAudio(durationMs) {
-  if (!("MediaRecorder" in globalThis)) return Promise.reject(unsupported("MediaRecorder is not available in this browser"));
-  return mediaDevices().then((devices) => devices.getUserMedia({ audio: true })).then((stream) => new Promise((resolve, reject) => {
+export async function fissionCaptureAudio(durationMs, signal) {
+  if (!("MediaRecorder" in globalThis)) throw unsupported("MediaRecorder is not available in this browser");
+  const stream = await acquireMedia({ audio: true }, signal);
+  let recorder, timer;
+  try {
+    signal.throwIfAborted();
+    recorder = new MediaRecorder(stream);
     const chunks = [];
-    let recorder;
-    try {
-      recorder = new MediaRecorder(stream);
-    } catch (error) {
-      stopStream(stream);
-      reject(error);
-      return;
+    const recording = new Promise((resolve, reject) => {
+      recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
+      recorder.onerror = event => reject(event.error || new Error("media recorder failed"));
+      recorder.onstop = resolve;
+      recorder.start();
+      timer = setTimeout(() => recorder.state !== "inactive" && recorder.stop(), Math.max(1, durationMs || 1000));
+    });
+    await untilAborted(recording, signal);
+    const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+    const bytes = new Uint8Array(await untilAborted(blob.arrayBuffer(), signal));
+    return { bytes, contentType: blob.type || "audio/webm", durationMs: durationMs || 1000 };
+  } finally {
+    clearTimeout(timer);
+    if (recorder) {
+      recorder.ondataavailable = recorder.onerror = recorder.onstop = null;
+      if (recorder.state !== "inactive") recorder.stop();
     }
-    recorder.ondataavailable = (event) => { if (event.data && event.data.size > 0) chunks.push(event.data); };
-    recorder.onerror = (event) => { stopStream(stream); reject(event.error || new Error("media recorder failed")); };
-    recorder.onstop = async () => {
-      try {
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        stopStream(stream);
-        resolve({ bytes, contentType: blob.type || "audio/webm", durationMs: durationMs || 1000 });
-      } catch (error) {
-        stopStream(stream);
-        reject(error);
-      }
-    };
-    recorder.start();
-    setTimeout(() => recorder.state !== "inactive" && recorder.stop(), Math.max(1, durationMs || 1000));
-  }));
+    stopStream(stream);
+  }
 }
 
 export function fissionBarcodeAvailable() {
@@ -525,37 +542,22 @@ export function fissionBarcodeDecode(bytes, contentType, formats) {
   return (async () => {
     const detector = barcodeDetector(formats);
     const bitmap = await createImageBitmap(new Blob([bytes], { type: contentType || "image/png" }));
-    const results = await detector.detect(bitmap);
-    if (bitmap.close) bitmap.close();
-    return mapBarcodeResults(results);
+    try { return mapBarcodeResults(await detector.detect(bitmap)); }
+    finally { bitmap.close?.(); }
   })();
 }
 
-export function fissionBarcodeScan(formats, timeoutMs, allowMultiple) {
-  return (async () => {
-    const detector = barcodeDetector(formats);
-    const stream = await (await mediaDevices()).getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = stream;
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = resolve;
-      video.onerror = () => reject(new Error("video metadata failed to load"));
-      video.play().catch(reject);
-    });
+export function fissionBarcodeScan(formats, timeoutMs, allowMultiple, signal) {
+  const detector = barcodeDetector(formats);
+  return withVideo({ video: { facingMode: { ideal: "environment" } } }, signal, async video => {
     const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : 15000);
-    try {
-      while (Date.now() < deadline) {
-        const results = await detector.detect(video);
-        if (results && results.length) return mapBarcodeResults(allowMultiple ? results : results.slice(0, 1));
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      throw timeout("barcode scan timed out");
-    } finally {
-      stopStream(stream);
+    while (Date.now() < deadline) {
+      const results = await untilAborted(detector.detect(video), signal);
+      if (results?.length) return mapBarcodeResults(allowMultiple ? results : results.slice(0, 1));
+      await untilAborted(new Promise(resolve => requestAnimationFrame(resolve)), signal);
     }
-  })();
+    throw timeout("barcode scan timed out");
+  });
 }
 
 export function fissionNfcAvailability() {
