@@ -33,9 +33,13 @@ extern "C" {
         accept: &str,
         serialized_types: &str,
         retain_reference: bool,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionOpenPersistentFile(token: &str) -> Result<Promise, JsValue>;
+    fn fissionOpenPersistentFile(
+        token: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionForgetPersistentFile(token: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
@@ -43,14 +47,22 @@ extern "C" {
         suggested_name: &str,
         types: &str,
         persistence_key: &str,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionRestoreSaveFile(persistence_key: &str) -> Result<Promise, JsValue>;
+    fn fissionRestoreSaveFile(
+        persistence_key: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionForgetSaveFile(persistence_key: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionWritableFilePermission(file_id: u32, request: bool) -> Result<Promise, JsValue>;
-    fn fissionReleaseWritableFile(file_id: u32);
+    fn fissionWritableFilePermission(
+        file_id: u32,
+        request: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
+    fn fissionReleaseWritableFile(file_id: u32, signal: &web_sys::AbortSignal);
     #[wasm_bindgen(catch)]
     fn fissionOpenPickedFileReader(
         file_id: u32,
@@ -62,9 +74,15 @@ extern "C" {
     fn fissionCancelPickedFileReader(reader: &JsValue) -> Result<Promise, JsValue>;
     fn fissionReleasePickedFile(file_id: u32);
     #[wasm_bindgen(catch)]
-    fn fissionReadSavedFile(file_id: u32) -> Result<Promise, JsValue>;
+    fn fissionReadSavedFile(
+        file_id: u32,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionOpenPickedFileWriter(file_id: u32) -> Result<Promise, JsValue>;
+    fn fissionOpenPickedFileWriter(
+        file_id: u32,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionWritePickedFileChunk(
         writable: &JsValue,
@@ -77,12 +95,16 @@ extern "C" {
 }
 
 pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(
         OPEN_PERSISTENT_FILE,
-        |request: OpenPersistentFileRequest, ctx| async move {
-            let value = await_promise(fissionOpenPersistentFile(request.reference.host_token()))
-                .await
-                .map_err(persistent_file_error)?;
+        move |request: OpenPersistentFileRequest, ctx| async move {
+            let value = await_promise(fissionOpenPersistentFile(
+                request.reference.host_token(),
+                &scope.signal(),
+            ))
+            .await
+            .map_err(persistent_file_error)?;
             let file_id = f64_prop(&value, "fileId")
                 .filter(|value| value.is_finite() && *value >= 1.0 && *value <= u32::MAX as f64)
                 .map(|value| value as u32)
@@ -117,7 +139,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         PICK_SAVE_FILE,
-        |request: PickSaveFileRequest, _| async move {
+        move |request: PickSaveFileRequest, _| async move {
             if let Some(key) = request.persistence_key.as_deref() {
                 require_save_file_key(key)?;
             }
@@ -130,6 +152,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                 &request.suggested_name,
                 &types,
                 request.persistence_key.as_deref().unwrap_or(""),
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -146,11 +169,14 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         RESTORE_SAVE_FILE,
-        |request: RestoreSaveFileRequest, _| async move {
+        move |request: RestoreSaveFileRequest, _| async move {
             require_save_file_key(&request.persistence_key)?;
-            let value = await_promise(fissionRestoreSaveFile(&request.persistence_key))
-                .await
-                .map_err(file_system_error)?;
+            let value = await_promise(fissionRestoreSaveFile(
+                &request.persistence_key,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             let file = if value.is_null() || value.is_undefined() {
                 None
             } else {
@@ -171,18 +197,22 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         RELEASE_WRITABLE_FILE,
-        |request: ReleaseWritableFileRequest, _| async move {
-            fissionReleaseWritableFile(save_file_id(request.file)?);
+        move |request: ReleaseWritableFileRequest, _| async move {
+            fissionReleaseWritableFile(save_file_id(request.file)?, &scope.signal());
             Ok(())
         },
     );
     async_registry.register_operation_capability(
         WRITABLE_FILE_PERMISSION,
-        |request: WritableFilePermissionRequest, _| async move {
+        move |request: WritableFilePermissionRequest, _| async move {
             let id = save_file_id(request.file.id)?;
-            let value = await_promise(fissionWritableFilePermission(id, request.request))
-                .await
-                .map_err(file_system_error)?;
+            let value = await_promise(fissionWritableFilePermission(
+                id,
+                request.request,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             Ok(WritableFilePermissionResult {
                 permission: permission_value(value.as_string().as_deref()),
             })
@@ -190,7 +220,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         WRITE_PICKED_FILE,
-        |request: WritePickedFileRequest, ctx| async move {
+        move |request: WritePickedFileRequest, ctx| async move {
             let id = u32::try_from(request.file.id.0).map_err(|_| {
                 FileSystemError::new("invalid_handle", "save destination handle is invalid")
             })?;
@@ -202,7 +232,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
                     })?)
                 }
             };
-            let writable = await_promise(fissionOpenPickedFileWriter(id))
+            let writable = await_promise(fissionOpenPickedFileWriter(id, &scope.signal()))
                 .await
                 .map_err(file_system_error)?;
             let result = async {
@@ -242,9 +272,9 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability(
         READ_PICKED_FILE,
-        |request: ReadPickedFileRequest, ctx| async move {
+        move |request: ReadPickedFileRequest, ctx| async move {
             let id = save_file_id(request.file.id)?;
-            let value = await_promise(fissionReadSavedFile(id))
+            let value = await_promise(fissionReadSavedFile(id, &scope.signal()))
                 .await
                 .map_err(file_system_error)?;
             let stream_id = picked_file_id(&value).ok_or_else(|| {
@@ -262,7 +292,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability_with_sync_preflight(
         PICK_OPEN_FILES,
-        |request| begin_open_picker(request, false),
+        move |request| begin_open_picker(request, false, &scope.signal()),
         |request, picker, ctx| async move {
             let files = finish_open_picker(request, picker, false, &ctx).await?;
             Ok(PickOpenFilesResult {
@@ -272,7 +302,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
     );
     async_registry.register_operation_capability_with_sync_preflight(
         PICK_OPEN_FILES_WITH_REFERENCES,
-        |request| begin_open_picker(request, true),
+        move |request| begin_open_picker(request, true, &scope.signal()),
         |request, picker, ctx| async move {
             let files = finish_open_picker(request, picker, true, &ctx).await?;
             Ok(PickOpenFilesWithReferencesResult { files })
@@ -283,6 +313,7 @@ pub(crate) fn register_web_file_picker(async_registry: &mut AsyncRegistry) {
 fn begin_open_picker(
     request: &PickOpenFilesRequest,
     retain_reference: bool,
+    signal: &web_sys::AbortSignal,
 ) -> Result<Promise, PickOpenFilesError> {
     let accept = request
         .mime_types
@@ -307,6 +338,7 @@ fn begin_open_picker(
         &accept,
         &serialized_types,
         retain_reference,
+        signal,
     )
     .map_err(file_picker_error)
 }

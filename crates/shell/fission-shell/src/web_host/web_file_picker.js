@@ -64,12 +64,30 @@ async function storedFileSystemHandle(key, value, remove) {
   }
 }
 
-function registerPickedFile(file) {
+function requireActive(signal) {
+  if (signal?.aborted) throw new DOMException("the file host was removed", "AbortError");
+}
+
+function registerHandle(handles, value, signal) {
+  requireActive(signal);
   const id = nextPickedFile;
   nextPickedFile = id >= 0xffffffff ? 1 : id + 1;
-  if (pickedFiles.has(id)) throw Object.assign(new Error("too many selected files are still active"), { name: "resource_exhausted" });
-  pickedFiles.set(id, file);
+  if (handles.has(id)) throw Object.assign(new Error("too many file handles are active"), { name: "resource_exhausted" });
+  const release = () => {
+    signal?.removeEventListener("abort", release);
+    handles.delete(id);
+  };
+  handles.set(id, { value, signal, release });
+  signal?.addEventListener("abort", release, { once: true });
   return id;
+}
+
+function writableHandle(fileId, signal) {
+  const grant = writableFiles.get(Number(fileId));
+  if (!grant || grant.signal !== signal) {
+    throw Object.assign(new Error("the selected browser save destination is no longer active"), { name: "invalid_handle" });
+  }
+  return grant.value;
 }
 
 // A drop is available only on its own mount, during synchronous dispatch.
@@ -78,13 +96,13 @@ export function fissionTakeDroppedFiles(mountId) {
   const mount = document.querySelector('[data-fission-semantics="' + CSS.escape(mountId) + '"]');
   const key = Symbol.for("fission.island.dropped-files");
   if (!mount?.[key]) return [];
-  const files = mount[key];
+  const { files, signal } = mount[key];
   delete mount[key];
   const selected = [];
   try {
     for (const file of files) {
       selected.push({ name: file.name, contentType: file.type || null,
-        byteLen: file.size, fileId: registerPickedFile(file) });
+        byteLen: file.size, fileId: registerHandle(pickedFiles, file, signal) });
     }
     return selected;
   } catch (error) {
@@ -117,7 +135,8 @@ function canRetainPickedFiles() {
   }
 }
 
-export async function fissionPickOpenFiles(allowMultiple, accept, serializedTypes, retainReference) {
+export async function fissionPickOpenFiles(allowMultiple, accept, serializedTypes, retainReference, signal) {
+  requireActive(signal);
   if (retainReference && canRetainPickedFiles()) {
     let handles;
     try {
@@ -131,11 +150,13 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
       if (error && error.name === "AbortError") return [];
       throw error;
     }
+    if (signal?.aborted) return [];
     const selectedFiles = [];
     try {
       for (const handle of handles) {
         const file = await handle.getFile();
-        selectedFiles.push({ handle, file, fileId: registerPickedFile(file) });
+        if (signal?.aborted) return [];
+        selectedFiles.push({ handle, file, fileId: registerHandle(pickedFiles, file, signal) });
       }
     } catch (error) {
       for (const selected of selectedFiles) fissionReleasePickedFile(selected.fileId);
@@ -144,6 +165,7 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
 
     const selected = [];
     for (const { handle, file, fileId } of selectedFiles) {
+      if (signal?.aborted) break;
       let persistentReference;
       try {
         const token = persistentReferenceToken();
@@ -163,6 +185,12 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
         persistentReference,
       });
     }
+    if (signal?.aborted) {
+      for (const item of selected) {
+        if (item.persistentReference.token) await fissionForgetPersistentFile(item.persistentReference.token);
+      }
+      return [];
+    }
     return selected;
   }
 
@@ -178,14 +206,19 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
     document.body.appendChild(input);
 
     let settled = false;
+    const cancel = () => finish([]);
     const finish = (value, error) => {
       if (settled) return;
       settled = true;
+      input.onchange = input.oncancel = null;
+      signal?.removeEventListener("abort", cancel);
       input.remove();
       if (error) reject(error); else resolve(value);
     };
-    input.oncancel = () => finish([]);
+    signal?.addEventListener("abort", cancel, { once: true });
+    input.oncancel = cancel;
     input.onchange = () => {
+      if (settled) return;
       const selected = [];
       try {
         for (const file of Array.from(input.files || [])) {
@@ -193,7 +226,7 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
             name: file.name || "selected-file",
             contentType: file.type || null,
             byteLen: file.size,
-            fileId: registerPickedFile(file),
+            fileId: registerHandle(pickedFiles, file, signal),
             persistentReference: retainReference
               ? referenceUnavailable(
                   "unsupported",
@@ -208,11 +241,11 @@ export async function fissionPickOpenFiles(allowMultiple, accept, serializedType
         finish(null, error);
       }
     };
-    input.click();
+    try { input.click(); } catch (error) { finish(null, error); }
   });
 }
 
-export async function fissionOpenPersistentFile(token) {
+export async function fissionOpenPersistentFile(token, signal) {
   const key = openFileKey(token);
   let handle;
   try {
@@ -232,7 +265,7 @@ export async function fissionOpenPersistentFile(token) {
     let permission;
     try {
       permission = await handle.queryPermission({ mode: "read" });
-      if (permission === "prompt" && handle.requestPermission) {
+      if (!signal?.aborted && permission === "prompt" && handle.requestPermission) {
         permission = await handle.requestPermission({ mode: "read" });
       }
     } catch (error) {
@@ -263,7 +296,7 @@ export async function fissionOpenPersistentFile(token) {
     name: file.name || "selected-file",
     contentType: file.type || null,
     byteLen: file.size,
-    fileId: registerPickedFile(file),
+    fileId: registerHandle(pickedFiles, file, signal),
   };
 }
 
@@ -273,9 +306,35 @@ export async function fissionForgetPersistentFile(token) {
 
 export function fissionOpenPickedFileReader(fileId, preferredChunkBytes) {
   const id = Number(fileId);
-  const file = pickedFiles.get(id);
+  const grant = pickedFiles.get(id);
+  const file = grant?.value;
   if (!file) throw Object.assign(new Error("the selected browser file is no longer available"), { name: "invalid_handle" });
-  pickedFiles.delete(id);
+  grant.release();
+  const reader = openReader(file, preferredChunkBytes);
+  const { signal } = grant;
+  const cancel = () => reader.cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
+  return {
+    async read() {
+      requireActive(signal);
+      try {
+        const result = await reader.read();
+        requireActive(signal);
+        if (result.done) signal?.removeEventListener("abort", cancel);
+        return result;
+      } catch (error) {
+        signal?.removeEventListener("abort", cancel);
+        throw error;
+      }
+    },
+    cancel() {
+      signal?.removeEventListener("abort", cancel);
+      return reader.cancel();
+    },
+  };
+}
+
+function openReader(file, preferredChunkBytes) {
 
   const requestedChunkSize = Number(preferredChunkBytes);
   if (!(Number.isSafeInteger(requestedChunkSize) && requestedChunkSize > 0) && typeof file.stream === "function") {
@@ -326,10 +385,10 @@ export function fissionCancelPickedFileReader(reader) {
 }
 
 export function fissionReleasePickedFile(fileId) {
-  pickedFiles.delete(Number(fileId));
+  pickedFiles.get(Number(fileId))?.release();
 }
 
-export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceKey = "") {
+export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceKey = "", signal) {
   return (async () => {
     if (!("showSaveFilePicker" in globalThis)) {
       throw Object.assign(new Error("the browser save-file picker is unavailable"), { name: "unsupported" });
@@ -347,24 +406,19 @@ export function fissionPickSaveFile(suggestedName, serializedTypes, persistenceK
       throw error;
     }
     const filePermission = await permission(handle, false);
+    requireActive(signal);
     if (persistenceKey) await storedFileSystemHandle(requireSaveFileKey(persistenceKey), handle, false);
-    const id = nextPickedFile;
-    nextPickedFile = id >= 0xffffffff ? 1 : id + 1;
-    if (writableFiles.has(id)) throw Object.assign(new Error("too many save destinations are still active"), { name: "resource_exhausted" });
-    writableFiles.set(id, handle);
+    const id = registerHandle(writableFiles, handle, signal);
     return { id, name: handle.name || options.suggestedName, permission: filePermission };
   })();
 }
 
-export async function fissionRestoreSaveFile(persistenceKey) {
+export async function fissionRestoreSaveFile(persistenceKey, signal) {
   const key = requireSaveFileKey(persistenceKey);
   const handle = await storedFileSystemHandle(key, undefined, false);
   if (!handle) return null;
   const filePermission = await permission(handle, false);
-  const id = nextPickedFile;
-  nextPickedFile = id >= 0xffffffff ? 1 : id + 1;
-  if (writableFiles.has(id)) throw Object.assign(new Error("too many save destinations are still active"), { name: "resource_exhausted" });
-  writableFiles.set(id, handle);
+  const id = registerHandle(writableFiles, handle, signal);
   return { id, name: handle.name || "selected-file", permission: filePermission };
 }
 
@@ -372,29 +426,44 @@ export async function fissionForgetSaveFile(persistenceKey) {
   await storedFileSystemHandle(requireSaveFileKey(persistenceKey), undefined, true);
 }
 
-export function fissionReleaseWritableFile(fileId) {
-  writableFiles.delete(Number(fileId));
+export function fissionReleaseWritableFile(fileId, signal) {
+  const grant = writableFiles.get(Number(fileId));
+  if (grant?.signal === signal) grant?.release();
 }
 
-export async function fissionWritableFilePermission(fileId, request = false) {
-  const handle = writableFiles.get(Number(fileId));
-  if (!handle) throw Object.assign(new Error("the selected browser save destination is no longer active"), { name: "invalid_handle" });
+export async function fissionWritableFilePermission(fileId, request = false, signal) {
+  const handle = writableHandle(fileId, signal);
   return permission(handle, Boolean(request));
 }
 
-export async function fissionOpenPickedFileWriter(fileId) {
-  const id = Number(fileId);
-  const handle = writableFiles.get(id);
-  if (!handle) throw Object.assign(new Error("the selected browser save destination is no longer active"), { name: "invalid_handle" });
-  return handle.createWritable();
+export async function fissionOpenPickedFileWriter(fileId, signal) {
+  const handle = writableHandle(fileId, signal);
+  const writer = await handle.createWritable();
+  const cancel = () => writer.abort().catch(() => undefined);
+  if (signal?.aborted) {
+    await cancel();
+    requireActive(signal);
+  }
+  signal?.addEventListener("abort", cancel, { once: true });
+  return {
+    write(bytes) { requireActive(signal); return writer.write(bytes); },
+    async close() {
+      requireActive(signal);
+      await writer.close();
+      signal?.removeEventListener("abort", cancel);
+    },
+    abort() {
+      signal?.removeEventListener("abort", cancel);
+      return signal?.aborted ? Promise.resolve() : writer.abort();
+    },
+  };
 }
 
-export async function fissionReadSavedFile(fileId) {
-  const handle = writableFiles.get(Number(fileId));
-  if (!handle) throw Object.assign(new Error("the selected browser save destination is no longer active"), { name: "invalid_handle" });
+export async function fissionReadSavedFile(fileId, signal) {
+  const handle = writableHandle(fileId, signal);
   if (!handle.getFile) throw Object.assign(new Error("this destination cannot be read"), { name: "unsupported" });
   const file = await handle.getFile();
-  return { fileId: registerPickedFile(file), byteLen: file.size };
+  return { fileId: registerHandle(pickedFiles, file, signal), byteLen: file.size };
 }
 
 export function fissionWritePickedFileChunk(writable, bytes) {

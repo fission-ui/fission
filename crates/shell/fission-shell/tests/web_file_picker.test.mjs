@@ -22,7 +22,7 @@ test("native drops grant one mount a single set of lazy picker streams", async (
   const key = Symbol.for("fission.island.dropped-files");
   const file = new Blob(["hello"], { type: "text/plain" });
   file.name = "note.txt";
-  const root = { [key]: [file] };
+  const root = { [key]: { files: [file] } };
   try {
     globalThis.CSS = { escape: s => s };
     globalThis.document = { querySelector: s => s === '[data-fission-semantics="upload"]' ? root : null };
@@ -41,6 +41,47 @@ test("native drops grant one mount a single set of lazy picker streams", async (
   } finally {
     if (document === undefined) delete globalThis.document; else globalThis.document = document;
     if (CSS === undefined) delete globalThis.CSS; else globalThis.CSS = CSS;
+  }
+});
+
+test("pending picks, live grants and writers are cancelled only for their own host", async () => {
+  const { document, showSaveFilePicker } = globalThis;
+  const first = new AbortController(), second = new AbortController();
+  let removed = 0, aborted = 0, finishPick;
+  try {
+    const input = { style: {}, click() {}, remove() { removed++; } };
+    globalThis.document = { createElement: () => input, body: { appendChild() {} } };
+    const pending = fissionPickOpenFiles(false, "", "[]", false, first.signal);
+    globalThis.showSaveFilePicker = async () => ({
+      createWritable: async () => ({ async abort() { aborted++; } }),
+      getFile: async () => new Blob(["data"]),
+    });
+    const one = await fissionPickSaveFile("one", "[]", "", first.signal);
+    const two = await fissionPickSaveFile("two", "[]", "", second.signal);
+    await assert.rejects(fissionReadSavedFile(one.id, second.signal), { name: "invalid_handle" });
+    const writing = await fissionOpenPickedFileWriter(one.id, first.signal);
+    const { fileId } = await fissionReadSavedFile(one.id, first.signal);
+    const reading = fissionOpenPickedFileReader(fileId, 2);
+    globalThis.showSaveFilePicker = () => new Promise(resolve => { finishPick = resolve; });
+    const delayed = fissionPickSaveFile("later", "[]", "", first.signal);
+    first.abort();
+    finishPick({ name: "later" });
+    await assert.rejects(delayed, { name: "AbortError" });
+    assert.deepEqual(await pending, []);
+    assert.equal(input.onchange, null);
+    assert.equal(removed, 1);
+    assert.equal(aborted, 1);
+    await assert.rejects(reading.read(), { name: "AbortError" });
+    await assert.rejects(writing.close(), { name: "AbortError" });
+    await assert.rejects(fissionReadSavedFile(one.id, first.signal), { name: "invalid_handle" });
+    const file = await fissionReadSavedFile(two.id, second.signal);
+    assert.equal(file.byteLen, 4);
+    second.abort();
+    assert.throws(() => fissionOpenPickedFileReader(file.fileId, 0), { name: "invalid_handle" });
+  } finally {
+    if (document === undefined) delete globalThis.document; else globalThis.document = document;
+    if (showSaveFilePicker === undefined) delete globalThis.showSaveFilePicker;
+    else globalThis.showSaveFilePicker = showSaveFilePicker;
   }
 });
 

@@ -710,7 +710,7 @@
         event.preventDefault();
         if(event.type==='dragover'){event.dataTransfer.dropEffect='copy';return;}
         var key=Symbol.for('fission.island.dropped-files');
-        root[key]=event.dataTransfer.files;
+        root[key]={files:event.dataTransfer.files,signal:bridge.listeners.signal};
         try{
           dispatchBridgeEvent(bridge,{type:'file_drop',target:binding.target,sequence:++bridge.sequence});
         }finally{
