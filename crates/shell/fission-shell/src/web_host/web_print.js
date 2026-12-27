@@ -1,4 +1,9 @@
 export function fissionOpenPrintWindow(signal) {
+  if (globalThis.navigator?.pdfViewerEnabled === false) {
+    const error = new Error("The browser cannot display a PDF for printing.");
+    error.name = "unsupported";
+    throw error;
+  }
   const popup = globalThis.open("about:blank", "_blank");
   if (!popup) {
     const error = new Error("The browser blocked the print window. Allow popups and try again.");
@@ -65,6 +70,11 @@ export function fissionShowPdfPrintWindow(ticket, bytes, title) {
 
       const frame = document.createElement("iframe");
       frame.title = title ? `PDF to print: ${title}` : "PDF to print";
+      frame.addEventListener("error", () => {
+        const error = new Error("The browser could not display the PDF for printing.");
+        error.name = "print_load_failed";
+        finish(null, error);
+      }, { once: true });
       frame.addEventListener("load", () => {
         if (settled || signal.aborted || popup.closed) return finish("Cancelled");
         try {

@@ -113,6 +113,8 @@ fn js_error(value: JsValue) -> PrintError {
         .unwrap_or_else(|| "browser PDF printing failed".into());
     let code = match name.as_deref() {
         Some("popup_blocked") => "popup_blocked",
+        Some("unsupported") => "unsupported",
+        Some("print_load_failed") => "print_load_failed",
         Some("print_load_timeout") => "print_load_timeout",
         Some("NotAllowedError") => "permission_denied",
         _ => "print_failed",

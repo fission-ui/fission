@@ -3,6 +3,17 @@ import test from "node:test";
 
 import { fissionOpenPrintWindow, fissionShowPdfPrintWindow } from "../src/web_host/web_print.js";
 
+test("disabled PDF viewers are reported before a blank window opens", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { pdfViewerEnabled: false } });
+    assert.throws(() => fissionOpenPrintWindow(new AbortController().signal), { name: "unsupported" });
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "navigator", saved);
+    else delete globalThis.navigator;
+  }
+});
+
 test("aborting before PDF preparation or frame load closes only the owned print popup", async () => {
   const saved = globalThis.open;
   let prints = 0;
@@ -37,6 +48,14 @@ test("aborting before PDF preparation or frame load closes only the owned print 
     assert.equal(await second, "Presented");
     assert.equal(prints, 1);
     two.popup.close();
+    const broken = fissionOpenPrintWindow(b.signal);
+    const failed = fissionShowPdfPrintWindow(broken, new Uint8Array(), "Unavailable");
+    const frame = broken.popup.document.body.frame;
+    frame.dispatchEvent(new Event("error"));
+    await assert.rejects(failed, { name: "print_load_failed" });
+    frame.dispatchEvent(new Event("load"));
+    assert.equal(broken.popup.closed, true);
+    assert.equal(prints, 1);
   } finally {
     if (saved === undefined) delete globalThis.open; else globalThis.open = saved;
   }
