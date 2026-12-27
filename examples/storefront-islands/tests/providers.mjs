@@ -169,6 +169,9 @@ async function checkPrint(page, name) {
 }
 
 async function checkCamera(page, name) {
+  // Retain the MediaDevices wrapper while its getUserMedia method is
+  // instrumented. WebKit may otherwise recreate the wrapper between turns.
+  await page.evaluate(() => { window.mediaProbe = navigator.mediaDevices; });
   if (name === "webkit") {
     // MiniBrowser has no capture device: supply a real MediaStream from a canvas.
     await page.evaluate(() => {
@@ -177,7 +180,7 @@ async function checkCamera(page, name) {
       canvas.height = 240;
       const paint = canvas.getContext("2d");
       paint.fillStyle = "#00795d";
-      navigator.mediaDevices.getUserMedia = async () => {
+      window.mediaProbe.getUserMedia = async () => {
         const stream = canvas.captureStream(12);
         const draw = () => {
           if (!stream.active) return;
@@ -190,7 +193,7 @@ async function checkCamera(page, name) {
     });
   }
   await page.evaluate(() => {
-    const media = navigator.mediaDevices;
+    const media = window.mediaProbe;
     const get = media.getUserMedia.bind(media);
     media.getUserMedia = async constraints => {
       const stream = await get(constraints);
@@ -207,7 +210,7 @@ async function checkUnmount(page) {
   // Hold a camera grant until after its owner has gone. This is separate
   // from the capture test, which verifies actual frame acquisition.
   await page.evaluate(() => {
-    const media = navigator.mediaDevices;
+    const media = window.mediaProbe = navigator.mediaDevices;
     const get = media.getUserMedia;
     media.getUserMedia = () => new Promise(resolve => {
       media.getUserMedia = get;
@@ -219,7 +222,7 @@ async function checkUnmount(page) {
     });
   });
   await click(page, "photo");
-  await page.waitForFunction(() => window.grantCamera);
+  await page.waitForFunction(() => typeof window.grantCamera === "function");
   const [dialog] = await Promise.all([page.waitForEvent("filechooser"), click(page, "pick")]);
   assert.equal(await dialog.element().evaluate(el => el.isConnected), true);
   await item(page, "checks").evaluate(el => {
