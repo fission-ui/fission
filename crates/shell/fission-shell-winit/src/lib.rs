@@ -66,11 +66,12 @@ use fission_core::ActionInput;
 use fission_core::{
     Action, ActionEnvelope, ActionId, ActionRegistry, DeepLink, DeepLinkConfig, DeepLinkReceived,
     Env, ExternalDragEvent, GlobalState, InputEvent, KeyCode, KeyEvent as FissionKeyEvent,
-    NotificationResponse, NotificationResponseReceived, OpenUrlRequest, PointerButton,
-    PointerEvent, PointerId, PointerKind, PointerPhase, Runtime, ScrollAlignment, ScrollAxis,
-    ScrollBehavior, ScrollDeltaMode, ScrollIntoViewRequest, ServiceBindings, View, Widget,
-    WidgetIdExt, OPEN_URL,
+    NotificationResponse, NotificationResponseReceived, PointerButton, PointerEvent, PointerId,
+    PointerKind, PointerPhase, Runtime, ScrollAlignment, ScrollAxis, ScrollBehavior,
+    ScrollDeltaMode, ScrollIntoViewRequest, ServiceBindings, View, Widget, WidgetIdExt,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use fission_core::{OpenUrlRequest, OPEN_URL};
 use fission_diagnostics::prelude as diag;
 use fission_ir::semantics::{ActionTrigger, MouseCursor, Role, Semantics};
 use fission_ir::{CoreIR, Op, WidgetId};
@@ -246,23 +247,12 @@ mod scene3d_renderer;
 #[cfg(target_arch = "wasm32")]
 use renderer_diagnostics::renderer_request_from_value;
 use renderer_diagnostics::{emit_renderer_report, RendererReport, RendererRequest};
-mod file_download;
 mod native_surface;
 #[cfg(target_arch = "wasm32")]
 mod web_console;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_data_stream;
-#[cfg(target_arch = "wasm32")]
-mod web_file_download;
-#[cfg(target_arch = "wasm32")]
-mod web_file_picker;
-#[cfg(all(target_arch = "wasm32", feature = "filesystem"))]
-mod web_file_system;
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_links;
-#[cfg(target_arch = "wasm32")]
-mod web_print;
 use native_surface::NativeSurfaceRegistry;
 mod navigation;
 pub use navigation::{WebNavigationConfig, WebRouteStrategy};
@@ -364,8 +354,6 @@ mod macos_file_picker;
 #[cfg(all(feature = "tray", target_os = "macos"))]
 mod macos_reopen;
 #[cfg(target_arch = "wasm32")]
-mod web_capabilities;
-#[cfg(target_arch = "wasm32")]
 mod web_test_control;
 
 #[inline(always)]
@@ -463,40 +451,19 @@ fn open_host_url(url: &str, _in_app: bool) -> Result<(), String> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn open_host_url(url: &str, in_app: bool) -> Result<(), String> {
-    let window = web_sys::window().ok_or_else(|| "browser window is not available".to_string())?;
-    if in_app {
-        window.location().set_href(url).map_err(js_error_to_string)
-    } else {
-        window
-            .open_with_url_and_target(url, "_blank")
-            .map_err(js_error_to_string)?
-            .ok_or_else(|| format!("browser blocked opening url `{url}`"))?;
-        Ok(())
-    }
-}
-
 fn register_builtin_operation_capabilities(async_registry: &mut AsyncRegistry) {
-    async_registry.register_operation_capability(
-        OPEN_URL,
-        |request: OpenUrlRequest, _| async move {
-            open_host_url(&request.url, request.in_app)?;
-            Ok(())
-        },
-    );
     #[cfg(target_arch = "wasm32")]
-    {
-        web_file_download::register_web_download_file_capability(async_registry);
-        web_capabilities::register_web_operation_capabilities(async_registry);
-        web_file_picker::register_web_file_picker(async_registry);
-        web_print::register_web_print_capability(async_registry);
-        #[cfg(feature = "filesystem")]
-        web_file_system::register_web_file_system_capabilities(async_registry);
-    }
+    fission_shell::web_host::register_browser_capabilities(
+        async_registry,
+        cfg!(feature = "filesystem"),
+    );
 
     #[cfg(not(target_arch = "wasm32"))]
     {
+        async_registry
+            .register_operation_capability(OPEN_URL, |request: OpenUrlRequest, _| async move {
+                open_host_url(&request.url, request.in_app)
+            });
         native_print::register_native_print_capability(async_registry);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         file_picker::register_file_picker_capability(async_registry);

@@ -3307,13 +3307,17 @@ dependencies = [
  "fission-store",
  "fission-store-sqlite",
  "futures-channel",
+ "futures-core",
  "futures-util",
+ "js-sys",
  "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]

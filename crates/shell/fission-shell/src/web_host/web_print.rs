@@ -1,8 +1,8 @@
+use crate::async_host::AsyncRegistry;
 use fission_core::{
     collect_data_stream, CapabilityCtx, FileWriteSource, PrintError, PrintOutcome, PrintPdfRequest,
     PrintPdfResult, PRINT_PDF,
 };
-use fission_shell::async_host::AsyncRegistry;
 use js_sys::{Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;

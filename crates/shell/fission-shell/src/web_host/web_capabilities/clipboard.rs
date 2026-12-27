@@ -2,12 +2,12 @@ use super::{
     await_promise, fissionClipboardReadContent, fissionClipboardReadText,
     fissionClipboardWriteContent, fissionClipboardWriteText, js_error, string_prop,
 };
+use crate::async_host::AsyncRegistry;
 use fission_core::{
     collect_data_stream, single_chunk_data_stream, Bytes, ClipboardContent, ClipboardError,
     ClipboardItem, ClipboardText, CLEAR_CLIPBOARD, READ_CLIPBOARD_CONTENT, READ_CLIPBOARD_TEXT,
     WRITE_CLIPBOARD_CONTENT, WRITE_CLIPBOARD_TEXT,
 };
-use fission_shell::async_host::AsyncRegistry;
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::JsValue;
 

@@ -1,6 +1,6 @@
-use crate::file_download::download_file_with;
+use super::file_download::download_file_with;
+use crate::async_host::AsyncRegistry;
 use fission_core::{DownloadFileRequest, FileSystemError, FileWriteSource, DOWNLOAD_FILE};
-use fission_shell::async_host::AsyncRegistry;
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::prelude::*;
 
@@ -56,7 +56,7 @@ pub(crate) fn register_web_download_file_capability(registry: &mut AsyncRegistry
                 }
                 start_browser_download(&payload.filename, &payload.content_type, &chunks).map_err(
                     |error| {
-                        FileSystemError::new("download_failed", crate::js_error_to_string(error))
+                        FileSystemError::new("download_failed", super::js_error_to_string(error))
                     },
                 )
             })

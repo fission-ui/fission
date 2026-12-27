@@ -1,3 +1,4 @@
+use crate::async_host::AsyncRegistry;
 use fission_core::{
     Bytes, CreateDirectoryRequest, DirectoryHandle, DirectoryHandleId, DirectoryPermissionRequest,
     DirectoryPermissionResult, FileSystemAccessMode, FileSystemEntry, FileSystemEntryKind,
@@ -10,16 +11,12 @@ use fission_core::{
     LIST_DIRECTORY, PICK_DIRECTORY, READ_FILE, RELEASE_DIRECTORY, REMOVE_ENTRY, RESTORE_DIRECTORY,
     STAT_ENTRY, WRITE_FILE,
 };
-use fission_shell::async_host::AsyncRegistry;
-use futures_core::Stream;
 use js_sys::{Array, Promise, Reflect, Uint8Array};
-use std::pin::Pin;
-use std::task::{Context, Poll};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-use crate::web_data_stream::{browser_data_stream, BrowserDataStreamSink};
+use super::web_data_stream::{browser_data_stream, BrowserDataStreamSink};
 
 #[wasm_bindgen(inline_js = r#"
 const handles = new Map();

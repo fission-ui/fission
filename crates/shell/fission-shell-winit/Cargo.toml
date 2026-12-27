@@ -21,7 +21,7 @@ required-features = ["tray"]
 
 [features]
 default = []
-filesystem = []
+filesystem = ["fission-shell/web-filesystem"]
 tray = ["dep:tray-icon", "dep:gtk"]
 application-menu = ["dep:tray-icon"]
 scene3d = ["dep:fission-scene", "dep:fission-scene3d"]

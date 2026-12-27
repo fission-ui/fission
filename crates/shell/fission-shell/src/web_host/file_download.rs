@@ -1,7 +1,6 @@
 use fission_core::{
     CapabilityCtx, DownloadFileRequest, DownloadFileResult, FileSystemError, FileWriteSource,
 };
-use futures_core::Stream;
 
 pub(crate) struct DownloadFilePayload {
     pub(crate) filename: String,

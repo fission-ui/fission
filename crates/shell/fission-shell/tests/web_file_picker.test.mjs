@@ -11,7 +11,7 @@ import {
   fissionReleaseWritableFile,
   fissionWritableFilePermission,
   fissionWritePickedFileChunk,
-} from "../src/web_file_picker.mjs";
+} from "../src/web_host/web_file_picker.mjs";
 
 test("a browser without a save picker does not claim to return a writable file", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "showSaveFilePicker");
@@ -111,7 +111,7 @@ test("a failed permission check does not retain an unreturned writable handle", 
 
   try {
     globalThis.showSaveFilePicker = async () => handle;
-    const session = await import(`../src/web_file_picker.mjs?session=${Date.now()}-permission-failure`);
+    const session = await import(`../src/web_host/web_file_picker.mjs?session=${Date.now()}-permission-failure`);
     await assert.rejects(session.fissionPickSaveFile("report.txt", "[]"), {
       name: "NotAllowedError",
     });
@@ -207,7 +207,7 @@ test("Web open and save references restore independently with their current perm
   try {
     Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: indexedDb });
     globalThis.showSaveFilePicker = async () => handle;
-    const firstSession = await import(`../src/web_file_picker.mjs?session=${Date.now()}-pick`);
+    const firstSession = await import(`../src/web_host/web_file_picker.mjs?session=${Date.now()}-pick`);
     const selected = await firstSession.fissionPickSaveFile("report.txt", "[]", "monthly-report");
     assert.equal(selected.permission, "prompt");
     assert.equal(
@@ -237,7 +237,7 @@ test("Web open and save references restore independently with their current perm
     assert.equal(records.get(databaseKey(["fission.open-file", token])), openHandle);
     firstSession.fissionReleasePickedFile(opened.fileId);
 
-    const restoredSession = await import(`../src/web_file_picker.mjs?session=${Date.now()}-restore`);
+    const restoredSession = await import(`../src/web_host/web_file_picker.mjs?session=${Date.now()}-restore`);
     const reopened = await restoredSession.fissionOpenPersistentFile(token);
     assert.equal(reopened.name, "selected.txt");
     assert.equal(reopened.byteLen, 2);

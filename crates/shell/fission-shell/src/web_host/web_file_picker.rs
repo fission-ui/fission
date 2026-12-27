@@ -1,4 +1,5 @@
-use crate::web_data_stream::{browser_data_stream, BrowserDataStream, BrowserDataStreamSink};
+use super::web_data_stream::{browser_data_stream, BrowserDataStream, BrowserDataStreamSink};
+use crate::async_host::AsyncRegistry;
 use fission_core::{
     Bytes, CapabilityCtx, FileSystemError, FileSystemPermission, FileWriteSource,
     FissionDataStreamError, FissionDataStreamErrorKind, ForgetPersistentFileRequest,
@@ -14,7 +15,6 @@ use fission_core::{
     PICK_OPEN_FILES_WITH_REFERENCES, PICK_SAVE_FILE, READ_PICKED_FILE, RELEASE_WRITABLE_FILE,
     RESTORE_SAVE_FILE, WRITABLE_FILE_PERMISSION, WRITE_PICKED_FILE,
 };
-use fission_shell::async_host::AsyncRegistry;
 use futures_core::Stream;
 use js_sys::{Array, Promise, Reflect, Uint8Array};
 use std::pin::Pin;
@@ -23,7 +23,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-#[wasm_bindgen(module = "/src/web_file_picker.mjs")]
+#[wasm_bindgen(module = "/src/web_host/web_file_picker.mjs")]
 extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionPickOpenFiles(
