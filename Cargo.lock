@@ -3301,6 +3301,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "fission-core",
+ "fission-diagnostics",
  "fission-ir",
  "fission-render",
  "fission-store",

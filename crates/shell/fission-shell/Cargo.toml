@@ -30,6 +30,7 @@ store-sqlite-web = [
 ]
 [dependencies]
 fission-core = { path = "../../core/fission-core", version = "0.16.0" }
+fission-diagnostics = { path = "../../tools/fission-diagnostics", version = "0.16.0" }
 fission-ir = { path = "../../core/fission-ir", version = "0.16.0" }
 fission-render = { path = "../../rendering/fission-render", version = "0.16.0" } # Corrected path
 fission-store = { path = "../../core/fission-store", optional = true, version = "0.16.0" }
