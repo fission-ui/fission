@@ -1,32 +1,12 @@
 use crate::async_host::AsyncRegistry;
-use fission_store::{SqlStoreProvider, StoreProvider};
+#[cfg(feature = "store-sql")]
+use fission_store::SqlStoreProvider;
+use fission_store::StoreProvider;
 use std::sync::Arc;
 
-trait ShellStoreProvider: StoreProvider + Send + Sync {}
-impl<T: StoreProvider + Send + Sync> ShellStoreProvider for T {}
-
-trait ShellSqlStoreProvider: SqlStoreProvider + Send + Sync {}
-impl<T: SqlStoreProvider + Send + Sync> ShellSqlStoreProvider for T {}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub fn register_store_provider<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
 where
     P: StoreProvider + Send + Sync,
-{
-    register_store_operations(registry, provider);
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn register_store_provider<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
-where
-    P: StoreProvider + Send + Sync,
-{
-    register_store_operations(registry, provider);
-}
-
-fn register_store_operations<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
-where
-    P: ShellStoreProvider,
 {
     let operation = provider.clone();
     registry.register_operation_capability(fission_core::STORE_GET, move |request, _| {
@@ -53,28 +33,12 @@ where
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "store-sql")]
 pub fn register_sql_store_provider<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
 where
     P: SqlStoreProvider + Send + Sync,
 {
     register_store_provider(registry, provider.clone());
-    register_sql_operations(registry, provider);
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn register_sql_store_provider<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
-where
-    P: SqlStoreProvider + Send + Sync,
-{
-    register_store_provider(registry, provider.clone());
-    register_sql_operations(registry, provider);
-}
-
-fn register_sql_operations<P>(registry: &mut AsyncRegistry, provider: Arc<P>)
-where
-    P: ShellSqlStoreProvider,
-{
     let operation = provider.clone();
     registry.register_operation_capability(fission_core::SQL_EXECUTE, move |request, _| {
         operation.execute(request)

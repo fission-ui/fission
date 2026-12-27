@@ -1,10 +1,14 @@
 //! Typed effect capabilities for persistent Fission stores.
 
 use crate::{CapabilityType, OperationCapability};
+#[cfg(feature = "store-sql")]
 use fission_store::{
     SqlError, SqlExecuteResult, SqlMigrationResult, SqlMigrations, SqlQuery, SqlRows, SqlStatement,
-    SqlTransaction, SqlTransactionResult, StoreBatch, StoreBatchResult, StoreContains, StoreEntry,
-    StoreError, StoreGet, StoreListPrefix, StoreRemove, StoreSet, StoreValue,
+    SqlTransaction, SqlTransactionResult,
+};
+use fission_store::{
+    StoreBatch, StoreBatchResult, StoreContains, StoreEntry, StoreError, StoreGet, StoreListPrefix,
+    StoreRemove, StoreSet, StoreValue,
 };
 
 pub struct StoreGetCapability;

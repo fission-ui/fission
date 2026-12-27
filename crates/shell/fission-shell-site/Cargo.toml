@@ -16,7 +16,9 @@ documentation = "https://fission.rs"
 readme = "README.md"
 [features]
 filesystem = ["fission-shell/web-filesystem"]
-store-sqlite-web = ["fission-shell/store-sqlite-web"]
+store = ["fission-core/store", "fission-shell/store"]
+store-sql = ["store", "fission-core/store-sql", "fission-shell/store-sql"]
+store-sqlite-web = ["store-sql", "fission-shell/store-sqlite-web"]
 
 [dependencies]
 anyhow = "1.0"

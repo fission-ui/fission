@@ -75,8 +75,8 @@ video = [
     "fission-shell-web?/video",
 ]
 web = ["dep:fission-shell-web", "interactive-canvas"]
-store = ["fission-core/store", "dep:fission-store"]
-store-sql = ["store", "fission-core/store-sql"]
+store = ["fission-core/store", "dep:fission-store", "fission-shell-site?/store"]
+store-sql = ["store", "fission-core/store-sql", "fission-shell-site?/store-sql"]
 store-sqlite-native = [
     "store-sql",
     "dep:fission-store-sqlite",

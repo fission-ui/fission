@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 mod async_host;
 mod dom;
 mod frame;
+mod providers;
 mod routing;
 mod shared;
 mod video;

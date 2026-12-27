@@ -309,6 +309,13 @@ hydrate. Keep the ID stable across routes and deploy SQLite routes over HTTPS
 with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`.
 
+If you already supply a store to `WebApp`, pass the same type to
+`BrowserIslandApp::with_store_provider` (feature `store`) or
+`with_sql_store_provider` (feature `store-sql`). The former replaces only
+key/value operations. The latter handles both key/value and SQL requests.
+You can chain these calls with `with_async`; Fission installs defaults once
+and your last registration for an operation wins.
+
 Browser support, permissions, and user-activation requirements are the same as
 on Web. For example, request a file picker from the user's click handler,
 before awaiting other work. Raw `.wasm` islands retain the plain-text clipboard
