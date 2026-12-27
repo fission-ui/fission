@@ -294,6 +294,33 @@ fn server_renderer_applies_document_elements_with_static_site_filters() {
 }
 
 #[test]
+fn server_exports_native_form_styles_in_the_route_stylesheet() {
+    use crate::{SiteForm, SiteFormField, SiteStyle};
+    use fission_ir::op::{BoxStyle, Length};
+
+    let search = SiteForm::get("find", "/", "Find")
+        .field(SiteFormField::text("query", "Search"))
+        .submit_style(SiteStyle {
+            layout: BoxStyle::default().width(Length::percent(100.0)),
+            focus_outline_offset: Some(Length::rem(0.25)),
+            ..Default::default()
+        });
+    let renderer = ServerRenderer::new(
+        FissionServerApp::new("Test").server_route_widget::<TestState, _>(
+            "/",
+            "Catalogue",
+            None,
+            search,
+        ),
+    );
+    let page = renderer.render_route("/").unwrap();
+    assert!(page.html.contains("fission-site-form-submit fs_rules_"));
+    assert!(page.html.contains(&generated_stylesheet_href(&page.css)));
+    assert!(page.css.contains("width:100%"));
+    assert!(page.css.contains(":focus{outline-offset:0.250rem}"));
+}
+
+#[test]
 fn server_renderer_matches_static_document_assets_and_footer() {
     let renderer = ServerRenderer::new(
         FissionServerApp::new("Test")

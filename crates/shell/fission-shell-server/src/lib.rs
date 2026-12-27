@@ -46,8 +46,9 @@ pub use config::{
     ServerSessionConfig, ServerSessionProvider, ServerWorkerBridge,
 };
 pub use fission_shell_site::{
-    CodeHighlightingOptions, DocumentMetadata, DocumentShellConfig, SitePageElement,
-    SitePageElementFilter, SitePageElementPlacement, WebFontDelivery,
+    CodeHighlightingOptions, DocumentMetadata, DocumentShellConfig, SiteForm, SiteFormField,
+    SiteFormFieldKind, SitePageElement, SitePageElementFilter, SitePageElementPlacement,
+    SiteScroll, SiteStyle, SiteStyleExt, WebFontDelivery,
 };
 pub use form::{ServerFormField, ServerFormFieldKind, ServerFormSchema};
 pub use jobs::{ServerJobCtx, ServerJobError, ServerJobRegistry};
