@@ -97,26 +97,41 @@ impl BrowserDataStreamSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::task::{RawWaker, RawWakerVTable};
+    use std::future::Future;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::Wake;
 
-    fn noop_waker() -> Waker {
-        unsafe fn clone(data: *const ()) -> RawWaker {
-            RawWaker::new(data, &VTABLE)
+    #[test]
+    fn dropping_the_reader_releases_a_blocked_file_producer() {
+        #[derive(Default)]
+        struct Notified(AtomicBool);
+        impl Wake for Notified {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
         }
-        unsafe fn wake(_data: *const ()) {}
-        unsafe fn wake_by_ref(_data: *const ()) {}
-        unsafe fn drop(_data: *const ()) {}
 
-        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake_by_ref, drop);
-        unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
+        let (reader, sink) = browser_data_stream();
+        let notified = Arc::new(Notified::default());
+        let waker = Waker::from(notified.clone());
+        let mut cx = Context::from_waker(&waker);
+        for _ in 0..STREAM_QUEUE_CAPACITY {
+            let push = std::pin::pin!(sink.push(Ok(Bytes::from_static(b"chunk"))));
+            assert_eq!(push.poll(&mut cx), Poll::Ready(true));
+        }
+        let mut blocked = std::pin::pin!(sink.push(Ok(Bytes::from_static(b"next"))));
+        assert_eq!(blocked.as_mut().poll(&mut cx), Poll::Pending);
+        assert!(!notified.0.load(Ordering::SeqCst));
+        drop(reader);
+        assert!(notified.0.load(Ordering::SeqCst));
+        assert_eq!(blocked.poll(&mut cx), Poll::Ready(false));
     }
 
     #[test]
     fn completed_browser_stream_ends_without_a_payload() {
         let (mut stream, sink) = browser_data_stream();
         sink.finish();
-        let waker = noop_waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
 
         assert!(matches!(
             Pin::new(&mut stream).poll_next(&mut cx),
