@@ -148,7 +148,8 @@ globalThis.window = {
 };
 globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__ = true;
 
-const runtimeSource = readFileSync(new URL('./server-runtime.js', import.meta.url), 'utf8');
+const runtimeSource = '(function(){\n' + ['island-observers.js', 'server-runtime.js']
+  .map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n') + '\n}());';
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
 
@@ -265,6 +266,47 @@ test('visible hydration starts once, skips detached mounts and cancels pending w
     assert.equal(starts.length, 3);
   } finally {
     globalThis.IntersectionObserver = saved;
+  }
+});
+
+test('subscriptions retain their observer until the element changes and ignore stale events', () => {
+  const saved = [globalThis.ResizeObserver, globalThis.IntersectionObserver];
+  const observers = [];
+  globalThis.ResizeObserver = globalThis.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.stopped = true; }
+  };
+  try {
+    let panel = {};
+    const received = [];
+    const bridge = {
+      sequence: 0,
+      worker: { postMessage({payload}) { received.push(payload.event); } },
+      mount: { isConnected: true, getAttribute() {}, querySelector: () => panel },
+      islandBindings: [{event: 'resize', target: 'panel'}, {event: 'intersection', target: 'panel'}],
+    };
+    hooks.refreshIslandObservers(bridge);
+    hooks.refreshIslandObservers(bridge);
+    assert.equal(observers.length, 2);
+    const size = [{contentRect: {width: 302, height: 190}}];
+    observers[0].callback(size);
+    observers[1].callback([{isIntersecting: true, intersectionRatio: 0.6}]);
+    assert.deepEqual(received, [
+      {event: 'resize', target: 'panel', width: 302, height: 190},
+      {event: 'intersection', target: 'panel', intersecting: true, ratio: 0.6},
+    ]);
+    panel = {};
+    hooks.refreshIslandObservers(bridge);
+    assert.equal(observers.length, 4);
+    assert.equal(observers[0].stopped, true);
+    observers[0].callback(size);
+    hooks.disposeIslandObservers(bridge);
+    observers[2].callback(size);
+    assert.equal(received.length, 2);
+    assert.ok(observers.every(observer => observer.stopped));
+  } finally {
+    [globalThis.ResizeObserver, globalThis.IntersectionObserver] = saved;
   }
 });
 

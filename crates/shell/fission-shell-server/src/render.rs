@@ -38,7 +38,13 @@ use std::time::{Duration, SystemTime};
 pub const MAX_SERVER_ACTION_BODY_BYTES: usize = 1024 * 1024;
 /// Default name used for Fission's signed session cookie.
 pub const DEFAULT_SESSION_COOKIE_NAME: &str = "fission_session";
-const SERVER_BROWSER_RUNTIME_JS: &str = include_str!("../assets/server-runtime.js");
+// Keep the runtime in one request and one private scope, without a JS build step.
+const SERVER_BROWSER_RUNTIME_JS: &str = concat!(
+    "(function(){\n",
+    include_str!("../assets/island-observers.js"),
+    include_str!("../assets/server-runtime.js"),
+    "\n}());"
+);
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

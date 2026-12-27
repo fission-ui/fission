@@ -1,4 +1,3 @@
-(function(){
   var textEncoder=new TextEncoder();
   var textDecoder=new TextDecoder();
   var bridgeInstances=[];
@@ -350,6 +349,7 @@
       el.innerHTML=html;
     }
     bindFissionBrowserActions(bridge);
+    if(islandUi)refreshIslandObservers(bridge);
     if(islandUi)restoreIslandUi(el,islandUi);
     restoreFocusedTextControl(el,focused);
     restoreMenuFocus(bridge,el,menuFocus);
@@ -1093,7 +1093,8 @@
       shouldDeferDomReplacement:shouldDeferDomReplacement,
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
-      scheduleHydration:scheduleHydration
+      scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
+      disposeIslandObservers:disposeIslandObservers
     };
   }
 
@@ -1142,6 +1143,7 @@
 
   function disposeIsland(bridge){
     if(bridge.disposed)return;
+    disposeIslandObservers(bridge);
     clearTimeout(bridge.timer);
     if(bridge.mount)disposeProviderHosts(bridge.mount,bridge);
     sendIslandLifecycle(bridge,'dispose');
@@ -1409,4 +1411,3 @@ self.onmessage=function(event){
   });
   window.addEventListener('resize',function(){positionFissionFlyouts(document);});
   window.addEventListener('scroll',function(){positionFissionFlyouts(document);},true);
-}());

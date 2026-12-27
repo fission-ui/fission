@@ -254,6 +254,13 @@ For browser-native UI, subscribe to the specific events you need with
 focus, revealing a control, or changing the current document's query and
 fragment. The browser bridge scopes the target to the island's mount.
 
+Subscribe to `Resize { target }` to measure a panel's content box in CSS
+pixels, `Intersection { target }` to load more rows as a sentinel enters
+the viewport, or `Scroll { target }` to remember a scroll position. Use a
+semantic name inside the island for each target. Scroll updates are limited
+to one per animation frame. `Connectivity` reports the initial browser hint
+and subsequent changes; still handle a request failing while online.
+
 For an embedded browser provider, keep its element identity stable and mark the
 region with `preserve_browser_host`. The bridge leaves the provider-owned DOM
 alone during island updates, and emits `fission:host-dispose` when the host is

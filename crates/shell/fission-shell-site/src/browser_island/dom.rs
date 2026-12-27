@@ -14,6 +14,27 @@ pub enum BrowserIslandEvent {
     Visibility {
         hidden: bool,
     },
+    /// Dimensions of the element's content box in CSS pixels.
+    Resize {
+        target: String,
+        width: f64,
+        height: f64,
+    },
+    /// Initial intersection and subsequent entries into or exits from the viewport.
+    Intersection {
+        target: String,
+        intersecting: bool,
+        ratio: f64,
+    },
+    Scroll {
+        target: String,
+        left: f64,
+        top: f64,
+    },
+    /// A browser connectivity hint, not proof that the server is reachable.
+    Connectivity {
+        online: bool,
+    },
     Key {
         target: String,
         key: String,
@@ -58,6 +79,16 @@ impl Action for BrowserIslandEvent {
 pub enum BrowserIslandBinding {
     History,
     Visibility,
+    Resize {
+        target: String,
+    },
+    Intersection {
+        target: String,
+    },
+    Scroll {
+        target: String,
+    },
+    Connectivity,
     /// Only these unmodified keys are consumed. Editable controls keep their
     /// native keyboard behaviour.
     Key {
@@ -87,6 +118,37 @@ impl BrowserIslandBinding {
         match (self, event) {
             (Self::History, BrowserIslandEvent::History { .. }) => true,
             (Self::Visibility, BrowserIslandEvent::Visibility { .. }) => true,
+            (Self::Connectivity, BrowserIslandEvent::Connectivity { .. }) => true,
+            (
+                Self::Resize { target },
+                BrowserIslandEvent::Resize {
+                    target: actual,
+                    width,
+                    height,
+                },
+            ) => {
+                target == actual
+                    && width.is_finite()
+                    && height.is_finite()
+                    && *width >= 0.0
+                    && *height >= 0.0
+            }
+            (
+                Self::Intersection { target },
+                BrowserIslandEvent::Intersection {
+                    target: actual,
+                    ratio,
+                    ..
+                },
+            ) => target == actual && (0.0..=1.0).contains(ratio),
+            (
+                Self::Scroll { target },
+                BrowserIslandEvent::Scroll {
+                    target: actual,
+                    left,
+                    top,
+                },
+            ) => target == actual && left.is_finite() && top.is_finite(),
             (
                 Self::Key { target, keys },
                 BrowserIslandEvent::Key {
