@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 mod async_host;
 mod dom;
 mod frame;
+mod inbound;
 mod providers;
 mod routing;
 mod shared;
@@ -65,6 +66,7 @@ where
     env: Env,
     current_route_path: String,
     route_scope: Option<String>,
+    launch: inbound::LaunchEvents,
     shared_state: BTreeMap<&'static str, shared::Subscription>,
     pending_capabilities: BTreeMap<u64, PendingBrowserCapability>,
     async_host: Option<Box<dyn IslandEffects>>,
@@ -123,6 +125,7 @@ where
             env: Env::default(),
             current_route_path: "/".to_string(),
             route_scope: None,
+            launch: inbound::LaunchEvents::default(),
             shared_state: BTreeMap::new(),
             pending_capabilities: BTreeMap::new(),
             async_host: None,
@@ -358,6 +361,7 @@ where
                 }
             }
         } else if turn == Some("boot") {
+            self.dispatch_launch_events()?;
             if let Some(action) = self.startup_action.take() {
                 self.prepare_registry();
                 self.runtime.dispatch(action, WidgetId::from_u128(0))?;

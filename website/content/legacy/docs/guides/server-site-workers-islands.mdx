@@ -199,6 +199,14 @@ The server must validate stock, price, account access, and quantity when a real
 cart mutation is submitted. This browser value resets with the island; use an
 explicit server-backed flow if it needs to survive navigation.
 
+For links that launch a page, use the same `with_deep_link_config` and
+`on_deep_link` as `WebApp`. The island checks the URL when it hydrates.
+An accepted URL arrives once as `DeepLinkReceived` with `cold_start` set.
+Subsequent in-page navigation goes to the route handler instead. If your host
+already knows which link or notification opened the page, pass it with
+`with_startup_deep_link` or `with_startup_notification_response`. Register
+`on_notification_response` to receive `NotificationResponseReceived`.
+
 ### Attach behaviour to the HTML you already have
 
 If a page already has a working form, you probably don't want to build a
