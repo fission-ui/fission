@@ -18,235 +18,50 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 
 use super::web_data_stream::{browser_data_stream, BrowserDataStreamSink};
 
-#[wasm_bindgen(inline_js = r#"
-const handles = new Map();
-let nextHandle = 1;
-
-function unsupported(message) {
-  const error = new Error(message);
-  error.name = "unsupported";
-  return error;
-}
-
-function requireHandle(id) {
-  const handle = handles.get(Number(id));
-  if (!handle) throw Object.assign(new Error("the directory handle is no longer active"), { name: "invalid_handle" });
-  return handle;
-}
-
-function registerHandle(handle) {
-  const id = nextHandle++;
-  handles.set(id, handle);
-  return id;
-}
-
-function parts(path) {
-  return path ? String(path).split("/") : [];
-}
-
-async function directoryAt(root, path, create) {
-  let current = root;
-  for (const component of parts(path)) {
-    current = await current.getDirectoryHandle(component, { create: Boolean(create) });
-  }
-  return current;
-}
-
-async function parentAndName(root, path, createParents) {
-  const components = parts(path);
-  if (components.length === 0) throw Object.assign(new Error("the directory root is not a file entry"), { name: "invalid_path" });
-  const name = components.pop();
-  return { parent: await directoryAt(root, components.join("/"), createParents), name };
-}
-
-function permissionName(value) {
-  return value === "granted" || value === "prompt" || value === "denied" ? value : "unknown";
-}
-
-async function permission(handle, mode, request) {
-  const options = { mode: mode === "readwrite" ? "readwrite" : "read" };
-  if (request && handle.requestPermission) return permissionName(await handle.requestPermission(options));
-  if (handle.queryPermission) return permissionName(await handle.queryPermission(options));
-  return "unknown";
-}
-
-function openDatabase() {
-  if (!("indexedDB" in globalThis)) throw unsupported("IndexedDB is unavailable, so directory handles cannot be persisted");
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("fission-file-system-handles", 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains("handles")) request.result.createObjectStore("handles");
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("failed to open the directory-handle database"));
-  });
-}
-
-async function storedHandle(key, value, remove) {
-  const database = await openDatabase();
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = database.transaction("handles", remove || value !== undefined ? "readwrite" : "readonly");
-      const store = transaction.objectStore("handles");
-      const request = remove ? store.delete(key) : (value !== undefined ? store.put(value, key) : store.get(key));
-      let result;
-      request.onsuccess = () => { result = request.result; };
-      request.onerror = () => reject(request.error || new Error("directory-handle persistence failed"));
-      transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(transaction.error || new Error("directory-handle transaction failed"));
-      transaction.onabort = () => reject(transaction.error || new Error("directory-handle transaction was aborted"));
-    });
-  } finally {
-    database.close();
-  }
-}
-
-export function fissionPickDirectory(mode, persistenceKey) {
-  return (async () => {
-    if (!("showDirectoryPicker" in globalThis)) throw unsupported("the File System Access directory picker is unavailable in this browser");
-    try {
-      const handle = await globalThis.showDirectoryPicker({ mode: mode === "readwrite" ? "readwrite" : "read" });
-      if (persistenceKey) await storedHandle(persistenceKey, handle, false);
-      return { id: registerHandle(handle), name: handle.name || "selected-folder", permission: await permission(handle, mode, false) };
-    } catch (error) {
-      if (error && error.name === "AbortError") return null;
-      throw error;
-    }
-  })();
-}
-
-export function fissionRestoreDirectory(mode, persistenceKey) {
-  return (async () => {
-    const handle = await storedHandle(persistenceKey, undefined, false);
-    if (!handle) return null;
-    return { id: registerHandle(handle), name: handle.name || "selected-folder", permission: await permission(handle, mode, false) };
-  })();
-}
-
-export function fissionForgetDirectory(persistenceKey) {
-  return storedHandle(persistenceKey, undefined, true).then(() => undefined);
-}
-
-export function fissionDirectoryPermission(id, mode, request) {
-  return permission(requireHandle(id), mode, request);
-}
-
-export function fissionListDirectory(id, path) {
-  return (async () => {
-    const directory = await directoryAt(requireHandle(id), path, false);
-    const entries = [];
-    for await (const [name, handle] of directory.entries()) {
-      const childPath = path ? `${path}/${name}` : name;
-      if (handle.kind === "file") {
-        const file = await handle.getFile();
-        entries.push({ name, path: childPath, kind: "file", byteLen: file.size, modifiedMillis: file.lastModified });
-      } else {
-        entries.push({ name, path: childPath, kind: "directory", byteLen: null, modifiedMillis: null });
-      }
-    }
-    entries.sort((left, right) => left.name.localeCompare(right.name));
-    return entries;
-  })();
-}
-
-export function fissionStatEntry(id, path) {
-  return (async () => {
-    const root = requireHandle(id);
-    if (!path) return { name: root.name || "selected-folder", path: "", kind: "directory", byteLen: null, modifiedMillis: null };
-    const { parent, name } = await parentAndName(root, path, false);
-    try {
-      const file = await (await parent.getFileHandle(name)).getFile();
-      return { name, path, kind: "file", byteLen: file.size, modifiedMillis: file.lastModified };
-    } catch (error) {
-      try {
-        await parent.getDirectoryHandle(name);
-        return { name, path, kind: "directory", byteLen: null, modifiedMillis: null };
-      } catch (_) {}
-      throw error;
-    }
-  })();
-}
-
-export function fissionReadFile(id, path) {
-  return (async () => {
-    const { parent, name } = await parentAndName(requireHandle(id), path, false);
-    const file = await (await parent.getFileHandle(name)).getFile();
-    return { reader: file.stream().getReader(), byteLen: file.size, modifiedMillis: file.lastModified };
-  })();
-}
-
-export function fissionReadFileChunk(reader) {
-  return reader.read();
-}
-
-export function fissionCancelFileReader(reader) {
-  return reader.cancel().catch(() => undefined);
-}
-
-export function fissionOpenFileWriter(id, path, createParents, overwrite) {
-  return (async () => {
-    const { parent, name } = await parentAndName(requireHandle(id), path, createParents);
-    if (!overwrite) {
-      try {
-        await parent.getFileHandle(name);
-        throw Object.assign(new Error("the file already exists"), { name: "already_exists" });
-      } catch (error) {
-        if (!error || error.name !== "NotFoundError") throw error;
-      }
-    }
-    return await (await parent.getFileHandle(name, { create: true })).createWritable();
-  })();
-}
-
-export function fissionWriteFileChunk(writable, bytes) {
-  return writable.write(bytes);
-}
-
-export function fissionCloseFileWriter(writable) {
-  return writable.close();
-}
-
-export function fissionAbortFileWriter(writable) {
-  return writable.abort().catch(() => undefined);
-}
-
-export function fissionCreateDirectory(id, path, recursive) {
-  return (async () => {
-    const root = requireHandle(id);
-    if (!path) return;
-    if (recursive) return void await directoryAt(root, path, true);
-    const { parent, name } = await parentAndName(root, path, false);
-    await parent.getDirectoryHandle(name, { create: true });
-  })();
-}
-
-export function fissionRemoveEntry(id, path, recursive) {
-  return (async () => {
-    const { parent, name } = await parentAndName(requireHandle(id), path, false);
-    await parent.removeEntry(name, { recursive: Boolean(recursive) });
-  })();
-}
-
-export function fissionReleaseDirectory(id) {
-  if (!handles.delete(Number(id))) throw Object.assign(new Error("the directory handle is no longer active"), { name: "invalid_handle" });
-  return Promise.resolve();
-}
-"#)]
+#[wasm_bindgen(module = "/src/web_host/web_file_system.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    fn fissionPickDirectory(mode: &str, persistence_key: &str) -> Result<Promise, JsValue>;
+    fn fissionPickDirectory(
+        mode: &str,
+        persistence_key: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionRestoreDirectory(mode: &str, persistence_key: &str) -> Result<Promise, JsValue>;
+    fn fissionRestoreDirectory(
+        mode: &str,
+        persistence_key: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionForgetDirectory(persistence_key: &str) -> Result<Promise, JsValue>;
+    fn fissionForgetDirectory(
+        persistence_key: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionDirectoryPermission(id: u32, mode: &str, request: bool) -> Result<Promise, JsValue>;
+    fn fissionDirectoryPermission(
+        id: u32,
+        mode: &str,
+        request: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionListDirectory(id: u32, path: &str) -> Result<Promise, JsValue>;
+    fn fissionListDirectory(
+        id: u32,
+        path: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionStatEntry(id: u32, path: &str) -> Result<Promise, JsValue>;
+    fn fissionStatEntry(
+        id: u32,
+        path: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionReadFile(id: u32, path: &str) -> Result<Promise, JsValue>;
+    fn fissionReadFile(
+        id: u32,
+        path: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionReadFileChunk(reader: &JsValue) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
@@ -257,6 +72,7 @@ extern "C" {
         path: &str,
         create_parents: bool,
         overwrite: bool,
+        signal: &web_sys::AbortSignal,
     ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
     fn fissionWriteFileChunk(writable: &JsValue, bytes: &Uint8Array) -> Result<Promise, JsValue>;
@@ -265,23 +81,35 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn fissionAbortFileWriter(writable: &JsValue) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionCreateDirectory(id: u32, path: &str, recursive: bool) -> Result<Promise, JsValue>;
+    fn fissionCreateDirectory(
+        id: u32,
+        path: &str,
+        recursive: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionRemoveEntry(id: u32, path: &str, recursive: bool) -> Result<Promise, JsValue>;
+    fn fissionRemoveEntry(
+        id: u32,
+        path: &str,
+        recursive: bool,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<Promise, JsValue>;
     #[wasm_bindgen(catch)]
-    fn fissionReleaseDirectory(id: u32) -> Result<Promise, JsValue>;
+    fn fissionReleaseDirectory(id: u32, signal: &web_sys::AbortSignal) -> Result<Promise, JsValue>;
 }
 
 pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRegistry) {
+    let scope = super::BrowserAbortScope::new(async_registry);
     async_registry.register_operation_capability(
         PICK_DIRECTORY,
-        |request: PickDirectoryRequest, _| async move {
+        move |request: PickDirectoryRequest, _| async move {
             if let Some(key) = request.persistence_key.as_deref() {
                 require_key(key)?;
             }
             let value = await_promise(fissionPickDirectory(
                 mode(request.access),
                 request.persistence_key.as_deref().unwrap_or(""),
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -292,11 +120,12 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         RESTORE_DIRECTORY,
-        |request: RestoreDirectoryRequest, _| async move {
+        move |request: RestoreDirectoryRequest, _| async move {
             require_key(&request.persistence_key)?;
             let value = await_promise(fissionRestoreDirectory(
                 mode(request.access),
                 &request.persistence_key,
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -307,21 +136,25 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         FORGET_DIRECTORY,
-        |request: ForgetDirectoryRequest, _| async move {
+        move |request: ForgetDirectoryRequest, _| async move {
             require_key(&request.persistence_key)?;
-            await_promise(fissionForgetDirectory(&request.persistence_key))
-                .await
-                .map_err(file_system_error)?;
+            await_promise(fissionForgetDirectory(
+                &request.persistence_key,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             Ok(())
         },
     );
     async_registry.register_operation_capability(
         DIRECTORY_PERMISSION,
-        |request: DirectoryPermissionRequest, _| async move {
+        move |request: DirectoryPermissionRequest, _| async move {
             let value = await_promise(fissionDirectoryPermission(
                 directory_id(request.directory)?,
                 mode(request.access),
                 request.request,
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -332,11 +165,15 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         LIST_DIRECTORY,
-        |request: ListDirectoryRequest, _| async move {
+        move |request: ListDirectoryRequest, _| async move {
             let (directory, path) = directory_location(&request.location)?;
-            let value = await_promise(fissionListDirectory(directory, path.as_str()))
-                .await
-                .map_err(file_system_error)?;
+            let value = await_promise(fissionListDirectory(
+                directory,
+                path.as_str(),
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             let values = value.dyn_into::<Array>().map_err(|_| {
                 FileSystemError::new(
                     "invalid_result",
@@ -353,9 +190,9 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         STAT_ENTRY,
-        |request: StatEntryRequest, _| async move {
+        move |request: StatEntryRequest, _| async move {
             let (directory, path) = directory_location(&request.location)?;
-            let value = await_promise(fissionStatEntry(directory, path.as_str()))
+            let value = await_promise(fissionStatEntry(directory, path.as_str(), &scope.signal()))
                 .await
                 .map_err(file_system_error)?;
             Ok(StatEntryResult {
@@ -365,9 +202,9 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         READ_FILE,
-        |request: ReadFileRequest, ctx| async move {
+        move |request: ReadFileRequest, ctx| async move {
             let (directory, path) = directory_location(&request.location)?;
-            let value = await_promise(fissionReadFile(directory, path.as_str()))
+            let value = await_promise(fissionReadFile(directory, path.as_str(), &scope.signal()))
                 .await
                 .map_err(file_system_error)?;
             let reader = prop(&value, "reader").ok_or_else(|| {
@@ -385,7 +222,7 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         WRITE_FILE,
-        |request: WriteFileRequest, ctx| async move {
+        move |request: WriteFileRequest, ctx| async move {
             let (directory, path) = directory_location(&request.location)?;
             let mut source_stream = match &request.source {
                 FileWriteSource::Bytes(_) => None,
@@ -400,6 +237,7 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
                 path.as_str(),
                 request.create_parents,
                 request.overwrite,
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -440,12 +278,13 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         CREATE_DIRECTORY,
-        |request: CreateDirectoryRequest, _| async move {
+        move |request: CreateDirectoryRequest, _| async move {
             let (directory, path) = directory_location(&request.location)?;
             await_promise(fissionCreateDirectory(
                 directory,
                 path.as_str(),
                 request.recursive,
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -454,12 +293,13 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         REMOVE_ENTRY,
-        |request: RemoveEntryRequest, _| async move {
+        move |request: RemoveEntryRequest, _| async move {
             let (directory, path) = directory_location(&request.location)?;
             await_promise(fissionRemoveEntry(
                 directory,
                 path.as_str(),
                 request.recursive,
+                &scope.signal(),
             ))
             .await
             .map_err(file_system_error)?;
@@ -468,10 +308,13 @@ pub(crate) fn register_web_file_system_capabilities(async_registry: &mut AsyncRe
     );
     async_registry.register_operation_capability(
         RELEASE_DIRECTORY,
-        |request: ReleaseDirectoryRequest, _| async move {
-            await_promise(fissionReleaseDirectory(directory_id(request.directory)?))
-                .await
-                .map_err(file_system_error)?;
+        move |request: ReleaseDirectoryRequest, _| async move {
+            await_promise(fissionReleaseDirectory(
+                directory_id(request.directory)?,
+                &scope.signal(),
+            ))
+            .await
+            .map_err(file_system_error)?;
             Ok(())
         },
     );
