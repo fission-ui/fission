@@ -5,6 +5,10 @@ quote form work before hydration and when scripts are disabled. Once the two
 islands load, you can browse the gallery or request delivery quotes without
 reloading the document.
 
+| Desktop | Phone |
+| --- | --- |
+| [![The photo gallery alongside the delivery quote form](screenshots/desktop.png)](screenshots/desktop.png) | [![The same gallery above the delivery quote form on a narrow screen](screenshots/phone.png)](screenshots/phone.png) |
+
 The gallery and purchase panel use the same `/assets/islands/storefront.mjs`
 URL with separate Rust entrypoints. This gives the page one Wasm download and
 two independent controllers. Set `[server.islands].separate_artifacts` to
