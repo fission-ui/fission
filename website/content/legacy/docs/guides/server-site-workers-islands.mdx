@@ -182,6 +182,32 @@ behaviour. Without a scope, navigation still loads a document. Serve the
 matching paths on the server too: someone opening a copied link won't have
 the previous page.
 
+### Update another island
+
+The cart drawer knows the new count after an item is added. The badge in
+the header needs the count too, but it doesn't need its own request.
+Declare a key in the Rust code the two islands share:
+
+```rust
+const CART_COUNT: BrowserIslandState<u32> = BrowserIslandState::new("cart.count.v1");
+```
+
+In the drawer's success reducer, publish the server's count:
+
+```rust
+if let Ok(command) = CART_COUNT.set(&cart.count) {
+    ctx.effects.capability(BROWSER_ISLAND_DOM, command).dispatch();
+}
+```
+
+On the badge, call `.with_shared_state(CART_COUNT, CountChanged)`, where
+`CountChanged(Option<u32>)` is an action handled by its reducer. If the badge
+mounts later it gets the latest value. Until the first publication it keeps
+its server-rendered count. Dispatch `CART_COUNT.clear()` the same way to send
+`None`. This is a snapshot, not an event log: identical writes are skipped
+and consecutive writes in a turn deliver only the last value. The state
+belongs to this document, not another tab or the next page load.
+
 ### Load data without reloading the document
 
 Use a `.mjs` artifact URL when an island needs async jobs or other browser

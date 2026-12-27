@@ -191,6 +191,43 @@ test('scoped routes update participating mounts and preserve document navigation
   }
 });
 
+test('typed page state coalesces, replays, clears and respects unmount', async () => {
+  const key = 'cart.last.v1';
+  const messages = [];
+  const mount = name => {
+    const bridge = {
+      sequence: 0, worker: { postMessage({payload}) { messages.push([name, payload.value]); } },
+    };
+    hooks.bridgeInstances.push(bridge);
+    hooks.subscribeState(bridge, [key]);
+    return bridge;
+  };
+  const length = hooks.bridgeInstances.length;
+  try {
+    const first = mount('first');
+    const send = value => hooks.applyIslandDomCommand(first, { op: 'shared_state', key, value });
+    hooks.applyIslandDomCommand(first, { op: 'shared_state', key: 'cart.other', value: '1' });
+    send('1');
+    send('18446744073709551615');
+    assert.deepEqual(messages, []);
+    await Promise.resolve();
+    assert.deepEqual(messages, [['first', '18446744073709551615']]);
+    mount('second');
+    hooks.subscribeState(first, [key]);
+    send('18446744073709551615');
+    await Promise.resolve();
+    assert.deepEqual(messages.slice(1), [['second', '18446744073709551615']]);
+    send(null);
+    first.disposed = true;
+    await Promise.resolve();
+    mount('late');
+    await Promise.resolve();
+    assert.deepEqual(messages.slice(2), [['second', null], ['late', null]]);
+  } finally {
+    hooks.bridgeInstances.splice(length);
+  }
+});
+
 function boundBridge(root, control) {
   roots.set('mount', root);
   const posted = [];

@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 mod async_host;
 mod dom;
 mod routing;
+mod shared;
 use async_host::{IslandAsyncHost, IslandEffects};
 pub use dom::{
     BrowserIslandBinding, BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError,
@@ -28,6 +29,7 @@ pub use dom::{
 /// The same typed job, service and capability registry used by the Web shell.
 pub use fission_shell::async_host::AsyncRegistry as BrowserIslandAsyncRegistry;
 use routing::browser_navigation_messages;
+pub use shared::BrowserIslandState;
 
 thread_local! {
     static BROWSER_ISLANDS: RefCell<BTreeMap<String, Box<dyn Any>>> = RefCell::new(BTreeMap::new());
@@ -53,6 +55,7 @@ where
     env: Env,
     current_route_path: String,
     route_scope: Option<String>,
+    shared_state: BTreeMap<&'static str, shared::Subscription>,
     pending_capabilities: BTreeMap<u64, PendingBrowserCapability>,
     async_host: Option<Box<dyn IslandEffects>>,
     last_browser_time: Option<u64>,
@@ -85,6 +88,7 @@ where
             env: Env::default(),
             current_route_path: "/".to_string(),
             route_scope: None,
+            shared_state: BTreeMap::new(),
             pending_capabilities: BTreeMap::new(),
             async_host: None,
             last_browser_time: None,
@@ -210,7 +214,11 @@ where
         if matches!(turn, Some("boot" | "route")) {
             self.sync_location(&message, turn == Some("boot"))?;
         }
-        if turn == Some("browser_event") {
+        if turn == Some("shared_state") {
+            if !self.receive_state(&message)? && !timer_changed {
+                return Ok(empty_bridge_output());
+            }
+        } else if turn == Some("browser_event") {
             let event: BrowserIslandEvent = serde_json::from_value(
                 message
                     .get("event")
@@ -442,6 +450,9 @@ where
             host.process(&mut self.runtime);
         }
         let mut messages = Vec::new();
+        if !self.shared_state.is_empty() {
+            messages.push(json!({ "type": "island_state", "keys": self.shared_state.keys().collect::<Vec<_>>() }));
+        }
         if let Some(scope) = &self.route_scope {
             messages.push(json!({ "type": "island_route", "scope": scope }));
         }
@@ -803,10 +814,7 @@ where
 {
     let message = parse_bridge_message(input);
     let turn = message.get("type").and_then(Value::as_str);
-    let reset = !matches!(
-        turn,
-        Some("event" | "browser_event" | "response" | "wake" | "timer" | "dispose" | "route")
-    );
+    let reset = matches!(turn, None | Some("boot"));
 
     let result = BROWSER_ISLANDS.with(|instances| {
         let mut instances = instances.borrow_mut();
@@ -814,11 +822,7 @@ where
             instances.remove(id);
             return Ok(empty_bridge_output());
         }
-        if matches!(
-            turn,
-            Some("browser_event" | "response" | "wake" | "timer" | "route")
-        ) && !instances.contains_key(id)
-        {
+        if !reset && turn != Some("event") && !instances.contains_key(id) {
             return Ok(empty_bridge_output());
         }
         if reset || !instances.contains_key(id) {

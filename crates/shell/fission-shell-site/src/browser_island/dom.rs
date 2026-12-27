@@ -119,6 +119,11 @@ impl BrowserIslandBinding {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BrowserIslandDomCommand {
+    /// Use [`super::BrowserIslandState`] for typed publication and removal.
+    SharedState {
+        key: String,
+        value: Option<String>,
+    },
     Focus {
         target: String,
     },

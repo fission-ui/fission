@@ -2,6 +2,7 @@
   var textEncoder=new TextEncoder();
   var textDecoder=new TextDecoder();
   var bridgeInstances=[];
+  var pageState=new Map();
 
   function safeSemantics(value){
     return typeof value==='string'&&value.length>0&&value.length<=160&&/^[A-Za-z0-9_:\/.\-]+$/.test(value);
@@ -176,6 +177,10 @@
     if(!message||typeof message.type!=='string')return;
     if(message.type==='island_route'&&bridge.kind==='island'){
       bindIslandRoute(bridge,message.scope);
+      return;
+    }
+    if(message.type==='island_state'&&bridge.kind==='island'){
+      subscribeState(bridge,message.keys);
       return;
     }
     if(message.type==='ready')return;
@@ -480,8 +485,39 @@
     });
   }
 
+  // Keep the JSON opaque: each WASM subscriber decodes its own typed value.
+  // A microtask avoids re-entering the publisher and coalesces a burst of writes.
+  function queueState(bridge,key){
+    if(!bridge.stateKeys?.has(key)||bridge.pendingState.has(key))return;
+    bridge.pendingState.add(key);
+    queueMicrotask(function(){
+      bridge.pendingState.delete(key);
+      if(bridge.disposed||!bridge.stateKeys.has(key))return;
+      try{
+        dispatchBridgeEvent(bridge,{type:'shared_state',key:key,value:pageState.get(key),sequence:++bridge.sequence});
+      }catch(error){setTextBySemantics(bridge.statusSemantics,'Island failed: '+error.message);}
+    });
+  }
+
+  function subscribeState(bridge,keys){
+    if(bridge.stateKeys)return;
+    bridge.stateKeys=new Set(keys.filter(safeSemantics));
+    bridge.pendingState=new Set();
+    bridge.stateKeys.forEach(function(key){if(pageState.has(key))queueState(bridge,key);});
+  }
+
   function applyIslandDomCommand(bridge,command){
     if(!command||typeof command.op!=='string')throw new Error('invalid island DOM command');
+    if(command.op==='shared_state'){
+      if(!safeSemantics(command.key)||(command.value!==null&&typeof command.value!=='string')){
+        throw new Error('invalid shared island state');
+      }
+      if(pageState.get(command.key)!==command.value){
+        pageState.set(command.key,command.value);
+        bridgeInstances.forEach(function(other){queueState(other,command.key);});
+      }
+      return;
+    }
     if(command.op==='history'){
       var next=new URL(command.url,window.location.href);
       if(next.origin!==window.location.origin||next.pathname!==window.location.pathname){
@@ -1056,7 +1092,7 @@
       flushDeferredDomReplacements:flushDeferredDomReplacements,
       shouldDeferDomReplacement:shouldDeferDomReplacement,
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
-      notifyIslandRoutes:notifyIslandRoutes
+      notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand
     };
   }
 

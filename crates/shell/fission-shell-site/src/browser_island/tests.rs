@@ -1055,6 +1055,37 @@ fn scoped_island_updates_env_and_dispatches_route_changes_once() {
     );
 }
 
+#[test]
+fn shared_state_is_typed_and_only_registered_keys_dispatch() {
+    const COUNT: BrowserIslandState<u64> = BrowserIslandState::new("cart.id");
+    let mut island =
+        BrowserIslandApp::new("badge", "mount", CounterState::default(), CounterIsland)
+            .with_shared_state(COUNT, |value| {
+                assert!(value.is_none() || value == Some(u64::MAX));
+                Increment
+            });
+    let boot = island.handle(r#"{"type":"boot"}"#).unwrap();
+    assert!(boot.contains("cart.id"));
+    let send = |island: &mut BrowserIslandApp<CounterState, CounterIsland>, command| {
+        let mut msg = serde_json::to_value(command).unwrap();
+        msg["type"] = json!("shared_state");
+        island.handle(&msg.to_string())
+    };
+    let other = BrowserIslandState::<u32>::new("other");
+    assert_eq!(
+        send(&mut island, other.clear()).unwrap(),
+        empty_bridge_output()
+    );
+    assert!(send(&mut island, COUNT.set(&u64::MAX).unwrap())
+        .unwrap()
+        .contains("1 clicks"));
+    assert!(send(&mut island, COUNT.clear())
+        .unwrap()
+        .contains("2 clicks"));
+    let wrong = BrowserIslandState::<bool>::new("cart.id");
+    assert!(send(&mut island, wrong.set(&true).unwrap()).is_err());
+}
+
 fn test_hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
