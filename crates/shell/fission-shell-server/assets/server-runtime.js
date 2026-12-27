@@ -174,6 +174,10 @@
 
   function applyMessage(bridge,message){
     if(!message||typeof message.type!=='string')return;
+    if(message.type==='island_route'&&bridge.kind==='island'){
+      bindIslandRoute(bridge,message.scope);
+      return;
+    }
     if(message.type==='ready')return;
     if(message.type==='log'){
       var level=message.level||'info';
@@ -212,6 +216,18 @@
       }else if(bridge.kind==='island'&&message.mode==='reload'){
         window.location.reload();
       }else if(message.url&&safeUrl(message.url)){
+        if(bridge.kind==='island'){
+          if(message.mode==='open'){
+            window.open(message.url,message.target||'_blank','noopener');
+            return;
+          }
+          if(message.mode==='full_document'||message.mode==='replace_document'){
+            if(navigateInScope(bridge,message.url,message.mode==='replace_document'))return;
+            if(message.mode==='replace_document')window.location.replace(message.url);
+            else window.location.href=message.url;
+            return;
+          }
+        }
         if(message.mode==='replace')window.history.replaceState({},'',message.url);
         else if(message.mode==='full_document')window.location.href=message.url;
         else window.history.pushState({},'',message.url);
@@ -413,6 +429,57 @@
     return root.querySelector('[data-fission-semantics="'+cssEscape(name)+'"]');
   }
 
+  function browserLocation(){
+    var url=new URL(window.location.href);
+    return {pathname:url.pathname,search:url.search||null,hash:url.hash||null,href:url.href,
+      host:url.host,hostname:url.hostname,origin:url.origin,protocol:url.protocol,port:url.port||null};
+  }
+
+  function matchesScope(scope,path){
+    return Boolean(scope)&&(scope==='/'||path===scope||path.startsWith(scope+'/'));
+  }
+
+  function notifyIslandRoutes(){
+    var location=browserLocation();
+    bridgeInstances.slice().forEach(function(bridge){
+      if(!matchesScope(bridge.routeScope,location.pathname)||bridge.lastHref===location.href)return;
+      bridge.lastHref=location.href;
+      queueMicrotask(function(){
+        if(bridge.disposed||bridge.lastHref!==location.href)return;
+        try{dispatchBridgeEvent(bridge,{type:'route',location:location,sequence:++bridge.sequence});}
+        catch(error){setTextBySemantics(bridge.statusSemantics,'Island failed: '+error.message);}
+      });
+    });
+  }
+
+  function navigateInScope(bridge,href,replace){
+    if(!bridge.routeScope||bridge.disposed)return false;
+    var next;
+    try{next=new URL(href,window.location.href);}catch(_){return false;}
+    var here=new URL(window.location.href);
+    if(next.origin!==here.origin||next.username||next.password||
+        !matchesScope(bridge.routeScope,here.pathname)||!matchesScope(bridge.routeScope,next.pathname))return false;
+    if(here.href!==next.href){
+      window.history[replace?'replaceState':'pushState'](replace?window.history.state:null,'',next.href);
+      notifyIslandRoutes();
+    }
+    return true;
+  }
+
+  function bindIslandRoute(bridge,prefix){
+    if(bridge.routeScope||!bridge.mount||typeof prefix!=='string'||!prefix.startsWith('/')||
+       prefix.startsWith('//')||/[?#\\]/.test(prefix))return;
+    bridge.routeScope=prefix.replace(/\/+$/,'')||'/';
+    bridge.lastHref=window.location.href;
+    bridge.mount.addEventListener('click',function(event){
+      if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      var link=event.target.closest('a[href]');
+      if(!link||!bridge.mount.contains(link)||link.hasAttribute('download')||link.hasAttribute('data-fission-reload')||
+         (link.target&&link.target!=='_self')||link.getAttribute('href').startsWith('#'))return;
+      if(navigateInScope(bridge,link.href,false))event.preventDefault();
+    });
+  }
+
   function applyIslandDomCommand(bridge,command){
     if(!command||typeof command.op!=='string')throw new Error('invalid island DOM command');
     if(command.op==='history'){
@@ -422,6 +489,7 @@
       }
       if(next.href!==window.location.href){
         window.history[command.replace?'replaceState':'pushState']({},'',next.href);
+        notifyIslandRoutes();
       }
       return;
     }
@@ -986,7 +1054,9 @@
       utf8Offset:utf8Offset,
       applyDomOp:applyDomOp,
       flushDeferredDomReplacements:flushDeferredDomReplacements,
-      shouldDeferDomReplacement:shouldDeferDomReplacement
+      shouldDeferDomReplacement:shouldDeferDomReplacement,
+      navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
+      notifyIslandRoutes:notifyIslandRoutes
     };
   }
 
@@ -1012,6 +1082,7 @@
       protocol_version:1,
       artifact:{kind:kind,id:config.id},
       route:currentManifest.route||window.location.pathname,
+      location:browserLocation(),
       mount_id:config.mount_id||null,
       root_node_id:config.root_node_id||config.mount_id||null,
       theme_id:document.documentElement.getAttribute('data-theme')||'default',
@@ -1239,7 +1310,9 @@ self.onmessage=function(event){
       if(bridge.kind==='island')disposeIsland(bridge);
     });
   });
+  window.addEventListener('hashchange',notifyIslandRoutes);
   window.addEventListener('popstate',function(){
+    notifyIslandRoutes();
     bridgeInstances.forEach(function(bridge){
       if(bridge.kind==='island'&&(bridge.islandBindings||[]).some(function(binding){return binding.event==='history';})){
         sendIslandEvent(bridge,{

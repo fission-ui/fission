@@ -165,6 +165,23 @@ The server must validate stock, price, account access, and quantity when a real
 cart mutation is submitted. This browser value resets with the island; use an
 explicit server-backed flow if it needs to survive navigation.
 
+### Keep a route inside the current page
+
+Say the shop lives at `/shop` and selecting an item takes you to
+`/shop/42?tab=photos`. If the page around the item stays the same, give the
+island a `.with_route_scope("/shop")` and pass
+`view.env().current_route.pathname.clone()` to `Router::with_path`. If you
+keep the route in app state, register `.with_route_handler(on_route)` to
+receive `ShellRouteChanged` on boot and subsequent changes.
+
+An ordinary link in that island or a Fission push or replace now updates the
+address bar. Every mounted island whose scope matches the new path sees the
+same location, including Back, Forward, query and fragment changes. A link
+to `/shopping`, a different origin, a download or a new tab keeps its usual
+behaviour. Without a scope, navigation still loads a document. Serve the
+matching paths on the server too: someone opening a copied link won't have
+the previous page.
+
 ### Load data without reloading the document
 
 Use a `.mjs` artifact URL when an island needs async jobs or other browser

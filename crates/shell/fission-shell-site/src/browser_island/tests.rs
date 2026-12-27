@@ -1009,18 +1009,49 @@ fn browser_island_navigation_requests_reload_the_server_route() {
     );
     assert_eq!(
         browser_navigation_messages(NavigationCommand::Replace("/signed-in".into())),
-        vec![
-            json!({
-                "type": "navigate",
-                "url": "/signed-in",
-                "mode": "replace"
-            }),
-            json!({
-                "type": "navigate",
-                "url": "/signed-in",
-                "mode": "full_document"
-            }),
-        ]
+        vec![json!({
+            "type": "navigate",
+            "url": "/signed-in",
+            "mode": "replace_document"
+        }),]
+    );
+}
+
+#[test]
+fn scoped_island_updates_env_and_dispatches_route_changes_once() {
+    fn route(
+        state: &mut CounterState,
+        _: fission_core::ShellRouteChanged,
+        _: &mut ReducerContext<CounterState>,
+    ) {
+        state.count += 1;
+    }
+    let mut island =
+        BrowserIslandApp::new("route", "mount", CounterState::default(), CounterIsland)
+            .with_route_scope("/shop")
+            .with_route_handler(reduce_with!(route));
+    let boot = island
+        .handle(r#"{"type":"boot","route":"/shop?sort=new#offers"}"#)
+        .unwrap();
+    assert!(boot.contains("1 clicks"));
+    assert_eq!(
+        island.env.current_route.logical_route(),
+        "/shop?sort=new#offers"
+    );
+    let update = r##"{"type":"route","location":{"pathname":"/shop/42","search":"?tab=photos","hash":"#one"}}"##;
+    assert!(island.handle(update).unwrap().contains("2 clicks"));
+    island.handle(update).unwrap();
+    assert_eq!(
+        island.env.current_route.logical_route(),
+        "/shop/42?tab=photos#one"
+    );
+    assert_eq!(
+        island
+            .runtime
+            .get_global_state::<CounterState>()
+            .unwrap()
+            .count,
+        2
     );
 }
 

@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 mod async_host;
 mod dom;
+mod routing;
 use async_host::{IslandAsyncHost, IslandEffects};
 pub use dom::{
     BrowserIslandBinding, BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError,
@@ -26,6 +27,7 @@ pub use dom::{
 };
 /// The same typed job, service and capability registry used by the Web shell.
 pub use fission_shell::async_host::AsyncRegistry as BrowserIslandAsyncRegistry;
+use routing::browser_navigation_messages;
 
 thread_local! {
     static BROWSER_ISLANDS: RefCell<BTreeMap<String, Box<dyn Any>>> = RefCell::new(BTreeMap::new());
@@ -50,6 +52,7 @@ where
     widget: W,
     env: Env,
     current_route_path: String,
+    route_scope: Option<String>,
     pending_capabilities: BTreeMap<u64, PendingBrowserCapability>,
     async_host: Option<Box<dyn IslandEffects>>,
     last_browser_time: Option<u64>,
@@ -81,6 +84,7 @@ where
             widget,
             env: Env::default(),
             current_route_path: "/".to_string(),
+            route_scope: None,
             pending_capabilities: BTreeMap::new(),
             async_host: None,
             last_browser_time: None,
@@ -203,12 +207,8 @@ where
                 self.last_browser_time = Some(now.max(self.last_browser_time.unwrap_or(0)));
             }
         }
-        if let Some(route) = message
-            .get("route")
-            .and_then(Value::as_str)
-            .filter(|route| route.starts_with('/'))
-        {
-            self.current_route_path = route.to_string();
+        if matches!(turn, Some("boot" | "route")) {
+            self.sync_location(&message, turn == Some("boot"))?;
         }
         if turn == Some("browser_event") {
             let event: BrowserIslandEvent = serde_json::from_value(
@@ -442,6 +442,9 @@ where
             host.process(&mut self.runtime);
         }
         let mut messages = Vec::new();
+        if let Some(scope) = &self.route_scope {
+            messages.push(json!({ "type": "island_route", "scope": scope }));
+        }
         if !self.preserved_hosts.is_empty() {
             messages.push(json!({ "type": "island_hosts", "targets": self.preserved_hosts }));
         }
@@ -710,34 +713,6 @@ struct PendingBrowserCapability {
     on_err: Option<ActionEnvelope>,
 }
 
-fn browser_navigation_messages(command: NavigationCommand) -> Vec<Value> {
-    match command {
-        NavigationCommand::Push(url) => vec![json!({
-            "type": "navigate",
-            "url": url,
-            "mode": "full_document"
-        })],
-        NavigationCommand::Replace(url) => vec![
-            json!({ "type": "navigate", "url": url, "mode": "replace" }),
-            json!({ "type": "navigate", "url": url, "mode": "full_document" }),
-        ],
-        NavigationCommand::Open(link) if matches!(link.target, LinkTarget::Current) => {
-            vec![json!({
-                "type": "navigate",
-                "url": link.href,
-                "mode": "full_document"
-            })]
-        }
-        NavigationCommand::Open(_) => Vec::new(),
-        NavigationCommand::Back => vec![json!({ "type": "navigate", "mode": "go", "delta": -1 })],
-        NavigationCommand::Forward => vec![json!({ "type": "navigate", "mode": "go", "delta": 1 })],
-        NavigationCommand::Go(delta) => {
-            vec![json!({ "type": "navigate", "mode": "go", "delta": delta })]
-        }
-        NavigationCommand::Reload => vec![json!({ "type": "navigate", "mode": "reload" })],
-    }
-}
-
 fn validate_browser_text_target(target: WidgetId, semantics: &Semantics) -> Result<()> {
     if !semantics.supports_text_editing() {
         anyhow::bail!("browser island text target {target} is not a text input");
@@ -830,7 +805,7 @@ where
     let turn = message.get("type").and_then(Value::as_str);
     let reset = !matches!(
         turn,
-        Some("event" | "browser_event" | "response" | "wake" | "timer" | "dispose")
+        Some("event" | "browser_event" | "response" | "wake" | "timer" | "dispose" | "route")
     );
 
     let result = BROWSER_ISLANDS.with(|instances| {
@@ -839,8 +814,10 @@ where
             instances.remove(id);
             return Ok(empty_bridge_output());
         }
-        if matches!(turn, Some("browser_event" | "response" | "wake" | "timer"))
-            && !instances.contains_key(id)
+        if matches!(
+            turn,
+            Some("browser_event" | "response" | "wake" | "timer" | "route")
+        ) && !instances.contains_key(id)
         {
             return Ok(empty_bridge_output());
         }

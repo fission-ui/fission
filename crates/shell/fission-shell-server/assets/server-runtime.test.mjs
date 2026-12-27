@@ -152,6 +152,45 @@ const runtimeSource = readFileSync(new URL('./server-runtime.js', import.meta.ur
 vm.runInThisContext(runtimeSource, { filename: 'server-runtime.js' });
 const hooks = globalThis.__FISSION_SERVER_RUNTIME_TEST_HOOK__;
 
+test('scoped routes update participating mounts and preserve document navigation elsewhere', async () => {
+  const { location, history } = window;
+  const actions = [];
+  window.location = new URL('https://example.test/shop');
+  window.history = {
+    pushState(_, __, href) { actions.push('push'); window.location = new URL(href); },
+    replaceState(_, __, href) { actions.push('replace'); window.location = new URL(href); },
+  };
+  const messages = [];
+  const bridge = {
+    mount: new MockControl('route'), sequence: 0,
+    worker: { postMessage({payload}) { messages.push(payload); } },
+  };
+  hooks.bridgeInstances.push(bridge);
+  try {
+    hooks.bindIslandRoute(bridge, '/shop/');
+    assert.equal(hooks.navigateInScope(bridge, '/shopping', false), false);
+    assert.equal(hooks.navigateInScope(bridge, 'https://other.test/shop/1', false), false);
+    assert.equal(hooks.navigateInScope(bridge, '/shop/../orders', false), false);
+    assert.equal(hooks.navigateInScope(bridge, '/shop/42?tab=reviews#top', false), true);
+    await Promise.resolve();
+    assert.equal(messages[0].location.pathname, '/shop/42');
+    assert.equal(messages[0].location.search, '?tab=reviews');
+    assert.equal(messages[0].location.hash, '#top');
+    hooks.navigateInScope(bridge, '/shop/42?tab=photos', true);
+    await Promise.resolve();
+    assert.deepEqual(actions, ['push', 'replace']);
+    window.location = new URL('https://example.test/shop');
+    hooks.notifyIslandRoutes();
+    hooks.notifyIslandRoutes();
+    await Promise.resolve();
+    assert.equal(messages.length, 3);
+    assert.equal(messages[2].location.pathname, '/shop');
+  } finally {
+    hooks.bridgeInstances.pop();
+    Object.assign(window, { location, history });
+  }
+});
+
 function boundBridge(root, control) {
   roots.set('mount', root);
   const posted = [];
