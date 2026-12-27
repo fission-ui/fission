@@ -216,8 +216,11 @@ jobs:
       - name: Install Linux native build dependencies
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config mesa-vulkan-drivers
 
-      - name: Test Web file handles and native document capability contracts
-        run: node --test crates/shell/fission-shell-winit/tests/{web_file_picker,web_test_control,native_document_contracts}.test.mjs
+      - name: Test shared browser providers, islands and native document contracts
+        run: |
+          node --test crates/shell/fission-shell/tests/web_*.test.mjs crates/shell/fission-shell-server/assets/server-runtime.test.mjs crates/shell/fission-shell-winit/tests/native_document_contracts.test.mjs
+          node --disallow-code-generation-from-strings --test crates/shell/fission-shell-winit/tests/web_test_control.test.mjs
+          node --experimental-vm-modules --test crates/core/fission-store-sqlite/tests/web/*.test.mjs
 
       - name: Check wasm core crates
         run: |
@@ -229,6 +232,7 @@ jobs:
           cargo check -p scene2d-qualification --target wasm32-unknown-unknown
           cargo check -p scene3d-qualification --target wasm32-unknown-unknown
           cargo check -p web-smoke --target wasm32-unknown-unknown
+          cargo check --locked -p storefront-islands --target wasm32-unknown-unknown --no-default-features --features browser,browser-qa
 
       - name: Install wasm-pack
         run: cargo install wasm-pack --version 0.13.1 --locked
@@ -278,15 +282,14 @@ jobs:
       - name: Link and package two SQLite source identities
         run: bash scripts/test_store_sqlite_duplicate_wasm_sources.sh
 
-      - name: Test Web service lifecycle in Chromium
+      - name: Test Web service and provider lifecycles in Chromium
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/crates/shell/fission-shell/tests/webdriver.json
           WASM_BINDGEN_TEST_TIMEOUT: '60'
         run: |
           export CHROMEDRIVER="${CHROMEWEBDRIVER:?}/chromedriver"
-          cargo test --locked -p fission-shell --target wasm32-unknown-unknown --lib \
-            wasm_services_start_emit_handle_commands_and_stop -- --nocapture
+          cargo test --locked -p fission-shell --target wasm32-unknown-unknown --features web-filesystem --lib -- --nocapture
 
       - name: Run Web SQLite multi-context conformance in Chromium
         run: |
