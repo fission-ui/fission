@@ -401,6 +401,19 @@ test('subscriptions retain their observer until the element changes and ignore s
   }
 });
 
+test('a mount resolved by HTML id owns its own patches even with a matching descendant', () => {
+  const mount = {
+    id: 'photos',
+    getAttribute: () => 'site-section:photos',
+    querySelector: () => ({ setAttribute: () => assert.fail('patched the descendant') }),
+    setAttribute(name, value) { this[name] = value; },
+  };
+  hooks.applyDomOp({ kind: 'island', mount }, {
+    op: 'set_attr_by_semantics', semantics: 'photos', name: 'data-fission-island-loaded', value: 'true'
+  });
+  assert.equal(mount['data-fission-island-loaded'], 'true');
+});
+
 test('a leaf patch touches only the text run and waits behind a deferred replacement', () => {
   const run = { textContent: 'before' };
   const span = { matches: () => true, querySelector: () => run };

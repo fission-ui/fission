@@ -474,7 +474,9 @@
   function islandTarget(bridge,name){
     var root=bridge.mount||browserActionRoot(bridge);
     if(!root||!safeSemantics(name))return null;
-    if(root.getAttribute('data-fission-semantics')===name)return root;
+    // Match the root lookup used for hydration. Anchored sections use the
+    // public id for mounting but carry a distinct site-section:* semantic.
+    if(root.id===name||root.getAttribute('data-fission-semantics')===name)return root;
     return root.querySelector('[data-fission-semantics="'+cssEscape(name)+'"]');
   }
 
