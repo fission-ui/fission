@@ -20,12 +20,10 @@ const OVERSIZED: &[(&str, usize)] = &[
         "crates/core/fission-core/tests/input_controller_tests.rs",
         3573,
     ),
-    ("crates/core/fission-ir/src/op.rs", 2449),
     ("crates/core/fission-layout/src/lib.rs", 5307),
     ("crates/core/fission-theme/src/lib.rs", 3934),
     ("crates/rendering/fission-render-vello/src/lib.rs", 4044),
     ("crates/shell/fission-shell-server/src/render.rs", 4149),
-    ("crates/shell/fission-shell-site/src/html.rs", 6930),
     (
         "crates/shell/fission-shell-winit/src/android_capabilities.rs",
         2357,
