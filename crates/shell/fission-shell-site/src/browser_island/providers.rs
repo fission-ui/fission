@@ -1,7 +1,6 @@
 //! Explicit provider overrides for both widget and controller islands.
-#[cfg(feature = "store")]
 use super::{BrowserIslandApp, GlobalState, Widget};
-#[cfg(feature = "store")]
+use fission_shell::providers;
 use std::sync::Arc;
 
 #[cfg(feature = "store")]
@@ -26,4 +25,27 @@ impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
             fission_shell::store_host::register_sql_store_provider(registry, Arc::new(provider));
         })
     }
+}
+
+macro_rules! host_builder {
+    ($method:ident, $host:ident, $register:ident) => {
+        #[doc = concat!("Override this island's ", stringify!($host), " using the same provider as the Web shell.")]
+        pub fn $method<H: providers::$host>(self, host: H) -> Self {
+            self.with_async(|registry| providers::$register(registry, Arc::new(host)))
+        }
+    };
+}
+
+impl<S: GlobalState, W: Clone + Into<Widget>> BrowserIslandApp<S, W> {
+    host_builder!(
+        with_barcode_scanner_host,
+        BarcodeScannerHost,
+        register_barcode_scanner_capabilities
+    );
+    host_builder!(with_camera_host, CameraHost, register_camera_capabilities);
+    host_builder!(
+        with_microphone_host,
+        MicrophoneHost,
+        register_microphone_capabilities
+    );
 }

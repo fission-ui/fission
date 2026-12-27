@@ -7,6 +7,7 @@
 
 mod blog_routes;
 mod browser_island;
+pub use fission_shell::providers;
 /// A host-owned AbortSignal for custom browser operations in module islands.
 #[cfg(target_arch = "wasm32")]
 pub use fission_shell::web_host::BrowserAbortScope;

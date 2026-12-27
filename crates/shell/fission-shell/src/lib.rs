@@ -5,6 +5,7 @@ use raw_window_handle::WindowHandle;
 use serde::{Deserialize, Serialize};
 
 pub mod async_host;
+pub mod providers;
 #[cfg(feature = "store")]
 pub mod store_host;
 #[cfg(test)]
