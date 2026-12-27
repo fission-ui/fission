@@ -28,6 +28,7 @@ mod motion;
 mod paint;
 mod path_css;
 mod semantics;
+mod style;
 
 pub use semantics::is_html_form_control;
 
@@ -884,7 +885,8 @@ impl HtmlRenderer<'_> {
         } else {
             class_name.to_string()
         };
-        let class_name = self.class_name(&class_name, style);
+        let mut class_name = self.class_name(&class_name, style);
+        class_name.push_str(&self.site_class(rendered_node_id));
         Ok(format!(
             "<{tag} class=\"{}\"{attrs} data-fission-node=\"{rendered_node_id}\">{children}</{tag}>",
             escape_attr(&class_name),

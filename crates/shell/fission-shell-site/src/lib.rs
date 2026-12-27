@@ -21,6 +21,20 @@ mod search;
 mod site;
 mod tabs;
 
+pub use fission_ir::site_style::{SiteScroll, SiteStyle};
+
+/// Attach typed presentation to a widget's existing HTML element. This
+/// keeps native links, buttons, dialogs, scroll targets and form controls
+/// in the same place in the accessible tree and in the layout.
+pub trait SiteStyleExt: Into<fission_core::ui::Widget> {
+    /// Style this element, without creating an extra container.
+    fn site_style(self, style: SiteStyle) -> fission_core::ui::Widget {
+        self.into().with_site_style(style)
+    }
+}
+
+impl<T: Into<fission_core::ui::Widget>> SiteStyleExt for T {}
+
 pub use browser_island::{
     run_browser_island, BrowserIslandApp, BrowserIslandAsyncRegistry, BrowserIslandBinding,
     BrowserIslandDom, BrowserIslandDomCommand, BrowserIslandDomError, BrowserIslandEvent,

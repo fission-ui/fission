@@ -93,7 +93,8 @@ impl HtmlRenderer<'_> {
                     style.push("width:100%".to_string());
                 }
                 push_paragraph_style(&mut style, paragraph_style.as_ref());
-                let class_name = self.class_name("fission-site-text", style);
+                let mut class_name = self.class_name("fission-site-text", style);
+                class_name.push_str(&self.site_class(node.id));
                 let language = language_attribute(locale.as_deref());
                 let direction = direction_attribute(paragraph_style.as_ref());
                 Ok(format!(
@@ -135,7 +136,8 @@ impl HtmlRenderer<'_> {
                     }
                 }
                 let content = self.render_rich_text_runs(node, runs, &annotations)?;
-                let class_name = self.class_name("fission-site-rich-text", style);
+                let mut class_name = self.class_name("fission-site-rich-text", style);
+                class_name.push_str(&self.site_class(node.id));
                 let direction = direction_attribute(paragraph_style.as_ref());
                 Ok(format!(
                     "<span class=\"{}\"{direction} data-fission-node=\"{}\">{content}</span>",
@@ -148,7 +150,7 @@ impl HtmlRenderer<'_> {
                 fit,
                 alignment,
             } => {
-                let class_name = self.class_name(
+                let mut class_name = self.class_name(
                     "fission-site-img",
                     vec![
                         "width:100%".to_string(),
@@ -157,6 +159,7 @@ impl HtmlRenderer<'_> {
                         format!("object-position:{}", image_alignment_css(*alignment)),
                     ],
                 );
+                class_name.push_str(&self.site_class(node.id));
                 Ok(format!(
                     "<img class=\"{}\" src=\"{}\" alt=\"{}\" data-fission-node=\"{}\">",
                     escape_attr(&class_name),
@@ -185,8 +188,9 @@ impl HtmlRenderer<'_> {
                 } else {
                     "fission-site-svg"
                 };
-                let class_name =
+                let mut class_name =
                     self.class_name(base, self.svg_paint_style(fill.as_ref(), stroke.as_ref()));
+                class_name.push_str(&self.site_class(node.id));
                 Ok(format!(
                     "<span class=\"{}\" data-fission-node=\"{}\">{}</span>",
                     escape_attr(&class_name),

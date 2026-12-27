@@ -44,63 +44,7 @@ impl HtmlRenderer<'_> {
                     "position:relative".to_string(),
                     "box-sizing:border-box".to_string(),
                 ];
-                push_length_property(&mut style, "width", box_style.width.as_ref());
-                push_length_property(&mut style, "height", box_style.height.as_ref());
-                push_length_property(&mut style, "min-width", box_style.min_width.as_ref());
-                push_length_property(&mut style, "max-width", box_style.max_width.as_ref());
-                push_length_property(&mut style, "min-height", box_style.min_height.as_ref());
-                push_length_property(&mut style, "max-height", box_style.max_height.as_ref());
-                if let Some(padding) = box_style.padding.as_ref() {
-                    style.push(format!(
-                        "padding:{} {} {} {}",
-                        length_css(&padding[2]),
-                        length_css(&padding[1]),
-                        length_css(&padding[3]),
-                        length_css(&padding[0])
-                    ));
-                }
-                if let Some(margin) = box_style.margin.as_ref() {
-                    style.push(format!(
-                        "margin:{} {} {} {}",
-                        length_css(&margin[2]),
-                        length_css(&margin[1]),
-                        length_css(&margin[3]),
-                        length_css(&margin[0])
-                    ));
-                }
-                if let Some(aspect_ratio) = box_style.aspect_ratio {
-                    style.push(format!("aspect-ratio:{}", aspect_ratio.0));
-                }
-                if box_style.overflow == Overflow::Clip {
-                    style.push("overflow:hidden".into());
-                }
-                match box_style.alignment {
-                    fission_ir::op::BoxAlignment::Start => {}
-                    alignment => {
-                        style.push("display:flex".into());
-                        let alignment = match alignment {
-                            fission_ir::op::BoxAlignment::Start => "flex-start",
-                            fission_ir::op::BoxAlignment::Center => "center",
-                            fission_ir::op::BoxAlignment::End => "flex-end",
-                            fission_ir::op::BoxAlignment::Stretch => "stretch",
-                        };
-                        style.push(format!("align-items:{alignment}"));
-                        style.push(format!("justify-content:{alignment}"));
-                    }
-                }
-                if let Some(position) = box_style.position.as_ref() {
-                    style.push("position:absolute".into());
-                    push_length_property(&mut style, "left", position.left.as_ref());
-                    push_length_property(&mut style, "top", position.top.as_ref());
-                    push_length_property(&mut style, "right", position.right.as_ref());
-                    push_length_property(&mut style, "bottom", position.bottom.as_ref());
-                }
-                if let Some(grid) = box_style.grid {
-                    push_grid_placement(&mut style, "grid-row-start", grid.row_start);
-                    push_grid_placement(&mut style, "grid-row-end", grid.row_end);
-                    push_grid_placement(&mut style, "grid-column-start", grid.col_start);
-                    push_grid_placement(&mut style, "grid-column-end", grid.col_end);
-                }
+                super::style::box_declarations(&mut style, box_style);
                 push_flex_item(&mut style, *flex_grow, *flex_shrink);
                 let stretches_auto_width_child = box_style.alignment
                     == fission_ir::op::BoxAlignment::Stretch
@@ -319,7 +263,7 @@ impl HtmlRenderer<'_> {
                 options,
             } => {
                 let children = self.render_children(&node.children, &HashSet::new())?;
-                let class_name = self.class_name(
+                let mut class_name = self.class_name(
                     "fission-site-node fission-site-flyout",
                     vec![
                         "position:absolute".to_string(),
@@ -327,6 +271,7 @@ impl HtmlRenderer<'_> {
                         "inset:auto".to_string(),
                     ],
                 );
+                class_name.push_str(&self.site_class(node.id));
                 let alignment_target = options
                     .alignment_target
                     .map(|target| target.to_string())
@@ -346,7 +291,7 @@ impl HtmlRenderer<'_> {
             }
             LayoutOp::Spotlight { anchor, padding } => {
                 let children = self.render_children(&node.children, &HashSet::new())?;
-                let class_name = self.class_name(
+                let mut class_name = self.class_name(
                     "fission-site-node fission-site-spotlight",
                     vec![
                         "position:fixed".to_string(),
@@ -355,6 +300,7 @@ impl HtmlRenderer<'_> {
                         "pointer-events:none".to_string(),
                     ],
                 );
+                class_name.push_str(&self.site_class(node.id));
                 Ok(format!(
                     "<div class=\"{}\" data-fission-spotlight-anchor=\"{}\" data-fission-spotlight-padding=\"{}\" data-fission-node=\"{}\">{children}</div>",
                     escape_attr(&class_name),
@@ -401,7 +347,8 @@ impl HtmlRenderer<'_> {
         } else {
             style.push("height:100%".to_string());
         }
-        let class_name = self.class_name("fission-site-node fission-site-embed", style);
+        let mut class_name = self.class_name("fission-site-node fission-site-embed", style);
+        class_name.push_str(&self.site_class(node.id));
         match kind {
             EmbedKind::Video => {
                 if let Some(video) = self.options.video_registrations.get(&widget_id) {
@@ -566,8 +513,9 @@ impl HtmlRenderer<'_> {
             fission_ir::op::ResponsiveQuery::Viewport => "",
             fission_ir::op::ResponsiveQuery::Container => " style=\"container-type:inline-size\"",
         };
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<{tag} class=\"fission-site-node fission-site-responsive {root_class}\"{container_style} data-fission-node=\"{}\">{children}</{tag}>",
+            "<{tag} class=\"fission-site-node fission-site-responsive {root_class}{extra}\"{container_style} data-fission-node=\"{}\">{children}</{tag}>",
             node.id
         ))
     }

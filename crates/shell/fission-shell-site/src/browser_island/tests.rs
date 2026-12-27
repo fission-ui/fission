@@ -527,6 +527,37 @@ fn browser_island_runs_reducer_and_rerenders_html() {
 }
 
 #[test]
+fn host_style_changes_refresh_the_button_without_wrapping_it() {
+    use crate::{SiteStyle, SiteStyleExt};
+    use fission_ir::op::Length;
+
+    #[derive(Clone)]
+    struct StyledCounter;
+    impl From<StyledCounter> for Widget {
+        fn from(_: StyledCounter) -> Widget {
+            let (_, view) = fission_core::build::current::<CounterState>();
+            CounterIsland.site_style(SiteStyle {
+                radius: Some(Length::rem(1.0 + view.state().count as f32)),
+                ..Default::default()
+            })
+        }
+    }
+
+    let mut island =
+        BrowserIslandApp::new("styled", "mount", CounterState::default(), StyledCounter);
+    let first = island.handle(r#"{"type":"boot"}"#).unwrap();
+    assert!(first.contains("fission-browser-action fs_rules_"));
+    assert!(first.contains("border-radius:1rem"));
+    island
+        .runtime
+        .dispatch(Increment.into(), WidgetId::from_u128(0))
+        .unwrap();
+    let update = island.handle(r#"{"type":"timer"}"#).unwrap();
+    assert!(update.contains("border-radius:2rem"));
+    assert!(!update.contains("set_island_text"));
+}
+
+#[test]
 fn unchanged_frames_skip_html_and_text_only_frames_do_not_resend_css() {
     let mut island = BrowserIslandApp::new("leaf", "mount", CounterState::default(), CounterIsland);
     let first = island.handle(r#"{"type":"boot"}"#).unwrap();

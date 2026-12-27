@@ -2,6 +2,7 @@ mod layout_policy;
 pub mod op;
 pub mod path;
 pub mod semantics;
+pub mod site_style;
 mod stroke;
 mod text_style;
 pub mod viewport;
@@ -84,6 +85,10 @@ pub struct CoreIR {
     /// processing another interaction.
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub coalesced_text_inputs: HashSet<WidgetId>,
+    /// Optional browser host presentation. Kept off CoreNode so ordinary
+    /// trees pay no per-node allocation or hashing cost.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub site_styles: HashMap<WidgetId, site_style::SiteStyle>,
     /// Additional caret positions for rich-text editor nodes. The regular
     /// `DrawRichText` caret is the primary caret; this map carries secondary
     /// carets keyed by their DrawRichText node ID. Like other rendering
@@ -105,6 +110,7 @@ impl std::fmt::Debug for CoreIR {
             .field("layout_direction", &self.layout_direction)
             .field("scroll_build_dependencies", &self.scroll_build_dependencies)
             .field("coalesced_text_inputs", &self.coalesced_text_inputs)
+            .field("site_styles", &self.site_styles)
             .field(
                 "rich_text_caret_sets",
                 &format!("({} entries)", self.rich_text_caret_sets.len()),
@@ -127,6 +133,7 @@ impl PartialEq for CoreIR {
             && self.layout_direction == other.layout_direction
             && self.scroll_build_dependencies == other.scroll_build_dependencies
             && self.coalesced_text_inputs == other.coalesced_text_inputs
+            && self.site_styles == other.site_styles
     }
 }
 
@@ -138,6 +145,7 @@ impl Default for CoreIR {
             layout_direction: LayoutDirection::default(),
             scroll_build_dependencies: HashSet::new(),
             coalesced_text_inputs: HashSet::new(),
+            site_styles: HashMap::new(),
             rich_text_caret_sets: HashMap::new(),
             custom_render_objects: HashMap::new(),
         }

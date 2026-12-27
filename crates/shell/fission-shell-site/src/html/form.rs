@@ -31,8 +31,9 @@ impl HtmlRenderer<'_> {
             .submit_label
             .as_deref()
             .unwrap_or_else(|| semantics.label.as_deref().unwrap_or("Submit"));
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<form class=\"fission-site-node fission-site-form {}\"{attrs} data-fission-node=\"{}\">{fields}<button class=\"fission-site-form-submit\" type=\"submit\">{}</button></form>",
+            "<form class=\"fission-site-node fission-site-form {}{extra}\"{attrs} data-fission-node=\"{}\">{fields}<button class=\"fission-site-form-submit\" type=\"submit\">{}</button></form>",
             site_semantic_class(identifier),
             node.id,
             escape_text(submit),

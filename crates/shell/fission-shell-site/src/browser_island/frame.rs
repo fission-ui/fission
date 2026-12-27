@@ -68,6 +68,7 @@ fn text_delta(
     if old.root != new.root
         || old.nodes.len() != new.nodes.len()
         || old.layout_direction != new.layout_direction
+        || old.site_styles != new.site_styles
         || !old.custom_render_objects.is_empty()
         || !new.custom_render_objects.is_empty()
     {

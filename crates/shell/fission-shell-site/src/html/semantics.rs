@@ -20,16 +20,18 @@ impl HtmlRenderer<'_> {
             }
             attrs.push_str(&semantic_html_attrs(self.ir, node.id, semantics));
             let children = self.render_children(&node.children, &HashSet::new())?;
+            let extra = self.site_class(node.id);
             return Ok(format!(
-                "<a class=\"fission-site-node {class}\"{attrs} data-fission-node=\"{}\">{children}</a>",
+                "<a class=\"fission-site-node {class}{extra}\"{attrs} data-fission-node=\"{}\">{children}</a>",
                 node.id
             ));
         }
         if let Some(identifier) = semantics.identifier.as_deref() {
             if identifier.starts_with("site-disclosure:") {
                 let children = self.render_semantic_payload_children(node)?;
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<details class=\"fission-site-node fission-site-semantics fission-site-disclosure\" data-fission-semantics=\"{}\" data-fission-node=\"{}\">{children}</details>",
+                    "<details class=\"fission-site-node fission-site-semantics fission-site-disclosure{extra}\" data-fission-semantics=\"{}\" data-fission-node=\"{}\">{children}</details>",
                     escape_attr(identifier),
                     node.id,
                 ));
@@ -38,8 +40,9 @@ impl HtmlRenderer<'_> {
                 let disclosure = format!("site-disclosure:{name}");
                 if self.has_ancestor_semantic_identifier(node, &disclosure) {
                     let children = self.render_semantic_payload_children(node)?;
+                    let extra = self.site_class(node.id);
                     return Ok(format!(
-                        "<summary class=\"fission-site-node fission-site-semantics fission-site-disclosure-summary\" data-fission-semantics=\"{}\" data-fission-node=\"{}\">{children}</summary>",
+                        "<summary class=\"fission-site-node fission-site-semantics fission-site-disclosure-summary{extra}\" data-fission-semantics=\"{}\" data-fission-node=\"{}\">{children}</summary>",
                         escape_attr(identifier),
                         node.id,
                     ));
@@ -83,22 +86,25 @@ impl HtmlRenderer<'_> {
             if identifier == "site-theme-toggle" {
                 let children = self.render_children(&node.children, &HashSet::new())?;
                 let label = semantics.label.as_deref().unwrap_or("Toggle color theme");
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<button class=\"fission-site-node fission-site-theme-toggle\" type=\"button\" aria-label=\"{}\" data-fission-theme-toggle data-fission-node=\"{}\">{children}</button>",
+                    "<button class=\"fission-site-node fission-site-theme-toggle{extra}\" type=\"button\" aria-label=\"{}\" data-fission-theme-toggle data-fission-node=\"{}\">{children}</button>",
                     escape_attr(label),
                     node.id,
                 ));
             }
             if identifier == "site-locale-switcher" {
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<label class=\"fission-site-locale-switcher\" aria-label=\"Language\"><select data-fission-locale-switcher data-fission-node=\"{}\"><option value=\"en\">English</option><option value=\"es\">Español</option></select></label>",
+                    "<label class=\"fission-site-locale-switcher{extra}\" aria-label=\"Language\"><select data-fission-locale-switcher data-fission-node=\"{}\"><option value=\"en\">English</option><option value=\"es\">Español</option></select></label>",
                     node.id
                 ));
             }
             if identifier == "site-search-trigger" {
                 let children = self.render_children(&node.children, &HashSet::new())?;
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<button class=\"fission-site-node fission-site-search-trigger\" type=\"button\" aria-label=\"Search this site\" data-fission-search-trigger data-fission-node=\"{}\">{children}</button>",
+                    "<button class=\"fission-site-node fission-site-search-trigger{extra}\" type=\"button\" aria-label=\"Search this site\" data-fission-search-trigger data-fission-node=\"{}\">{children}</button>",
                     node.id
                 ));
             }
@@ -108,8 +114,9 @@ impl HtmlRenderer<'_> {
                     .label
                     .as_deref()
                     .unwrap_or("Open documentation navigation");
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<button class=\"fission-site-node fission-site-sidebar-toggle\" type=\"button\" aria-label=\"{}\" aria-expanded=\"false\" data-fission-sidebar-toggle data-fission-node=\"{}\">{children}</button>",
+                    "<button class=\"fission-site-node fission-site-sidebar-toggle{extra}\" type=\"button\" aria-label=\"{}\" aria-expanded=\"false\" data-fission-sidebar-toggle data-fission-node=\"{}\">{children}</button>",
                     escape_attr(label),
                     node.id
                 ));
@@ -127,8 +134,9 @@ impl HtmlRenderer<'_> {
                 if semantics.disabled {
                     attrs.push_str(" disabled");
                 }
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<button class=\"fission-site-node fission-site-semantics fission-site-client-action\" type=\"button\"{attrs} data-fission-node=\"{}\">{children}</button>",
+                    "<button class=\"fission-site-node fission-site-semantics fission-site-client-action{extra}\" type=\"button\"{attrs} data-fission-node=\"{}\">{children}</button>",
                     node.id
                 ));
             }
@@ -258,8 +266,9 @@ impl HtmlRenderer<'_> {
                     escape_text(&option.label),
                 ));
             }
+            let extra = self.site_class(node.id);
             return Ok(format!(
-                "<select class=\"fission-site-node fission-site-input\"{attrs}>{options}</select>"
+                "<select class=\"fission-site-node fission-site-input{extra}\"{attrs}>{options}</select>"
             ));
         }
         let mut children = self.render_children(&node.children, &HashSet::new())?;
@@ -280,8 +289,9 @@ impl HtmlRenderer<'_> {
                 ));
             }
         }
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<{tag} class=\"fission-site-node fission-site-semantics\"{attrs} data-fission-node=\"{}\">{children}</{tag}>",
+            "<{tag} class=\"fission-site-node fission-site-semantics{extra}\"{attrs} data-fission-node=\"{}\">{children}</{tag}>",
             node.id
         ))
     }
@@ -401,8 +411,9 @@ impl HtmlRenderer<'_> {
                     attrs.push_str(" data-fission-submit-on-enter=\"true\"");
                 }
                 let value = semantics.value.as_deref().unwrap_or_default();
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<textarea class=\"fission-site-input\"{attrs}>{}</textarea>{validation}</label>",
+                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<textarea class=\"fission-site-input{extra}\"{attrs}>{}</textarea>{validation}</label>",
                     node.id,
                     escape_text(value)
                 ));
@@ -412,8 +423,9 @@ impl HtmlRenderer<'_> {
                     html_text_input_type(semantics),
                     escape_attr(semantics.value.as_deref().unwrap_or_default())
                 ));
+                let extra = self.site_class(node.id);
                 return Ok(format!(
-                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<input class=\"fission-site-input\"{attrs}>{validation}</label>",
+                    "<label class=\"fission-site-node fission-site-control\"{native_control_layout} data-fission-node=\"{}\">{visible_label}<input class=\"fission-site-input{extra}\"{attrs}>{validation}</label>",
                     node.id
                 ));
             }
@@ -463,8 +475,9 @@ impl HtmlRenderer<'_> {
                 if semantics.checked.unwrap_or(false) {
                     attrs.push_str(" checked");
                 }
+                let extra = self.site_class(node.id);
                 Ok(format!(
-                    "<label class=\"{control_class}\" data-fission-node=\"{}\"><input class=\"fission-site-checkbox{retained_input_class}\" type=\"checkbox\"{attrs}>{visible_label}{children}</label>",
+                    "<label class=\"{control_class}\" data-fission-node=\"{}\"><input class=\"fission-site-checkbox{retained_input_class}{extra}\" type=\"checkbox\"{attrs}>{visible_label}{children}</label>",
                     node.id,
                 ))
             }
@@ -473,8 +486,9 @@ impl HtmlRenderer<'_> {
                     attrs.push_str(" checked");
                 }
 
+                let extra = self.site_class(node.id);
                 Ok(format!(
-                    "<label class=\"{control_class}\" data-fission-node=\"{}\"><input class=\"fission-site-radio{retained_input_class}\" type=\"radio\"{attrs}>{visible_label}{children}</label>",
+                    "<label class=\"{control_class}\" data-fission-node=\"{}\"><input class=\"fission-site-radio{retained_input_class}{extra}\" type=\"radio\"{attrs}>{visible_label}{children}</label>",
                     node.id,
                 ))
             }
@@ -493,8 +507,9 @@ impl HtmlRenderer<'_> {
                 } else {
                     attrs.push_str(" step=\"any\"");
                 }
+                let extra = self.site_class(node.id);
                 Ok(format!(
-                    "<label class=\"fission-site-node fission-site-control\" data-fission-node=\"{}\"><span class=\"fission-site-control-label\">{}</span><input class=\"fission-site-range\" type=\"range\"{attrs}>{children}</label>",
+                    "<label class=\"fission-site-node fission-site-control\" data-fission-node=\"{}\"><span class=\"fission-site-control-label\">{}</span><input class=\"fission-site-range{extra}\" type=\"range\"{attrs}>{children}</label>",
                     node.id,
                     escape_text(label_text)
                 ))
@@ -672,8 +687,9 @@ impl HtmlRenderer<'_> {
             .as_deref()
             .map(|form_id| format!(" id=\"{}\"", escape_attr(form_id)))
             .unwrap_or_default();
+        let extra = self.site_class(node.id);
         Ok(Some(format!(
-            "<form class=\"fission-site-node fission-server-action-form\" method=\"post\" action=\"{}\"{form_id} data-fission-node=\"{}\"><input type=\"hidden\" name=\"token\" value=\"{}\"><button class=\"fission-site-node fission-site-semantics fission-server-action\" type=\"submit\"{attrs}>{children}</button></form>",
+            "<form class=\"fission-site-node fission-server-action-form\" method=\"post\" action=\"{}\"{form_id} data-fission-node=\"{}\"><input type=\"hidden\" name=\"token\" value=\"{}\"><button class=\"fission-site-node fission-site-semantics fission-server-action{extra}\" type=\"submit\"{attrs}>{children}</button></form>",
             escape_attr(action_path),
             node.id,
             escape_attr(token),
@@ -702,8 +718,9 @@ impl HtmlRenderer<'_> {
             }
         }
         let children = self.render_children(&node.children, &HashSet::new())?;
+        let extra = self.site_class(node.id);
         Ok(Some(format!(
-            "<button class=\"fission-site-node fission-site-semantics fission-browser-action\" type=\"button\"{attrs}>{children}</button>"
+            "<button class=\"fission-site-node fission-site-semantics fission-browser-action{extra}\" type=\"button\"{attrs}>{children}</button>"
         )))
     }
 
@@ -754,8 +771,9 @@ impl HtmlRenderer<'_> {
         let header = (!header_rows.is_empty())
             .then(|| format!("<thead>{header_rows}</thead>"))
             .unwrap_or_default();
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<div class=\"fission-site-markdown-table-wrap\" data-fission-node=\"{}\"><table class=\"fission-site-markdown-table\">{header}<tbody>{body_rows}</tbody></table></div>",
+            "<div class=\"fission-site-markdown-table-wrap{extra}\" data-fission-node=\"{}\"><table class=\"fission-site-markdown-table\">{header}<tbody>{body_rows}</tbody></table></div>",
             node.id
         ))
     }
@@ -767,8 +785,9 @@ impl HtmlRenderer<'_> {
         } else {
             "fission-site-markdown-table-row"
         };
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<tr class=\"{class_name}\" data-fission-node=\"{}\">{children}</tr>",
+            "<tr class=\"{class_name}{extra}\" data-fission-node=\"{}\">{children}</tr>",
             node.id
         ))
     }
@@ -785,8 +804,9 @@ impl HtmlRenderer<'_> {
             _ => "",
         };
         let children = self.render_semantic_payload_children(node)?;
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<{tag} class=\"fission-site-markdown-table-cell{align_class}\" data-fission-node=\"{}\">{children}</{tag}>",
+            "<{tag} class=\"fission-site-markdown-table-cell{align_class}{extra}\" data-fission-node=\"{}\">{children}</{tag}>",
             node.id
         ))
     }
@@ -810,8 +830,9 @@ impl HtmlRenderer<'_> {
             .as_ref()
             .map(|language| format!(" data-fission-code-language=\"{}\"", escape_attr(language)))
             .unwrap_or_default();
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<pre class=\"fission-site-code-block\"{data_language} data-fission-node=\"{}\"><code{class_attr}>{}</code></pre>",
+            "<pre class=\"fission-site-code-block{extra}\"{data_language} data-fission-node=\"{}\"><code{class_attr}>{}</code></pre>",
             node.id,
             escape_text(code)
         ))
@@ -841,8 +862,9 @@ impl HtmlRenderer<'_> {
         } else {
             self.render_children(&node.children, &HashSet::new())?
         };
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<{tag} class=\"fission-site-node fission-site-semantics {class_name}\"{attrs} data-fission-node=\"{}\">{children}</{tag}>",
+            "<{tag} class=\"fission-site-node fission-site-semantics {class_name}{extra}\"{attrs} data-fission-node=\"{}\">{children}</{tag}>",
             node.id,
         ))
     }
@@ -922,8 +944,9 @@ impl HtmlRenderer<'_> {
             attrs.push_str(&format!(" aria-label=\"{}\"", escape_attr(label)));
         }
         let children = self.render_children(&node.children, &HashSet::new())?;
+        let extra = self.site_class(node.id);
         Ok(format!(
-            "<a class=\"fission-site-node fission-site-link {link_class}\"{attrs} data-fission-node=\"{}\">{children}</a>",
+            "<a class=\"fission-site-node fission-site-link {link_class}{extra}\"{attrs} data-fission-node=\"{}\">{children}</a>",
             node.id
         ))
     }
