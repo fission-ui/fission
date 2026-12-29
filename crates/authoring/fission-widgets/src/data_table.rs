@@ -159,6 +159,66 @@ impl std::fmt::Debug for DataTable {
 pub struct RichDataTable {
     table: DataTable,
     rows: Vec<RichTableRow>,
+    options: RichTableOptions,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RichTableOptions {
+    align_items: AlignItems,
+    selection_labels: Option<SelectionStrings>,
+    selection_identifiers: Option<SelectionStrings>,
+}
+
+#[derive(Clone, Debug)]
+struct SelectionStrings {
+    select_all: String,
+    rows: Vec<String>,
+}
+
+impl RichDataTable {
+    /// Aligns the header and body cells vertically, including their checkboxes.
+    /// Defaults to [AlignItems::Stretch]. Use [AlignItems::Center] for mixed
+    /// controls, such as a tall file button next to a single line of text.
+    pub fn align_items(mut self, alignment: AlignItems) -> Self {
+        self.options.align_items = alignment;
+        self
+    }
+
+    /// Names the select-all and row checkboxes without painting extra text.
+    ///
+    /// The callback receives the durable row ID. It runs immediately so it can
+    /// borrow localized display names and the current view's translations.
+    pub fn selection_labels(
+        mut self,
+        select_all: impl Into<String>,
+        row_label: impl FnMut(&str) -> String,
+    ) -> Self {
+        self.options.selection_labels = self.selection_strings(select_all.into(), row_label);
+        self
+    }
+
+    /// Gives the interactive checkboxes stable identifiers for accessibility
+    /// and testing. Use route-unique names independent of order and language.
+    pub fn selection_identifiers(
+        mut self,
+        select_all: impl Into<String>,
+        row_identifier: impl FnMut(&str) -> String,
+    ) -> Self {
+        self.options.selection_identifiers =
+            self.selection_strings(select_all.into(), row_identifier);
+        self
+    }
+
+    fn selection_strings(
+        &self,
+        select_all: String,
+        mut for_row: impl FnMut(&str) -> String,
+    ) -> Option<SelectionStrings> {
+        (self.table.selection_mode == DataTableSelectionMode::Multiple).then(|| SelectionStrings {
+            select_all,
+            rows: self.rows.iter().map(|row| for_row(&row.id)).collect(),
+        })
+    }
 }
 
 impl DataTable {
@@ -170,7 +230,11 @@ impl DataTable {
     /// key the component before converting it to a cell widget.
     pub fn with_rich_rows(mut self, rows: Vec<RichTableRow>) -> RichDataTable {
         self.rows.clear();
-        RichDataTable { table: self, rows }
+        RichDataTable {
+            table: self,
+            rows,
+            options: RichTableOptions::default(),
+        }
     }
 }
 
@@ -180,7 +244,7 @@ impl From<DataTable> for Widget {
             .rows
             .iter()
             .map(|row| (row.id.as_str(), row.cells.as_slice()));
-        render_table(&component, rows, false)
+        render_table(&component, rows, None)
     }
 }
 
@@ -190,16 +254,20 @@ impl From<RichDataTable> for Widget {
             .rows
             .iter()
             .map(|row| (row.id.as_str(), row.cells.as_slice()));
-        render_table(&component.table, rows, true)
+        render_table(&component.table, rows, Some(&component.options))
     }
 }
 
 fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
     this: &DataTable,
     rows: impl ExactSizeIterator<Item = (&'a str, &'a [C])> + Clone,
-    rich: bool,
+    options: Option<&RichTableOptions>,
 ) -> Widget {
     let (_, view) = fission_core::build::current::<()>();
+    let rich = options.is_some();
+    let align_items = options.map_or(AlignItems::Stretch, |options| options.align_items);
+    let labels = options.and_then(|options| options.selection_labels.as_ref());
+    let identifiers = options.and_then(|options| options.selection_identifiers.as_ref());
     let converting_id = if rich {
         fission_core::build::converting_widget_id::<RichDataTable>()
     } else {
@@ -220,16 +288,17 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
     if selectable {
         header_cells.push(
             Container::new(
-                SemanticsRegion::new(Checkbox {
+                Checkbox {
                     checked: all_selected,
-                    label: None,
+                    semantics_identifier: identifiers.map(|ids| ids.select_all.clone()),
                     on_toggle: this.on_select_all.clone(),
                     disabled: this.on_select_all.is_none(),
                     ..Default::default()
-                })
-                .label("Select all rows"),
+                }
+                .semantics_label(labels.map_or("Select all rows", |labels| &labels.select_all)),
             )
             .width(40.0)
+            .flex_shrink(0.0)
             .padding_all(tokens.spacing.s)
             .into(),
         );
@@ -297,7 +366,7 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
     let header: Widget = SemanticsRegion::new(
         Container::new(Row {
             gap: Some(0.0),
-            align_items: AlignItems::Stretch,
+            align_items,
             children: header_cells,
             ..Default::default()
         })
@@ -310,7 +379,7 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
 
     // Rows
     let mut row_nodes = Vec::new();
-    for (key, cells) in rows {
+    for (index, (key, cells)) in rows.enumerate() {
         let row_id = rich.then(|| WidgetId::scoped(table_id.as_u128(), key));
         let is_selected = selectable && this.selected_ids.iter().any(|selected| selected == key);
         let mut row_cells = Vec::new();
@@ -322,16 +391,20 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
         if selectable {
             row_cells.push(
                 Container::new(
-                    SemanticsRegion::new(Checkbox {
+                    Checkbox {
                         id: row_id.map(|id| WidgetId::derived(id.as_u128(), &[0])),
                         checked: is_selected,
-                        label: None,
+                        semantics_identifier: identifiers.map(|ids| ids.rows[index].clone()),
                         on_toggle: toggle.clone(),
                         ..Default::default()
-                    })
-                    .label(format!("Select row {key}")),
+                    }
+                    .semantics_label(labels.map_or_else(
+                        || format!("Select row {key}"),
+                        |labels| labels.rows[index].clone(),
+                    )),
                 )
                 .width(40.0)
+                .flex_shrink(0.0)
                 .padding_all(tokens.spacing.s)
                 .into(),
             );
@@ -364,25 +437,21 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
 
         let row_content: Widget = Row {
             gap: Some(0.0),
-            align_items: AlignItems::Stretch,
+            align_items,
             children: row_cells,
             ..Default::default()
         }
         .into();
 
-        let row_body = Container::new(row_content)
-            .bg(if is_selected {
-                tokens.colors.primary.with_alpha(20)
-            } else {
-                // Previously Color::WHITE, which painted every row white in
-                // a dark theme and left the text unreadable.
-                tokens.colors.surface
-            })
-            .into();
-        let row_node = if let Some(action) = toggle.filter(|_| !rich) {
+        let row_body = Container::new(row_content).bg(if is_selected {
+            tokens.colors.primary.with_alpha(20)
+        } else {
+            tokens.colors.surface
+        });
+        let row_node: Widget = if let Some(action) = toggle.filter(|_| !rich) {
             Button {
                 variant: ButtonVariant::Ghost,
-                child: Some(row_body),
+                child: Some(row_body.into()),
                 on_press: Some(action),
                 // The cells carry their own padding; button padding would shift the row off
                 // the header's columns.
@@ -392,7 +461,8 @@ fn render_table<'a, C: Clone + Into<TableCell> + 'a>(
             }
             .into()
         } else {
-            row_body
+            // Without a row button the selection surface must fill the row itself.
+            row_body.width_length(Length::percent(100.0)).into()
         };
         let mut row_region = SemanticsRegion::new(row_node).role(Role::TableRow);
         if let Some(row_id) = row_id {

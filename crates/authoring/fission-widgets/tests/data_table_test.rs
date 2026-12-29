@@ -1,7 +1,8 @@
 use fission_core::authoring::{lower_widget_to_ir_in, BuildCtx};
 use fission_core::ui::{Button, Text, TextInput};
 use fission_core::{build, ActionEnvelope, ActionId, Env, GlobalState, View, Widget, WidgetId};
-use fission_ir::op::{LayoutOp, Length};
+use fission_ir::op::{AlignItems, LayoutOp, Length, PaintOp};
+use fission_ir::semantics::ActionTrigger;
 use fission_ir::{CoreIR, Op, Role, Semantics};
 use fission_layout::{LayoutEngine, LayoutSize};
 use fission_widgets::{
@@ -154,6 +155,145 @@ fn read_only_table_omits_selection_controls_and_selected_state() {
 }
 
 #[test]
+fn default_selection_labels_resolve_to_the_controls_not_generic_wrappers() {
+    let mut component = table();
+    component.on_selection_change = Some(std::sync::Arc::new(|id| ActionEnvelope {
+        id: ActionId::from_u128(1),
+        payload: id.into_bytes(),
+    }));
+    let ir = lower(&Env::default(), || component.into());
+    let checkboxes = roles(&ir, Role::Checkbox);
+    let select_all = checkboxes
+        .iter()
+        .find(|s| s.label.as_deref() == Some("Select all rows"))
+        .unwrap();
+    assert!(select_all.disabled && select_all.actions.entries.is_empty());
+    let select_first = checkboxes
+        .iter()
+        .find(|s| s.label.as_deref() == Some("Select row 1"))
+        .unwrap();
+    assert!(select_first
+        .actions
+        .entries
+        .iter()
+        .any(|entry| entry.trigger == ActionTrigger::Default));
+    assert!(roles(&ir, Role::Generic).iter().all(|s| s.label.is_none()));
+}
+
+#[test]
+fn read_only_rich_tables_do_not_request_selection_metadata() {
+    let ir = lower(&Env::default(), || {
+        let mut table = table();
+        table.selection_mode = DataTableSelectionMode::None;
+        table
+            .with_rich_rows(vec![RichTableRow {
+                id: "report".into(),
+                cells: vec![TableCell::text("Report"), TableCell::text("20 KB")],
+            }])
+            .selection_labels("All", |_| panic!("unexpected label request"))
+            .selection_identifiers("all", |_| panic!("unexpected identifier request"))
+            .align_items(AlignItems::Center)
+            .into()
+    });
+    assert!(roles(&ir, Role::Checkbox).is_empty());
+    assert!(roles(&ir, Role::TableRow)
+        .iter()
+        .all(|s| s.selected.is_none()));
+}
+
+#[test]
+fn localized_selection_targets_the_checkbox_across_reorder() {
+    let names = [("a", "Informe.pdf"), ("b", "Gastos.csv")];
+    for reversed in [false, true] {
+        let ir = lower(&Env::default(), || {
+            let mut table = table();
+            table.id = WidgetId::explicit("documents");
+            table.selected_ids = vec!["a".into()];
+            table.on_select_all = Some(ActionEnvelope {
+                id: ActionId::from_u128(10),
+                payload: vec![],
+            });
+            table.on_selection_change = Some(std::sync::Arc::new(|id| ActionEnvelope {
+                id: ActionId::from_u128(11),
+                payload: id.into_bytes(),
+            }));
+            let mut rows: Vec<_> = names
+                .iter()
+                .map(|&(id, name)| RichTableRow {
+                    id: id.into(),
+                    cells: vec![TableCell::text(name), TableCell::text("1 KB")],
+                })
+                .collect();
+            if reversed {
+                rows.reverse();
+            }
+            table
+                .with_rich_rows(rows)
+                .selection_labels("Seleccionar todos", |key| {
+                    let (_, name) = names.iter().find(|(id, _)| *id == key).unwrap();
+                    format!("Seleccionar {name}")
+                })
+                .selection_identifiers("documents.all", |key| format!("documents.select.{key}"))
+                .into()
+        });
+
+        assert_eq!(roles(&ir, Role::Checkbox).len(), 3);
+        for (label, identifier, checked, record) in [
+            ("Seleccionar todos", "documents.all", false, None),
+            (
+                "Seleccionar Informe.pdf",
+                "documents.select.a",
+                true,
+                Some("a"),
+            ),
+            (
+                "Seleccionar Gastos.csv",
+                "documents.select.b",
+                false,
+                Some("b"),
+            ),
+        ] {
+            let matches: Vec<_> = ir
+                .nodes
+                .values()
+                .filter_map(|node| match &node.op {
+                    Op::Semantics(s) if s.label.as_deref() == Some(label) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(matches.len(), 1, "{label} must resolve to just one node");
+            let checkbox = matches[0];
+            assert_eq!(checkbox.role, Role::Checkbox);
+            assert_eq!(checkbox.identifier.as_deref(), Some(identifier));
+            assert_eq!(checkbox.checked, Some(checked));
+            assert!(checkbox.focusable);
+            let action = checkbox
+                .actions
+                .entries
+                .iter()
+                .find(|entry| entry.trigger == ActionTrigger::Default)
+                .expect("label selector must resolve to a default action");
+            assert_eq!(action.action_id, if record.is_some() { 11 } else { 10 });
+            if let Some(key) = record {
+                assert_eq!(action.payload_data.as_deref(), Some(key.as_bytes()));
+                let row = WidgetId::scoped(WidgetId::explicit("documents").as_u128(), key);
+                assert!(
+                    matches!(&ir.nodes[&row].op, Op::Semantics(s) if s.selected == Some(checked))
+                );
+            }
+        }
+        assert!(!ir.nodes.values().any(|node| match &node.op {
+            Op::Paint(PaintOp::DrawText { text, .. }) => text.starts_with("Seleccionar"),
+            Op::Semantics(s) => s
+                .label
+                .as_deref()
+                .is_some_and(|name| name.starts_with("Select ")),
+            _ => false,
+        }));
+    }
+}
+
+#[test]
 fn rich_cell_buttons_are_independent_of_row_selection() {
     let open = ActionId::from_u128(1);
     let select = ActionId::from_u128(2);
@@ -203,6 +343,91 @@ fn rich_cell_buttons_are_independent_of_row_selection() {
 }
 
 #[test]
+fn rich_cells_center_mixed_height_controls_and_text() {
+    struct SingleLine;
+    impl fission_layout::TextMeasurer for SingleLine {
+        fn measure(&self, text: &str, _: f32, _: Option<f32>) -> (f32, f32) {
+            (text.len() as f32 * 8.0, 20.0)
+        }
+    }
+
+    let env = Env::default();
+    let size = WidgetId::explicit("report.size");
+    let ir = lower(&env, || {
+        let mut table = table();
+        table.on_selection_change = Some(std::sync::Arc::new(|_| ActionEnvelope {
+            id: ActionId::from_u128(1),
+            payload: vec![],
+        }));
+        table
+            .with_rich_rows(vec![RichTableRow {
+                id: "report".into(),
+                cells: vec![
+                    TableCell::widget(Button {
+                        child: Some(Text::new("Report").into()),
+                        height: Some(44.0),
+                        on_press: Some(ActionEnvelope {
+                            id: ActionId::from_u128(2),
+                            payload: vec![],
+                        }),
+                        ..Default::default()
+                    }),
+                    TableCell::widget(Text {
+                        id: Some(size),
+                        ..Text::new("20 KB")
+                    }),
+                ],
+            }])
+            .align_items(AlignItems::Center)
+            .into()
+    });
+    let input = fission_core::internal::build_layout_tree(&ir, &env);
+    // At 300 the columns have to shrink, but the checkbox still needs room.
+    for width in [300.0, 390.0, 960.0] {
+        let layout = LayoutEngine::new()
+            .with_measurer(std::sync::Arc::new(SingleLine))
+            .compute_layout(
+                &input,
+                ir.root.expect("table root"),
+                LayoutSize::new(width, 320.0),
+                &|_| 0.0,
+            )
+            .expect("table layout");
+        let bounds = |role: Role| {
+            let node = ir
+                .nodes
+                .values()
+                .find(|node| {
+                    matches!(
+                        &node.op, Op::Semantics(s) if s.role == role && !s.disabled
+                    )
+                })
+                .unwrap_or_else(|| panic!("missing semantics for {role:?}"));
+            layout
+                .get_node_rect(node.children[0])
+                .expect("control layout")
+        };
+        let button = bounds(Role::Button);
+        assert_eq!(button.height(), 44.0);
+        assert!(bounds(Role::Checkbox).width() >= env.theme.tokens.sizing.icon_md);
+        let middle = button.y() + button.height() / 2.0;
+        for (label, rect) in [
+            ("size", layout.get_node_rect(size).expect("text layout")),
+            ("checkbox", bounds(Role::Checkbox)),
+        ] {
+            assert!(
+                rect.height() > 0.0 && rect.height() < button.height(),
+                "{label}: {rect:?}"
+            );
+            assert!(
+                (rect.y() + rect.height() / 2.0 - middle).abs() <= 0.5,
+                "{label} not centered at width {width}: {rect:?}, button: {button:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn rich_cells_align_with_their_headers() {
     let env = Env::default();
     let table_id = WidgetId::explicit("reports");
@@ -231,6 +456,8 @@ fn rich_cells_align_with_their_headers() {
         )
         .expect("table layout");
     let row_id = WidgetId::scoped(table_id.as_u128(), "report");
+    let surface = layout.get_node_rect(ir.nodes[&row_id].children[0]).unwrap();
+    assert!(surface.width() > 360.0, "row stops at its last column");
     for (column, label) in [("name", "Name"), ("email", "Email")] {
         let header = ir
             .nodes

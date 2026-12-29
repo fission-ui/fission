@@ -28,8 +28,10 @@ pub struct Widget {
     site_style: Option<Box<fission_ir::site_style::SiteStyle>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct FormFieldRelationships {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
     labelled_by: Vec<WidgetId>,
     described_by: Vec<WidgetId>,
     required: bool,
@@ -193,6 +195,9 @@ fn apply_form_field_relationships(
         return;
     };
 
+    if let Some(label) = &relationships.label {
+        semantics.label = Some(label.clone());
+    }
     extend_unique(
         &mut semantics.labelled_by,
         relationships.labelled_by.iter().copied(),
@@ -251,14 +256,7 @@ impl Widget {
         required: bool,
         invalid_message: Option<String>,
     ) -> Self {
-        let relationships = self.form_field_relationships.get_or_insert_with(|| {
-            Box::new(FormFieldRelationships {
-                labelled_by: Vec::new(),
-                described_by: Vec::new(),
-                required: false,
-                invalid_message: None,
-            })
-        });
+        let relationships = self.form_field_relationships.get_or_insert_default();
         extend_unique(&mut relationships.labelled_by, labelled_by);
         extend_unique(&mut relationships.described_by, described_by);
         relationships.required |= required;
@@ -1315,6 +1313,22 @@ impl From<Checkbox> for Widget {
         Self::from_kind(WidgetKind::Checkbox(w))
     }
 }
+
+impl Checkbox {
+    /// Finish this checkbox with an accessible name on the interactive control.
+    ///
+    /// Unlike `label`, this does not add text beside the indicator. Set any
+    /// [semantic identifier](Self::semantics_identifier) before this call.
+    pub fn semantics_label(self, label: impl Into<String>) -> Widget {
+        let mut widget = Widget::from(self);
+        widget
+            .form_field_relationships
+            .get_or_insert_default()
+            .label = Some(label.into());
+        widget
+    }
+}
+
 impl From<Switch> for Widget {
     fn from(mut w: Switch) -> Self {
         if let Some(id) = toggle_motion_id::<Switch>(w.id, || {

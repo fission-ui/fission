@@ -78,7 +78,7 @@ or an interactive control, build your table the same way and call
 `with_rich_rows` instead of setting `rows`. A row can mix widgets and plain text:
 
 ```rust
-// Inside a view; open_file and toggle_file are registered application actions.
+// Inside a view, using the parent's selection state and registered actions.
 let table = DataTable {
     id: WidgetId::explicit("documents"),
     columns: vec![
@@ -94,7 +94,9 @@ let table = DataTable {
             ..Default::default()
         },
     ],
+    selected_ids: state.selected_ids.clone(),
     on_selection_change: Some(toggle_file),
+    on_select_all: Some(toggle_all_files),
     ..Default::default()
 }
 .with_rich_rows(vec![RichTableRow {
@@ -102,7 +104,7 @@ let table = DataTable {
     cells: vec![
         TableCell::widget(Button {
             id: Some(WidgetId::explicit(&format!("documents.open.{}", file.id))),
-            child: Some(Text::new(file.name.clone()).into()),
+            content: Some(ButtonContent::new(file.name.clone())),
             on_press: Some(open_file),
             ..Default::default()
         }),
@@ -120,6 +122,32 @@ Selection is explicit. Both table variants highlight rows listed in
 `selected_ids`. Plain text rows handle row presses as well as checkbox presses.
 Rich rows use only the checkboxes, so opening a file or its menu doesn't also
 select the row. Set `selection_mode` to `None` if users don't need selection.
+
+## Name the checkboxes, not the records
+
+If the file is called `Invoices.pdf`, a reader needs to hear “Select
+Invoices.pdf”, not “Select row 3f01”. Keep the record ID for selection and
+give the actual checkbox a translated name. Starting with the rich table above:
+
+```rust
+// In the view, with the same file and the two translated strings:
+// files.select_one = "Select {name}", files.select_all = "Select all files".
+let select_one = cx.tr("files.select_one");
+let table = table
+    .selection_labels(cx.tr("files.select_all"), |_| {
+        select_one.replace("{name}", &file.name)
+    })
+    .selection_identifiers("documents.select-all", |id| format!("documents.select.{id}"))
+    .align_items(ir_op::AlignItems::Center);
+```
+
+For several files, use the callback's row ID to look up each display name.
+Both callbacks run immediately, so they can borrow the view's data. Renaming a
+file changes what a reader hears, not the ID the reducer receives. LiveTest can
+activate the checkbox by either its label or its stable identifier.
+
+`Center` aligns the checkboxes, text and buttons vertically in the header and
+each row. The default is `Stretch`. Plain `TableRow` values haven't changed.
 
 ## Current behavior and limits
 
