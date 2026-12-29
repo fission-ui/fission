@@ -94,18 +94,22 @@ where
     S: GlobalState,
 {
     BUILD_SCOPES.with(|scopes| {
+        // SAFETY: ctx is live and exclusively borrowed until the scope is popped.
+        // Project its fields from the same raw pointer as the typed handle. New
+        // mutable reborrows of the fields could invalidate the stored ctx pointer.
+        let ctx = ctx as *mut BuildCtx<S>;
         scopes.borrow_mut().push(BuildScope {
             state_type: TypeId::of::<S>(),
             state_name: type_name::<S>(),
-            ctx: (ctx as *mut BuildCtx<S>).cast::<()>(),
+            ctx: ctx.cast::<()>(),
             view: (view as *const View<'_, S>).cast::<()>(),
-            resources: &mut ctx.resources,
-            motion_declarations: &mut ctx.motion_declarations,
+            resources: unsafe { &raw mut (*ctx).resources },
+            motion_declarations: unsafe { &raw mut (*ctx).motion_declarations },
             last_motion_owner: None,
-            video_nodes: &mut ctx.video_nodes,
-            web_nodes: &mut ctx.web_nodes,
-            portals: &mut ctx.portals,
-            route_outcome: &mut ctx.route_outcome,
+            video_nodes: unsafe { &raw mut (*ctx).video_nodes },
+            web_nodes: unsafe { &raw mut (*ctx).web_nodes },
+            portals: unsafe { &raw mut (*ctx).portals },
+            route_outcome: unsafe { &raw mut (*ctx).route_outcome },
             next_portal_seq: next_portal_seq::<S>,
             register_runtime_reducer: register_runtime_reducer::<S>,
             runtime: view.runtime(),
