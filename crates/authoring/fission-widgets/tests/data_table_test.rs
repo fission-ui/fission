@@ -1,8 +1,12 @@
 use fission_core::authoring::{lower_widget_to_ir_in, BuildCtx};
-use fission_core::{build, Env, GlobalState, View, Widget};
+use fission_core::ui::{Button, Text, TextInput};
+use fission_core::{build, ActionEnvelope, ActionId, Env, GlobalState, View, Widget, WidgetId};
 use fission_ir::op::{LayoutOp, Length};
 use fission_ir::{CoreIR, Op, Role, Semantics};
-use fission_widgets::{DataTable, DataTableSelectionMode, TableColumn, TableRow};
+use fission_layout::{LayoutEngine, LayoutSize};
+use fission_widgets::{
+    DataTable, DataTableSelectionMode, RichTableRow, TableCell, TableColumn, TableRow,
+};
 
 #[derive(Default, Debug)]
 struct TestState;
@@ -147,4 +151,157 @@ fn read_only_table_omits_selection_controls_and_selected_state() {
     assert!(roles(&ir, Role::TableRow)
         .iter()
         .all(|row| row.selected.is_none()));
+}
+
+#[test]
+fn rich_cell_buttons_are_independent_of_row_selection() {
+    let open = ActionId::from_u128(1);
+    let select = ActionId::from_u128(2);
+    let ir = lower(&Env::default(), || {
+        let mut table = table();
+        table.on_selection_change = Some(std::sync::Arc::new(move |_| ActionEnvelope {
+            id: select,
+            payload: vec![],
+        }));
+        table.selected_ids = vec!["2026-report".into()];
+        table
+            .with_rich_rows(vec![RichTableRow {
+                id: "2026-report".into(),
+                cells: vec![
+                    TableCell::widget(Button {
+                        child: Some(Text::new("Open report").into()),
+                        on_press: Some(ActionEnvelope {
+                            id: open,
+                            payload: vec![],
+                        }),
+                        ..Default::default()
+                    }),
+                    TableCell::text("Just now"),
+                ],
+            }])
+            .into()
+    });
+
+    assert_eq!(roles(&ir, Role::TableCell).len(), 2);
+    assert_eq!(roles(&ir, Role::ColumnHeader).len(), 2);
+    assert_eq!(roles(&ir, Role::Button).len(), 1, "no outer row button");
+    let has_action = |semantics: &Semantics, id: ActionId| {
+        semantics
+            .actions
+            .entries
+            .iter()
+            .any(|entry| entry.action_id == id.as_u128())
+    };
+    assert!(has_action(roles(&ir, Role::Button)[0], open));
+    assert!(!has_action(roles(&ir, Role::Button)[0], select));
+    assert!(roles(&ir, Role::Checkbox)
+        .iter()
+        .any(|s| has_action(s, select)));
+    assert!(roles(&ir, Role::TableRow)
+        .iter()
+        .any(|s| s.selected == Some(true)));
+}
+
+#[test]
+fn rich_cells_align_with_their_headers() {
+    let env = Env::default();
+    let table_id = WidgetId::explicit("reports");
+    let ir = lower(&env, || {
+        let mut table = table();
+        table.id = table_id;
+        table
+            .with_rich_rows(vec![RichTableRow {
+                id: "report".into(),
+                cells: vec![
+                    TableCell::widget(Button {
+                        child: Some(Text::new("Open report").into()),
+                        ..Default::default()
+                    }),
+                    TableCell::text("Just now"),
+                ],
+            }])
+            .into()
+    });
+    let layout = LayoutEngine::new()
+        .compute_layout(
+            &fission_core::internal::build_layout_tree(&ir, &env),
+            ir.root.expect("table root"),
+            LayoutSize::new(420.0, 320.0),
+            &|_| 20.0,
+        )
+        .expect("table layout");
+    let row_id = WidgetId::scoped(table_id.as_u128(), "report");
+    for (column, label) in [("name", "Name"), ("email", "Email")] {
+        let header = ir
+            .nodes
+            .values()
+            .find(|node| {
+                matches!(&node.op, Op::Semantics(s)
+                if s.role == Role::ColumnHeader && s.label.as_deref() == Some(label))
+            })
+            .expect("header");
+        let header_box = layout
+            .get_node_rect(header.children[0])
+            .expect("header layout");
+        let cell = &ir.nodes[&WidgetId::scoped(row_id.as_u128(), column)];
+        let cell_box = layout.get_node_rect(cell.children[0]).expect("cell layout");
+        assert_eq!(header_box.x(), cell_box.x(), "{column} column start");
+        assert_eq!(
+            header_box.width(),
+            cell_box.width(),
+            "{column} column width"
+        );
+    }
+}
+
+#[test]
+fn rich_cell_and_nested_input_ids_follow_record_and_column_on_reorder() {
+    let table_id = WidgetId::explicit("documents");
+    let render = |reversed| {
+        lower(&Env::default(), || {
+            let mut table = table();
+            table.id = table_id;
+            table.selection_mode = DataTableSelectionMode::None;
+            let mut rows: Vec<_> = ["file-1", "file-2"]
+                .into_iter()
+                .map(|id| RichTableRow {
+                    id: id.into(),
+                    cells: vec![
+                        TableCell::widget(TextInput {
+                            value: id.into(),
+                            ..Default::default()
+                        }),
+                        TableCell::text("Just now"),
+                    ],
+                })
+                .collect();
+            if reversed {
+                rows.reverse();
+                table.columns.reverse();
+                for row in &mut rows {
+                    row.cells.reverse();
+                }
+            }
+            table.with_rich_rows(rows).into()
+        })
+    };
+    let input_id = |ir: &CoreIR, key: &str| {
+        let row_id = WidgetId::scoped(table_id.as_u128(), key);
+        let cell_id = WidgetId::scoped(row_id.as_u128(), "name");
+        let mut children = vec![cell_id];
+        while let Some(id) = children.pop() {
+            let node = &ir.nodes[&id];
+            if matches!(&node.op, Op::Semantics(s) if s.role == Role::TextInput) {
+                return id;
+            }
+            children.extend(node.children.iter().copied());
+        }
+        panic!("no nested text input in {key}");
+    };
+    let original = render(false);
+    let reversed = render(true);
+    for key in ["file-1", "file-2"] {
+        assert_eq!(input_id(&original, key), input_id(&reversed, key));
+    }
+    assert_ne!(input_id(&original, "file-1"), input_id(&original, "file-2"));
 }
