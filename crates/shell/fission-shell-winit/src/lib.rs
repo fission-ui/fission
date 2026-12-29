@@ -7466,11 +7466,12 @@ where
                                 &mut frame_trace,
                                 redraw_reason,
                             );
-                            // A capture can need more than one frame to settle after a resize.
-                            // Keep the timer fallback armed for those follow-up frames too, so a
-                            // paused browser RAF cannot strand the screenshot response.
+                            // A pump can be waiting on the same paused RAF as a capture.
+                            // Share the one-shot watchdog only while a LiveTest response
+                            // is outstanding. A normal RAF cancels the timer.
                             #[cfg(target_arch = "wasm32")]
-                            if pending_screenshot_path.is_some()
+                            if !pending_pump_response_txs.is_empty()
+                                || pending_screenshot_path.is_some()
                                 || pending_screenshot_response_tx.is_some()
                             {
                                 frame_trace.request_capture_fallback();
