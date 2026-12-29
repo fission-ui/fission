@@ -1451,6 +1451,9 @@ pub struct InteractionStateMap {
     /// Repeated motion events inside the same character do not need to rebuild
     /// the editor UI or re-run the text hit test.
     pub text_pointer_hover: Option<(WidgetId, usize)>,
+    /// Only the focused field can own a pending touch selection or second tap.
+    pub(crate) text_touch: Option<crate::input::text::TextTouch>,
+    pub(crate) pointer_time_offset: crate::time::CurrentTime,
     pub pressed: HashMap<WidgetId, bool>,
     pub focused: Option<WidgetId>,
     /// Whether focus should be drawn: true after keyboard focus movement, false after pointer
@@ -1540,6 +1543,7 @@ impl InteractionStateMap {
 
     pub fn set_focused(&mut self, id: Option<WidgetId>) {
         if self.focused != id {
+            self.text_touch = None;
             self.active_descendants
                 .retain(|owner, _| Some(*owner) == id);
         }

@@ -3983,10 +3983,12 @@ where
         let mut event_loop_builder = EventLoop::<TestEvent>::with_user_event();
         #[cfg(target_os = "android")]
         if let Some(app) = android_app.as_ref() {
-            android_capabilities::register_android_operation_capabilities(
+            if let Some(clipboard) = android_capabilities::register_android_operation_capabilities(
                 &mut self.async_registry,
                 app,
-            );
+            ) {
+                self.runtime.clipboard_backend = Some(clipboard);
+            }
             android_incoming_files::mark_runtime_ready(app);
         }
         #[cfg(target_os = "android")]
@@ -10251,62 +10253,78 @@ fission_render_vello::cpu::render_to_rgba8(
                                 let pointer_id = PointerId::contact(touch.id);
 
                                 match touch.phase {
-                                    TouchPhase::Started => {
-                                        touch_positions.insert(touch.id, position);
-                                        handle_cursor_moved(
-                                            point.x,
-                                            point.y,
-                                            pointer_id,
-                                            PointerKind::Touch,
-                                            current_mods,
-                                            &mut runtime,
-                                            &pipeline,
-                                            &effect_result_tx,
-                                            &event_proxy,
-                                            &async_registry,
-                                            &mut active_services,
-                                            &mut service_bindings,
-                                            &mut next_service_instance_id,
-                                            &window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            &mut frame_trace,
-                                            &mut invalidations,
-                                        );
-                                        handle_mouse_button(
-                                            point.x,
-                                            point.y,
-                                            PointerButton::Primary,
-                                            true,
-                                            pointer_id,
-                                            PointerKind::Touch,
-                                            current_mods,
-                                            &mut runtime,
-                                            &mut pipeline,
-                                            &env,
-                                            &mut coalesced_text_rebuild_deadline,
-                                            &mut pending_coalesced_text_focus_build,
-                                            &effect_result_tx,
-                                            &event_proxy,
-                                            &async_registry,
-                                            &mut active_services,
-                                            &mut service_bindings,
-                                            &mut next_service_instance_id,
-                                            &window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            text_trace_enabled,
-                                            &mut pending_text_traces,
-                                            &mut next_text_trace_seq,
-                                            presented_frames,
-                                            &mut last_blink_toggle,
-                                            &mut frame_trace,
-                                            &mut invalidations,
-                                        );
+                                    TouchPhase::Started | TouchPhase::Ended => {
+                                        let started = touch.phase == TouchPhase::Started;
+                                        if started {
+                                            touch_positions.insert(touch.id, position);
+                                            handle_cursor_moved(
+                                                point.x,
+                                                point.y,
+                                                pointer_id,
+                                                PointerKind::Touch,
+                                                current_mods,
+                                                &mut runtime,
+                                                &pipeline,
+                                                &effect_result_tx,
+                                                &event_proxy,
+                                                &async_registry,
+                                                &mut active_services,
+                                                &mut service_bindings,
+                                                &mut next_service_instance_id,
+                                                &window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                &mut frame_trace,
+                                                &mut invalidations,
+                                            );
+                                        }
+                                        let elapsed_ms = if test_animations_paused {
+                                            0
+                                        } else {
+                                            input_at
+                                                .saturating_duration_since(last_frame_time)
+                                                .as_millis()
+                                                as u64
+                                        };
+                                        runtime.with_pointer_time_offset(elapsed_ms, |runtime| {
+                                            handle_mouse_button(
+                                                point.x,
+                                                point.y,
+                                                PointerButton::Primary,
+                                                started,
+                                                pointer_id,
+                                                PointerKind::Touch,
+                                                current_mods,
+                                                runtime,
+                                                &mut pipeline,
+                                                &env,
+                                                &mut coalesced_text_rebuild_deadline,
+                                                &mut pending_coalesced_text_focus_build,
+                                                &effect_result_tx,
+                                                &event_proxy,
+                                                &async_registry,
+                                                &mut active_services,
+                                                &mut service_bindings,
+                                                &mut next_service_instance_id,
+                                                &window,
+                                                elwt,
+                                                &mut last_redraw_at,
+                                                min_frame,
+                                                &mut redraw_pending,
+                                                text_trace_enabled,
+                                                &mut pending_text_traces,
+                                                &mut next_text_trace_seq,
+                                                presented_frames,
+                                                &mut last_blink_toggle,
+                                                &mut frame_trace,
+                                                &mut invalidations,
+                                            );
+                                        });
+                                        if !started {
+                                            touch_positions.remove(&touch.id);
+                                        }
                                     }
                                     TouchPhase::Moved => {
                                         touch_positions.insert(touch.id, position);
@@ -10332,41 +10350,6 @@ fission_render_vello::cpu::render_to_rgba8(
                                             &mut frame_trace,
                                             &mut invalidations,
                                         );
-                                    }
-                                    TouchPhase::Ended => {
-                                        handle_mouse_button(
-                                            point.x,
-                                            point.y,
-                                            PointerButton::Primary,
-                                            false,
-                                            pointer_id,
-                                            PointerKind::Touch,
-                                            current_mods,
-                                            &mut runtime,
-                                            &mut pipeline,
-                                            &env,
-                                            &mut coalesced_text_rebuild_deadline,
-                                            &mut pending_coalesced_text_focus_build,
-                                            &effect_result_tx,
-                                            &event_proxy,
-                                            &async_registry,
-                                            &mut active_services,
-                                            &mut service_bindings,
-                                            &mut next_service_instance_id,
-                                            &window,
-                                            elwt,
-                                            &mut last_redraw_at,
-                                            min_frame,
-                                            &mut redraw_pending,
-                                            text_trace_enabled,
-                                            &mut pending_text_traces,
-                                            &mut next_text_trace_seq,
-                                            presented_frames,
-                                            &mut last_blink_toggle,
-                                            &mut frame_trace,
-                                            &mut invalidations,
-                                        );
-                                        touch_positions.remove(&touch.id);
                                     }
                                     TouchPhase::Cancelled => {
                                         handle_pointer_signal(

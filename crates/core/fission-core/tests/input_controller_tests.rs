@@ -2726,68 +2726,8 @@ fn test_shift_click_extends_selection_from_existing_anchor() {
     );
 }
 
-#[test]
-fn test_secondary_click_shows_text_toolbar_affordance() {
-    let input_id = WidgetId::derived(31, &[0]);
-    let scroll_id = WidgetId::derived(31, &[1]);
-    let text_id = WidgetId::derived(31, &[2]);
-    let value = "abcdefghij";
-    let ir = create_rich_text_input_tree(input_id, scroll_id, text_id, value, false);
-
-    let mut layout = LayoutSnapshot::new(LayoutSize::new(800.0, 600.0));
-    layout.nodes.insert(
-        scroll_id,
-        LayoutNodeGeometry {
-            rect: LayoutRect::new(200.0, 40.0, 120.0, 24.0),
-            content_size: LayoutSize::new(120.0, 24.0),
-        },
-    );
-    layout.nodes.insert(
-        input_id,
-        LayoutNodeGeometry {
-            rect: LayoutRect::new(180.0, 30.0, 180.0, 44.0),
-            content_size: LayoutSize::new(180.0, 44.0),
-        },
-    );
-
-    let mut text_edit = TextEditStateMap::default();
-    let mut interaction = InteractionStateMap::default();
-    let mut scroll = ScrollStateMap::default();
-    let mut gesture = fission_core::env::GestureState::default();
-    let clipboard: Arc<dyn Clipboard> = Arc::new(MockClipboard::new());
-    let measurer: Arc<dyn TextMeasurer> = Arc::new(MockTextMeasurer);
-
-    interaction.set_focused(Some(input_id));
-    text_edit.set_caret(input_id, 4, Some(4));
-
-    let mut controller = TextInputController;
-    let mut ctx = setup_ctx(
-        &ir,
-        &layout,
-        &mut text_edit,
-        &mut interaction,
-        &mut scroll,
-        &mut gesture,
-        &clipboard,
-        Some(&measurer),
-    );
-    let event = InputEvent::Pointer(PointerEvent::Down {
-        pointer_id: Default::default(),
-        kind: fission_core::event::PointerKind::Touch,
-        point: LayoutPoint::new(248.0, 50.0),
-        button: PointerButton::Secondary,
-        modifiers: 0,
-    });
-    assert!(controller.handle_event(&mut ctx, &event));
-
-    let affordances = &ctx.text_edit.get(input_id).expect("text state").affordances;
-    assert!(affordances.toolbar_visible);
-    assert_eq!(
-        affordances.toolbar_anchor,
-        Some(LayoutPoint::new(48.0, 10.0))
-    );
-    assert!(!affordances.magnifier_visible);
-}
+#[path = "input_controller_tests/touch.rs"]
+mod touch;
 
 #[test]
 fn test_pointer_down_outside_focused_input_clears_text_affordances() {
