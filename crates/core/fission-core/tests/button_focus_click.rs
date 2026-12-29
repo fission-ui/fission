@@ -19,8 +19,17 @@ fn pressed(state: &mut State, _: &ActionEnvelope, _: WidgetId) -> anyhow::Result
 }
 
 fn scene(widget: &Widget, runtime: &Runtime) -> (CoreIR, LayoutSnapshot) {
+    lower_scene(widget, runtime, false)
+}
+
+fn lower_scene(widget: &Widget, runtime: &Runtime, sibling: bool) -> (CoreIR, LayoutSnapshot) {
     let env = Env::default();
     let mut cx = LoweringContext::new(&env, &runtime.runtime_state, None, None);
+    // A preceding sibling such as an editor's validation message can
+    // appear on blur. That must not renumber a keyed button's private nodes.
+    if sibling {
+        let _ = fission_core::internal::lower_widget(&Text::new("Updated").into(), &mut cx);
+    }
     let root = fission_core::internal::lower_widget(widget, &mut cx);
     cx.set_root(root);
     let ir = cx.into_ir();
@@ -98,4 +107,110 @@ fn clicking_a_keyboard_focused_button_dispatches_after_the_press_rebuild() -> an
 #[test]
 fn clicking_button_padding_after_keyboard_focus_does_not_capture_the_ring() -> anyhow::Result<()> {
     click_after_keyboard_focus(LayoutPoint::new(4.0, 20.0))
+}
+
+fn press_across_rebuild(
+    widget: Widget,
+    id: WidgetId,
+    point: LayoutPoint,
+    sibling: bool,
+    replace: bool,
+) -> anyhow::Result<()> {
+    let mut runtime = Runtime::default();
+    runtime.add_app_state(Box::new(State::default()))?;
+    runtime.register_reducer::<State>(PRESS, pressed)?;
+    runtime.runtime_state.interaction.hovered.insert(id, true);
+    let (ir, layout) = scene(&widget, &runtime);
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Down {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    assert!(runtime.runtime_state.interaction.is_pressed(id));
+    runtime.tick(160)?;
+    let next = if replace {
+        action_button(WidgetId::explicit("other-button"))
+    } else {
+        widget
+    };
+    let (ir, layout) = lower_scene(&next, &runtime, sibling);
+    runtime.reconcile_ir(&ir);
+    runtime.handle_input(
+        InputEvent::Pointer(PointerEvent::Up {
+            pointer_id: Default::default(),
+            kind: Default::default(),
+            point,
+            button: PointerButton::Primary,
+            modifiers: 0,
+        }),
+        &ir,
+        &layout,
+    )?;
+    assert_eq!(
+        runtime.get_app_state::<State>().unwrap().0,
+        usize::from(!replace)
+    );
+    Ok(())
+}
+
+fn action_button(id: WidgetId) -> Widget {
+    Button {
+        id: Some(id),
+        child: Some(Text::new("Submit").into()),
+        on_press: Some(ActionEnvelope {
+            id: PRESS,
+            payload: vec![],
+        }),
+        ..Default::default()
+    }
+    .into()
+}
+
+#[test]
+fn keyed_button_caption_survives_a_sibling_appearing_on_blur() -> anyhow::Result<()> {
+    let id = WidgetId::explicit("save");
+    for point in [LayoutPoint::new(4.0, 20.0), LayoutPoint::new(50.0, 20.0)] {
+        press_across_rebuild(action_button(id), id, point, true, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_button_under_the_pointer_does_not_inherit_the_press() -> anyhow::Result<()> {
+    let id = WidgetId::explicit("save");
+    press_across_rebuild(
+        action_button(id),
+        id,
+        LayoutPoint::new(50.0, 20.0),
+        false,
+        true,
+    )
+}
+
+#[test]
+fn pressable_caption_survives_removal_of_the_hover_background() -> anyhow::Result<()> {
+    use fission_core::{Pressable, PressableStyle};
+    use fission_ir::op::{Color, Fill};
+    let id = WidgetId::explicit("item");
+    let widget = Pressable::new(Text::new("Submit"))
+        .id(id)
+        .on_press(ActionEnvelope {
+            id: PRESS,
+            payload: vec![],
+        })
+        .hover(PressableStyle {
+            background: Some(Fill::Solid(Color::RED)),
+            ..Default::default()
+        });
+    let widget: Widget = widget.into();
+    for point in [LayoutPoint::new(4.0, 20.0), LayoutPoint::new(50.0, 20.0)] {
+        press_across_rebuild(widget.clone(), id, point, false, false)?;
+    }
+    Ok(())
 }

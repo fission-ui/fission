@@ -808,7 +808,9 @@ impl Default for Pressable {
 impl Lower for Pressable {
     fn lower(&self, cx: &mut LoweringContext) -> WidgetId {
         let id = self.id.unwrap_or_else(|| cx.next_node_id());
-        let layout_id = cx.next_node_id();
+        // Keep a press on the label attached to this control across a
+        // rebuild, even when a sibling or hover decoration disappears.
+        let layout_id = WidgetId::derived(id.as_u128(), &[0x5052, 0]);
         let style = self.animated_style(cx, id, self.resolved_style(cx, id));
         let (margin_style, position, grid, flex_grow, flex_shrink, layout_id) =
             cx.with_scope(layout_id, |cx| {
@@ -847,10 +849,10 @@ impl Lower for Pressable {
                     ..Default::default()
                 });
 
-                for shadow in style.shadows.as_deref().unwrap_or_default() {
+                for (slot, shadow) in style.shadows.iter().flatten().enumerate() {
                     layout.add_child(
                         IrBuilder::new(
-                            cx.next_node_id(),
+                            WidgetId::derived(id.as_u128(), &[0x5052, 1, slot as u32]),
                             Op::Paint(PaintOp::DrawRect {
                                 fill: None,
                                 stroke: None,
@@ -863,10 +865,12 @@ impl Lower for Pressable {
                         .build(cx),
                     );
                 }
-                if style.background.is_some() || style.border.is_some() {
+                // The background itself can receive a press on the padding.
+                // Keep its slot when a state temporarily supplies no paint.
+                if self.any_state(|s| s.background.is_some() || s.border.is_some()) {
                     layout.add_child(
                         IrBuilder::new(
-                            cx.next_node_id(),
+                            WidgetId::derived(id.as_u128(), &[0x5052, 2]),
                             Op::Paint(PaintOp::DrawRect {
                                 fill: style.background,
                                 stroke: style.border,
