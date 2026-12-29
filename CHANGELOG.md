@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Web accessibility** - Buttons, labelled inputs and other visible controls
+  in a canvas app are available to assistive technology before the first
+  click. Focus and actions go through Fission. Text entry still uses the
+  browser editor. This works without [enabling LiveTest](docs/browser-test-control.md).
+
+- **Original SSR query** - Use `ServerRequest::raw_query()` to read repeated
+  parameters in their original order and encoding. The `query` map keeps the
+  last value for each name. If you construct a request with a struct literal,
+  add `raw_query: None` or supply the query without its leading `?`.
+  `ServerRequest::get` and `ServerRequest::post` need no changes.
+
+- **Web LiveTest** - Use `LiveTestClient::long_press_selector` to hold a
+  touch on a control, for example to open the paste menu on an empty field.
+
 - **Rich data table cells** - Use `DataTable::with_rich_rows` to mix text and
   Fission widgets in aligned, semantic table cells. Rich rows keep cell
   actions separate from checkbox selection. Existing text rows still work
@@ -32,6 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   descendants retain their configured minimum pointer targets.
 
 ### Fixed
+
+- **Text editing** - Commit Web IME text once, distinguish a touch drag
+  from a long press and use the Android system clipboard for text actions.
+  Island updates preserve in-progress number and range input.
+
+- **Pointer input** - Keep button captions and hover-only press targets
+  stable across frames. Scrolling moves unchanged Web text links without
+  replacing their browser elements.
+
+- **CLI** - Preserve edits to generated `AGENTS.md` files when re-running
+  `fission init`. Keep mapped Windows project paths usable in `fission run`.
 
 - **Compose and tooltip identities** - Give controls their own Compose node ID
   while they convert to widgets, so sibling controls don't register anchors
