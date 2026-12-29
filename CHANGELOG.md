@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Rich data table cells** - Use `DataTable::with_rich_rows` to mix text and
+  Fission widgets in aligned, semantic table cells. Rich rows keep cell
+  actions separate from checkbox selection. Existing text rows still work
+  without changes.
+
 - **Text to speech** - `fission_shell_winit::speech` speaks text with the
   configured platform voice and reports word timing where supported
   (`SpeechEvent::Word`, UTF-16 ranges). Portable messages live in

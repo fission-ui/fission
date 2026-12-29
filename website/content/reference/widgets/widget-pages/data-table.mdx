@@ -1,6 +1,6 @@
 ---
 title: DataTable
-description: Render simple tabular data with explicit selection state and fixed string cells.
+description: Render aligned table columns with plain text or interactive widgets and controlled selection.
 slug: /widgets/data-table
 ---
 # DataTable
@@ -71,11 +71,83 @@ Here the table is responsible for presentation. The reducer is responsible for w
 | `on_select_all` | `Option<ActionEnvelope>` | Action dispatched by the header checkbox. | The checkbox is disabled when no action is supplied. |
 | `label` | `Option<String>` | Accessible name for the table. | Recommended when surrounding context does not already name the table. |
 
-## How to think about tabular data here
+## Put widgets in cells
 
-A table works when every row shares the same shape and when columns matter more than custom per-row layout. The checked-in `DataTable` is intentionally simple: cells are plain strings, not arbitrary widgets. That keeps comparison easy, but it also means complex media cells, nested controls, or heavily formatted content usually want a custom table layout instead.
+Keep using `TableRow` when you only need text. If a column needs an icon, a link,
+or an interactive control, build your table the same way and call
+`with_rich_rows` instead of setting `rows`. A row can mix widgets and plain text:
 
-Selection is explicit. The widget highlights rows whose ids appear in `selected_ids`, and it uses the same selection callback for row presses and row checkboxes.
+```rust
+// Inside a view, using the parent's selection state and registered actions.
+let table = DataTable {
+    id: WidgetId::explicit("documents"),
+    columns: vec![
+        TableColumn {
+            id: "file".into(),
+            title: "File".into(),
+            width: 240.0,
+            ..Default::default()
+        },
+        TableColumn {
+            id: "size".into(),
+            title: "Size".into(),
+            ..Default::default()
+        },
+    ],
+    selected_ids: state.selected_ids.clone(),
+    on_selection_change: Some(toggle_file),
+    on_select_all: Some(toggle_all_files),
+    ..Default::default()
+}
+.with_rich_rows(vec![RichTableRow {
+    id: file.id.clone(),
+    cells: vec![
+        TableCell::widget(Button {
+            id: Some(WidgetId::explicit(&format!("documents.open.{}", file.id))),
+            content: Some(ButtonContent::new(file.name.clone())),
+            on_press: Some(open_file),
+            ..Default::default()
+        }),
+        TableCell::text(file.formatted_size()),
+    ],
+}]);
+```
+
+The table still supplies column widths, padding and table semantics. Give each
+interactive widget its usual accessible name. Use stable row and column IDs, and
+key controls that own local state or resolve their identity during construction
+before turning them into a cell widget.
+
+Selection is explicit. Both table variants highlight rows listed in
+`selected_ids`. Plain text rows handle row presses as well as checkbox presses.
+Rich rows use only the checkboxes, so opening a file or its menu doesn't also
+select the row. Set `selection_mode` to `None` if users don't need selection.
+
+## Name the checkboxes, not the records
+
+If the file is called `Invoices.pdf`, a reader needs to hear “Select
+Invoices.pdf”, not “Select row 3f01”. Keep the record ID for selection and
+give the actual checkbox a translated name. Starting with the rich table above:
+
+```rust
+// In the view, with the same file and the two translated strings:
+// files.select_one = "Select {name}", files.select_all = "Select all files".
+let select_one = cx.tr("files.select_one");
+let table = table
+    .selection_labels(cx.tr("files.select_all"), |_| {
+        select_one.replace("{name}", &file.name)
+    })
+    .selection_identifiers("documents.select-all", |id| format!("documents.select.{id}"))
+    .align_items(ir_op::AlignItems::Center);
+```
+
+For several files, use the callback's row ID to look up each display name.
+Both callbacks run immediately, so they can borrow the view's data. Renaming a
+file changes what a reader hears, not the ID the reducer receives. LiveTest can
+activate the checkbox by either its label or its stable identifier.
+
+`Center` aligns the checkboxes, text and buttons vertically in the header and
+each row. The default is `Stretch`. Plain `TableRow` values haven't changed.
 
 ## Current behavior and limits
 

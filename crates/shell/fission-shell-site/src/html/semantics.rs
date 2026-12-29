@@ -323,6 +323,19 @@ impl HtmlRenderer<'_> {
             .map(Some)
     }
 
+    // Named checkboxes use a native indicator instead of the retained paint
+    // tree. Only its text is visible; the accessible name may be longer.
+    fn checkbox_caption(&self, node: &CoreNode) -> Option<&str> {
+        node.children.iter().find_map(|id| {
+            let child = self.ir.nodes.get(id)?;
+            match &child.op {
+                Op::Paint(PaintOp::DrawText { text, .. }) => Some(text.as_str()),
+                Op::Layout(_) => self.checkbox_caption(child),
+                _ => None,
+            }
+        })
+    }
+
     fn render_native_control_semantics(
         &mut self,
         node: &CoreNode,
@@ -434,7 +447,7 @@ impl HtmlRenderer<'_> {
         // checkbox or radio can change locally before its form is submitted;
         // retaining the separately painted indicator would leave that visual
         // frozen at the server-rendered value. As with range controls, render
-        // only the native control and its semantic label in this case.
+        // only the native control and its caption in this case.
         let native_form_checkable = matches!(semantics.role, Role::Checkbox | Role::Radio)
             && semantics.text_field_name.is_some();
         let children = if semantics.role == Role::Slider || native_form_checkable {
@@ -451,11 +464,21 @@ impl HtmlRenderer<'_> {
         } else {
             "fission-site-node fission-site-control"
         };
-        let visible_label = (!retained_checkable)
-            .then(|| {
+        let caption = if retained_checkable {
+            None
+        } else if native_form_checkable
+            && semantics.role == Role::Checkbox
+            && !node.children.is_empty()
+        {
+            self.checkbox_caption(node)
+        } else {
+            Some(label_text)
+        };
+        let visible_label = caption
+            .map(|text| {
                 format!(
                     "<span class=\"fission-site-control-label\">{}</span>",
-                    escape_text(label_text)
+                    escape_text(text)
                 )
             })
             .unwrap_or_default();

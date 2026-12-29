@@ -1,6 +1,75 @@
 use super::*;
 
 #[test]
+fn named_form_checkboxes_keep_visible_text_separate_from_accessible_names() {
+    let rendered = render_test_component(|| {
+        Column {
+            children: vec![
+                Checkbox {
+                    name: Some("report".into()),
+                    label: Some("Choose".into()),
+                    ..Default::default()
+                }
+                .semantics_label("Choose report.pdf"),
+                Checkbox {
+                    name: Some("invoice".into()),
+                    ..Default::default()
+                }
+                .semantics_label("Choose invoice.pdf"),
+            ],
+            ..Default::default()
+        }
+        .into()
+    });
+    let html = &rendered.body_html;
+    assert!(html.contains(">Choose</span>"));
+    for label in ["Choose report.pdf", "Choose invoice.pdf"] {
+        assert!(html.contains(&format!("aria-label=\"{label}\"")));
+        assert_eq!(html.matches(label).count(), 1);
+    }
+}
+
+#[test]
+fn rich_table_selection_names_belong_to_native_checkbox_inputs() {
+    use fission_widgets::{DataTable, RichTableRow, TableCell, TableColumn};
+    let rendered = render_test_component(|| {
+        DataTable {
+            columns: vec![TableColumn {
+                id: "file".into(),
+                title: "Archivo".into(),
+                ..Default::default()
+            }],
+            selected_ids: vec!["a".into()],
+            ..Default::default()
+        }
+        .with_rich_rows(vec![RichTableRow {
+            id: "a".into(),
+            cells: vec![TableCell::text("Informe.pdf")],
+        }])
+        .selection_labels("Seleccionar todos", |_| "Seleccionar Informe.pdf".into())
+        .selection_identifiers("files.all", |id| format!("files.select.{id}"))
+        .into()
+    });
+
+    let html = &rendered.body_html;
+    for (id, label) in [
+        ("files.all", "Seleccionar todos"),
+        ("files.select.a", "Seleccionar Informe.pdf"),
+    ] {
+        let marker = format!("data-fission-semantics=\"{id}\"");
+        let input = html
+            .split("<input ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|(tag, _)| tag))
+            .find(|tag| tag.contains(&marker))
+            .expect("native checkbox");
+        assert!(input.contains("type=\"checkbox\""));
+        assert!(input.contains(&format!("aria-label=\"{label}\"")));
+        assert_eq!(html.matches(label).count(), 1);
+    }
+}
+
+#[test]
 fn current_items_use_aria_current_and_selected_is_limited_to_supported_roles() {
     let current = render_test_widget(
         SemanticsRegion::new(Text::new("Current page"))
