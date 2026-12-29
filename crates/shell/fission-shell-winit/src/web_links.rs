@@ -15,21 +15,31 @@ use crate::semantic_records::{
 };
 use crate::SemanticRecord;
 
-/// Projects canvas semantics into genuine, transparent browser anchors.
-///
-/// The visual authority remains Fission's renderer. The DOM projection gives
-/// browsers link inspection, context menus, keyboard focus, accessibility, and
-/// standards-based href/target/download/popover behavior.
+/// The rich-text and grid subtrees have their own reading order, fragments
+/// and active-descendant rules. Keep them separate from ordinary controls.
 pub(crate) struct WebLinkOverlay {
     canvas: HtmlCanvasElement,
     original_canvas_accessibility: WebCanvasAccessibilityAttributes,
     canvas_accessibility_overridden: bool,
     last_canvas_grid: Option<WebGridCanvasSemantics>,
-    root: HtmlElement,
+    pub(crate) root: HtmlElement,
+    rich_text: HtmlElement,
+    last_text: Option<TextProjection>,
     accessibility_root: HtmlElement,
     last_grid_semantics: Vec<WebGridSemanticNode>,
     grid_click_handlers: Vec<Closure<dyn FnMut(MouseEvent)>>,
     click_handlers: Vec<Closure<dyn FnMut(MouseEvent)>>,
+}
+
+#[derive(PartialEq)]
+struct TextProjection {
+    geometry: [f64; 4],
+    owners: Vec<(
+        String,
+        bool,
+        fission_test_driver::Bounds,
+        Vec<WebTextSemanticChild>,
+    )>,
 }
 
 fn set_optional_attribute(
@@ -84,11 +94,15 @@ impl WebLinkOverlay {
             .map_err(|_| "browser created a non-HTML link overlay".to_string())?;
         root.set_attribute("data-fission-link-overlay", "")
             .map_err(crate::js_error_to_string)?;
-        root.set_attribute(
-            "style",
-            "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483646;",
-        )
-        .map_err(crate::js_error_to_string)?;
+        root.style().set_css_text(
+            "position:fixed;inset:0;overflow:hidden;pointer-events:none;opacity:0;z-index:2147483646;",
+        );
+        let rich_text = document
+            .create_element("div")
+            .map_err(crate::js_error_to_string)?
+            .unchecked_into::<HtmlElement>();
+        root.append_child(&rich_text)
+            .map_err(crate::js_error_to_string)?;
         document
             .body()
             .ok_or_else(|| "browser document has no body".to_string())?
@@ -102,12 +116,9 @@ impl WebLinkOverlay {
         accessibility_root
             .set_attribute("data-fission-accessibility-overlay", "")
             .map_err(crate::js_error_to_string)?;
-        accessibility_root
-            .set_attribute(
-                "style",
-                "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none;",
-            )
-            .map_err(crate::js_error_to_string)?;
+        accessibility_root.style().set_css_text(
+            "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none;",
+        );
         document
             .body()
             .ok_or_else(|| "browser document has no body".to_string())?
@@ -119,6 +130,8 @@ impl WebLinkOverlay {
             canvas_accessibility_overridden: false,
             last_canvas_grid: None,
             root,
+            rich_text,
+            last_text: None,
             accessibility_root,
             last_grid_semantics: Vec::new(),
             grid_click_handlers: Vec::new(),
@@ -132,6 +145,7 @@ impl WebLinkOverlay {
         viewport: LayoutSize,
         activations: &Rc<RefCell<VecDeque<WidgetId>>>,
         proxy: &EventLoopProxy<TestEvent>,
+        project_link: impl Fn(WidgetId, &mut Hyperlink, &mut Vec<fission_test_driver::Bounds>),
     ) -> Result<(), String> {
         let document = self
             .root
@@ -141,7 +155,14 @@ impl WebLinkOverlay {
         let active_overlay_widget_id = active_element
             .as_ref()
             .and_then(|element| element.get_attribute("data-fission-widget-id"));
-        let grid_semantics = web_grid_semantics(records);
+        let grid_semantics = if records
+            .iter()
+            .any(|r| r.semantics.role == fission_ir::Role::Table)
+        {
+            web_grid_semantics(records)
+        } else {
+            Vec::new()
+        };
         let canvas_grid = web_grid_canvas_semantics(&grid_semantics);
         if self.last_grid_semantics != grid_semantics {
             self.accessibility_root.set_text_content(None);
@@ -196,15 +217,13 @@ impl WebLinkOverlay {
             }
             self.last_canvas_grid = canvas_grid;
         }
-        self.root.set_text_content(None);
-        self.click_handlers.clear();
         if viewport.width <= 0.0 || viewport.height <= 0.0 {
             return Ok(());
         }
 
         let text_editor_active = active_element
             .as_ref()
-            .is_some_and(|element| matches!(element.tag_name().as_str(), "TEXTAREA" | "INPUT"));
+            .is_some_and(|element| crate::web_ime::owns_editor(&self.canvas, element));
         let active_text_owner = active_element
             .as_ref()
             .and_then(|element| element.get_attribute("data-fission-text-owner"));
@@ -212,6 +231,10 @@ impl WebLinkOverlay {
         let scale_x = canvas_rect.width() / f64::from(viewport.width);
         let scale_y = canvas_rect.height() / f64::from(viewport.height);
         let mut restore_focus: Option<HtmlElement> = None;
+        let mut projected = TextProjection {
+            geometry: [canvas_rect.left(), canvas_rect.top(), scale_x, scale_y],
+            owners: Vec::new(),
+        };
 
         for owner in records.iter().filter(|record| {
             record.node.text_editable && !record.node.masked && record.node.value.is_some()
@@ -227,41 +250,57 @@ impl WebLinkOverlay {
             let Some(text) = owner.node.value.as_deref() else {
                 continue;
             };
-            let children = web_text_semantic_children(records, owner.id, text);
+            let mut children = web_text_semantic_children(records, owner.id, text);
             if children.is_empty() {
                 continue;
             }
-            let bounds = owner
-                .node
-                .visible_bounds
-                .unwrap_or(owner.node.logical_bounds);
+            let Some(bounds) = owner.node.visible_bounds else {
+                // A clipped editor must not leave interactive fragments over
+                // the unrelated content now occupying its old coordinates.
+                continue;
+            };
+            // Resolve deployment URLs only in the DOM copy, never in the
+            // runtime action. Include changes to link exposure in the cache key.
+            let mut pending = children.iter_mut().collect::<Vec<_>>();
+            while let Some(child) = pending.pop() {
+                if let WebTextSemanticChild::Span(span) = child {
+                    if let Some(link) = &mut span.hyperlink {
+                        project_link(owner.id, link, &mut span.link_fragments);
+                    }
+                    pending.extend(span.children.iter_mut());
+                }
+            }
+            let hidden =
+                text_editor_active && active_text_owner.as_deref() == Some(&owner.node.widget_id);
+            projected
+                .owners
+                .push((owner.node.widget_id.clone(), hidden, bounds, children));
+        }
+        if self.last_text.as_ref() == Some(&projected) {
+            return Ok(());
+        }
+        self.rich_text.set_text_content(None);
+        self.click_handlers.clear();
+        for (owner, hidden, bounds, children) in &projected.owners {
             let root = document
                 .create_element("div")
                 .map_err(crate::js_error_to_string)?
-                .dyn_into::<HtmlElement>()
-                .map_err(|_| "browser created a non-HTML text surface".to_string())?;
-            root.set_attribute("data-fission-text-owner", &owner.node.widget_id)
+                .unchecked_into::<HtmlElement>();
+            root.set_attribute("data-fission-text-owner", owner)
                 .map_err(crate::js_error_to_string)?;
-            let owns_active_editor = active_text_owner
-                .as_deref()
-                .is_some_and(|active| active == owner.node.widget_id.as_str());
-            if text_editor_active && owns_active_editor {
+            if *hidden {
                 root.set_attribute("aria-hidden", "true")
                     .map_err(crate::js_error_to_string)?;
                 root.set_attribute("inert", "")
                     .map_err(crate::js_error_to_string)?;
             }
-            root.set_attribute(
-                "style",
-                &format!(
+            root.style().set_css_text(&format!(
                     "position:fixed;left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px;pointer-events:none;color:transparent;background:transparent;",
                     canvas_rect.left() + f64::from(bounds.x) * scale_x,
                     canvas_rect.top() + f64::from(bounds.y) * scale_y,
                     f64::from(bounds.width) * scale_x,
                     f64::from(bounds.height) * scale_y,
-                ),
-            )
-            .map_err(crate::js_error_to_string)?;
+                ));
             append_text_semantic_children(
                 &document,
                 &root,
@@ -276,232 +315,12 @@ impl WebLinkOverlay {
                 proxy,
                 &mut self.click_handlers,
             )?;
-            self.root
+            self.rich_text
                 .append_child(&root)
                 .map_err(crate::js_error_to_string)?;
         }
 
-        for record in records {
-            if record.node.text_range.is_some() {
-                continue;
-            }
-            if record.semantics.disabled {
-                continue;
-            }
-            let Some(link) = &record.semantics.hyperlink else {
-                continue;
-            };
-            let bounds_fragments = if record.link_fragments.is_empty() {
-                record.node.visible_bounds.into_iter().collect::<Vec<_>>()
-            } else {
-                record.link_fragments.clone()
-            }
-            .into_iter()
-            .filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0);
-            for (fragment_index, bounds) in bounds_fragments.enumerate() {
-                let anchor = document
-                    .create_element("a")
-                    .map_err(crate::js_error_to_string)?
-                    .dyn_into::<HtmlElement>()
-                    .map_err(|_| "browser created a non-HTML anchor".to_string())?;
-                anchor
-                    .set_attribute("href", &link.href)
-                    .map_err(crate::js_error_to_string)?;
-                anchor
-                    .set_attribute("target", link.target.as_html_target())
-                    .map_err(crate::js_error_to_string)?;
-                if let Some(rel) = &link.rel {
-                    anchor
-                        .set_attribute("rel", rel)
-                        .map_err(crate::js_error_to_string)?;
-                } else if matches!(link.target, LinkTarget::NewWindow) {
-                    anchor
-                        .set_attribute("rel", "noopener noreferrer")
-                        .map_err(crate::js_error_to_string)?;
-                }
-                if let Some(download) = &link.download {
-                    anchor
-                        .set_attribute("download", download)
-                        .map_err(crate::js_error_to_string)?;
-                }
-                if let Some(popover) = &record.semantics.popover_target {
-                    anchor
-                        .set_attribute("popovertarget", &popover.id)
-                        .map_err(crate::js_error_to_string)?;
-                    anchor
-                        .set_attribute("popovertargetaction", popover.action.as_html_action())
-                        .map_err(crate::js_error_to_string)?;
-                }
-                if let Some(label) = &record.semantics.label {
-                    anchor
-                        .set_attribute("aria-label", label)
-                        .map_err(crate::js_error_to_string)?;
-                }
-                if let Some(current_item) = record.node.current_item.as_deref() {
-                    anchor
-                        .set_attribute("aria-current", current_item)
-                        .map_err(crate::js_error_to_string)?;
-                }
-                if fragment_index > 0 {
-                    anchor
-                        .set_attribute("tabindex", "-1")
-                        .map_err(crate::js_error_to_string)?;
-                    anchor
-                        .set_attribute("aria-hidden", "true")
-                        .map_err(crate::js_error_to_string)?;
-                }
-                let widget_id = record.id.to_string();
-                anchor
-                    .set_attribute("data-fission-widget-id", &widget_id)
-                    .map_err(crate::js_error_to_string)?;
-                anchor
-                    .set_attribute("data-fission-node", &widget_id)
-                    .map_err(crate::js_error_to_string)?;
-                if let Some(identifier) = record.semantics.identifier.as_deref() {
-                    anchor
-                        .set_attribute("data-fission-semantics", identifier)
-                        .map_err(crate::js_error_to_string)?;
-                }
-                anchor
-                    .set_attribute(
-                        "style",
-                        &format!(
-                            "position:absolute;left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px;display:block;pointer-events:auto;color:transparent;background:transparent;outline-offset:2px;",
-                            canvas_rect.left() + f64::from(bounds.x) * scale_x,
-                            canvas_rect.top() + f64::from(bounds.y) * scale_y,
-                            f64::from(bounds.width) * scale_x,
-                            f64::from(bounds.height) * scale_y,
-                        ),
-                    )
-                    .map_err(crate::js_error_to_string)?;
-
-                // Let the browser own modified clicks, downloads, and links that
-                // intentionally target another browsing context. A normal
-                // same-context click enters Fission's action/effect pipeline so
-                // custom reducers and SPA history observe one activation.
-                let intercept = matches!(link.target, LinkTarget::Current)
-                    && link.download.is_none()
-                    && record.semantics.popover_target.is_none();
-                let target = record.id;
-                let activations = activations.clone();
-                let proxy = proxy.clone();
-                let handler = Closure::wrap(Box::new(move |event: MouseEvent| {
-                    if !intercept
-                        || event.meta_key()
-                        || event.ctrl_key()
-                        || event.shift_key()
-                        || event.alt_key()
-                    {
-                        return;
-                    }
-                    event.prevent_default();
-                    activations.borrow_mut().push_back(target);
-                    crate::send_wake_event(&proxy);
-                }) as Box<dyn FnMut(_)>);
-                anchor
-                    .add_event_listener_with_callback("click", handler.as_ref().unchecked_ref())
-                    .map_err(crate::js_error_to_string)?;
-                if active_overlay_widget_id.as_deref() == Some(widget_id.as_str()) {
-                    restore_focus = Some(anchor.clone());
-                }
-                self.root
-                    .append_child(&anchor)
-                    .map_err(crate::js_error_to_string)?;
-                self.click_handlers.push(handler);
-            }
-        }
-
-        for record in records.iter().filter(|record| {
-            record.node.current_item.is_some()
-                && record.semantics.hyperlink.is_none()
-                && record.semantics.role == fission_ir::semantics::Role::Button
-        }) {
-            let Some(bounds) = record.node.visible_bounds else {
-                continue;
-            };
-            if bounds.width <= 0.0 || bounds.height <= 0.0 {
-                continue;
-            }
-            let button = document
-                .create_element("button")
-                .map_err(crate::js_error_to_string)?
-                .dyn_into::<HtmlElement>()
-                .map_err(|_| "browser created a non-HTML current-item button".to_string())?;
-            button
-                .set_attribute("type", "button")
-                .map_err(crate::js_error_to_string)?;
-            if let Some(label) = record
-                .semantics
-                .label
-                .as_deref()
-                .or(record.node.label.as_deref())
-            {
-                button
-                    .set_attribute("aria-label", label)
-                    .map_err(crate::js_error_to_string)?;
-                button.set_text_content(Some(label));
-            }
-            if let Some(current_item) = record.node.current_item.as_deref() {
-                button
-                    .set_attribute("aria-current", current_item)
-                    .map_err(crate::js_error_to_string)?;
-            }
-            if !record.node.sequential_focusable {
-                button
-                    .set_attribute("tabindex", "-1")
-                    .map_err(crate::js_error_to_string)?;
-            }
-            if record.semantics.disabled {
-                button
-                    .set_attribute("disabled", "")
-                    .map_err(crate::js_error_to_string)?;
-                button
-                    .set_attribute("aria-disabled", "true")
-                    .map_err(crate::js_error_to_string)?;
-            }
-            let widget_id = record.id.to_string();
-            button
-                .set_attribute("data-fission-widget-id", &widget_id)
-                .map_err(crate::js_error_to_string)?;
-            button
-                .set_attribute("data-fission-node", &widget_id)
-                .map_err(crate::js_error_to_string)?;
-            if let Some(identifier) = record.semantics.identifier.as_deref() {
-                button
-                    .set_attribute("data-fission-semantics", identifier)
-                    .map_err(crate::js_error_to_string)?;
-            }
-            button
-                .set_attribute(
-                    "style",
-                    &format!(
-                        "position:absolute;left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px;display:block;overflow:hidden;padding:0;border:0;pointer-events:auto;color:transparent;background:transparent;outline-offset:2px;",
-                        canvas_rect.left() + f64::from(bounds.x) * scale_x,
-                        canvas_rect.top() + f64::from(bounds.y) * scale_y,
-                        f64::from(bounds.width) * scale_x,
-                        f64::from(bounds.height) * scale_y,
-                    ),
-                )
-                .map_err(crate::js_error_to_string)?;
-            let target = record.id;
-            let activations = activations.clone();
-            let proxy = proxy.clone();
-            let handler = Closure::wrap(Box::new(move |event: MouseEvent| {
-                event.prevent_default();
-                activations.borrow_mut().push_back(target);
-                crate::send_wake_event(&proxy);
-            }) as Box<dyn FnMut(_)>);
-            button
-                .add_event_listener_with_callback("click", handler.as_ref().unchecked_ref())
-                .map_err(crate::js_error_to_string)?;
-            if active_overlay_widget_id.as_deref() == Some(widget_id.as_str()) {
-                restore_focus = Some(button.clone());
-            }
-            self.root
-                .append_child(&button)
-                .map_err(crate::js_error_to_string)?;
-            self.click_handlers.push(handler);
-        }
+        self.last_text = Some(projected);
         if let Some(element) = restore_focus {
             element.focus().map_err(crate::js_error_to_string)?;
         }
@@ -676,18 +495,13 @@ fn append_text_semantic_node(
     if let Some(link) = &span.hyperlink {
         set_link_attributes(&element, link)?;
     }
-    element
-        .set_attribute(
-            "style",
-            &format!(
+    element.style().set_css_text(&format!(
                 "position:fixed;left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px;pointer-events:none;color:transparent;background:transparent;outline-offset:2px;",
                 canvas_left + f64::from(span.bounds.x) * scale_x,
                 canvas_top + f64::from(span.bounds.y) * scale_y,
                 f64::from(span.bounds.width) * scale_x,
                 f64::from(span.bounds.height) * scale_y,
-            ),
-        )
-        .map_err(crate::js_error_to_string)?;
+            ));
     append_text_semantic_children(
         document,
         &element,
@@ -743,17 +557,13 @@ fn append_text_semantic_node(
             .map_err(crate::js_error_to_string)?;
             hit.set_attribute("data-fission-widget-id", &span.widget_id)
                 .map_err(crate::js_error_to_string)?;
-            hit.set_attribute(
-                "style",
-                &format!(
+            hit.style().set_css_text(&format!(
                     "position:fixed;left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px;display:block;pointer-events:auto;color:transparent;background:transparent;outline:0;",
                     canvas_left + f64::from(bounds.x) * scale_x,
                     canvas_top + f64::from(bounds.y) * scale_y,
                     f64::from(bounds.width) * scale_x,
                     f64::from(bounds.height) * scale_y,
-                ),
-            )
-            .map_err(crate::js_error_to_string)?;
+                ));
             attach_link_activation(&hit, span.target, link, activations, proxy, click_handlers)?;
             parent
                 .append_child(&hit)

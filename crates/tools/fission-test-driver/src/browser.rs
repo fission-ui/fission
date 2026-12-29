@@ -1900,6 +1900,10 @@ fn is_root_favicon_url(url: &str) -> bool {
         .is_some_and(|path_start| &remainder[path_start..] == "/favicon.ico")
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "browser_accessibility_tests.rs"]
+mod accessibility_tests;
+
 #[cfg(test)]
 #[path = "browser_tests.rs"]
 mod tests;

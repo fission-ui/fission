@@ -6,6 +6,27 @@ use crate::semantic_records::{
     SemanticRecord, WebTextSemanticChild,
 };
 
+fn assert_cached_geometry(
+    ir: &fission_ir::CoreIR,
+    snapshot: &fission_layout::LayoutSnapshot,
+    runtime: &fission_core::Runtime,
+    cached: &mut Vec<SemanticRecord>,
+    records: &[SemanticRecord],
+) {
+    // A scroll-only update must exactly match fresh geometry and must not
+    // accumulate extra span links over successive frames.
+    for _ in 0..2 {
+        crate::semantic_records::refresh_web_semantic_records(ir, snapshot, runtime, cached);
+        assert_eq!(cached.len(), records.len());
+        for (current, fresh) in cached.iter().zip(records) {
+            assert_eq!(current.id, fresh.id);
+            assert_eq!(current.node.children, fresh.node.children);
+            assert_eq!(current.node.visible_bounds, fresh.node.visible_bounds);
+            assert_eq!(current.link_fragments, fresh.link_fragments);
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct NestedTapState(usize);
 
@@ -918,11 +939,13 @@ fn web_semantic_records_project_rich_text_links_to_line_fragments() {
     );
     let mut runtime = fission_core::Runtime::default();
     runtime.runtime_state.viewport.reconcile(&ir);
+    let mut cached = collect_semantic_records_with_runtime(&ir, &snapshot, &runtime);
     runtime.runtime_state.viewport.set_transform(
         viewport,
         fission_ir::ViewportTransform::new(-70.0, -10.0, 1.0),
     );
     let panned_records = collect_semantic_records_with_runtime(&ir, &snapshot, &runtime);
+    assert_cached_geometry(&ir, &snapshot, &runtime, &mut cached, &panned_records);
     let panned_link = panned_records
         .iter()
         .find(|record| record.node.identifier.as_deref() == Some("docs-link"))
@@ -1202,12 +1225,14 @@ fn web_text_range_geometry_tracks_viewport_pan_and_partial_clipping() {
     }
     let mut runtime = fission_core::Runtime::default();
     runtime.runtime_state.viewport.reconcile(&ir);
+    let mut cached = collect_semantic_records_with_runtime(&ir, &snapshot, &runtime);
     runtime.runtime_state.viewport.set_transform(
         viewport,
         fission_ir::ViewportTransform::new(-15.0, -5.0, 1.0),
     );
 
     let records = collect_semantic_records_with_runtime(&ir, &snapshot, &runtime);
+    assert_cached_geometry(&ir, &snapshot, &runtime, &mut cached, &records);
     let heading = records
         .iter()
         .find(|record| record.node.role == "Heading")
@@ -1322,6 +1347,14 @@ fn web_text_projection_keeps_nested_ranges_in_order_without_repeated_labels() {
         link.hyperlink.as_ref().map(|link| link.href.as_str()),
         Some("https://example.com/section")
     );
+    let (owner, action) =
+        crate::semantic_records::web_text_link_action(&initial_records, link.target)
+            .expect("a nested inline link routes through its mounted editor");
+    assert_eq!(owner, initial_owner.id);
+    assert_eq!(action.hyperlink, link.hyperlink);
+    let mut removed = initial_records.clone();
+    removed.retain(|r| r.id != initial_owner.id);
+    assert!(crate::semantic_records::web_text_link_action(&removed, link.target).is_none());
     for span in [paragraph, heading, list, item, link] {
         assert!(span.bounds.width > 0.0);
         assert!(span.bounds.height > 0.0);

@@ -122,7 +122,7 @@ pub(crate) fn route_from_href(href: &str) -> String {
 }
 
 pub(crate) fn is_internal_route(href: &str) -> bool {
-    href.starts_with('/') || href.starts_with("#/")
+    (href.starts_with('/') && !href.starts_with("//")) || href.starts_with("#/")
 }
 
 fn normalize_base_path(path: &str) -> String {
@@ -251,6 +251,19 @@ pub(crate) fn apply_browser_navigation(
     Ok(true)
 }
 
+/// Rewrite only app-relative anchor destinations. The retained navigation
+/// action keeps the logical route and must not receive the deployment prefix.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn project_browser_href(
+    href: &mut String,
+    config: &WebNavigationConfig,
+    strategy: ResolvedWebRouteStrategy,
+) {
+    if is_internal_route(href) {
+        *href = browser_url(href, config, strategy);
+    }
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
 fn browser_url(
     route: &str,
@@ -339,6 +352,26 @@ mod tests {
     fn hash_and_path_hrefs_share_a_logical_route() {
         assert_eq!(route_from_href("/my/path?tab=one"), "/my/path");
         assert_eq!(route_from_href("#/my/path?tab=one"), "/my/path");
+    }
+
+    #[test]
+    fn projected_links_use_the_app_base_once_but_keep_external_destinations() {
+        let config = WebNavigationConfig::default().base_path("/console");
+        for (raw, expected) in [
+            ("/reports?a=1#total", "/console/reports?a=1#total"),
+            ("#/reports", "/console/reports"),
+            ("//example.org/report", "//example.org/report"),
+            ("https://example.org/report", "https://example.org/report"),
+            ("#total", "#total"),
+            ("mailto:help@example.org", "mailto:help@example.org"),
+        ] {
+            let mut href = raw.to_owned();
+            project_browser_href(&mut href, &config, ResolvedWebRouteStrategy::Path);
+            assert_eq!(href, expected);
+        }
+        let mut href = "/reports?order=date".to_owned();
+        project_browser_href(&mut href, &config, ResolvedWebRouteStrategy::Hash);
+        assert_eq!(href, "/console/#/reports?order=date");
     }
 
     #[test]

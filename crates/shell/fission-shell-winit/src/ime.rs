@@ -64,7 +64,7 @@ pub(crate) struct TextInputConfig {
     pub autofill_hints: Vec<String>,
     pub ime_purpose: ImePurpose,
     pub accessibility_label: Option<String>,
-    /// Stable semantic owner of a custom text surface projected into the Web DOM.
+    /// Stable semantic owner of the current native Web editor.
     pub web_text_owner_id: Option<String>,
     pub required: bool,
     pub validation_state: TextFieldValidationState,
@@ -183,6 +183,12 @@ impl ImeHandlerState {
         if !effective_ime_allowed(self.ime_allowed_requested, self.text_input_config.as_ref())
             || !self.android_editing.should_publish(&editing)
         {
+            return;
+        }
+        // winit sets the native selection even when the value is unchanged.
+        // Doing so during preedit interrupts the browser's composition session.
+        #[cfg(target_arch = "wasm32")]
+        if editing.composing.is_some() || crate::web_ime::is_composing(window) {
             return;
         }
         window.set_ime_state(editing);
@@ -447,33 +453,13 @@ fn web_text_owner_id(
 
 #[cfg(target_arch = "wasm32")]
 fn sync_web_text_owner(window: &Window, owner_id: Option<&str>) {
-    use winit::platform::web::WindowExtWebSys;
-
-    let Some(document) = window.canvas().and_then(|canvas| canvas.owner_document()) else {
-        return;
-    };
-
-    let mut marked = false;
-    if let Some(owner_id) = owner_id {
-        if let Some(active_element) = document.active_element() {
-            if matches!(active_element.tag_name().as_str(), "TEXTAREA" | "INPUT")
-                && active_element
-                    .set_attribute("data-fission-text-owner", owner_id)
-                    .is_ok()
-            {
-                marked = true;
+    if let Some(editor) = crate::web_ime::active_editor(window) {
+        if let Some(owner_id) = owner_id {
+            if editor.get_attribute(crate::web_ime::OWNER).as_deref() != Some(owner_id) {
+                let _ = editor.set_attribute(crate::web_ime::OWNER, owner_id);
             }
-        }
-    }
-
-    if !marked {
-        for selector in [
-            "textarea[data-fission-text-owner]",
-            "input[data-fission-text-owner]",
-        ] {
-            if let Ok(Some(element)) = document.query_selector(selector) {
-                let _ = element.remove_attribute("data-fission-text-owner");
-            }
+        } else {
+            let _ = editor.remove_attribute(crate::web_ime::OWNER);
         }
     }
 }
@@ -737,7 +723,9 @@ fn web_ime_attributes(config: &TextInputConfig) -> WebImeAttributes {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn web_ime_configuration(config: &TextInputConfig) -> winit::window::WebImeConfiguration {
+pub(crate) fn web_ime_configuration(
+    config: &TextInputConfig,
+) -> winit::window::WebImeConfiguration {
     let attributes = web_ime_attributes(config);
     winit::window::WebImeConfiguration {
         name: attributes.name,

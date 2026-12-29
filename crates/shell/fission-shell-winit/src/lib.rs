@@ -250,9 +250,13 @@ use renderer_diagnostics::{emit_renderer_report, RendererReport, RendererRequest
 mod native_surface;
 #[cfg(target_arch = "wasm32")]
 mod web_console;
+#[cfg(target_arch = "wasm32")]
+mod web_ime;
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_links;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod web_semantics;
 use native_surface::NativeSurfaceRegistry;
 mod navigation;
 pub use navigation::{WebNavigationConfig, WebRouteStrategy};
@@ -4045,8 +4049,6 @@ where
         #[cfg(target_arch = "wasm32")]
         let browser_route_queue = Rc::new(RefCell::new(VecDeque::new()));
         #[cfg(target_arch = "wasm32")]
-        let web_link_activation_queue = Rc::new(RefCell::new(VecDeque::new()));
-        #[cfg(target_arch = "wasm32")]
         let (initial_browser_route, initial_browser_strategy) =
             navigation::current_browser_location(&web_navigation_config)
                 .map_err(anyhow::Error::msg)?;
@@ -4304,10 +4306,12 @@ where
             #[cfg(not(target_os = "android"))]
             ime_handler.set_window(Some(platform_window.clone()));
             #[cfg(target_arch = "wasm32")]
-            let mut web_link_overlay = platform_window
-                .canvas()
-                .map(web_links::WebLinkOverlay::new)
-                .transpose()
+            accessibility_bridge
+                .attach_window(
+                    &platform_window,
+                    web_navigation_config.clone(),
+                    active_web_route_strategy.clone(),
+                )
                 .map_err(anyhow::Error::msg)?;
 
             // Rendering state is created lazily so Android can wait for a valid
@@ -6240,32 +6244,6 @@ where
                                 if web_motion_preference_changed.replace(false) {
                                     invalidations.mark_build();
                                 }
-                                let activations = web_link_activation_queue
-                                    .borrow_mut()
-                                    .drain(..)
-                                    .collect::<Vec<_>>();
-                                for target in activations {
-                                    let semantics = pipeline.prev_ir.as_ref().and_then(|ir| {
-                                        ir.nodes.get(&target).and_then(|node| match &node.op {
-                                            Op::Semantics(semantics) => Some(semantics.clone()),
-                                            _ => None,
-                                        })
-                                    });
-                                    if let (Some(ir), Some(semantics)) =
-                                        (pipeline.prev_ir.as_ref(), semantics)
-                                    {
-                                        if dispatch_semantics_action(
-                                            ir,
-                                            &mut runtime,
-                                            target,
-                                            &semantics,
-                                            ActionTrigger::Default,
-                                            ActionInput::None,
-                                        ) {
-                                            invalidations.mark_build();
-                                        }
-                                    }
-                                }
                                 let mut newest_route = None;
                                 while let Some(location) =
                                     browser_route_queue.borrow_mut().pop_front()
@@ -6328,11 +6306,28 @@ where
                                     window.set_minimized(false);
                                     window.focus_window();
                                 }
+                                #[cfg(target_arch = "wasm32")]
+                                let prior_focus = runtime.runtime_state.interaction.focused;
                                 if accessibility_bridge.drain_events(
                                     &mut runtime,
                                     pipeline.prev_ir.as_ref(),
                                     pipeline.last_snapshot.as_ref(),
                                 ) {
+                                    // Direct AT focus doesn't pass through handle_input.
+                                    // Select the right native editor before publishing its
+                                    // text, including when switching between two fields.
+                                    #[cfg(target_arch = "wasm32")]
+                                    if prior_focus != runtime.runtime_state.interaction.focused {
+                                        if let (Some(ir), Some(layout)) = (
+                                            pipeline.prev_ir.as_ref(),
+                                            pipeline.last_snapshot.as_ref(),
+                                        ) {
+                                            ime_handler.set_text_input_config(
+                                                focused_text_input_config(&runtime, Some(ir)),
+                                            );
+                                            runtime.update_focused_ime_state(ir, layout);
+                                        }
+                                    }
                                     invalidations.mark_build();
                                     if process_pending_effects(
                                         &mut runtime,
@@ -8691,6 +8686,10 @@ where
                                     (pipeline.prev_ir.as_ref(), pipeline.last_snapshot.as_ref())
                                 {
                                     record_web_test_diagnostic(323, 0);
+                                    #[cfg(target_arch = "wasm32")]
+                                    if rebuilt || layout_updates > 0 {
+                                        accessibility_bridge.invalidate_semantics();
+                                    }
                                     accessibility_bridge.update_tree(
                                         ir,
                                         layout,
@@ -9281,26 +9280,6 @@ where
                                                     &active_renderer,
                                                     input_at.elapsed().as_secs_f64() * 1000.0,
                                                 );
-                                            }
-
-                                            if let (Some(overlay), Some(ir), Some(layout)) = (
-                                                web_link_overlay.as_mut(),
-                                                pipeline.prev_ir.as_ref(),
-                                                pipeline.last_snapshot.as_ref(),
-                                            ) {
-                                                let records = collect_semantic_records_with_runtime(
-                                                    ir, layout, &runtime,
-                                                );
-                                                if let Err(error) = overlay.sync(
-                                                    &records,
-                                                    target_viewport,
-                                                    &web_link_activation_queue,
-                                                    &event_proxy,
-                                                ) {
-                                                    eprintln!(
-                                                    "fission-shell-winit: link DOM projection failed: {error}"
-                                                );
-                                                }
                                             }
 
                                             diag::end_frame(diag::FrameStats::default());
@@ -10656,6 +10635,11 @@ fission_render_vello::cpu::render_to_rgba8(
                                 }
                             }
                             WindowEvent::Ime(ime) => {
+                                #[cfg(target_arch = "wasm32")]
+                                let ime = accessibility_bridge.reconcile_ime(
+                                    ime,
+                                    focused_text_input_id(&runtime, pipeline.prev_ir.as_ref()),
+                                );
                                 pending_input_at.get_or_insert_with(Instant::now);
                                 let commit_input = matches!(&ime, Ime::Commit(_));
                                 if let (Some(ir), Some(layout)) =

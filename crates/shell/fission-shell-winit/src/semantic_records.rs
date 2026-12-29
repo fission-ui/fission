@@ -75,6 +75,37 @@ pub(crate) struct SemanticRecord {
     pub(crate) link_fragments: Vec<fission_test_driver::Bounds>,
 }
 
+/// A custom text span is a semantic range, not an IR node. Its link belongs
+/// to the mounted text owner for routing, action scope and modal checks.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn web_text_link_action(
+    records: &[SemanticRecord],
+    id: WidgetId,
+) -> Option<(WidgetId, &Semantics)> {
+    let link = records.iter().find(|r| r.id == id)?;
+    link.node.text_range?;
+    link.semantics.hyperlink.as_ref()?;
+    if link.node.disabled || link.node.visible_bounds.is_none() {
+        return None;
+    }
+    let mut node = &link.node;
+    // A provider can produce nested paragraphs, lists and links. Reject
+    // detached or cyclic chains rather than activating a stale DOM target.
+    for _ in 0..records.len() {
+        let parent = node.parent.as_deref()?;
+        let owner = records.iter().find(|r| r.node.widget_id == parent)?;
+        if owner.node.text_range.is_none() {
+            return (owner.node.text_editable
+                && !owner.node.disabled
+                && !owner.node.masked
+                && owner.node.visible_bounds.is_some())
+            .then_some((owner.id, &link.semantics));
+        }
+        node = &owner.node;
+    }
+    None
+}
+
 /// A leaf or structural child in the Web accessibility projection.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WebTextSemanticChild {
@@ -553,17 +584,13 @@ pub(crate) fn collect_semantic_records_with_runtime(
     runtime: &fission_core::Runtime,
 ) -> Vec<SemanticRecord> {
     let scroll = &runtime.runtime_state.scroll;
-    let mut semantic_ids: Vec<WidgetId> = ir
-        .nodes
-        .iter()
-        .filter_map(|(id, node)| {
-            (matches!(node.op, fission_ir::Op::Semantics(_))
-                && !fission_core::hit_test::is_interaction_inert(ir, *id)
-                && fission_core::hit_test::is_in_active_responsive_branch(ir, snap, *id))
-            .then_some(*id)
+    let semantic_ids = semantic_ids_in_reading_order(ir)
+        .into_iter()
+        .filter(|id| {
+            !fission_core::hit_test::is_interaction_inert(ir, *id)
+                && fission_core::hit_test::is_in_active_responsive_branch(ir, snap, *id)
         })
-        .collect();
-    semantic_ids.sort_by_key(|id| id.as_u128());
+        .collect::<Vec<_>>();
 
     let mut semantic_children: HashMap<WidgetId, Vec<String>> = HashMap::new();
     for id in &semantic_ids {
@@ -573,32 +600,6 @@ pub(crate) fn collect_semantic_records_with_runtime(
                 .or_default()
                 .push(id.to_string());
         }
-    }
-
-    let mut custom_text_spans_by_owner: HashMap<WidgetId, Vec<SemanticRecord>> = HashMap::new();
-    for id in &semantic_ids {
-        let Some(node) = ir.nodes.get(id) else {
-            continue;
-        };
-        let fission_ir::Op::Semantics(semantics) = &node.op else {
-            continue;
-        };
-        let Some(spans) = custom_text_semantic_records(ir, snap, runtime, *id, semantics) else {
-            continue;
-        };
-        let owner_string = id.to_string();
-        let mut root_spans = spans
-            .iter()
-            .filter(|span| span.node.parent.as_deref() == Some(owner_string.as_str()))
-            .collect::<Vec<_>>();
-        root_spans.sort_by_key(|span| span.node.text_range);
-        for span in root_spans {
-            semantic_children
-                .entry(*id)
-                .or_default()
-                .push(span.node.stable_node_id.clone());
-        }
-        custom_text_spans_by_owner.insert(*id, spans);
     }
 
     let mut records = semantic_ids
@@ -616,10 +617,65 @@ pub(crate) fn collect_semantic_records_with_runtime(
         })
         .collect::<Vec<_>>();
     update_runtime_semantic_bounds(ir, snap, runtime, &mut records);
-    let mut custom_text_spans = custom_text_spans_by_owner
-        .into_values()
-        .flatten()
-        .collect::<Vec<_>>();
+    append_custom_text_spans(ir, snap, runtime, &mut records);
+    records
+}
+
+/// A pure scroll or paint frame keeps the same IR and layout. Retain the
+/// expensive parent/child, label and action information, but refresh geometry
+/// and focus. Custom renderers can change their visible spans without a build.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn refresh_web_semantic_records(
+    ir: &CoreIR,
+    snap: &fission_layout::LayoutSnapshot,
+    runtime: &fission_core::Runtime,
+    records: &mut Vec<SemanticRecord>,
+) {
+    if let Some(first) = records
+        .iter()
+        .position(|record| record.node.text_range.is_some())
+    {
+        let (ordinary, spans) = records.split_at_mut(first);
+        let ids = spans
+            .iter()
+            .map(|r| r.node.stable_node_id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for owner in ordinary.iter_mut().filter(|r| r.node.text_editable) {
+            owner.node.children.retain(|id| !ids.contains(id.as_str()));
+        }
+        records.truncate(first);
+    }
+    for record in records.iter_mut() {
+        record.node.focused = runtime.runtime_state.interaction.focused == Some(record.id);
+    }
+    update_runtime_semantic_bounds(ir, snap, runtime, records);
+    append_custom_text_spans(ir, snap, runtime, records);
+}
+
+fn append_custom_text_spans(
+    ir: &CoreIR,
+    snap: &fission_layout::LayoutSnapshot,
+    runtime: &fission_core::Runtime,
+    records: &mut Vec<SemanticRecord>,
+) {
+    let mut custom_text_spans = Vec::new();
+    for owner in records.iter_mut().filter(|r| r.node.text_editable) {
+        let Some(spans) =
+            custom_text_semantic_records(ir, snap, runtime, owner.id, &owner.semantics)
+        else {
+            continue;
+        };
+        let mut roots = spans
+            .iter()
+            .filter(|s| s.node.parent.as_deref() == Some(&owner.node.widget_id))
+            .collect::<Vec<_>>();
+        roots.sort_by_key(|s| s.node.text_range);
+        owner
+            .node
+            .children
+            .extend(roots.into_iter().map(|s| s.node.stable_node_id.clone()));
+        custom_text_spans.extend(spans);
+    }
     custom_text_spans.sort_by_key(|record| {
         let (start, end) = record.node.text_range.unwrap_or((usize::MAX, usize::MAX));
         let role_order = match record.node.role.as_str() {
@@ -638,7 +694,6 @@ pub(crate) fn collect_semantic_records_with_runtime(
         )
     });
     records.extend(custom_text_spans);
-    records
 }
 
 fn update_runtime_semantic_bounds(
@@ -1005,6 +1060,98 @@ fn custom_text_characters_share_line(
             CustomTextDirection::TopToBottom | CustomTextDirection::BottomToTop,
         ) => left.bounds.x().max(right.bounds.x()) < left.bounds.right().min(right.bounds.right()),
         _ => false,
+    }
+}
+
+/// Returns semantic widget IDs in authored IR child order. HashMap iteration
+/// and WidgetId ordering are stable for neither visual nor screen-reader
+/// reading order, so DOM projections must traverse the retained tree.
+pub(crate) fn semantic_ids_in_reading_order(ir: &CoreIR) -> Vec<WidgetId> {
+    let mut output = Vec::new();
+    if let Some(root) = ir.root {
+        // Use an explicit stack: deeply nested documents must also work on
+        // the smaller WebAssembly stack. Push in reverse to preserve reading order.
+        let mut pending = vec![root];
+        let mut visited = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(node) = ir.nodes.get(&id) else {
+                continue;
+            };
+            match node.op {
+                Op::Structural(fission_ir::StructuralOp::InteractionInert { .. }) => continue,
+                Op::Semantics(_) => output.push(id),
+                _ => {}
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+    } else {
+        // A detached IR is only valid in a few synthetic/test contexts. Keep
+        // those inspectable, but make the fallback deterministic.
+        output.extend(ir.nodes.iter().filter_map(|(id, node)| {
+            matches!(node.op, fission_ir::Op::Semantics(_)).then_some(*id)
+        }));
+        output.sort_by_key(|id| id.as_u128());
+    }
+    output
+}
+
+#[cfg(test)]
+mod reading_order_tests {
+    use super::semantic_ids_in_reading_order;
+    use fission_ir::{CoreIR, CoreNode, Op, Semantics, WidgetId};
+
+    fn add_semantic_node(ir: &mut CoreIR, id: WidgetId, children: &[WidgetId]) {
+        ir.nodes.insert(
+            id,
+            CoreNode {
+                id,
+                op: Op::Semantics(Semantics::default()),
+                composite: Default::default(),
+                children: children.to_vec(),
+                parent: None,
+                hash: 0,
+            },
+        );
+        for child in children {
+            ir.nodes
+                .get_mut(child)
+                .expect("child node is inserted before its parent")
+                .parent = Some(id);
+        }
+    }
+
+    #[test]
+    fn semantic_reading_order_follows_ir_children_not_widget_ids() {
+        let mut ir = CoreIR::default();
+        let root = WidgetId::from_u128(10);
+        let first = WidgetId::from_u128(30);
+        let first_child = WidgetId::from_u128(40);
+        let second = WidgetId::from_u128(20);
+
+        add_semantic_node(&mut ir, first_child, &[]);
+        add_semantic_node(&mut ir, first, &[first_child]);
+        add_semantic_node(&mut ir, second, &[]);
+        add_semantic_node(&mut ir, root, &[first, second]);
+        ir.root = Some(root);
+
+        assert_eq!(
+            semantic_ids_in_reading_order(&ir),
+            vec![root, first, first_child, second]
+        );
+    }
+
+    #[test]
+    fn detached_semantic_ir_uses_a_deterministic_fallback_order() {
+        let mut ir = CoreIR::default();
+        let higher = WidgetId::from_u128(30);
+        let lower = WidgetId::from_u128(20);
+        add_semantic_node(&mut ir, higher, &[]);
+        add_semantic_node(&mut ir, lower, &[]);
+
+        assert_eq!(semantic_ids_in_reading_order(&ir), vec![lower, higher]);
     }
 }
 

@@ -5,6 +5,10 @@ use fission::prelude::*;
 mod pdf_print_probe;
 use pdf_print_probe::PdfPrintProbe;
 
+#[path = "web_control_probe.rs"]
+mod web_control_probe;
+use web_control_probe::WebControlProbe;
+
 const CONTENT_MIN_WIDTH: f32 = 240.0;
 const CONTENT_MAX_WIDTH: f32 = 420.0;
 
@@ -23,6 +27,8 @@ const STRUCTURED_TEXT_VALUE: &str = "Title 🙂 item li\nnk";
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CounterState {
     pub count: i32,
+    slider_value: f32,
+    dialog_open: bool,
     pub primary_text: String,
     pub secondary_text: String,
     pub password: String,
@@ -106,6 +112,9 @@ fission_component! {
                         PerformanceRows(),
                         ScrolledCounterButton(),
                         PdfPrintProbe(),
+                        if option_env!("FISSION_WEB_TEST_CONTROL").is_some() {
+                            WebControlProbe()
+                        },
                     ],
                 ),
             )
