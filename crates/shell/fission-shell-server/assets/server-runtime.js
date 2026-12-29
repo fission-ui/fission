@@ -345,11 +345,11 @@
       case'blur_by_semantics': if(el&&typeof el.blur==='function')el.blur(); break;
       case'replace_children_html_by_semantics':
         if(el&&typeof op.html==='string'){
-          if(shouldDeferDomReplacement(bridge,el)){
+          if(bridge.deferredDomFlushScheduled||!replaceChildrenHtml(bridge,el,op.html)){
             if(!bridge.deferredDomReplacements)bridge.deferredDomReplacements=Object.create(null);
             bridge.deferredDomReplacements[op.semantics]={semantics:op.semantics,html:op.html};
-          }else{
-            replaceChildrenHtml(bridge,el,op.html);
+          }else if(bridge.deferredDomReplacements){
+            delete bridge.deferredDomReplacements[op.semantics];
           }
         }
         break;
@@ -381,22 +381,38 @@
   }
 
   function replaceChildrenHtml(bridge,el,html){
+    var range=bridge.activeRangeNode&&textControlByNode(el,bridge.activeRangeNode);
+    var editor=bridge.activeNonSelectableTextNode&&textControlByNode(el,bridge.activeNonSelectableTextNode);
+    if(range&&editor)return false;
+    var active=range||editor;
+    var template,retained;
+    if(bridge.kind==='island'&&el.childNodes){
+      template=document.createElement('template');
+      template.innerHTML=html;
+      if(active)retained=retainedControlPath(el,template.content,active);
+    }
+    if(active&&!retained)return false;
     var focused=captureFocusedTextControl(el);
     var menuFocus=captureMenuFocus(el);
     var islandUi=bridge.kind==='island'?captureIslandUi(el):null;
-    if(islandUi&&el.childNodes){
-      var template=document.createElement('template');
-      template.innerHTML=html;
-      reconcileIslandChildren(el,template.content,bridge);
+    if(template){
+      reconcileIslandChildren(el,template.content,bridge,retained);
     }else{
       el.innerHTML=html;
     }
     bindFissionBrowserActions(bridge);
     if(islandUi)refreshIslandObservers(bridge);
     if(bridge.videos)refreshIslandVideos(bridge);
+    if(islandUi&&active&&document.activeElement===active){
+      // The control never left the DOM. A generic focus lookup can hit its
+      // wrapper label first and blur the edit we just preserved.
+      islandUi.focus=null;
+      focused=null;
+    }
     if(islandUi)restoreIslandUi(el,islandUi);
     restoreFocusedTextControl(el,focused);
     restoreMenuFocus(bridge,el,menuFocus);
+    return true;
   }
 
   // Keep the native element (focus, media, and an in-progress touch target)
@@ -412,17 +428,35 @@
       !(current.nodeName==='INPUT'&&current.type!==next.type);
   }
 
-  function reconcileIslandChildren(parent,next,bridge){
+  // Check the whole path before mutating anything. A label shares the input's
+  // key, so start at the actual control and walk up to the replacement root.
+  function retainedControlPath(root,next,control){
+    var fresh=textControlByNode(next,control.getAttribute('data-fission-node'));
+    var path=null;
+    while(control!==root&&fresh&&fresh!==next){
+      if(!compatibleIslandNodes(control,fresh))return null;
+      path={current:control,fresh:fresh,child:path};
+      control=control.parentNode;
+      fresh=fresh.parentNode;
+    }
+    return control===root&&fresh===next?path:null;
+  }
+
+  function reconcileIslandChildren(parent,next,bridge,retained){
     var before=Array.from(parent.childNodes);
     var keyed=new Map(before.map(function(node){return [islandNodeKey(node),node];}).filter(function(pair){return pair[0];}));
     var kept=new Set();
     var cursor=parent.firstChild;
     Array.from(next.childNodes).forEach(function(fresh){
       var key=islandNodeKey(fresh);
-      var old=key?keyed.get(key):cursor;
+      var anchor=retained&&retained.fresh===fresh?retained:null;
+      var old=anchor?anchor.current:key?keyed.get(key):cursor;
+      if(!anchor&&retained&&old===retained.current)old=null;
       if(old&&!kept.has(old)&&compatibleIslandNodes(old,fresh)){
-        reconcileIslandNode(old,fresh,bridge);
-        if(old!==cursor)parent.insertBefore(old,cursor);
+        reconcileIslandNode(old,fresh,bridge,anchor);
+        // Even moving an ancestor with insertBefore can end native editing.
+        // Move or remove the other siblings around this anchor instead.
+        if(!anchor&&old!==cursor)parent.insertBefore(old,cursor);
         cursor=old.nextSibling;
         kept.add(old);
       }else{
@@ -449,22 +483,26 @@
     });
   }
 
-  function reconcileIslandNode(old,next,bridge){
+  function reconcileIslandNode(old,next,bridge,retained){
     if(old.nodeType!==1){
       if(old.nodeValue!==next.nodeValue)old.nodeValue=next.nodeValue;
       return;
     }
     if(isProviderHost(old,bridge)&&isProviderHost(next,bridge))return;
     var preserveDialog=old.tagName==='DIALOG'&&old.open;
+    var preserveValue=retained&&!retained.child;
     Array.from(old.attributes).forEach(function(attr){
+      if(preserveValue&&attr.name==='value')return;
       if(!next.hasAttribute(attr.name)&&!(preserveDialog&&attr.name==='open')){
         old.removeAttribute(attr.name);
       }
     });
     Array.from(next.attributes).forEach(function(attr){
+      if(preserveValue&&attr.name==='value')return;
       if(old.getAttribute(attr.name)!==attr.value)old.setAttribute(attr.name,attr.value);
     });
-    reconcileIslandChildren(old,next,bridge);
+    if(preserveValue)return;
+    reconcileIslandChildren(old,next,bridge,retained?.child);
     if(old.matches('[data-fission-browser-text-action="true"]')&&!old.__fissionBrowserComposing&&old.value!==next.value){
       old.value=next.value;
     }
@@ -818,26 +856,8 @@
     });
   }
 
-  // Replacing an island subtree destroys the browser's in-progress native
-  // control interaction. Keep the live control until range dragging or an
-  // input without selection APIs (notably type=number) has been committed.
-  function controlByNode(root,node){
-    if(!root||!node)return null;
-    var controls=root.querySelectorAll('[data-fission-node]');
-    for(var index=0;index<controls.length;index++){
-      if(controls[index].getAttribute('data-fission-node')===node)return controls[index];
-    }
-    return null;
-  }
-
-  function shouldDeferDomReplacement(bridge,root){
-    return Boolean(
-      bridge.deferredDomFlushScheduled||
-      controlByNode(root,bridge.activeRangeNode)||
-      controlByNode(root,bridge.activeNonSelectableTextNode)
-    );
-  }
-
+  // Defer genuine replacements until a native drag or an edit without
+  // selection APIs (notably type=number) has been committed.
   function flushDeferredDomReplacements(bridge){
     if(!bridge||bridge.activeRangeNode||bridge.activeNonSelectableTextNode)return;
     var deferred=bridge.deferredDomReplacements;
@@ -1190,7 +1210,6 @@
       utf8Offset:utf8Offset,
       applyDomOp:applyDomOp,
       flushDeferredDomReplacements:flushDeferredDomReplacements,
-      shouldDeferDomReplacement:shouldDeferDomReplacement,
       navigateInScope:navigateInScope,bindIslandRoute:bindIslandRoute,bridgeInstances:bridgeInstances,
       notifyIslandRoutes:notifyIslandRoutes,subscribeState:subscribeState,applyIslandDomCommand:applyIslandDomCommand,
       scheduleHydration:scheduleHydration,refreshIslandObservers:refreshIslandObservers,
