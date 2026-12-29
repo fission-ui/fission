@@ -7,12 +7,13 @@ use anyhow::{bail, Context, Result};
 use fission_command_core::{
     build_linux_native_modules, build_macos_native_modules, build_windows_native_modules,
     embed_and_sign_macos_native_modules, ensure_native_variant_target, ios_executable_name,
-    normalized_extension, prepare_web_target, read_desktop_cargo_options,
+    native_cargo_command, normalized_extension, prepare_web_target, read_desktop_cargo_options,
     read_macos_run_config_for_profile, read_project_config, resolve_app_icon,
-    sign_macos_app_if_configured, stage_linux_native_products, stage_project_assets,
-    stage_windows_runtime_products, sync_platform_config, test_linux_native_modules,
-    test_macos_native_modules, test_windows_native_modules, variant_output_path, FissionProject,
-    MacosNativeBundleMode, MacosPackageConfig, NativeVariant, PlatformCapability, Target,
+    resolve_native_project_dir, sign_macos_app_if_configured, stage_linux_native_products,
+    stage_project_assets, stage_windows_runtime_products, sync_platform_config,
+    test_linux_native_modules, test_macos_native_modules, test_windows_native_modules,
+    variant_output_path, FissionProject, MacosNativeBundleMode, MacosPackageConfig, NativeVariant,
+    PlatformCapability, Target,
 };
 use fission_command_process::run_status;
 use serde::{Deserialize, Serialize};
@@ -1528,19 +1529,12 @@ fn build_desktop_binary(
     target: Target,
     variant: Option<&NativeVariant>,
 ) -> Result<DesktopBinary> {
-    let project_dir = fs::canonicalize(project_dir).with_context(|| {
-        format!(
-            "failed to resolve project directory {}",
-            project_dir.display()
-        )
-    })?;
-    let metadata = cargo_metadata(&project_dir)?;
-    let manifest_path = fs::canonicalize(project_dir.join("Cargo.toml")).with_context(|| {
-        format!(
-            "failed to resolve Cargo manifest at {}",
-            project_dir.join("Cargo.toml").display()
-        )
-    })?;
+    let project_dir = resolve_native_project_dir(project_dir)?;
+    let manifest_path = project_dir.join("Cargo.toml");
+    if !manifest_path.is_file() {
+        bail!("Cargo manifest is missing at {}", manifest_path.display());
+    }
+    let metadata = cargo_metadata(&project_dir, &manifest_path)?;
     let package = desktop_package_for_manifest(&metadata, &manifest_path)?;
     let cargo_options =
         read_desktop_cargo_options(&project_dir, target, variant.map(NativeVariant::as_str))?;
@@ -1562,14 +1556,8 @@ fn build_desktop_binary(
             )
         })?;
 
-    let mut command = Command::new("cargo");
-    command
-        .arg("build")
-        .arg("--manifest-path")
-        .arg(project_dir.join("Cargo.toml"))
-        .arg("--package")
-        .arg(&package.name)
-        .current_dir(project_dir);
+    let mut command = native_cargo_command("build", &project_dir, &manifest_path);
+    command.arg("--package").arg(&package.name);
     if release {
         command.arg("--release");
     }
@@ -1631,13 +1619,9 @@ fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
     }
 }
 
-fn cargo_metadata(project_dir: &Path) -> Result<CargoMetadata> {
-    let output = Command::new("cargo")
-        .arg("metadata")
-        .arg("--no-deps")
-        .arg("--format-version")
-        .arg("1")
-        .current_dir(project_dir)
+fn cargo_metadata(project_dir: &Path, manifest_path: &Path) -> Result<CargoMetadata> {
+    let output = native_cargo_command("metadata", project_dir, manifest_path)
+        .args(["--no-deps", "--format-version", "1"])
         .output()
         .context("failed to run cargo metadata")?;
     if !output.status.success() {
@@ -1811,12 +1795,7 @@ fn package_windows_run_app(
     variant: Option<&NativeVariant>,
     release: bool,
 ) -> Result<DesktopRunApp> {
-    let project_dir = fs::canonicalize(project_dir).with_context(|| {
-        format!(
-            "failed to resolve project directory {}",
-            project_dir.display()
-        )
-    })?;
+    let project_dir = resolve_native_project_dir(project_dir)?;
     let binary = build_desktop_binary(&project_dir, release, Target::Windows, variant)?;
     let profile = if release { "release" } else { "debug" };
     let app_root = variant_output_path(

@@ -47,6 +47,7 @@ pub use macos_signing::{
     read_macos_package_config_for_profile_and_variant, read_macos_run_config,
     read_macos_run_config_for_profile, sign_macos_app_if_configured, MacosPackageConfig,
 };
+pub use native_cargo::{native_cargo_command, resolve_native_project_dir};
 pub use native_variant::{ensure_native_variant_target, variant_output_path, NativeVariant};
 pub use splash::{SplashConfig, SplashResizeMode};
 pub use web_storage::prepare_web_target;

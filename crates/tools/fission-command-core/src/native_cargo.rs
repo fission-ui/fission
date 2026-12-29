@@ -5,6 +5,38 @@ use std::process::Command;
 
 pub(crate) const CARGO_TARGET_DIRECTORY_TOKEN: &str = "{cargo_target_dir}";
 
+/// Resolve an absolute project path without turning a mapped Windows drive
+/// into a verbatim UNC path that external tools may not accept.
+pub fn resolve_native_project_dir(project_dir: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        return if project_dir.is_absolute() {
+            Ok(project_dir.to_path_buf())
+        } else {
+            Ok(std::env::current_dir()
+                .context("failed to resolve the current directory")?
+                .join(project_dir))
+        };
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    std::fs::canonicalize(project_dir).with_context(|| {
+        format!(
+            "failed to resolve project directory {}",
+            project_dir.display()
+        )
+    })
+}
+
+/// Cargo metadata and build must agree on both the manifest and the working
+/// directory. Windows inherits the caller's directory to preserve drive mappings.
+pub fn native_cargo_command(subcommand: &str, project_dir: &Path, manifest: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command.arg(subcommand).arg("--manifest-path").arg(manifest);
+    set_cargo_working_directory(&mut command, project_dir);
+    command
+}
+
 #[derive(Deserialize)]
 struct CargoMetadata {
     target_directory: PathBuf,
@@ -16,15 +48,8 @@ pub(crate) fn cargo_target_directory(
     module_name: &str,
     platform: &str,
 ) -> Result<PathBuf> {
-    let mut command = Command::new("cargo");
-    command
-        .arg("metadata")
-        .arg("--format-version")
-        .arg("1")
-        .arg("--no-deps")
-        .arg("--manifest-path")
-        .arg(manifest);
-    set_cargo_working_directory(&mut command, project_dir);
+    let mut command = native_cargo_command("metadata", project_dir, manifest);
+    command.args(["--format-version", "1", "--no-deps"]);
     let output = command
         .output()
         .with_context(|| {
@@ -87,6 +112,24 @@ pub(crate) fn expand_cargo_target_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_and_build_use_the_supplied_manifest_in_the_same_directory() {
+        let project = if cfg!(windows) {
+            Path::new(r"Z:\workspace\desktop app")
+        } else {
+            Path::new("/workspace/desktop app")
+        };
+        let manifest = project.join("Cargo.toml");
+        for subcommand in ["metadata", "build"] {
+            let cmd = native_cargo_command(subcommand, project, &manifest);
+            let mut args = cmd.get_args();
+            assert_eq!(args.next().unwrap(), subcommand);
+            assert_eq!(args.next().unwrap(), "--manifest-path");
+            assert_eq!(args.next().unwrap(), manifest.as_os_str());
+            assert_eq!(cmd.get_current_dir(), (!cfg!(windows)).then_some(project));
+        }
+    }
 
     #[test]
     fn expands_the_configured_cargo_target_directory() {
