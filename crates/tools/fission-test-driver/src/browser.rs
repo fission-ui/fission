@@ -379,6 +379,14 @@ impl BrowserController {
         let (offset_x, offset_y) = self.runtime_viewport_offset()?;
         let x = offset_x + f64::from(bounds.x + bounds.width * 0.5);
         let y = offset_y + f64::from(bounds.y + bounds.height * 0.5);
+        // winit's MouseWheel has no position. The shell scrolls under the
+        // last CursorMoved, which can be absent or over a different widget.
+        // Let any hover work settle before measuring the scroll frame.
+        self.client.send(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": x, "y": y }),
+        )?;
+        ensure_response_ok(self.send_runtime_command(TestCommand::Pump {})?)?;
         self.client.send(
             "Input.dispatchMouseEvent",
             json!({

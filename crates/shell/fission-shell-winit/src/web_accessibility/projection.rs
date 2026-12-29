@@ -17,7 +17,7 @@ use crate::{
     navigation::{self, ResolvedWebRouteStrategy, WebNavigationConfig},
     semantic_records::{parse_widget_selector, SemanticRecord},
     web_ime::WebIme,
-    web_links::WebLinkOverlay,
+    web_links::{CanvasGeometry, WebLinkOverlay},
     web_semantics::{
         describe_semantics, fallback_accessible_name, should_expose_semantics, NodeDescription,
     },
@@ -149,9 +149,10 @@ impl Projection {
     ) -> Result<(), String> {
         let viewport = layout.viewport_size;
         let strategy = self.strategy.get();
+        let geometry = CanvasGeometry::measure(&self.canvas, viewport);
         self.overlay.sync(
             records,
-            viewport,
+            geometry,
             activations,
             proxy,
             |owner, link, fragments| {
@@ -159,9 +160,6 @@ impl Projection {
                 fragments.retain(|b| link_is_exposed(ir, layout, runtime, owner, *b));
             },
         )?;
-        let canvas_rect = self.canvas.get_bounding_client_rect();
-        let sx = canvas_rect.width() / f64::from(viewport.width);
-        let sy = canvas_rect.height() / f64::from(viewport.height);
         let focused = runtime.runtime_state.interaction.focused;
         let active = self.document.active_element();
         let was_proxy = active
@@ -236,7 +234,7 @@ impl Projection {
             else {
                 continue;
             };
-            if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 {
+            if !geometry.visible() {
                 continue;
             }
             if matches!(
@@ -279,12 +277,7 @@ impl Projection {
                 .enumerate()
             {
                 let key = (r.id, index);
-                let rect = [
-                    canvas_rect.left() + f64::from(b.x) * sx,
-                    canvas_rect.top() + f64::from(b.y) * sy,
-                    f64::from(b.width) * sx,
-                    f64::from(b.height) * sy,
-                ];
+                let rect = geometry.project(b);
                 // Links need fresh hit testing against overlays; ranges also
                 // have a mutable native value that may have diverged.
                 if !refresh && sem.hyperlink.is_none() && sem.role != Role::Slider {
