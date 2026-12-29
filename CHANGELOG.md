@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stable across frames. Scrolling moves unchanged Web text links without
   replacing their browser elements.
 
+- **Web calendar** - Opening a `DatePicker` or rendering a `Calendar` no
+  longer panics when an app builds without the charts feature.
+
 - **CLI** - Preserve edits to generated `AGENTS.md` files when re-running
   `fission init`. Keep mapped Windows project paths usable in `fission run`.
 

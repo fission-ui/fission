@@ -266,15 +266,6 @@ jobs:
             cargo test --locked -p fission-test-driver --test browser_resize webgpu_ \
               -- --ignored --nocapture --test-threads=1
 
-      - name: Retain browser qualification captures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-browser-qualification
-          path: target/browser-qualification
-          if-no-files-found: ignore
-          retention-days: 7
-
       - name: Package Rust Web SQLite cancellation fixture
         run: |
           cargo install wasm-bindgen-cli --version "$SQLITE_BINDGEN_VERSION" --locked
@@ -322,11 +313,28 @@ jobs:
           FISSION_WEB_TEST_CONTROL: '1'
         run: ./tests/apps/widget-gallery/platforms/web/build-wasm.sh
 
-      # Browser page capture cannot currently read the headless WebGPU swap
-      # chain reliably. Keep the renderer baseline suite available as a manual
-      # diagnostic until #227 supplies renderer-owned Web readback; do not turn
-      # uniformly black captures into approved goldens.
-      # The structural audit now runs once in the native regression suite.
+      # Compilation alone misses panics during state initialisation, e.g.
+      # Local::now() when the standalone Wasm build lacks the browser clock.
+      - name: Launch the standalone widget gallery and capture its first WebGPU frame
+        run: |
+          python3 -m http.server 8129 --bind 127.0.0.1 --directory tests/apps/widget-gallery/platforms/web &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 5 --retry-connrefused --fail --silent --show-error http://127.0.0.1:8129/ --output /dev/null
+          FISSION_CHROME_WEBGPU_PROFILE=swiftshader-vulkan \
+          FISSION_RESIZE_WEBGPU_URL='http://127.0.0.1:8129/?page=quality&theme=light&fission_renderer=webgpu-vello' \
+          FISSION_RESIZE_OUTPUT="${{ github.workspace }}/target/browser-qualification/gallery" \
+            cargo test --locked -p fission-test-driver --test browser_resize \
+              webgpu_visual_review_pumps_and_captures_the_first_viewport -- --ignored --exact --nocapture
+
+      - name: Retain browser qualification captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-qualification
+          path: target/browser-qualification
+          if-no-files-found: ignore
+          retention-days: 7
 
   android:
     name: ${{ matrix.name }}
