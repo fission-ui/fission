@@ -104,11 +104,10 @@ fn run(binary: &str, output: &str, blink: &str) -> Result<()> {
     client.focus_selector(SelectorQuery::semantic_identifier("cpu.title"))?;
     phases.push(sample(owner.0.id(), &log, "focused_idle")?);
     client.type_text("hello")?;
-    let text = client.get_text()?;
-    anyhow::ensure!(
-        text.iter().any(|t| t.text.contains("hello")),
-        "typing visible"
-    );
+    // TypeText acknowledges injection, not publication of the next frame.
+    client
+        .wait_for_text("hello", 5_000)
+        .context("typing visible")?;
     client.screenshot(
         dir.join(format!("focused-blink-{blink}.png"))
             .to_str()
