@@ -57,8 +57,16 @@ pub struct ServerRequest {
     pub method: String,
     /// Request path without query text.
     pub path: String,
-    /// Decoded query parameters.
+    /// Convenience query map produced by the HTTP adapter. Names and values
+    /// retain their encoding and the last value wins for duplicate names.
     pub query: BTreeMap<String, String>,
+    /// Original query text from the request target, excluding the leading `?`.
+    /// The adapter preserves parameter order, duplicate names, and percent
+    /// encoding without decoding. Applications should parse this value once at
+    /// their protocol boundary when those distinctions matter. `Some("")`
+    /// means an empty query. `None` means no query delimiter or no original
+    /// query available, including when restoring a signed action.
+    pub raw_query: Option<String>,
     /// Lowercase header names and their decoded values.
     pub headers: BTreeMap<String, String>,
     /// Complete request body bytes.
@@ -72,6 +80,7 @@ impl ServerRequest {
             method: "GET".to_string(),
             path: path.into(),
             query: BTreeMap::new(),
+            raw_query: None,
             headers: BTreeMap::new(),
             body: Vec::new(),
         }
@@ -83,9 +92,19 @@ impl ServerRequest {
             method: "POST".to_string(),
             path: path.into(),
             query: BTreeMap::new(),
+            raw_query: None,
             headers: BTreeMap::new(),
             body: body.into(),
         }
+    }
+
+    /// Returns the original query text without decoding or collapsing pairs.
+    ///
+    /// Parse this value exactly once with the protocol's required query
+    /// encoding and duplicate-key rules. The `query` convenience map is not a
+    /// substitute for this accessor when multiplicity or raw encoding matters.
+    pub fn raw_query(&self) -> Option<&str> {
+        self.raw_query.as_deref()
     }
 }
 
@@ -1180,9 +1199,11 @@ impl ServerRenderer {
         };
         let wants_redirect = normalize_server_path(&request.path) == "/__fission/action/"
             && action_request_should_redirect(&request);
-        let mut trusted_request = request.clone();
+        let mut trusted_request = request;
         trusted_request.path = route_path.clone();
         trusted_request.query = action.request_query.clone();
+        // The token authenticates only the query map, never the POST target.
+        trusted_request.raw_query = None;
         let session = self.session_for_request(&trusted_request)?;
         let rendered = self.render_uncached(route, Some(&action), &trusted_request, &session)?;
         let navigation_location = rendered
@@ -1373,12 +1394,15 @@ impl ServerRenderer {
         request: &ServerRequest,
         env: &Env,
     ) -> CacheKey {
-        let query = request
-            .query
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect::<Vec<_>>()
-            .join("&");
+        // A route can read both the length-delimited map and the original
+        // spelling. Keep map-only requests order independent, and don't put
+        // potentially sensitive query strings directly in shared cache keys.
+        let mut query = blake3::Hasher::new();
+        crate::action_token::hash_request_query(&mut query, &request.query);
+        if let Some(raw) = request.raw_query() {
+            query.update(&[1]); // An empty query is distinct from no query.
+            query.update(raw.as_bytes());
+        }
         let vary = route
             .mode
             .revalidation()
@@ -1402,7 +1426,7 @@ impl ServerRenderer {
         let mut key = format!(
             "page:{}?{}#app:{}#locale:{}#theme:{}#build:{}",
             normalize_server_path(&request.path),
-            query,
+            query.finalize(),
             self.app.project_name,
             env.locale.0,
             &theme_hash.to_hex().to_string()[..16],
@@ -2058,6 +2082,7 @@ mod tests {
     use super::*;
 
     mod callback_scope;
+    mod request_query;
     mod signed_form_controls;
     use crate::{
         CacheError, CacheTag, InvalidationReport, MokaCache, ProgressiveWorker, RevalidationPolicy,
@@ -3353,39 +3378,6 @@ mod tests {
         let second = renderer.handle(ServerRequest::get("/")).unwrap();
         assert_eq!(second.cache_status, Some(Freshness::Fresh));
         assert!(cache.contains_fresh(&key, SystemTime::now()).unwrap());
-    }
-
-    #[test]
-    fn revalidated_cache_key_normalizes_query_order() {
-        let cache = Arc::new(MokaCache::default());
-        let app = FissionServerApp::new("Test").route_widget::<TestState, _>(
-            "/search",
-            "Search",
-            None,
-            WebRouteMode::Revalidated(
-                RevalidationPolicy::new(Duration::from_secs(60)).tag("search"),
-            ),
-            TestPage("Hello query cache"),
-        );
-        let renderer = ServerRenderer::new(app).with_cache(cache.clone());
-        let mut first = ServerRequest::get("/search");
-        first.query.insert("b".to_string(), "2".to_string());
-        first.query.insert("a".to_string(), "1".to_string());
-        let mut second = ServerRequest::get("/search");
-        second.query.insert("a".to_string(), "1".to_string());
-        second.query.insert("b".to_string(), "2".to_string());
-
-        let env = default_render_env(&renderer);
-        let first_key = renderer.cache_key_for_route(&renderer.routes()[0], &first, &env);
-        assert_eq!(
-            renderer.handle(first).unwrap().cache_status,
-            Some(Freshness::Expired)
-        );
-        assert_eq!(
-            renderer.handle(second).unwrap().cache_status,
-            Some(Freshness::Fresh)
-        );
-        assert!(cache.contains_fresh(&first_key, SystemTime::now()).unwrap());
     }
 
     #[test]

@@ -747,6 +747,11 @@ fn typed_server_form_restores_signed_query_and_merges_signed_action_context() {
                 WebRouteMode::Server(Default::default()),
                 ContextFormPage,
                 |ctx| {
+                    if ctx.action.is_some() {
+                        assert_eq!(ctx.request.raw_query(), None);
+                    } else {
+                        assert_eq!(ctx.request.raw_query(), Some("state=trusted-oauth-state"));
+                    }
                     Ok(ContextFormState {
                         oauth_state: ctx.request.query.get("state").cloned().unwrap_or_default(),
                         submitted: None,
@@ -755,6 +760,7 @@ fn typed_server_form_restores_signed_query_and_merges_signed_action_context() {
             ),
     );
     let mut initial = ServerRequest::get("/consent");
+    initial.raw_query = Some("state=trusted-oauth-state".into());
     initial
         .query
         .insert("state".into(), "trusted-oauth-state".into());
@@ -766,6 +772,7 @@ fn typed_server_form_restores_signed_query_and_merges_signed_action_context() {
         .unwrap();
     let body = encoded_form(&[("token", token), ("display_name", "Alex Rivera")]);
     let mut submitted = ServerRequest::post("/consent", body);
+    submitted.raw_query = Some("state=unsigned-attacker-value".into());
     submitted.headers.insert(
         "content-type".into(),
         "application/x-www-form-urlencoded".into(),
