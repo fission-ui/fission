@@ -139,6 +139,41 @@ fn web_controls_are_accessible_before_interaction() -> Result<()> {
 
 #[test]
 #[ignore = "requires FISSION_WEB_SMOKE_URL and Chromium; exercised by Web CI"]
+fn leaving_an_editor_does_not_steal_focus_from_the_embedding_page() -> Result<()> {
+    let url = std::env::var("FISSION_WEB_SMOKE_URL")?;
+    let app = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+    focus_proxy(&app, "primary")?;
+    cdp(&app, "Input.insertText", json!({"text":"canvas draft"}))?;
+    app.wait_for_text("Primary value: canvas draft (edits: 1)", 5000)?;
+    app.browser_evaluate_json(
+        r#"(() => {
+            const host = document.createElement('input');
+            host.id = 'host-contact';
+            host.setAttribute('aria-label', 'Contact');
+            document.body.appendChild(host);
+            host.focus();
+            return true;
+        })()"#,
+    )?;
+    wait_for_focus(&app, "host-contact")?;
+    cdp(&app, "Input.insertText", json!({"text":"page draft"}))?;
+    app.pump()?;
+    assert_eq!(
+        app.browser_evaluate_json(
+            r#"[document.activeElement.value, document.querySelector('canvas').inert]"#
+        )?,
+        json!(["page draft", false])
+    );
+    focus_proxy(&app, "primary")?;
+    assert_eq!(
+        app.browser_evaluate_json("document.activeElement.value")?,
+        "canvas draft"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires FISSION_WEB_SMOKE_URL and Chromium; exercised by Web CI"]
 fn composition_uses_one_native_editor_and_commits_once() -> Result<()> {
     let url = std::env::var("FISSION_WEB_SMOKE_URL")?;
     let app = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;

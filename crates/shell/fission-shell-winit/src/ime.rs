@@ -410,7 +410,9 @@ fn sync_text_input_config(state: &mut ImeHandlerState) {
             state.ime_allowed_requested,
             state.text_input_config.as_ref(),
         );
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_arch = "wasm32")]
+        crate::web_ime::set_ime_allowed(window, ime_allowed);
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
         window.set_ime_allowed(ime_allowed);
         let config = active_platform_config(state.text_input_config.as_ref());
         apply_text_input_config(

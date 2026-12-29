@@ -185,6 +185,30 @@ pub(crate) fn owns_editor(canvas: &web_sys::HtmlCanvasElement, node: &Element) -
         .is_some_and(|id| canvas.get_attribute("data-fission-ime-window").as_ref() == Some(&id))
 }
 
+pub(crate) fn set_ime_allowed(window: &Window, allowed: bool) {
+    // winit synchronously focuses the canvas when disabling IME. This is
+    // correct when leaving an active editor for the canvas, but an editor
+    // blur can also be the first half of a focus transfer to the host page.
+    // Focusing anything during that blur cancels the browser's transfer.
+    if !allowed {
+        if let Some(canvas) = window.canvas() {
+            let active = canvas.owner_document().and_then(|d| d.active_element());
+            let owns_focus = active
+                .as_ref()
+                .is_some_and(|el| el.is_same_node(Some(&canvas)) || owns_editor(&canvas, el));
+            if !owns_focus && !canvas.inert() {
+                // Still reset winit's keyboard routing. Suppress only the
+                // synchronous focus() call, without stealing focus back later.
+                canvas.set_inert(true);
+                window.set_ime_allowed(false);
+                canvas.set_inert(false);
+                return;
+            }
+        }
+    }
+    window.set_ime_allowed(allowed);
+}
+
 pub(crate) fn active_editor(window: &Window) -> Option<Element> {
     let canvas = window.canvas()?;
     canvas
