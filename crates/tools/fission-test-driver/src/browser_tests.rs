@@ -28,6 +28,48 @@ fn live_test_client_remains_send_and_sync_with_scoped_browser_deadlines() {
     assert_send_sync::<crate::LiveTestClient>();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn silent_cdp_drains_respect_local_and_outer_budgets_without_poisoning_the_next_command() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        // A quiet browser sends no events before receiving a command.
+        let message = socket.read().unwrap();
+        let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        assert_eq!(request["method"], "Runtime.enable");
+        let response = json!({"id": request["id"], "result": {"ready": true}});
+        socket.send(Message::Text(response.to_string())).unwrap();
+    });
+
+    let mut client = CdpClient::connect(&format!("ws://{address}")).unwrap();
+    // Exaggerate a previous command's timeout so the test allows ample scheduling slack.
+    let tungstenite::stream::MaybeTlsStream::Plain(stream) = client.socket.get_ref() else {
+        panic!("expected a plain loopback socket");
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let started = Instant::now();
+    client.drain_events(Duration::from_millis(5)).unwrap();
+    {
+        let _scope = client
+            .operation_deadline
+            .scoped(Instant::now() + Duration::from_millis(10));
+        client.drain_events(Duration::from_secs(2)).unwrap();
+    }
+    let elapsed = started.elapsed();
+    let result = client.send("Runtime.enable", json!({})).unwrap();
+    server.join().unwrap();
+    assert_eq!(result, json!({"ready": true}));
+    assert!(
+        (Duration::from_millis(15)..Duration::from_secs(1)).contains(&elapsed),
+        "drains took {elapsed:?}"
+    );
+}
+
 #[test]
 fn bridge_poll_scope_uses_bridge_deadline_and_restores_after_error() {
     let started = Instant::now();

@@ -1583,17 +1583,16 @@ impl CdpClient {
 
     fn send(&mut self, method: &str, params: Value) -> Result<Value> {
         let deadline = self.operation_deadline.current();
-        self.set_socket_budget(deadline)?;
+        anyhow::ensure!(
+            self.try_set_socket_budget(deadline)?,
+            "CDP operation deadline expired"
+        );
         let id = self.next_id;
         self.next_id += 1;
         self.socket.send(Message::Text(serde_json::to_string(
             &json!({ "id": id, "method": method, "params": params }),
         )?))?;
-        loop {
-            if Instant::now() >= deadline {
-                return Err(anyhow!("CDP command timed out: {method}"));
-            }
-            self.set_socket_budget(deadline)?;
+        while self.try_set_socket_budget(deadline)? {
             if let Some(message) = self.backlog.pop_front() {
                 if message.get("id").and_then(Value::as_u64) == Some(id) {
                     return Self::command_result(method, message);
@@ -1629,6 +1628,7 @@ impl CdpClient {
             }
             self.handle_event(&value);
         }
+        Err(anyhow!("CDP command timed out: {method}"))
     }
 
     fn send_with_web_test_trace(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -1636,19 +1636,22 @@ impl CdpClient {
             .map_err(|error| anyhow!("{error}{}", self.web_test_trace_context()))
     }
 
-    fn set_socket_budget(&mut self, deadline: Instant) -> Result<()> {
+    // Expiry ends an event drain normally, but is a timeout for a pending command.
+    fn try_set_socket_budget(&mut self, deadline: Instant) -> Result<bool> {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        anyhow::ensure!(!remaining.is_zero(), "CDP operation deadline expired");
+        if remaining.is_zero() {
+            return Ok(false);
+        }
         if let tungstenite::stream::MaybeTlsStream::Plain(stream) = self.socket.get_mut() {
             stream.set_read_timeout(Some(remaining.min(Duration::from_millis(100))))?;
             stream.set_write_timeout(Some(remaining.min(Duration::from_secs(15))))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn drain_events(&mut self, budget: Duration) -> Result<()> {
-        let deadline = Instant::now() + budget;
-        while Instant::now() < deadline {
+        let deadline = (Instant::now() + budget).min(self.operation_deadline.current());
+        while self.try_set_socket_budget(deadline)? {
             match self.socket.read() {
                 Ok(Message::Text(text)) => {
                     let value: Value = serde_json::from_str(&text)?;
