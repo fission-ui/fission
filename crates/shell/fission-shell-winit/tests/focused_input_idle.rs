@@ -138,6 +138,16 @@ fn run(binary: &str, output: &str, blink: &str) -> Result<()> {
     client.ime_preedit("x", Some((0, 1)))?;
     client.ime_commit("é")?;
     client.wait_for_text("helloé", 5_000)?;
+    if blink == "1" {
+        client.pause_animations()?;
+        let paused = sample(owner.0.id(), &log, "focused_paused")?;
+        anyhow::ensure!(
+            paused["caret_wake_events"] == 0,
+            "paused caret kept waking the event loop: {paused}"
+        );
+        phases.push(paused);
+        client.resume_animations()?;
+    }
     client.quit()?;
     owner.wait_for_exit(Duration::from_secs(10))?;
     let report = serde_json::json!({"platform":std::env::consts::OS,"blink_enabled":blink=="1","typing_verified":true,"counter_verified":true,"ime_commit_verified":true,"phases":phases});

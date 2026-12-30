@@ -5936,6 +5936,7 @@ where
                         TestEvent::ResumeAnimations { response_tx } => {
                             test_animations_paused = false;
                             last_frame_time = Instant::now();
+                            last_blink_toggle = last_frame_time;
                             if let Some(window) = platform_window.active_window() {
                                 request_redraw_once(window, &mut frame_trace);
                             }
@@ -7171,10 +7172,13 @@ where
                                 })
                             }
                         };
-                        let blink_enabled = text_input_blink_enabled(
-                            blink_override.as_deref(),
-                            software_renderer_active,
-                        );
+                        // The caret uses a separate wall clock, not the runtime's
+                        // animation clock. Pause both for deterministic captures.
+                        let blink_enabled = !test_animations_paused
+                            && text_input_blink_enabled(
+                                blink_override.as_deref(),
+                                software_renderer_active,
+                            );
 
                         // Keep the caret visible on CPU renderers. Blinking it would invalidate and
                         // rerasterize the entire retained frame every half-second.
