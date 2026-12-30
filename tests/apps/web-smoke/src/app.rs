@@ -28,6 +28,7 @@ const STRUCTURED_TEXT_VALUE: &str = "Title 🙂 item li\nnk";
 pub struct CounterState {
     pub count: i32,
     slider_value: f32,
+    report_period: usize,
     dialog_open: bool,
     pub primary_text: String,
     pub secondary_text: String,

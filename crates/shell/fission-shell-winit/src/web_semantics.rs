@@ -96,10 +96,16 @@ pub(crate) fn describe_semantics(
     {
         attributes.insert("aria-activedescendant".to_owned(), dom_id(active));
     }
-    if let Some(checked) = semantics.checked {
+    // Radio provides checked directly. SegmentedControl and custom radio
+    // regions use selected, as in the Static site and SSR radio renderer.
+    let (checked, selected) = match semantics.role {
+        Role::Radio => (semantics.checked.or(semantics.selected), None),
+        _ => (semantics.checked, semantics.selected),
+    };
+    if let Some(checked) = checked {
         attributes.insert("aria-checked".to_owned(), checked.to_string());
     }
-    if let Some(selected) = semantics.selected {
+    if let Some(selected) = selected {
         attributes.insert("aria-selected".to_owned(), selected.to_string());
     }
     if let Some(expanded) = semantics.expanded {
@@ -525,6 +531,30 @@ mod tests {
         );
         semantics.masked = true;
         assert_eq!(super::fallback_accessible_name(&ir, id, &semantics), None);
+    }
+
+    #[test]
+    fn radio_selection_exposes_checked_without_changing_tab_selection() {
+        let project = |role, checked, selected| {
+            let semantics = Semantics {
+                role,
+                checked,
+                selected,
+                ..Semantics::default()
+            };
+            describe_semantics(WidgetId::from_u128(1), &semantics, None, &HashSet::new()).attributes
+        };
+        for selected in [true, false] {
+            let radio = project(Role::Radio, None, Some(selected));
+            assert_eq!(radio["role"], "radio");
+            assert_eq!(radio["aria-checked"], selected.to_string());
+            assert!(!radio.contains_key("aria-selected"));
+        }
+        let explicit = project(Role::Radio, Some(false), Some(true));
+        assert_eq!(explicit["aria-checked"], "false");
+        let tab = project(Role::Tab, None, Some(true));
+        assert_eq!(tab["aria-selected"], "true");
+        assert!(!tab.contains_key("aria-checked"));
     }
 
     #[test]

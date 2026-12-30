@@ -257,6 +257,89 @@ fn first_canvas_press_after_an_editor_scrolls_offscreen() -> Result<()> {
 
 #[test]
 #[ignore = "requires FISSION_WEB_SMOKE_URL and Chromium; exercised by Web CI"]
+fn segmented_control_exposes_one_checked_radio_after_selection() -> Result<()> {
+    let url = std::env::var("FISSION_WEB_SMOKE_URL")?;
+    let app = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+    app.scroll_into_view(crate::SelectorQuery::label("Read the guide"))?;
+    app.pump()?;
+    let checked = || -> Result<Vec<(String, Value)>> {
+        let tree = cdp(&app, "Accessibility.getFullAXTree", json!({}))?;
+        let nodes = tree["nodes"].as_array().context("missing AX nodes")?;
+        let mut choices = Vec::new();
+        for node in nodes.iter().filter(|n| n["role"]["value"] == "radio") {
+            let props = node["properties"]
+                .as_array()
+                .context("missing radio states")?;
+            let state = props
+                .iter()
+                .find(|p| p["name"] == "checked")
+                .context("missing checked")?;
+            choices.push((
+                node["name"]["value"].as_str().unwrap_or("").to_owned(),
+                state["value"]["value"].clone(),
+            ));
+        }
+        Ok(choices)
+    };
+    assert_eq!(
+        checked()?,
+        [
+            ("Daily".to_string(), json!("true")),
+            ("Weekly".to_string(), json!("false"))
+        ]
+    );
+    app.browser_evaluate_json(
+        r#"document.querySelector('[role=radio][aria-label=Weekly]').click(); true"#,
+    )?;
+    app.pump()?;
+    app.wait_for_idle(5000, true)?;
+    assert_eq!(
+        checked()?,
+        [
+            ("Daily".to_string(), json!("false")),
+            ("Weekly".to_string(), json!("true"))
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires FISSION_WEB_SMOKE_URL and Chromium; exercised by Web CI"]
+fn download_keeps_the_same_browser_anchor_and_filename_through_focus() -> Result<()> {
+    let url = std::env::var("FISSION_WEB_SMOKE_URL")?;
+    let app = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
+    app.scroll_into_view(crate::SelectorQuery::label("Download report"))?;
+    app.pump()?;
+    // Observe the event after Fission's delegated handler. Cancel the actual
+    // file transfer only here so the probe can run without a download path.
+    let point = app.browser_evaluate_json(
+        r#"(() => {
+        document.querySelector('canvas').focus();
+        const link = document.querySelector('a[data-fission-proxy][download]');
+        const bounds = link.getBoundingClientRect();
+        window.downloadEvents = [];
+        document.addEventListener('click', event => {
+            window.downloadEvents.push([event.target === link, link.isConnected,
+                event.defaultPrevented, link.download, link.getAttribute('href')]);
+            event.preventDefault();
+        });
+        return {x:bounds.left+bounds.width/2, y:bounds.top+bounds.height/2};
+    })()"#,
+    )?;
+    press_at(
+        &app,
+        point["x"].as_f64().unwrap(),
+        point["y"].as_f64().unwrap(),
+    )?;
+    assert_eq!(
+        app.browser_evaluate_json("window.downloadEvents")?,
+        json!([[true, true, false, "Report.txt", "data:text/plain,report"]])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires FISSION_WEB_SMOKE_URL and Chromium; exercised by Web CI"]
 fn scrolling_exposes_ranges_and_preserves_a_pressed_link() -> Result<()> {
     let url = std::env::var("FISSION_WEB_SMOKE_URL")?;
     let app = LiveTestClient::launch_browser(BrowserTestOptions::new(url).fission_canvas())?;
@@ -291,7 +374,7 @@ fn scrolling_exposes_ranges_and_preserves_a_pressed_link() -> Result<()> {
         json!(["true", "true", -1])
     );
     let point=app.browser_evaluate_json(r#"(() => {
-        window.savedLink = document.querySelector('a[data-fission-proxy]');
+        window.savedLink = document.querySelector('a[data-fission-proxy]:not([download])');
         const bounds = savedLink.getBoundingClientRect();
         const x=bounds.left+bounds.width/2, y=bounds.top+bounds.height/2;
         window.linkClickCount = 0;

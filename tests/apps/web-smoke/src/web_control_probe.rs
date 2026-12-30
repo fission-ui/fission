@@ -1,6 +1,12 @@
 //! Additional scroll targets for browser accessibility tests.
 use super::CounterState;
 use fission::prelude::*;
+use std::sync::Arc;
+
+#[fission_reducer(SetReportPeriod)]
+fn set_report_period(state: &mut CounterState, index: usize) {
+    state.report_period = index;
+}
 
 #[fission_reducer(SetSlider, no_eq)]
 fn set_slider(state: &mut CounterState, value: f32) {
@@ -15,6 +21,12 @@ fn set_dialog_open(state: &mut CounterState, open: bool) {
 fission_component! {
     pub(super) WebControlProbe<CounterState>
     view(_controls, state, cx) {
+        let period = with_reducer!(cx.build, SetReportPeriod(0), set_report_period);
+        let download: Widget = Link::hyperlink(
+            "Download report",
+            Hyperlink::new("data:text/plain,report").download("Report.txt"),
+        )
+        .into();
         let link: Widget = Link::to("Read the guide", "/guide").into();
         let close = with_reducer!(cx.build, SetDialogOpen(false), set_dialog_open);
     } => Column(
@@ -31,6 +43,11 @@ fission_component! {
             ),
             Text(format!("Slider value: {:.0}", state.slider_value)),
             Checkbox(label: Some("Read only choice".into()), checked: true, disabled: true,),
+            SegmentedControl(
+                options: vec!["Daily".into(), "Weekly".into()],
+                selected_index: state.report_period,
+                on_change: Arc::new(move |index| period.with_action(&SetReportPeriod(index))),
+            ),
             Button(
                 child: Text("Review settings"),
                 on_press: with_reducer!(cx.build, SetDialogOpen(true), set_dialog_open),
@@ -53,6 +70,7 @@ fission_component! {
                     motion: None,
                 )
             },
+            download,
             link,
         ],
     )
