@@ -1,6 +1,6 @@
 use fission_core::build::{self, BuildCtxHandle, ViewHandle};
 use fission_core::ui::Composite;
-use fission_core::{GlobalState, Widget};
+use fission_core::{GlobalState, RouteLocation, Widget};
 use fission_ir::WidgetId;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -52,8 +52,11 @@ impl<S: GlobalState> From<Router<S>> for Widget {
         let (ctx, view) = build::current::<S>();
         let this = &component;
 
+        // Parse once, even when several patterns precede the match. Keep the
+        // full logical route for widget identity, not for captured segments.
+        let location = RouteLocation::from_route(&this.current_path);
         for route in &this.routes {
-            if let Some(params) = match_route(&route.path, &this.current_path) {
+            if let Some(params) = match_route(&route.path, &location.pathname) {
                 return build::provide(params.clone(), || {
                     route_scoped_widget(
                         &format!("{}=>{}", route.path, this.current_path),
@@ -218,38 +221,42 @@ mod tests {
 
     #[test]
     fn route_component_converts_only_the_matching_component() {
-        let unmatched = Arc::new(AtomicUsize::new(0));
-        let matched = Arc::new(AtomicUsize::new(0));
-        let router = Router::<State>::new()
-            .with_path("/account")
-            .route_component("/settings", CountedPage(unmatched.clone()))
-            .route_component("/account", CountedPage(matched.clone()));
-        let state = State;
-        let runtime = RuntimeState::default();
-        let env = Env::default();
-        let view = View::new(&state, &runtime, &env, None);
-        let mut ctx = BuildCtx::<State>::new();
+        for path in ["/account", "/account?tab=billing#receipts"] {
+            let unmatched = Arc::new(AtomicUsize::new(0));
+            let matched = Arc::new(AtomicUsize::new(0));
+            let router = Router::<State>::new()
+                .with_path(path)
+                .route_component("/settings", CountedPage(unmatched.clone()))
+                .route_component("/account", CountedPage(matched.clone()));
+            let state = State;
+            let runtime = RuntimeState::default();
+            let env = Env::default();
+            let view = View::new(&state, &runtime, &env, None);
+            let mut ctx = BuildCtx::<State>::new();
 
-        let _ = fission_core::build::enter(&mut ctx, &view, || -> Widget { router.into() });
+            let _ = fission_core::build::enter(&mut ctx, &view, || -> Widget { router.into() });
 
-        assert_eq!(unmatched.load(Ordering::SeqCst), 0);
-        assert_eq!(matched.load(Ordering::SeqCst), 1);
+            assert_eq!(unmatched.load(Ordering::SeqCst), 0);
+            assert_eq!(matched.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[test]
     fn route_component_provides_captured_parameters_during_conversion() {
-        let observed = Arc::new(Mutex::new(None));
-        let router = Router::<State>::new()
-            .with_path("/projects/42")
-            .route_component("/projects/:project_id", ParameterPage(observed.clone()));
-        let state = State;
-        let runtime = RuntimeState::default();
-        let env = Env::default();
-        let view = View::new(&state, &runtime, &env, None);
-        let mut ctx = BuildCtx::<State>::new();
+        for path in ["/projects/42", "#/projects/42?return=/home#history"] {
+            let observed = Arc::new(Mutex::new(None));
+            let router = Router::<State>::new()
+                .with_path(path)
+                .route_component("/projects/:project_id", ParameterPage(observed.clone()));
+            let state = State;
+            let runtime = RuntimeState::default();
+            let env = Env::default();
+            let view = View::new(&state, &runtime, &env, None);
+            let mut ctx = BuildCtx::<State>::new();
 
-        let _ = fission_core::build::enter(&mut ctx, &view, || -> Widget { router.into() });
+            let _ = fission_core::build::enter(&mut ctx, &view, || -> Widget { router.into() });
 
-        assert_eq!(observed.lock().unwrap().as_deref(), Some("42"));
+            assert_eq!(observed.lock().unwrap().as_deref(), Some("42"));
+        }
     }
 }

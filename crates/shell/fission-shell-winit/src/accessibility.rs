@@ -1697,55 +1697,7 @@ mod imp {
         set_numeric_value(runtime, ir, target, semantics, next)
     }
 
-    fn set_numeric_value(
-        runtime: &mut Runtime,
-        ir: &CoreIR,
-        target: WidgetId,
-        semantics: &Semantics,
-        value: f32,
-    ) -> bool {
-        if let Some((owner, action, input)) =
-            fission_core::input::range_slider::prepare_range_slider_change(
-                ir,
-                target,
-                value,
-                fission_core::input::range_slider::RangeSliderChangeSource::Accessibility,
-                0,
-            )
-        {
-            return runtime.dispatch_with_input(action, owner, &input).is_ok();
-        }
-        if semantics.current_value.is_none() {
-            return false;
-        }
-        if let Some((owner, action, input)) =
-            fission_core::input::slider::prepare_slider_change(ir, target, value)
-        {
-            return runtime.dispatch_with_input(action, owner, &input).is_ok();
-        }
-        let Ok(payload) = serde_json::to_vec(&value) else {
-            return false;
-        };
-        let Some(entry) = semantics
-            .actions
-            .entries
-            .iter()
-            .find(|entry| entry.trigger == ActionTrigger::Change)
-        else {
-            return false;
-        };
-        let input = scoped_semantics_input(ir, target, ActionInput::None);
-        runtime
-            .dispatch_with_input(
-                ActionEnvelope {
-                    id: ActionId::from_u128(entry.action_id),
-                    payload,
-                },
-                target,
-                &input,
-            )
-            .is_ok()
-    }
+    use super::set_numeric_value;
 
     fn handle_scroll_action(
         runtime: &mut Runtime,
@@ -1835,48 +1787,60 @@ mod imp {
 }
 
 #[cfg(target_arch = "wasm32")]
-mod imp {
-    use fission_core::Runtime;
-    use fission_ir::CoreIR;
-    use fission_layout::LayoutSnapshot;
-    use fission_test_driver::TestEvent;
-    use winit::event::WindowEvent;
-    use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-    use winit::window::Window;
+#[path = "web_accessibility.rs"]
+mod imp;
 
-    pub struct AccessibilityBridge;
-
-    impl AccessibilityBridge {
-        pub fn new(_proxy: EventLoopProxy<TestEvent>) -> Self {
-            Self
-        }
-
-        pub fn ensure_adapter(&mut self, _event_loop: &ActiveEventLoop, _window: &Window) {}
-
-        pub fn process_window_event(&mut self, _window: &Window, _event: &WindowEvent) {}
-
-        pub fn update_tree(
-            &mut self,
-            _ir: &CoreIR,
-            _layout: &LayoutSnapshot,
-            _runtime: &Runtime,
-            _scale_factor: f64,
-        ) {
-        }
-
-        pub fn drain_events(
-            &mut self,
-            _runtime: &mut Runtime,
-            _ir: Option<&CoreIR>,
-            _layout: Option<&LayoutSnapshot>,
-        ) -> bool {
-            false
-        }
+fn set_numeric_value(
+    runtime: &mut fission_core::Runtime,
+    ir: &fission_ir::CoreIR,
+    target: fission_ir::WidgetId,
+    semantics: &fission_ir::Semantics,
+    value: f32,
+) -> bool {
+    use fission_core::{ActionEnvelope, ActionId, ActionInput};
+    use fission_ir::ActionTrigger;
+    if let Some((owner, action, input)) =
+        fission_core::input::range_slider::prepare_range_slider_change(
+            ir,
+            target,
+            value,
+            fission_core::input::range_slider::RangeSliderChangeSource::Accessibility,
+            0,
+        )
+    {
+        return runtime.dispatch_with_input(action, owner, &input).is_ok();
     }
-
-    pub fn window_must_start_hidden() -> bool {
-        false
+    if semantics.current_value.is_none() {
+        return false;
     }
+    if let Some((owner, action, input)) =
+        fission_core::input::slider::prepare_slider_change(ir, target, value)
+    {
+        return runtime.dispatch_with_input(action, owner, &input).is_ok();
+    }
+    let Ok(payload) = serde_json::to_vec(&value) else {
+        return false;
+    };
+    let Some(entry) = semantics
+        .actions
+        .entries
+        .iter()
+        .find(|entry| entry.trigger == ActionTrigger::Change)
+    else {
+        return false;
+    };
+    let input =
+        crate::live_test_interaction::scoped_action_input_for_node(ir, target, ActionInput::None);
+    runtime
+        .dispatch_with_input(
+            ActionEnvelope {
+                id: ActionId::from_u128(entry.action_id),
+                payload,
+            },
+            target,
+            &input,
+        )
+        .is_ok()
 }
 
 pub use imp::{window_must_start_hidden, AccessibilityBridge};

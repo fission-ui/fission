@@ -68,10 +68,8 @@ fn pending_android_notification_schedules() -> &'static notifications::PendingNo
 pub(crate) fn register_android_operation_capabilities(
     async_registry: &mut AsyncRegistry,
     app: &AndroidApp,
-) {
-    let Ok(context) = AndroidHostContext::from_app(app) else {
-        return;
-    };
+) -> Option<Arc<dyn fission_core::env::Clipboard>> {
+    let context = AndroidHostContext::from_app(app).ok()?;
 
     #[cfg(feature = "filesystem")]
     crate::android_file_system::register_android_file_system_capabilities(
@@ -84,10 +82,8 @@ pub(crate) fn register_android_operation_capabilities(
     );
     crate::android_print::register_android_print_capability(async_registry, context.clone());
 
-    clipboard::register_clipboard_capabilities(
-        async_registry,
-        Arc::new(AndroidClipboardHost::new(context.clone())),
-    );
+    let clipboard = Arc::new(AndroidClipboardHost::new(context.clone()));
+    clipboard::register_clipboard_capabilities(async_registry, clipboard.clone());
     haptics::register_haptic_capabilities(
         async_registry,
         Arc::new(AndroidHapticHost::new(context.clone())),
@@ -129,6 +125,7 @@ pub(crate) fn register_android_operation_capabilities(
         Arc::new(AndroidBiometricHost::new(context.clone())),
     );
     nfc::register_nfc_capabilities(async_registry, Arc::new(AndroidNfcHost::new(context)));
+    Some(clipboard)
 }
 
 #[derive(Clone)]

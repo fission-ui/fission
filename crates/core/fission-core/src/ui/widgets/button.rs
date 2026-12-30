@@ -1620,8 +1620,13 @@ impl Lower for Button {
         }
         let outermost_id = self.id.map(Into::into).unwrap_or_else(|| cx.next_node_id());
 
-        let (layout_node_id, final_id) = if let Some(_) = semantics_op {
-            (cx.next_node_id(), outermost_id)
+        // A held pointer can target the caption. Keep the whole content
+        // scope tied to this button, not to the previous sibling's node count.
+        let (layout_node_id, final_id) = if semantics_op.is_some() {
+            (
+                WidgetId::derived(outermost_id.as_u128(), &[0xBC06]),
+                outermost_id,
+            )
         } else {
             (outermost_id, outermost_id)
         };
@@ -1717,9 +1722,9 @@ impl Lower for Button {
             let mut button_builder = IrBuilder::new(layout_node_id, Op::Layout(layout_op))
                 .composite(self.motion_composite_style(cx.env, final_id, &resolved_style));
 
-            for shadow in &resolved_style.outer_shadows {
+            for (slot, shadow) in resolved_style.outer_shadows.iter().enumerate() {
                 let shadow_id = IrBuilder::new(
-                    cx.next_node_id(),
+                    WidgetId::derived(final_id.as_u128(), &[0xBC07, slot as u32]),
                     Op::Paint(PaintOp::DrawRect {
                         fill: None,
                         stroke: None,
@@ -1747,9 +1752,9 @@ impl Lower for Button {
             .build(cx);
             button_builder.add_child(background_id);
 
-            for shadow in &resolved_style.inset_shadows {
+            for (slot, shadow) in resolved_style.inset_shadows.iter().enumerate() {
                 let shadow_id = IrBuilder::new(
-                    cx.next_node_id(),
+                    WidgetId::derived(final_id.as_u128(), &[0xBC08, slot as u32]),
                     Op::Paint(PaintOp::DrawRect {
                         fill: None,
                         stroke: None,

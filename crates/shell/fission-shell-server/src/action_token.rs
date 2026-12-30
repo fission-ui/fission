@@ -339,7 +339,7 @@ fn nonce_for(
     to_hex(&hasher.finalize().as_bytes()[..16])
 }
 
-fn hash_request_query(hasher: &mut blake3::Hasher, query: &BTreeMap<String, String>) {
+pub(crate) fn hash_request_query(hasher: &mut blake3::Hasher, query: &BTreeMap<String, String>) {
     hasher.update(&(query.len() as u64).to_le_bytes());
     for (name, value) in query {
         hasher.update(&(name.len() as u64).to_le_bytes());

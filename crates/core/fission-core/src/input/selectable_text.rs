@@ -14,9 +14,9 @@ use fission_ir::{op::LayoutOp, ActionTrigger, CoreIR, Op, Semantics, WidgetId};
 use fission_layout::{LayoutNodeGeometry, LayoutPoint};
 use unicode_segmentation::UnicodeSegmentation;
 
-const MULTI_CLICK_INTERVAL_MS: u64 = 500;
+pub(super) const MULTI_CLICK_INTERVAL_MS: u64 = 500;
 const MULTI_CLICK_SLOP: f32 = 6.0;
-const LONG_PRESS_INTERVAL_MS: u64 = 500;
+pub(super) const LONG_PRESS_INTERVAL_MS: u64 = 500;
 
 pub struct SelectableTextController;
 
@@ -918,7 +918,7 @@ impl SelectableTextController {
         }
     }
 
-    fn word_range(text: &str, offset: usize) -> (usize, usize) {
+    pub(super) fn word_range(text: &str, offset: usize) -> (usize, usize) {
         if text.is_empty() {
             return (0, 0);
         }
@@ -1360,7 +1360,7 @@ impl SelectableTextController {
         false
     }
 
-    fn distance(left: LayoutPoint, right: LayoutPoint) -> f32 {
+    pub(super) fn distance(left: LayoutPoint, right: LayoutPoint) -> f32 {
         let dx = left.x - right.x;
         let dy = left.y - right.y;
         (dx * dx + dy * dy).sqrt()

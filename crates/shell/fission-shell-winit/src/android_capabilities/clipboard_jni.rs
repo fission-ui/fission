@@ -13,6 +13,30 @@ impl AndroidClipboardHost {
     pub(super) fn new(context: AndroidHostContext) -> Self {
         Self { context }
     }
+
+    fn with_env<R>(
+        &self,
+        f: impl for<'env> FnOnce(&mut JNIEnv<'env>, &JObject<'static>) -> JniResult<R>,
+    ) -> Result<R, String> {
+        // Text input also calls us on an already attached event thread. Release
+        // local references after each clipboard operation, not at thread exit.
+        self.context
+            .with_env(|env, activity| env.with_local_frame(16, |env| f(env, activity)))
+    }
+}
+
+// The runtime's editing commands and the application's asynchronous clipboard
+// capabilities must refer to the same system clipboard.
+impl fission_core::env::Clipboard for AndroidClipboardHost {
+    fn get_text(&self) -> Option<String> {
+        self.read_text().ok()?.text
+    }
+
+    fn set_text(&self, text: &str) {
+        let _ = self.write_text(ClipboardWriteTextRequest {
+            text: text.to_owned(),
+        });
+    }
 }
 
 impl ClipboardHost for AndroidClipboardHost {
@@ -26,35 +50,33 @@ impl ClipboardHost for AndroidClipboardHost {
     }
 
     fn write_text(&self, request: ClipboardWriteTextRequest) -> Result<(), ClipboardError> {
-        self.context
-            .with_env(|env, activity| {
-                let clipboard = system_service(env, activity, "clipboard")?;
-                let label = env.new_string("Fission")?;
-                let label_obj = JObject::from(label);
-                let text = env.new_string(&request.text)?;
-                let text_obj = JObject::from(text);
-                let clip = env
-                    .call_static_method(
-                        "android/content/ClipData",
-                        "newPlainText",
-                        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
-                        &[JValue::Object(&label_obj), JValue::Object(&text_obj)],
-                    )?
-                    .l()?;
-                env.call_method(
-                    &clipboard,
-                    "setPrimaryClip",
-                    "(Landroid/content/ClipData;)V",
-                    &[JValue::Object(&clip)],
-                )?;
-                Ok(())
-            })
-            .map_err(clipboard_host_error)
+        self.with_env(|env, activity| {
+            let clipboard = system_service(env, activity, "clipboard")?;
+            let label = env.new_string("Fission")?;
+            let label_obj = JObject::from(label);
+            let text = env.new_string(&request.text)?;
+            let text_obj = JObject::from(text);
+            let clip = env
+                .call_static_method(
+                    "android/content/ClipData",
+                    "newPlainText",
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                    &[JValue::Object(&label_obj), JValue::Object(&text_obj)],
+                )?
+                .l()?;
+            env.call_method(
+                &clipboard,
+                "setPrimaryClip",
+                "(Landroid/content/ClipData;)V",
+                &[JValue::Object(&clip)],
+            )?;
+            Ok(())
+        })
+        .map_err(clipboard_host_error)
     }
 
     fn read_content(&self) -> Result<Vec<ClipboardHostItem>, ClipboardError> {
         let (content, clip_has_items) = self
-            .context
             .with_env(|env, activity| {
                 let clipboard = system_service(env, activity, "clipboard")?;
                 let has_clip = env
@@ -121,8 +143,7 @@ impl ClipboardHost for AndroidClipboardHost {
 
     fn write_content(&self, request: Vec<ClipboardHostItem>) -> Result<(), ClipboardError> {
         let (text, html) = android_clipboard_text_content(request)?;
-        self.context
-            .with_env(|env, activity| {
+        self.with_env(|env, activity| {
                 let clipboard = system_service(env, activity, "clipboard")?;
                 let label = env.new_string("Clipboard")?;
                 let label_obj = JObject::from(label);

@@ -306,6 +306,14 @@ fn capture_case(
 
 fn assert_overlay_state(client: &LiveTestClient, expected: CaptureState) -> Result<()> {
     let nodes = client.get_tree()?;
+    // The independent oracle allows small rasterizer differences. Even a
+    // missing timeline entry can fit that budget when the card is mostly white.
+    if let Some(error) = nodes
+        .iter()
+        .find(|node| node.identifier.as_deref() == Some("fission.lowering-error"))
+    {
+        bail!("widget identity conflict in {}: {error:?}", expected.name);
+    }
     let is_visible = |identifier: &str| {
         nodes.iter().any(|node| {
             node.identifier.as_deref() == Some(identifier)
@@ -338,6 +346,8 @@ fn prepare_interaction_state(client: &LiveTestClient, state: InteractionState) -
         .scroll_into_view(selector.clone())
         .with_context(|| format!("scroll interaction target {identifier} into view"))?;
     if focus {
+        // Freeze before focus so the initial visible caret is deterministic.
+        client.pause_animations()?;
         client
             .focus_selector(selector.clone())
             .with_context(|| format!("focus interaction target {identifier}"))?;

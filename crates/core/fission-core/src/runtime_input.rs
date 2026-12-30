@@ -42,6 +42,24 @@ fn custom_pointer_owner_is_active(ir: &CoreIR, owner: WidgetId) -> bool {
 }
 
 impl Runtime {
+    /// Account for time since the last frame when routing a host pointer event.
+    /// A frame-driven clock can be idle for seconds before the next press.
+    /// Do not tick timers or animations, or affect subsequent synthetic input.
+    #[doc(hidden)]
+    pub fn with_pointer_time_offset<R>(
+        &mut self,
+        elapsed_ms: crate::time::CurrentTime,
+        dispatch: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = std::mem::replace(
+            &mut self.runtime_state.interaction.pointer_time_offset,
+            elapsed_ms,
+        );
+        let result = dispatch(self);
+        self.runtime_state.interaction.pointer_time_offset = previous;
+        result
+    }
+
     /// Monotonic clock deadline for the active long press, when one is pending.
     pub fn next_long_press_deadline(&self) -> Option<crate::time::CurrentTime> {
         let gesture = &self.runtime_state.gesture;
@@ -218,7 +236,11 @@ impl Runtime {
                 ..InputOutcome::default()
             });
         }
-        let input_time = self.clock().current_time();
+        let mut input_time = self.clock().current_time();
+        if matches!(event, InputEvent::Pointer(_)) {
+            input_time =
+                input_time.saturating_add(self.runtime_state.interaction.pointer_time_offset);
+        }
 
         if self.runtime_state.interaction.focused.is_none() {
             if let Some(autofocus_id) = Self::find_autofocus_node(ir) {

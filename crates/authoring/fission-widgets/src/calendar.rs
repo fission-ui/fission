@@ -161,10 +161,11 @@ impl From<Calendar> for Widget {
             days.push(fission_core::ui::widgets::spacer::Spacer::default().into());
         }
 
+        let today = Local::now().date_naive();
         for d in 1..=days_in_month {
             let date = NaiveDate::from_ymd_opt(this.year, this.month, d).unwrap();
             let is_selected = this.selected_date == Some(date);
-            let is_today = date == Local::now().date_naive();
+            let is_today = date == today;
             let cb = this.on_select.clone();
 
             let day_button = Button {

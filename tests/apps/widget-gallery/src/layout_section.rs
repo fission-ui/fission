@@ -4,13 +4,15 @@ use crate::state::GalleryState;
 use fission::prelude::*;
 use fission::widgets::{
     DataTable, DataTableSelectionMode, HStack, Popover, RefreshIndicator, RefreshIndicatorStatus,
-    SplitDirection, SplitView, TableColumn, TableRow, VStack,
+    RichTableRow, SplitDirection, SplitView, TableCell, TableColumn, VStack,
 };
 use std::sync::Arc;
 
 const NAME_COLUMN_WIDTH: f32 = 180.0;
+const COMPACT_NAME_COLUMN_WIDTH: f32 = 144.0;
 const ROLE_COLUMN_WIDTH: f32 = 160.0;
 const STATUS_COLUMN_WIDTH: f32 = 120.0;
+const COMPACT_STATUS_COLUMN_WIDTH: f32 = 76.0;
 const SPLIT_HEIGHT: f32 = 220.0;
 const SPLIT_RATIOS: &[(f32, &str, &str)] = &[
     (0.25, "25 / 75", "quarter"),
@@ -140,6 +142,34 @@ fission_component! {
             team.reverse();
         }
         let toggle_row = with_reducer!(cx.build, ToggleTableRow(String::new()), toggle_table_row);
+        let tokens = &cx.view.env().theme.tokens;
+        let compact = cx.view.viewport_size().width < tokens.breakpoints.compact_max;
+        let names: std::collections::HashMap<_, _> =
+            team.iter().map(|&(id, name, ..)| (id, name)).collect();
+        let rows = team
+            .into_iter()
+            .map(|(id, name, group, status)| {
+                let name_button = Button {
+                    id: Some(WidgetId::explicit(&format!("gallery.team.name.{id}"))),
+                    variant: ButtonVariant::Ghost,
+                    height: Some(tokens.sizing.control_xl),
+                    padding: Some([0.0; 4]),
+                    content_align: ButtonContentAlign::Start,
+                    content: Some(ButtonContent::new(name)),
+                    on_press: Some(toggle_row.with_action(&ToggleTableRow(id.into()))),
+                    ..Default::default()
+                };
+                let mut cells = vec![TableCell::widget(name_button)];
+                if !compact {
+                    cells.push(TableCell::text(group));
+                }
+                cells.push(TableCell::text(status));
+                RichTableRow {
+                    id: id.into(),
+                    cells,
+                }
+            })
+            .collect();
     } => Column(
         children: [
             DataTable(
@@ -149,7 +179,11 @@ fission_component! {
                     TableColumn {
                         id: "name".into(),
                         title: "Name".into(),
-                        width: NAME_COLUMN_WIDTH,
+                        width: if compact {
+                            COMPACT_NAME_COLUMN_WIDTH
+                        } else {
+                            NAME_COLUMN_WIDTH
+                        },
                         sortable: true,
                         on_sort: Some(with_reducer!(cx.build, ToggleTableSort, toggle_table_sort)),
                         sorted_ascending: Some(state.table_sort_ascending),
@@ -163,22 +197,26 @@ fission_component! {
                     TableColumn {
                         id: "status".into(),
                         title: "Status".into(),
-                        width: STATUS_COLUMN_WIDTH,
+                        width: if compact {
+                            COMPACT_STATUS_COLUMN_WIDTH
+                        } else {
+                            STATUS_COLUMN_WIDTH
+                        },
                         ..Default::default()
                     },
-                ],
-                rows: team
-                    .iter()
-                    .map(|(id, name, group, status)| TableRow {
-                        id: id.to_string(),
-                        cells: vec![name.to_string(), group.to_string(), status.to_string()],
-                    })
-                    .collect::<Vec<_>>(),
+                ]
+                .into_iter()
+                .filter(|column| !compact || column.id != "team")
+                .collect::<Vec<_>>(),
                 selected_ids: state.table_selected.clone(),
                 on_selection_change: Arc::new(move |id| toggle_row.with_action(&ToggleTableRow(id))),
                 on_select_all: with_reducer!(cx.build, ToggleAllTableRows, toggle_all_table_rows),
                 label: Some("Team members".into()),
-            ),
+            )
+                .with_rich_rows(rows)
+                .align_items(ir_op::AlignItems::Center)
+                .selection_labels("Select all team members", |id| format!("Select {}", names[id]))
+                .selection_identifiers("gallery.team.all", |id| format!("gallery.team.select.{id}")),
             Caption(format!("{} of {} selected", state.table_selected.len(), TEAM.len())),
         ],
     )

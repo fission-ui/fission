@@ -731,10 +731,25 @@ fn focus_transitions_preserve_context_and_report_typed_session_input() {
     assert!(runtime.post_layout_hook(&ir, &LayoutSnapshot::default()));
     let selected = runtime.runtime_state.text_edit.get(first).unwrap();
     assert_eq!((selected.anchor, selected.caret), (0, "focus.first".len()));
+    let affordances = &mut runtime
+        .runtime_state
+        .text_edit
+        .get_mut_or_default(first)
+        .affordances;
+    affordances.toolbar_visible = true;
+    affordances.magnifier_visible = true;
+    affordances.touch_handles = true;
 
     assert!(runtime
         .set_focused_widget(&ir, Some(second), fission_core::TextEditSource::Keyboard)
         .unwrap());
+    let blurred = &runtime
+        .runtime_state
+        .text_edit
+        .get(first)
+        .unwrap()
+        .affordances;
+    assert!(!blurred.toolbar_visible && !blurred.magnifier_visible && !blurred.touch_handles);
     let state = runtime.get_global_state::<Draft>().unwrap();
     assert_eq!(
         state.lifecycle,

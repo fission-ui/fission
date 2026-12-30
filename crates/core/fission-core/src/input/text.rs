@@ -45,6 +45,12 @@ impl TextInputController {
         ) {
             ctx.interaction.text_pointer_hover = None;
         }
+        if matches!(
+            event,
+            InputEvent::Keyboard(_) | InputEvent::Editing(_) | InputEvent::TextEdit(_)
+        ) {
+            ctx.interaction.text_touch = None;
+        }
         match event {
             InputEvent::Keyboard(KeyEvent::Down {
                 key_code,
@@ -58,13 +64,17 @@ impl TextInputController {
             InputEvent::Editing(command) => self.handle_editing_command(ctx, command),
             InputEvent::TextEdit(command) => self.handle_text_edit_command(ctx, command.clone()),
             InputEvent::Ime(ime) => self.handle_ime(ctx, ime),
+            InputEvent::Gesture(crate::event::GestureEvent::LongPress { point }) => {
+                Self::hold_touch(ctx, *point)
+            }
             InputEvent::Pointer(PointerEvent::Down {
+                pointer_id,
                 point,
                 button,
                 kind,
                 modifiers,
-                ..
             }) => {
+                let previous_touch = ctx.interaction.text_touch.take();
                 let hit = crate::hit_test::hit_test_with_viewports(
                     ctx.ir,
                     ctx.layout,
@@ -483,14 +493,32 @@ impl TextInputController {
                                                     && Self::has_alt(*modifiers),
                                             );
                                         } else {
-                                            let anchor = {
+                                            let repeat = matches!(
+                                                kind,
+                                                crate::event::PointerKind::Touch
+                                                    | crate::event::PointerKind::Stylus
+                                            ) && matches!(
+                                                button,
+                                                crate::event::PointerButton::Primary
+                                            ) && !Self::has_shift(*modifiers)
+                                                && TextTouch::begin(
+                                                    ctx,
+                                                    previous_touch,
+                                                    *pointer_id,
+                                                    *kind,
+                                                    *point,
+                                                );
+                                            let (anchor, caret) = {
                                                 let st =
                                                     ctx.text_edit.get_mut_or_default(focused_id);
                                                 st.caret = caret;
                                                 if !Self::has_shift(*modifiers) {
                                                     st.anchor = caret;
                                                 }
-                                                st.anchor
+                                                if repeat {
+                                                    Self::select_touch_word(st, sem);
+                                                }
+                                                (st.anchor, st.caret)
                                             };
                                             Self::dispatch_cursor_change(
                                                 ctx, sem, focused_id, caret, anchor,
@@ -518,7 +546,9 @@ impl TextInputController {
 
                 false
             }
-            InputEvent::Pointer(PointerEvent::Move { point, .. }) => {
+            InputEvent::Pointer(PointerEvent::Move {
+                pointer_id, point, ..
+            }) => {
                 if let Some(focused_id) = ctx.interaction.focused {
                     if let Some(node) = ctx.ir.nodes.get(&focused_id) {
                         if let Op::Semantics(sem) = &node.op {
@@ -673,21 +703,24 @@ impl TextInputController {
                                 }
 
                                 if ctx.interaction.is_pressed(focused_id) {
+                                    let behavior = Self::drag_start_behavior(ctx, focused_id);
                                     let moved_enough =
-                                        match Self::drag_start_behavior(ctx, focused_id) {
-                                            DragStartBehavior::Down => true,
-                                            DragStartBehavior::Start => {
-                                                let mut moved_enough = true;
-                                                if let Some(start) = ctx.interaction.last_down_point
-                                                {
-                                                    let dx = point.x - start.x;
-                                                    let dy = point.y - start.y;
-                                                    if dx * dx + dy * dy < 4.0 {
-                                                        moved_enough = false;
-                                                    }
-                                                }
-                                                moved_enough
+                                        if let Some(touch) = ctx.interaction.text_touch.as_mut() {
+                                            if !touch.drag(*pointer_id, *point, behavior) {
+                                                return true;
                                             }
+                                            // Selection owns this drag, not a tap or long press.
+                                            ctx.gesture.long_press_dispatched = true;
+                                            true
+                                        } else {
+                                            behavior == DragStartBehavior::Down
+                                                || !ctx.interaction.last_down_point.is_some_and(
+                                                    |start| {
+                                                        let dx = point.x - start.x;
+                                                        let dy = point.y - start.y;
+                                                        dx * dx + dy * dy < 4.0
+                                                    },
+                                                )
                                         };
                                     if moved_enough {
                                         if let Some((
@@ -832,6 +865,7 @@ impl TextInputController {
                 false
             }
             InputEvent::Pointer(PointerEvent::Up {
+                pointer_id,
                 point,
                 button,
                 kind,
@@ -865,12 +899,13 @@ impl TextInputController {
                                 }
                                 let show_toolbar = touch
                                     && (secondary
-                                        || ctx
-                                            .text_edit
-                                            .states
-                                            .get(&focused_id)
-                                            .map(|state| state.caret != state.anchor)
-                                            .unwrap_or(false));
+                                        || Self::finish_touch(
+                                            ctx,
+                                            focused_id,
+                                            sem,
+                                            *pointer_id,
+                                            *point,
+                                        ));
                                 if let Some(state) = ctx.text_edit.states.get_mut(&focused_id) {
                                     if matches!(kind, crate::event::PointerKind::Mouse)
                                         && matches!(button, crate::event::PointerButton::Primary)
@@ -905,6 +940,9 @@ impl TextInputController {
                 }
 
                 false
+            }
+            InputEvent::Pointer(PointerEvent::Cancel { pointer_id, .. }) => {
+                Self::cancel_touch(ctx, *pointer_id)
             }
             _ => false,
         }
@@ -1928,7 +1966,9 @@ mod geometry;
 mod ime;
 mod keyboard;
 mod pointer_hover;
+mod touch;
 pub use geometry::caret_from_point_in_text;
+pub(crate) use touch::TextTouch;
 
 #[cfg(test)]
 mod tests;

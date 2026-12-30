@@ -476,23 +476,90 @@ fn init_uses_fission_agents_name_when_repo_agents_exists() {
 }
 
 #[test]
-fn init_updates_existing_fission_agents_at_git_root() {
+fn init_preserves_user_agents_with_familiar_headings_at_git_root() {
     let repo = unique_dir("init-agents-update-existing");
-    fs::create_dir_all(repo.join(".git")).unwrap();
-    fs::write(
-        repo.join("AGENTS.md"),
-        "# Fission App Guidelines\n\nThese instructions apply when building or reviewing a Fission-based app in this tree.\n\n## Source-Grounded Work\n\nold generated content\n\n## Validation\n",
-    )
-    .unwrap();
+    let policy = concat!(
+        "# Fission App Guidelines\n\n",
+        "These instructions apply when building or reviewing a Fission-based app in this tree.\n\n",
+        "## Source-Grounded Work\n\nMy own instructions\n\n## Validation\n",
+    );
+    fs::write(repo.join("AGENTS.md"), policy).unwrap();
     let app = repo.join("apps/todo");
 
     run(["fission", "init", app.to_str().unwrap(), "--name", "todo"]).unwrap();
 
-    let agents = fs::read_to_string(repo.join("AGENTS.md")).unwrap();
+    assert_eq!(fs::read_to_string(repo.join("AGENTS.md")).unwrap(), policy);
+    let agents = fs::read_to_string(repo.join("AGENTS.fission.md")).unwrap();
     assert!(agents.contains("fission-cli-generated-agents:v1"));
     assert!(agents.contains("Never block the UI thread"));
+    assert!(!app.join("AGENTS.md").exists());
+}
+
+#[test]
+fn init_preserves_edited_generated_agents_and_fallback() {
+    let repo = unique_dir("init-agents-edited");
+    let app = repo.join("apps/todo");
+    let init = || run(["fission", "init", app.to_str().unwrap(), "--name", "todo"]).unwrap();
+    init();
+    let root = repo.join("AGENTS.md");
+    let fallback = repo.join("AGENTS.fission.md");
+    let generated = fs::read_to_string(&root).unwrap();
+    let custom = format!("{generated}\nProject-specific instructions\n");
+    fs::write(&root, &custom).unwrap();
+    init();
+    assert_eq!(fs::read_to_string(&root).unwrap(), custom);
+    assert_eq!(fs::read_to_string(&fallback).unwrap(), generated);
+    let custom_fallback = format!("Team policy\r\n{generated}");
+    fs::write(&fallback, &custom_fallback).unwrap();
+    init();
+    assert_eq!(fs::read_to_string(root).unwrap(), custom);
+    assert_eq!(fs::read_to_string(fallback).unwrap(), custom_fallback);
+}
+
+#[test]
+fn init_updates_only_unmodified_legacy_agents_at_git_root() {
+    let repo = unique_dir("init-agents-legacy");
+    let app = repo.join("apps/todo");
+    let init = || run(["fission", "init", app.to_str().unwrap(), "--name", "todo"]).unwrap();
+    init();
+    let root = repo.join("AGENTS.md");
+    let generated = fs::read_to_string(&root).unwrap();
+    // Reconstruct the template just before fission fmt (blob 9575a0da8).
+    let previous = generated
+        .replace("\r\n", "\n")
+        .replace(env!("CARGO_PKG_VERSION"), "0.16.0")
+        .replace(
+            concat!(
+                "- Run `fission fmt` before handing off code changes. It formats Rust and the\n",
+                "  widget trees in `fission_component!`. Use `fission fmt --check` in CI.",
+            ),
+            "- Run formatting before handing off code changes.",
+        );
+    assert_ne!(previous, generated);
+    fs::write(&root, &previous).unwrap();
+    init();
+    assert_eq!(fs::read_to_string(&root).unwrap(), generated);
     assert!(!repo.join("AGENTS.fission.md").exists());
     assert!(!app.join("AGENTS.md").exists());
+
+    fs::write(&root, "My policy").unwrap();
+    let fallback = repo.join("AGENTS.fission.md");
+    fs::write(&fallback, previous).unwrap();
+    init();
+    assert_eq!(fs::read_to_string(root).unwrap(), "My policy");
+    assert_eq!(fs::read_to_string(fallback).unwrap(), generated);
+}
+
+#[cfg(unix)]
+#[test]
+fn init_skips_linked_agents_even_when_the_target_is_missing() {
+    let repo = unique_dir("init-agents-linked");
+    let app = repo.join("apps/todo");
+    let target = repo.join("policy.md");
+    std::os::unix::fs::symlink(&target, repo.join("AGENTS.md")).unwrap();
+    run(["fission", "init", app.to_str().unwrap(), "--name", "todo"]).unwrap();
+    assert!(!target.exists());
+    assert!(repo.join("AGENTS.fission.md").is_file());
 }
 
 #[test]

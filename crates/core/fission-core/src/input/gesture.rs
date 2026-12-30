@@ -252,6 +252,7 @@ impl GestureController {
                     self.dispatch_trigger(ctx, hit, ActionTrigger::LongPress, *point, None);
                 if handled {
                     ctx.gesture.long_press_dispatched = true;
+                    ctx.interaction.text_touch = None;
                 }
                 return handled;
             }
@@ -685,7 +686,13 @@ impl GestureController {
                             ctx.gesture.target_node = None;
                             return true;
                         }
-                        return handled;
+                        // A field with its own tap action still needs the release
+                        // to finish a touch selection in TextInputController.
+                        return handled
+                            && !ctx
+                                .interaction
+                                .text_touch
+                                .is_some_and(|t| t.owns(*pointer_id));
                     }
                     PointerEvent::Cancel {
                         pointer_id,
@@ -734,7 +741,8 @@ impl GestureController {
                         ctx.gesture.scrollbar_drag = None;
                         self.reset_pointer_sequence(ctx, *point);
                         ctx.gesture.target_node = None;
-                        return had_sequence;
+                        return super::text::TextInputController::cancel_touch(ctx, *pointer_id)
+                            || had_sequence;
                     }
                     _ => {}
                 }

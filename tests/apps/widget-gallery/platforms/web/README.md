@@ -46,7 +46,11 @@ FISSION_QUALITY_GALLERY_URL='http://127.0.0.1:8129/platforms/web/' \
 ```
 
 Set `FISSION_CHROME` when the supported browser is not on a standard executable
-path. Set `FISSION_VISUAL_ARTIFACT_DIR` to place mismatch evidence elsewhere.
+path. On a headless Linux machine without hardware WebGPU, set
+`FISSION_CHROME_WEBGPU_PROFILE=swiftshader-vulkan` for Chromium's software
+Vulkan adapter. Set `FISSION_VISUAL_ARTIFACT_DIR` to place mismatch evidence
+elsewhere. The run also rejects duplicate widget identities: a missing card can
+fit inside a pixel tolerance even though the page is broken.
 
 Baseline updates are always explicit. After reviewing the actual images and
 confirming that the visual change is intentional, regenerate the complete
@@ -65,8 +69,8 @@ Review the updated files in
 update baselines merely to silence an unexplained mismatch. Update mode never
 replaces the guided-flow design oracle with the current Fission rendering.
 
-The Web CI job builds this same test-control package, serves it on loopback,
-uses the test driver's fixed supported-browser selection order, records the
-runtime identity, and invokes the ignored baseline test by exact name. When a
-comparison fails, CI uploads the actual images, diff heatmaps, runtime identity,
-and server log as one diagnostic artifact.
+The Web CI job starts the standalone gallery and captures a 390 × 900 WebGPU
+frame with LiveTest. Look in `web-browser-qualification/gallery` for that
+image. This catches problems that compiling cannot, such as a browser clock
+panic during initialisation. Run the full 25-case visual comparison above
+for changes to rendering or widget appearance.

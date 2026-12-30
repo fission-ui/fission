@@ -37,6 +37,56 @@ fn open_page(fixture: &DesktopFixture, page: &str, control: &str) {
 }
 
 #[test]
+#[ignore = "native desktop LiveTest (Xvfb on Linux)"]
+fn rich_table_selection_by_label_and_identifier() -> anyhow::Result<()> {
+    let fixture = launch();
+    let client = &fixture.client;
+    client.simulate_resize(1100, 900)?;
+    open_page(&fixture, "data_table", "gallery.team.select.ada");
+
+    let row = SelectorQuery::label("Select Ada Lovelace");
+    let all = SelectorQuery::label("Select all team members");
+    let checkbox = client.resolve_selector(row.clone())?;
+    assert_eq!(checkbox.role, "Checkbox");
+    assert_eq!(
+        checkbox.identifier.as_deref(),
+        Some("gallery.team.select.ada")
+    );
+    assert_eq!(checkbox.checked, Some(false));
+    client.activate_selector(row.clone())?;
+    client.wait_for_value(row.clone(), "true", 5_000)?;
+    assert_eq!(client.resolve_selector(all.clone())?.checked, Some(false));
+
+    for (width, height) in [(1100, 900), (390, 844)] {
+        client.simulate_resize(width, height)?;
+        client.wait_for_visible(row.clone(), 5_000)?;
+        client.wait_for_idle(5_000, true)?;
+        let current = client.resolve_selector(row.clone())?;
+        assert_eq!(current.widget_id, checkbox.widget_id);
+        assert_eq!(current.checked, Some(true));
+        let name = client.resolve_selector(SelectorQuery::role_label("Button", "Ada Lovelace"))?;
+        let center = |node: &fission_test_driver::SemanticNode| node.y + node.height * 0.5;
+        assert!(
+            (center(&name) - center(&current)).abs() <= 1.0,
+            "checkbox and name button have different centers at width {width}"
+        );
+        if let Ok(dir) = std::env::var("FISSION_SCREENSHOT_DIR") {
+            std::fs::create_dir_all(&dir)?;
+            client.screenshot(&format!("{dir}/data-table-{width}.png"))?;
+        }
+    }
+
+    client.activate_selector(all.clone())?;
+    client.wait_for_value(all.clone(), "true", 5_000)?;
+    client.activate_selector(SelectorQuery::semantic_identifier(
+        "gallery.team.select.ada",
+    ))?;
+    client.wait_for_value(row, "false", 5_000)?;
+    assert_eq!(client.resolve_selector(all)?.checked, Some(false));
+    fixture.finish()
+}
+
+#[test]
 #[ignore]
 fn every_gallery_page_builds_without_panicking() {
     const PAGES: &[&str] = &[

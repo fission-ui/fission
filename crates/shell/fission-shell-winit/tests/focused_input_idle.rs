@@ -104,11 +104,10 @@ fn run(binary: &str, output: &str, blink: &str) -> Result<()> {
     client.focus_selector(SelectorQuery::semantic_identifier("cpu.title"))?;
     phases.push(sample(owner.0.id(), &log, "focused_idle")?);
     client.type_text("hello")?;
-    let text = client.get_text()?;
-    anyhow::ensure!(
-        text.iter().any(|t| t.text.contains("hello")),
-        "typing visible"
-    );
+    // TypeText acknowledges injection, not publication of the next frame.
+    client
+        .wait_for_text("hello", 5_000)
+        .context("typing visible")?;
     client.screenshot(
         dir.join(format!("focused-blink-{blink}.png"))
             .to_str()
@@ -139,6 +138,16 @@ fn run(binary: &str, output: &str, blink: &str) -> Result<()> {
     client.ime_preedit("x", Some((0, 1)))?;
     client.ime_commit("é")?;
     client.wait_for_text("helloé", 5_000)?;
+    if blink == "1" {
+        client.pause_animations()?;
+        let paused = sample(owner.0.id(), &log, "focused_paused")?;
+        anyhow::ensure!(
+            paused["caret_wake_events"] == 0,
+            "paused caret kept waking the event loop: {paused}"
+        );
+        phases.push(paused);
+        client.resume_animations()?;
+    }
     client.quit()?;
     owner.wait_for_exit(Duration::from_secs(10))?;
     let report = serde_json::json!({"platform":std::env::consts::OS,"blink_enabled":blink=="1","typing_verified":true,"counter_verified":true,"ime_commit_verified":true,"phases":phases});

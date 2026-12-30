@@ -1,5 +1,41 @@
 # Web test control and browser viewport tests
 
+## Browser accessibility is independent of test control
+
+A Web app renders pixels into a canvas. In a normal build the shell also
+projects its visible semantics into the browser's accessibility tree. For
+example, give a button a meaningful caption and a text input a label. A screen
+reader can find both before anyone clicks the canvas. A semantics identifier
+is useful for testing but isn't a substitute for the label. A plain `Text`
+without semantics is paint, not a separate announcement. If a reader needs
+that information, use the appropriate component (e.g. `ModalDescription`
+for a dialog) or set `Text::semantics_label` to the localised copy.
+
+The projected controls dispatch actions and focus changes to the same runtime
+as the canvas. An editable field hands focus to the existing native input
+for selection, the software keyboard and IME. It doesn't create a second
+editor. A password's clear text must never appear in the projected control.
+A link keeps its browser URL and supports opening in a new tab.
+
+If you embed the app in a page that has its own controls, opt into
+`BrowserDefaults::KEYBOARD` so Tab can move from the last projected control
+to the rest of the page. A modal keeps traversal inside the dialog until
+it closes. You don't need to install focus or pointer listeners on the canvas.
+
+Check both trees. LiveTest's `GetTree` tells you what Fission retained;
+Chromium's `Accessibility.getFullAXTree` tells you what the browser exposes.
+The Web CI job compares them on desktop and mobile and exercises focus,
+activation, modal traversal, scrolling and composition. With the test-enabled `tests/apps/web-smoke`
+fixture served locally, run:
+
+```sh
+FISSION_WEB_SMOKE_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
+  cargo test --locked -p fission-test-driver --lib browser::accessibility_tests \
+    -- --ignored --nocapture --test-threads=1
+```
+
+## Enabling LiveTest
+
 Compile the Web app with `FISSION_WEB_TEST_CONTROL=1` on the compiling command.
 For a generated project, use:
 

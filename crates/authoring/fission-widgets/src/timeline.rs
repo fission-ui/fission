@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 const IMPLICIT_TIMELINE_ID_SALT: u32 = 0x5449_4d45;
 const LEGACY_ENTRY_ID_PATH: u32 = 0x454e_5452;
+const ENTRY_CONTENT: u32 = 0x4341_5244;
+const ENTRY_MARKER: u32 = 0x4d41_524b;
 
 /// One event displayed in a [`Timeline`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -46,16 +48,23 @@ pub struct TimelineEntry {
 impl TimelineEntry {
     /// Creates a retained timeline entry using the design-system marker.
     pub fn new(id: WidgetId, child: impl Into<Widget>) -> Self {
+        // Compose claims identity during conversion, before TimelineLayout
+        // builds the keyed row. Give each slot its own structural scope now,
+        // without overriding a child control's explicit widget ID.
+        let scope = WidgetId::derived(id.as_u128(), &[ENTRY_CONTENT]);
         Self {
             id,
-            child: child.into(),
+            child: fission_core::build::with_implicit_widget_id(scope, || child.into()),
             marker: None,
         }
     }
 
     /// Replaces the design-system marker with retained custom presentation.
     pub fn marker(mut self, marker: impl Into<Widget>) -> Self {
-        self.marker = Some(marker.into());
+        let scope = WidgetId::derived(self.id.as_u128(), &[ENTRY_MARKER]);
+        self.marker = Some(fission_core::build::with_implicit_widget_id(scope, || {
+            marker.into()
+        }));
         self
     }
 }

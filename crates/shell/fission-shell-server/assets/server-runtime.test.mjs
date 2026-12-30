@@ -628,6 +628,101 @@ test('number input replacement waits until editing commits', async () => {
   assert.equal(root.innerHTML, '<input type="number" value="3700">');
 });
 
+// Exercise the real keyed reconciler with a parsed template, including the
+// renderer's label and input that intentionally share a data-fission-node.
+function quotePanel(type, value, total, showHint = false) {
+  function element(nodeName, attrs, ...childNodes) {
+    const node = {
+      nodeType: 1, nodeName, childNodes,
+      get firstChild() { return this.childNodes[0] ?? null; },
+      get nextSibling() {
+        const siblings = this.parentNode.childNodes;
+        return siblings[siblings.indexOf(this) + 1] ?? null;
+      },
+      get attributes() { return Object.entries(attrs).map(([name, value]) => ({ name, value })); },
+      getAttribute(name) { return attrs[name] ?? null; },
+      setAttribute(name, value) { attrs[name] = value; },
+      hasAttribute(name) { return Object.hasOwn(attrs, name); },
+      removeAttribute(name) { delete attrs[name]; },
+      matches(selector) {
+        return selector === '[data-fission-browser-text-action="true"]' && attrs['data-fission-browser-text-action'] === 'true';
+      },
+      remove() {
+        const siblings = this.parentNode.childNodes;
+        siblings.splice(siblings.indexOf(this), 1);
+        this.parentNode = null;
+      },
+      insertBefore() { assert.fail('the retained input and its ancestors must not be detached'); },
+    };
+    for (const child of childNodes) child.parentNode = node;
+    return node;
+  }
+  const key = { 'data-fission-node': '913' };
+  const action = type === 'range' ? 'data-fission-browser-range-action' : 'data-fission-browser-text-action';
+  const input = Object.assign(element('INPUT', {
+    ...key, type, value, [action]: 'true', 'aria-valuenow': value,
+  }), {
+    type, value, selectionStart: null, selectionEnd: null, listeners: new Map(),
+    addEventListener: MockControl.prototype.addEventListener, emit: MockControl.prototype.emit,
+    closest: () => null,
+    matches(selector) {
+      return selector.includes('input[data-fission-node]') || selector === '[' + action + '="true"]';
+    },
+    focus() { assert.fail('an active native control should not require refocusing'); },
+  });
+  const label = element('LABEL', key, input);
+  label.focus = () => assert.fail('focus should not be transferred to the label');
+  const price = { nodeType: 3, nodeName: '#text', nodeValue: total };
+  const output = element('SPAN', { 'data-fission-node': 'total' }, price);
+  const hint = element('P', { 'data-fission-node': 'hint' });
+  const panel = element('SECTION', { 'data-fission-node': 'panel' }, ...(showHint ? [hint] : []), label, output);
+  const root = element('DIV', {}, panel);
+  root.controls = [input];
+  root.contains = MockRoot.prototype.contains;
+  root.querySelectorAll = MockRoot.prototype.querySelectorAll;
+  root.querySelector = selector => selector === '[data-fission-node="913"]' ? label : null;
+  return { root, input, price };
+}
+
+for (const type of ['number', 'range']) {
+  test(type + ' edit keeps the native value while reconciling its siblings', async t => {
+    const {root, input, price} = quotePanel(type, '3', '€300', true);
+    const {bridge} = boundBridge(root, input);
+    const focused = document.activeElement;
+    document.activeElement = input;
+    t.after(() => { document.activeElement = focused; });
+    input.value = '10';
+    input.emit('input');
+    const previous = document.createElement;
+    t.after(() => { document.createElement = previous; });
+    document.createElement = tag => {
+      assert.equal(tag, 'template');
+      return {
+        set innerHTML(html) {
+          this.content = quotePanel(html === 'incompatible' ? 'text' : type, '9', '€900').root;
+        },
+      };
+    };
+    const render = html => hooks.applyDomOp(bridge, {
+      op: 'replace_children_html_by_semantics', semantics: 'mount', html,
+    });
+    render('incompatible');
+    assert.equal(price.nodeValue, '€300', 'a real input type change must wait');
+    assert.equal(bridge.deferredDomReplacements.mount.html, 'incompatible');
+    render('compatible');
+    assert.equal(price.nodeValue, '€900', 'the total updates before change or blur');
+    assert.equal(root.firstChild.firstChild.firstChild, input);
+    assert.equal(document.activeElement, input);
+    assert.equal(input.value, '10', 'an older response must not overwrite live input');
+    assert.equal(input.getAttribute('value'), '3');
+    assert.equal(input.getAttribute('aria-valuenow'), '9');
+    assert.equal(bridge.deferredDomReplacements.mount, undefined);
+    input.emit('change');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(price.nodeValue, '€900', 'the stale deferred render was discarded');
+  });
+}
+
 test('native radio dispatches once after the browser updates its checked state', () => {
   const control = new MockControl('911');
   control.attributes.delete('data-fission-browser-text-action');

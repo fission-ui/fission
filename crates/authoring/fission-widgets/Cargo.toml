@@ -36,7 +36,8 @@ lazy_static = "1.4"
 anyhow = "1.0"
 serde_json = "1.0"
 fission-diagnostics = { path = "../../tools/fission-diagnostics", version = "0.16.0", default-features = false }
-chrono = { version = "0.4", default-features = false, features = ["alloc", "clock", "serde"] }
+# Calendar and DatePicker need the browser clock even without the charts feature.
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock", "serde", "wasmbind"] }
 rushdown = "0.18.0"
 
 [dev-dependencies]

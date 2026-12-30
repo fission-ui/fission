@@ -57,6 +57,7 @@ impl From<Link> for Widget {
 
         if let Some(hyperlink) = hyperlink {
             fission_core::ui::Pressable::new(child)
+                .label(this.text.clone())
                 .hyperlink(hyperlink)
                 .on_press(this.on_click.clone().expect("navigation action is present"))
                 .layout(fission_ir::op::BoxStyle::default())
@@ -107,7 +108,10 @@ mod tests {
             .nodes
             .values()
             .find_map(|node| match &node.op {
-                Op::Semantics(semantics) => semantics.hyperlink.as_ref(),
+                Op::Semantics(semantics) => semantics.hyperlink.as_ref().map(|link| {
+                    assert_eq!(semantics.label.as_deref(), Some("Open report"));
+                    link
+                }),
                 _ => None,
             })
             .expect("Link should lower genuine hyperlink metadata");

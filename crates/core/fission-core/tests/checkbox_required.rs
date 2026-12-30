@@ -51,6 +51,36 @@ fn optional_checkbox_does_not_expose_required_accessibility_state() {
 }
 
 #[test]
+fn accessible_name_preserves_visible_text_and_form_relationships() {
+    let id = WidgetId::explicit("choose-report");
+    let help = WidgetId::explicit("selection-help");
+    let widget = Checkbox {
+        id: Some(id),
+        label: Some("Select".into()),
+        ..Default::default()
+    }
+    .semantics_identifier("reports.select.42")
+    .semantics_label("Select report.pdf")
+    .with_form_field_relationships(Vec::new(), vec![help], true, None);
+
+    let ir = internal::lower_widget_to_ir(&widget);
+    let semantics = control_semantics(&ir, id);
+    assert_eq!(semantics.label.as_deref(), Some("Select report.pdf"));
+    assert_eq!(semantics.identifier.as_deref(), Some("reports.select.42"));
+    assert_eq!(semantics.described_by, vec![help]);
+    assert!(semantics.required);
+    let labels: Vec<_> = ir
+        .nodes
+        .values()
+        .filter_map(|node| match &node.op {
+            Op::Paint(fission_ir::op::PaintOp::DrawText { text, .. }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["Select"]);
+}
+
+#[test]
 fn required_form_field_context_marks_checkbox_required() {
     let id = WidgetId::explicit("context-required-checkbox");
     let checkbox: Widget = Checkbox {

@@ -47,6 +47,7 @@ retained `subscribed` value; a shared preference would instead belong to
 | Field | Type | Meaning | Notes / default behavior |
 | --- | --- | --- | --- |
 | `id` | `Option<WidgetId>` | Stable widget identity. | Defaults to `None`. |
+| `semantics_identifier` | `Option<String>` | Stable identifier for accessibility and testing. | Keep this independent of the translated label. |
 | `name` | `Option<String>` | Successful-control name for Static site and SSR forms. | Several checkboxes may share a repeated field name. |
 | `form_id` | `Option<String>` | Associates the checkbox with a server form. | Must match the form schema id. |
 | `form_value` | `Option<String>` | Machine value submitted when checked. | Leave unset for a Boolean field (`on`); set a distinct value for each repeated option. |
@@ -57,6 +58,14 @@ retained `subscribed` value; a shared preference would instead belong to
 ## Interaction and accessibility behavior
 
 `Checkbox` lowers a semantic checkbox role with the current checked state, so assistive technology can report it correctly and automated tests can find it by role. The label text is also used as the semantic label when present.
+
+If the filename is already visible in another cell, don't print it twice.
+Call `.semantics_identifier("documents.select.42").semantics_label(select_file)`
+on the checkbox, where `select_file` is the translated name of the action.
+`semantics_label` returns a `Widget`, so call it last. The name belongs to the
+checkbox that handles the action, not a surrounding region. For built-in
+[DataTable](/reference/widgets/data-table) selection use `selection_labels`
+and `selection_identifiers` on the rich table instead.
 
 Because the control is controlled by state, it is easy to test. Given a known `checked` value, the same build always produces the same visual and semantic result.
 

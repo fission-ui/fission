@@ -112,7 +112,7 @@ jobs:
             -p interactive-canvas-example -p product-browser -p store-sqlite -p example-showcase
           )
           cargo test --locked "${fixtures[@]}"
-          # Same packages and features, so the eight display checks reuse the
+          # Same packages and features, so the display checks reuse the
           # compiled binaries. No hardware-only, capture-writing or online tests.
           xvfb-run -a -s '-screen 0 1600x1080x24 -nolisten tcp' \
             cargo test --locked "${fixtures[@]}" --test live_e2e -- \
@@ -122,6 +122,7 @@ jobs:
               large_scroll_changes_the_first_visible_icon_label \
               animation_gallery_initial_cards_are_painted \
               slider_track_click_uses_the_full_visible_width \
+              rich_table_selection_by_label_and_identifier \
               dirty_note_survives_native_and_custom_close_until_discarded \
               resizing_a_pending_prompt_keeps_the_cancel_target_and_note \
               unedited_note_accepts_the_native_close_without_a_prompt
@@ -133,7 +134,7 @@ jobs:
         run: |
           cargo test --locked -p fission-layout --lib
           cargo test --locked -p fission-core --test text_surface_api
-          cargo test --locked -p fission-shell-winit --lib -- android_text_input:: ime::tests input_events::tests android_safe_area::tests
+          cargo test --locked -p fission-shell-winit --lib -- android_text_input:: ime::tests input_events::tests android_safe_area::tests web_semantics:: tests::semantics::
           cargo test --locked -p fission-shell-winit --test caret_layout --test composition_cycles --test composition_strict --test text_first_frame_layout
 
       - name: Test native paragraph geometry and screenshot fidelity
@@ -253,6 +254,8 @@ jobs:
           FISSION_WEB_SMOKE_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
             cargo test --locked -p web-smoke --test text_input_browser -- --nocapture --test-threads=1
           FISSION_WEB_SMOKE_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
+            cargo test --locked -p fission-test-driver --lib browser::accessibility_tests -- --ignored --nocapture --test-threads=1
+          FISSION_WEB_SMOKE_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
             cargo test --locked -p web-smoke --test print_browser -- --nocapture --test-threads=1
           FISSION_BRIDGE_WEB_URL='http://127.0.0.1:8126/?fission_renderer=canvas2d-software' \
             cargo test --locked -p fission-test-driver --test browser_resize web_bridge_ \
@@ -262,15 +265,6 @@ jobs:
           FISSION_RESIZE_OUTPUT="${{ github.workspace }}/target/browser-qualification" \
             cargo test --locked -p fission-test-driver --test browser_resize webgpu_ \
               -- --ignored --nocapture --test-threads=1
-
-      - name: Retain browser qualification captures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-browser-qualification
-          path: target/browser-qualification
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: Package Rust Web SQLite cancellation fixture
         run: |
@@ -319,11 +313,28 @@ jobs:
           FISSION_WEB_TEST_CONTROL: '1'
         run: ./tests/apps/widget-gallery/platforms/web/build-wasm.sh
 
-      # Browser page capture cannot currently read the headless WebGPU swap
-      # chain reliably. Keep the renderer baseline suite available as a manual
-      # diagnostic until #227 supplies renderer-owned Web readback; do not turn
-      # uniformly black captures into approved goldens.
-      # The structural audit now runs once in the native regression suite.
+      # Compilation alone misses panics during state initialisation, e.g.
+      # Local::now() when the standalone Wasm build lacks the browser clock.
+      - name: Launch the standalone widget gallery and capture its first WebGPU frame
+        run: |
+          python3 -m http.server 8129 --bind 127.0.0.1 --directory tests/apps/widget-gallery/platforms/web &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 5 --retry-connrefused --fail --silent --show-error http://127.0.0.1:8129/ --output /dev/null
+          FISSION_CHROME_WEBGPU_PROFILE=swiftshader-vulkan \
+          FISSION_RESIZE_WEBGPU_URL='http://127.0.0.1:8129/?page=quality&theme=light&fission_renderer=webgpu-vello' \
+          FISSION_RESIZE_OUTPUT="${{ github.workspace }}/target/browser-qualification/gallery" \
+            cargo test --locked -p fission-test-driver --test browser_resize \
+              webgpu_visual_review_pumps_and_captures_the_first_viewport -- --ignored --exact --nocapture
+
+      - name: Retain browser qualification captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-qualification
+          path: target/browser-qualification
+          if-no-files-found: ignore
+          retention-days: 7
 
   android:
     name: ${{ matrix.name }}

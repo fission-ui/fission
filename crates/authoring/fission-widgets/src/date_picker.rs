@@ -118,8 +118,9 @@ impl From<DatePicker> for Widget {
         .into();
 
         let content = if this.is_open {
-            let today = chrono::Local::now().date_naive();
-            let display_date = this.value.unwrap_or(today);
+            let display_date = this
+                .value
+                .unwrap_or_else(|| chrono::Local::now().date_naive());
 
             Calendar {
                 year: this.view_year.unwrap_or(display_date.year()),

@@ -329,6 +329,7 @@ impl BrowserController {
         query: SelectorQuery,
         relative_x: f32,
         relative_y: f32,
+        hold_duration: Duration,
     ) -> Result<TestResponse> {
         ensure_response_ok(self.send_runtime_command(TestCommand::ScrollIntoView {
             query: query.clone().include_hidden(),
@@ -353,6 +354,9 @@ impl BrowserController {
                 "touchPoints": [{ "x": x, "y": y, "id": 1 }]
             }),
         )?;
+        if !hold_duration.is_zero() {
+            std::thread::sleep(hold_duration);
+        }
         self.client.send(
             "Input.dispatchTouchEvent",
             json!({ "type": "touchEnd", "touchPoints": [] }),
@@ -375,6 +379,14 @@ impl BrowserController {
         let (offset_x, offset_y) = self.runtime_viewport_offset()?;
         let x = offset_x + f64::from(bounds.x + bounds.width * 0.5);
         let y = offset_y + f64::from(bounds.y + bounds.height * 0.5);
+        // winit's MouseWheel has no position. The shell scrolls under the
+        // last CursorMoved, which can be absent or over a different widget.
+        // Let any hover work settle before measuring the scroll frame.
+        self.client.send(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": x, "y": y }),
+        )?;
+        ensure_response_ok(self.send_runtime_command(TestCommand::Pump {})?)?;
         self.client.send(
             "Input.dispatchMouseEvent",
             json!({
@@ -1583,17 +1595,16 @@ impl CdpClient {
 
     fn send(&mut self, method: &str, params: Value) -> Result<Value> {
         let deadline = self.operation_deadline.current();
-        self.set_socket_budget(deadline)?;
+        anyhow::ensure!(
+            self.try_set_socket_budget(deadline)?,
+            "CDP operation deadline expired"
+        );
         let id = self.next_id;
         self.next_id += 1;
         self.socket.send(Message::Text(serde_json::to_string(
             &json!({ "id": id, "method": method, "params": params }),
         )?))?;
-        loop {
-            if Instant::now() >= deadline {
-                return Err(anyhow!("CDP command timed out: {method}"));
-            }
-            self.set_socket_budget(deadline)?;
+        while self.try_set_socket_budget(deadline)? {
             if let Some(message) = self.backlog.pop_front() {
                 if message.get("id").and_then(Value::as_u64) == Some(id) {
                     return Self::command_result(method, message);
@@ -1629,6 +1640,7 @@ impl CdpClient {
             }
             self.handle_event(&value);
         }
+        Err(anyhow!("CDP command timed out: {method}"))
     }
 
     fn send_with_web_test_trace(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -1636,19 +1648,22 @@ impl CdpClient {
             .map_err(|error| anyhow!("{error}{}", self.web_test_trace_context()))
     }
 
-    fn set_socket_budget(&mut self, deadline: Instant) -> Result<()> {
+    // Expiry ends an event drain normally, but is a timeout for a pending command.
+    fn try_set_socket_budget(&mut self, deadline: Instant) -> Result<bool> {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        anyhow::ensure!(!remaining.is_zero(), "CDP operation deadline expired");
+        if remaining.is_zero() {
+            return Ok(false);
+        }
         if let tungstenite::stream::MaybeTlsStream::Plain(stream) = self.socket.get_mut() {
             stream.set_read_timeout(Some(remaining.min(Duration::from_millis(100))))?;
             stream.set_write_timeout(Some(remaining.min(Duration::from_secs(15))))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn drain_events(&mut self, budget: Duration) -> Result<()> {
-        let deadline = Instant::now() + budget;
-        while Instant::now() < deadline {
+        let deadline = (Instant::now() + budget).min(self.operation_deadline.current());
+        while self.try_set_socket_budget(deadline)? {
             match self.socket.read() {
                 Ok(Message::Text(text)) => {
                     let value: Value = serde_json::from_str(&text)?;
@@ -1892,6 +1907,10 @@ fn is_root_favicon_url(url: &str) -> bool {
         .find('/')
         .is_some_and(|path_start| &remainder[path_start..] == "/favicon.ico")
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "browser_accessibility_tests.rs"]
+mod accessibility_tests;
 
 #[cfg(test)]
 #[path = "browser_tests.rs"]
