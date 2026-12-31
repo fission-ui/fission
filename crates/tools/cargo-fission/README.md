@@ -1,4 +1,9 @@
-# Fission command
+# Fission CLI
+
+Build, test and ship native cross-platform apps in Rust. The Fission CLI generates
+platform projects, checks SDKs and runs your app on a device. When you're ready to
+ship, use it to sign packages, check release content and publish to
+[Google Play, App Store Connect or Microsoft Store](https://fission.rs/docs/release-and-distribute/app-stores/).
 
 This Cargo package installs the first-party `fission` command:
 
@@ -11,7 +16,9 @@ This Cargo package installs the first-party `fission` command:
 - `fission build`
 - `fission test`
 - `fission logs`
-- `fission ...`
+- `fission package`
+- `fission readiness`
+- `fission publish`
 
 ## Usage
 

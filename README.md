@@ -5,9 +5,9 @@
 <h1 align="center">Fission</h1>
 
 <p align="center">
-  <strong>One Rust app. Every surface.</strong><br />
-  Build desktop, web, mobile, terminal, static-site and server-rendered apps from one Rust codebase,
-  with one widget model and one toolchain.
+  <strong>Build, test and ship native cross-platform apps in Rust.</strong><br />
+  One Rust codebase for Android, iOS, macOS, Windows, Linux and the web.<br />
+  One CLI to take your app from its first run to the app store.
 </p>
 
 <p align="center">
@@ -20,7 +20,8 @@
 <p align="center">
   <a href="https://fission.rs/docs/learn/quickstart/">Quickstart</a> ·
   <a href="https://fission.rs/compose/">Compose</a> ·
-  <a href="https://fission.rs">Documentation</a> ·
+  <a href="https://fission.rs/docs/">Documentation</a> ·
+  <a href="https://fission.rs/docs/release-and-distribute/app-stores/">App stores</a> ·
   <a href="#examples">Examples</a> ·
   <a href="https://fission.rs/crates/">Crates</a>
 </p>
@@ -33,24 +34,28 @@
 
 ## Why Rust teams choose Fission
 
-You already know how to model state, handle errors and test in Rust. Fission lets you use exactly
-that to ship user interfaces, instead of maintaining a separate app per platform.
+Fission is an open-source Rust GUI framework. Write your interface and application logic in Rust.
+Share the action that archives a message, for example, whether someone swipes on a phone or
+presses a keyboard shortcut on a laptop.
 
-- **One codebase, nine targets.** macOS, Windows, Linux, Web, Android, iOS, Terminal, Static site
-  and SSR share the same state, actions and widgets. No JavaScript bridge, no second UI stack.
+- **Native mobile and desktop apps.** Build for Android, iOS, macOS, Windows and Linux without
+  an embedded browser. Reuse your Rust components, state and routes in a WebAssembly app.
+- **Test the running app.** Use [LiveTest](https://fission.rs/blog/test-a-mobile-app-with-fission-livetest/)
+  to find controls by name, enter text, tap buttons and check the visible result. Capture
+  [store screenshots](https://fission.rs/docs/build-and-package/store-screenshots/) from the same flows.
+- **Ship with the Fission CLI.** Check toolchains and build numbers, sign packages, validate
+  release notes and publish to [Google Play, App Store Connect or Microsoft Store](https://fission.rs/docs/release-and-distribute/app-stores/).
+  Work through a guided release locally or [automate it in CI](https://fission.rs/docs/release-and-distribute/ci-publishing/).
 - **Concise composition, ordinary Rust underneath.** Compose removes UI wiring while using the
   same imported widget structs, typed state, reducers and effects as the lower-level API. There is
   no second widget catalogue or runtime.
-- **Production ready.** Teams already ship products on Fission, and so do we. Accessibility,
-  keyboard navigation, text editing, right-to-left layout and focus handling are built in, not
-  bolted on.
-- **The whole lifecycle, one command.** `fission` creates projects, runs them on devices and
-  simulators, tests them, packages them for app stores and publishes releases.
-- **GPU rendering with a matching CPU fallback.** Both paths share one renderer, so what you test is
-  what you ship.
-- **Batteries included.** Over a hundred widgets, charts, design systems (bundled presets or your
-  own tokens), animation, media and 3D, platform capabilities such as notifications, biometrics and
-  camera, and a test harness that drives real apps.
+- **Retained UI and GPU rendering.** Use built-in widgets, charts, animation and design systems
+  with support for accessibility, keyboard navigation, text editing and right-to-left layouts.
+- **Native capabilities.** Use the camera, biometrics, NFC and notifications on
+  [supported targets](https://fission.rs/docs/capabilities/matrix/) or integrate a
+  [native module](https://fission.rs/docs/build-and-package/native-modules/).
+- **Nine targets.** Fission also supports Terminal apps, Static site generation and
+  [server-rendered HTML with interactive Rust islands](https://fission.rs/docs/guides/server-site-workers-islands/).
 
 ## Get started in a minute
 
@@ -144,7 +149,7 @@ the toolchain, the project layout and your first changes step by step.
 | Server-rendered site | `fission server serve --project-dir <app>` |
 
 Some platform capabilities depend on what the host supports; the
-[capability matrix](https://fission.rs/docs/guides/platform-capabilities/) lists each one per target.
+[capability matrix](https://fission.rs/docs/capabilities/matrix/) lists each one per target.
 
 ## Examples
 
@@ -186,6 +191,7 @@ source is in [`website`](website).
 - [Testing](https://fission.rs/docs/test-and-debug/overview/)
 - [Build and package](https://fission.rs/docs/build-and-package/overview/)
 - [Release and distribute](https://fission.rs/docs/release-and-distribute/overview/)
+- [Fission guide for coding assistants (llms.txt)](https://fission.rs/llms.txt)
 
 ## Contributing
 

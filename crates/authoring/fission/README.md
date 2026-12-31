@@ -4,7 +4,13 @@
 [![Docs](https://img.shields.io/badge/docs-fission.rs-0f766e.svg)](https://fission.rs)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/fission-ui/fission/blob/main/LICENSE)
 
-Fission is a production-focused Rust application framework for building GPU-accelerated apps across macOS, Windows, Linux, Web, Android, iOS, Terminal, Static site, and SSR targets.
+**Build, test and ship native cross-platform apps in Rust.**
+
+Fission is a Rust GUI framework for native Android, iOS, macOS, Windows and Linux apps.
+Share your widgets and application logic with a WebAssembly app. Use
+[LiveTest](https://fission.rs/docs/cookbook/write-a-live-ui-test/) to test a running app and
+the [Fission CLI](https://fission.rs/docs/release-and-distribute/app-stores/) to package,
+sign and publish it to app stores.
 
 This crate is the public facade. Application code should normally depend on `fission` and enable the target or feature it needs from here instead of depending on the internal crates directly.
 

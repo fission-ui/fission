@@ -4,7 +4,7 @@ version = "0.16.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/fission-ui/fission"
-description = "Production-focused Rust application framework for macOS, Windows, Linux, Web, Android, iOS, Terminal, Static site, and SSR targets"
+description = "Cross-platform Rust GUI framework for native Android, iOS, macOS, Windows and Linux apps, Web, Terminal, static sites and SSR"
 categories = ["gui", "rendering", "visualization", "wasm", "web-programming"]
 keywords = ["fission", "ui-framework", "gpu-accelerated", "cross-platform", "vello"]
 
