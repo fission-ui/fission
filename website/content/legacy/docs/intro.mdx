@@ -11,10 +11,13 @@ Getting the app to run on your phone is one thing. How do you get it onto somebo
 
 ## From your first run to the app store
 
-1. [Build one app for Android and iOS](/blog/build-android-and-ios-apps-in-rust/). Write the screen and its behaviour in Rust. Fission generates the platform projects.
-2. [Test the running app with LiveTest](/blog/test-a-mobile-app-with-fission-livetest/). Find a control by its identifier, tap it and check what the user sees. You can also [capture store screenshots](/docs/build-and-package/store-screenshots/) from a test.
-3. [Package and sign the app](/docs/build-and-package/overview/) using your platform tools and signing credentials. Fission records the files, version and checksums in an artifact manifest.
-4. [Publish to an app store](/docs/release-and-distribute/app-stores/). Pass that manifest to `fission publish` to upload the build you checked. You choose the track and testers. The store handles processing and review.
+[Build one app for Android and iOS](/blog/build-android-and-ios-apps-in-rust/). Write the screen and its behaviour in Rust. Fission generates the platform projects.
+
+[Test the running app with LiveTest](/blog/test-a-mobile-app-with-fission-livetest/). Find a control by its identifier, tap it and check what the user sees. You can also [capture store screenshots](/docs/build-and-package/store-screenshots/) from a test.
+
+[Package and sign the app](/docs/build-and-package/overview/) using your platform tools and signing credentials. Fission records the files, version and checksums in an artifact manifest.
+
+[Publish to an app store](/docs/release-and-distribute/app-stores/). Pass that manifest to `fission publish` to upload the build you checked. You choose the track and testers. The store handles processing and review.
 
 For a website, you can [generate static HTML](/product/static-sites/) or [render pages on the server and add interactive Rust islands](/docs/guides/server-site-workers-islands/). Fission also supports [Terminal apps](/product/terminal-apps/).
 
