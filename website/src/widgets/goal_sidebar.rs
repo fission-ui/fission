@@ -27,7 +27,7 @@ fission_component! {
                 copy("goal.nav.get_started").weight(tokens.typography.font_weight_bold),
                 Link::to(
                     cx.view.env().tr("goal.nav.introduction"),
-                    navigation::TUTORIALS,
+                    navigation::INTRODUCTION,
                 ),
                 Link::to(
                     cx.view.env().tr("goal.nav.installation"),
@@ -66,7 +66,7 @@ fission_component! {
                 Link::to(cx.view.env().tr("goal.nav.testing"), navigation::TEST_GUIDE),
                 Link::to(
                     cx.view.env().tr("goal.nav.deployment"),
-                    navigation::PACKAGING_GUIDE,
+                    navigation::DISTRIBUTION_GUIDE,
                 ),
                 Divider(),
                 copy("goal.nav.reference").weight(tokens.typography.font_weight_bold),

@@ -4,7 +4,7 @@ version = "0.16.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/fission-ui/fission"
-description = "The fission command for project setup, running, testing, packaging, sites, and releases"
+description = "Fission CLI to build, test, package, sign and publish cross-platform Rust apps to Google Play, App Store Connect and Microsoft Store"
 categories = ["command-line-utilities", "development-tools", "development-tools::cargo-plugins"]
 keywords = ["fission", "cargo", "cli", "cross-platform", "ui-framework"]
 

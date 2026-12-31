@@ -67,6 +67,31 @@ fn screenshot(browser: &LiveTestClient, name: &str, width: u32) -> Result<()> {
 
 #[test]
 #[ignore = "requires FISSION_WEBSITE_QA_URL and Chromium"]
+fn localized_homepage_keeps_the_tour_navigation_in_view() -> Result<()> {
+    for path in ["/", "/es/"] {
+        let browser = launch(path, 1366, 768)?;
+        expect(&browser, "document.fonts.status === 'loaded' && document.querySelector('#reset')?.disabled === true")?;
+        for (width, height) in [(1366, 768), (1050, 740), (390, 844), (320, 720)] {
+            browser.simulate_resize(width, height)?;
+            expect(
+                &browser,
+                r#"(() => {
+                    const nav = document.querySelector('.fission-site-tour-routebar').getBoundingClientRect();
+                    const links = document.querySelector('.fission-site-tour-under').getBoundingClientRect();
+                    const title = document.querySelector('h1').getBoundingClientRect();
+                    return document.documentElement.scrollWidth <= innerWidth &&
+                        nav.height > 0 && nav.top >= 0 && nav.bottom <= innerHeight + 1 &&
+                        (innerWidth > 920 ? links.bottom <= nav.top : nav.bottom <= title.top);
+                })()"#,
+            )
+            .with_context(|| format!("homepage tour at {path} {width}x{height}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires FISSION_WEBSITE_QA_URL and Chromium"]
 fn calculator_tour_is_usable_on_desktop_and_mobile() -> Result<()> {
     for (width, height) in [(1440, 900), (390, 844)] {
         let browser = launch("/", width, height)?;

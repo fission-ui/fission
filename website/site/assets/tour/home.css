@@ -1599,8 +1599,9 @@ html:not(.is-sticky) .fission-site-tour-routebar nav button {
   min-width: 0;
 }
 .fission-site-tour-stage h1 {
-  font-size: clamp(48px, min(5vw, 8vh), 76px);
-  max-width: 14ch;
+  font-size: clamp(36px, min(4vw, 7vh), 56px);
+  max-width: 20ch;
+  text-wrap: wrap;
   line-height: 1.04;
 }
 .fission-site-tour-stage h1 .fission-site-text-run:last-child {
@@ -1994,8 +1995,7 @@ html:has(#guide[open]) {
 }
 @media (max-width: 920px) {
   .fission-site-tour-stage h1 {
-    font-size: clamp(35px, 8.6vw, 56px);
-    max-width: 18ch;
+    font-size: clamp(26px, 8.75vw, 54px);
   }
   .fission-site-tour-stage h1 .fission-site-text-run:last-child {
     display: inline;

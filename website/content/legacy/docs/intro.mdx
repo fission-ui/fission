@@ -1,23 +1,27 @@
 ---
 title: Introduction
-description: Understand what Fission owns, what the platform shell owns, and how a product change moves through an application.
+description: Build native cross-platform apps in Rust, test the running interface with LiveTest and use the Fission CLI to sign, package and publish your app.
 ---
 
 # Introduction
 
-Fission is a Rust application platform. You can build one product model and run it on macOS, Windows, Linux, Web, Android, iOS, Terminal, Static site, and SSR hosts.
+Fission is a cross-platform Rust GUI framework. You can build native Android, iOS, macOS, Windows and Linux apps from one Rust codebase and share the same widgets and application logic with a Web app.
 
-> **After this page**
->
-> You should be able to identify what your application owns, what a platform shell owns, and where to look when behaviour is wrong.
+Getting the app to run on your phone is one thing. How do you get it onto somebody else’s? With the Fission CLI you can check the SDKs, run the app on a device, package a signed build and send it to testers through Google Play or TestFlight.
 
-## Why Fission calls itself an application platform
+## From your first run to the app store
 
-Drawing controls is only part of building an app. You also need state, platform capabilities, accessibility, testing, packaging, signing, and a way to release it. If each part follows a different model, sharing a widget tree still leaves you maintaining separate apps for each platform.
+[Build one app for Android and iOS](/blog/build-android-and-ios-apps-in-rust/). Write the screen and its behaviour in Rust. Fission generates the platform projects.
 
-Fission gives those parts one structure. Your Rust code defines product state and behaviour; retained widgets describe the interface; effects request work outside rendering. The shell connects that shared app to an operating system, browser, terminal, static build, or server request.
+[Test the running app with LiveTest](/blog/test-a-mobile-app-with-fission-livetest/). Find a control by its identifier, tap it and check what the user sees. You can also [capture store screenshots](/docs/build-and-package/store-screenshots/) from a test.
 
-> **The practical boundary:** Your product decides what should happen. The shell handles how the current platform hosts and delivers it.
+[Package and sign the app](/docs/build-and-package/overview/) using your platform tools and signing credentials. Fission records the files, version and checksums in an artifact manifest.
+
+[Publish to an app store](/docs/release-and-distribute/app-stores/). Pass that manifest to `fission publish` to upload the build you checked. You choose the track and testers. The store handles processing and review.
+
+For a website, you can [generate static HTML](/product/static-sites/) or [render pages on the server and add interactive Rust islands](/docs/guides/server-site-workers-islands/). Fission also supports [Terminal apps](/product/terminal-apps/).
+
+Using a coding assistant? Give it [Fission’s llms.txt](/llms.txt) for the CLI commands, target guides and testing reference.
 
 ## The application flow
 
