@@ -1,0 +1,85 @@
+# Fission
+
+> Fission is an open-source, cross-platform Rust GUI framework. Build, test and ship native apps for Android, iOS, macOS, Windows and Linux from one Rust codebase that also runs on the web. The Fission CLI takes your app from its first run on a device through automated testing, signing, packaging and app store distribution.
+
+Write the interface and application logic in Rust. Fission renders the native app without an embedded browser. Share widgets, state, actions, routes and design tokens across targets, and adapt the layout and input to the device. For example, a swipe on a phone and a keyboard shortcut on a laptop can both archive a conversation using the same Rust action.
+
+## Build native Android and iOS apps in Rust
+
+- [Build one Rust app for Android and iOS](https://fission.rs/blog/build-android-and-ios-apps-in-rust/): Share a work order screen and its state across both mobile targets.
+- [Set up Rust Android development](https://fission.rs/blog/set-up-rust-android-gui-development-with-fission/): Install the Android SDK and NDK, check the toolchain and run on an emulator or phone.
+- [Build your first Rust Android GUI](https://fission.rs/blog/build-your-first-rust-android-gui-app-with-fission/): Create, run and interact with a native Android app.
+- [Set up Rust iOS development](https://fission.rs/blog/set-up-rust-ios-development-with-fission/): Configure Xcode on macOS, an iOS simulator and an iPhone.
+- [Build your first Rust iOS GUI](https://fission.rs/blog/build-your-first-rust-ios-gui-app-with-fission/): Build the interface in Rust and launch it on iOS.
+- [Use the camera and barcode scanner](https://fission.rs/blog/build-a-mobile-inventory-workflow-with-camera-and-barcode-scanning/): Scan products and attach photos to inventory counts.
+- [Platform capabilities](https://fission.rs/docs/capabilities/matrix/): Check support by target for notifications, biometrics, NFC, location, storage and other device features.
+- [Native modules](https://fission.rs/docs/build-and-package/native-modules/): Integrate platform-specific code and SDKs into the build.
+
+## From a Rust project to the app store
+
+For Android, install the SDK, NDK and Rust target described in the setup guide. Run the app on an emulator or a connected phone. The Android smoke test uses the emulator.
+
+```sh
+cargo install cargo-fission
+fission init my-app
+cd my-app
+fission add-target android ios
+fission doctor android
+fission devices
+fission run --target android
+fission test --target android
+```
+
+Once the app ID, signing keys and store account are configured, package a signed Android App Bundle and preview the Google Play internal testing release without uploading it:
+
+```sh
+fission package --target android --format aab --release
+fission publish --provider play-store --track internal --dry-run \
+  --artifact target/fission/release/android/aab/artifact-manifest.json
+```
+
+The manifest identifies the exact package to publish. The CLI can check for reused build numbers, validate localised listings and screenshots, upload builds and check distribution status. Developers supply platform tools, accounts and credentials. Store review and approval remain with the store.
+
+- [Build and package](https://fission.rs/docs/build-and-package/overview/): Choose an installer, app bundle or deployable site and verify the output.
+- [Android releases](https://fission.rs/blog/package-and-prepare-a-fission-android-app-for-release/): Prepare an APK for installation or an AAB for Google Play.
+- [iOS releases](https://fission.rs/blog/package-and-prepare-a-fission-ios-app-for-testflight/): Sign a device build and prepare an IPA for TestFlight.
+- [App store distribution](https://fission.rs/docs/release-and-distribute/app-stores/): Publish to Google Play, App Store Connect or Microsoft Store. Distinguish upload, beta testing and review.
+- [Guided publishing](https://fission.rs/docs/release-and-distribute/local-publishing/): Work through a release locally in the terminal or a window.
+- [CI publishing](https://fission.rs/docs/release-and-distribute/ci-publishing/): Automate release checks and publish a previously packaged build.
+
+## Test running Rust GUI applications
+
+Fission LiveTest lets Rust tests and automation tools drive a running app with test control enabled. Find controls by semantic identifier, enter text, tap, scroll, inspect the interface tree and assert the visible result. A test can catch a button wired to the wrong action even when the underlying function passes its unit tests.
+
+- [Testing guide](https://fission.rs/docs/learn/testing/): Choose between reducer tests, headless tests, target smoke tests and LiveTest.
+- [Write a live UI test](https://fission.rs/docs/cookbook/write-a-live-ui-test/): Launch the app, press a button and check what changed.
+- [Test a mobile app](https://fission.rs/blog/test-a-mobile-app-with-fission-livetest/): Exercise form validation on Android or iOS.
+- [LiveTest command API](https://fission.rs/reference/core/live-test-command-api/): Drive the app over the local HTTP control interface.
+- [Store screenshots](https://fission.rs/docs/build-and-package/store-screenshots/): Reproduce a user journey and capture the resulting screens for release.
+
+## Rust UI, desktop apps and rendering
+
+Fission Compose generates the same Rust widgets, actions and effects you can write by hand. Both APIs use one retained UI runtime. Reducers update state; effects, jobs and services handle work such as fetching data. Native apps support GPU-accelerated rendering.
+
+- [Quickstart](https://fission.rs/docs/learn/quickstart/): Create and run a Rust GUI project.
+- [Build a desktop app](https://fission.rs/blog/build-a-desktop-application-in-rust/): Develop for macOS, Windows and Linux.
+- [Compose](https://fission.rs/compose/): Write declarative components in Rust.
+- [Widget catalogue](https://fission.rs/reference/widgets/catalog/): Find controls, layouts, forms and data widgets.
+- [Rendering pipeline](https://fission.rs/docs/learn/rendering-pipeline/): Follow a widget through layout and painting.
+- [Interactive examples](https://fission.rs/showcase/): Try working apps in a browser.
+
+## Web, Static site, SSR and Terminal
+
+- [Web](https://fission.rs/blog/build-a-single-page-web-app-in-rust/): Run an interactive Rust app in the browser with WebAssembly.
+- [Static site](https://fission.rs/product/static-sites/): Generate HTML at build time for documentation, blogs and public websites.
+- [Server-side rendering and islands](https://fission.rs/docs/guides/server-site-workers-islands/): Render HTML per request and add interactive Rust components to selected regions.
+- [Terminal](https://fission.rs/product/terminal-apps/): Build text-based interfaces with shared Rust application state.
+
+## Documentation and source
+
+- [Introduction](https://fission.rs/docs/intro/): See what the shared Rust app, the platform and the Fission CLI each do.
+- [Tutorials](https://fission.rs/blog/categories/tutorials/): Follow complete projects and platform-specific guides.
+- [API reference](https://fission.rs/reference/overview/overview/): Look up widgets, runtime APIs, configuration and CLI commands.
+- [Source code and examples](https://github.com/fission-ui/fission): Explore the framework and runnable projects.
+- [Fission Rust package](https://fission.rs/crates/fission/): Add the framework to an application.
+- [Fission CLI package](https://fission.rs/crates/cargo-fission/): Install the development and release tools.

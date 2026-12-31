@@ -1,5 +1,6 @@
 pub const HOME: &str = "/";
 pub const DOCS: &str = "/docs/";
+pub const INTRODUCTION: &str = "/docs/intro/";
 pub const BLOG: &str = "/blog/";
 pub const WRAP_2026: &str = "/blog/rust-gui-wrap-2026/";
 pub const ANDROID_TUTORIALS: &str = "/blog/categories/tutorials/android/";
@@ -25,6 +26,8 @@ pub const ANDROID_RESPONSIVE_LAYOUTS: &str =
     "/blog/make-an-android-layout-adapt-to-phones-tablets-and-changing-window-sizes/";
 pub const LIVE_TEST: &str = "/blog/test-a-mobile-app-with-fission-livetest/";
 pub const ANDROID_RELEASE: &str = "/blog/package-and-prepare-a-fission-android-app-for-release/";
+pub const PACKAGING_GUIDE: &str = "/docs/build-and-package/overview/";
+pub const APP_STORES: &str = "/docs/release-and-distribute/app-stores/";
 pub const TRY_IN_BROWSER: &str = "/showcase/";
 
 pub const COMPOSE: &str = "/compose/";
@@ -44,4 +47,4 @@ pub const WIDGETS_GUIDE: &str = "/docs/guides/layout-and-widgets/";
 pub const STATE_GUIDE: &str = "/docs/guides/state-handles-and-providers/";
 pub const TEST_GUIDE: &str = "/docs/guides/testing-and-diagnostics/";
 pub const ACCESSIBILITY_GUIDE: &str = "/reference/platform/accessibility/";
-pub const PACKAGING_GUIDE: &str = "/docs/guides/static-site-packaging-and-docker/";
+pub const DISTRIBUTION_GUIDE: &str = "/docs/release-and-distribute/overview/";

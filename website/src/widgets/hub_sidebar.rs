@@ -20,7 +20,7 @@ fission_component! {
                 copy("hub.nav.get_started").color(tokens.colors.text_secondary),
                 Link::to(
                     cx.view.env().tr("goal.nav.introduction"),
-                    navigation::TUTORIALS,
+                    navigation::INTRODUCTION,
                 ),
                 Link::to(
                     cx.view.env().tr("goal.nav.installation"),

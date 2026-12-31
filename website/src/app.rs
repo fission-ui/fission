@@ -18,6 +18,8 @@ use fission::site::FissionSite;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+const HOME_DESCRIPTION: &str = "Build native Android, iOS and desktop apps in Rust. Share code with the web, test with LiveTest and use the Fission CLI to package, sign and publish to app stores.";
+
 pub fn site_app() -> Result<FissionSite> {
     let project_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let goals = load_goals(project_dir.join("content/goals"))?;
@@ -50,21 +52,21 @@ pub fn site_app() -> Result<FissionSite> {
         })
         .route_widget::<DocsState, _>(
             "/",
-            "Fission — Rust GUI framework for desktop, mobile and web",
-            Some("Build, test and distribute a Rust GUI for Android, iOS, desktop and web. Follow one Fission app from a new project to a working quote calculator.".to_string()),
+            "Fission — Rust GUI framework for Android, iOS, desktop and web",
+            Some(HOME_DESCRIPTION.to_string()),
             homepage.clone(),
         )
         .with_route_structured_data("/", homepage_structured_data())
         .route_widget::<DocsState, _>(
             "/es/",
-            "Fission — interfaces de usuario en Rust para escritorio, móvil y web",
-            Some("Crea aplicaciones de escritorio, móviles y web en Rust con Fission.".to_string()),
+            "Fission — interfaces en Rust para Android, iOS, escritorio y web",
+            Some("Crea apps nativas para Android, iOS y escritorio en Rust. Comparte código con la web, prueba con LiveTest y usa la CLI de Fission para firmar y publicar tus apps.".to_string()),
             homepage,
         )
         .route_widget::<DocsState, _>(
             "/docs/",
             "Documentation — Fission",
-            Some("Learn to build applications with Fission through tutorials and reference material.".to_string()),
+            Some(env.tr("hub.description")),
             DocumentationHub::new(tutorials.clone()),
         )
         .route_widget::<DocsState, _>(
@@ -347,7 +349,7 @@ fn homepage_structured_data() -> [String; 1] {
         "name": "Fission",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Windows, Linux, Android, iOS, Web, Terminal, Static site and SSR",
-        "description": "A Rust GUI framework for building, testing and distributing applications for Android, iOS, desktop and web.",
+        "description": HOME_DESCRIPTION,
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://fission.rs/"
     })

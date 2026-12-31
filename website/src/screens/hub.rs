@@ -196,8 +196,8 @@ fission_component! {
                                                     "hub.testing",
                                                     vec![
                                                         ("hub.testing.flow", navigation::LIVE_TEST),
-                                                        ("hub.testing.package", navigation::ANDROID_RELEASE),
-                                                        ("hub.testing.deploy", navigation::ANDROID_RELEASE),
+                                                        ("hub.testing.package", navigation::PACKAGING_GUIDE),
+                                                        ("hub.testing.deploy", navigation::APP_STORES),
                                                     ],
                                                 ),
                                             ],
