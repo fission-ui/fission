@@ -60,6 +60,7 @@ fn is_legacy_template(contents: &[u8]) -> bool {
 }
 
 const LEGACY_TEMPLATES: &[&str] = &[
+    "8107f3475efa437a9902b5a971a1fe1f5abd0a7e",
     "9575a0da8632b4cc9a4fc46419f6d03d76565564",
     "b23ea5b88ffae283aa5896335051583901a83ed8",
     "4f5538f7f57d3657543df6bacd920f1feec77898",
