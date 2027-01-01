@@ -1,6 +1,6 @@
 [package]
 name = "fission-command-fmt"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/fission-ui/fission"
@@ -14,8 +14,8 @@ platforms = ["linux", "macos", "windows"]
 [dependencies]
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
-fission-command-process = { path = "../fission-command-process", version = "0.16.0" }
-fission-compose-syntax = { path = "../../authoring/fission-compose-syntax", version = "0.16.0" }
+fission-command-process = { path = "../fission-command-process", version = "0.17.0" }
+fission-compose-syntax = { path = "../../authoring/fission-compose-syntax", version = "0.17.0" }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 similar = "2.7"
 syn = { version = "2", features = ["full", "visit"] }

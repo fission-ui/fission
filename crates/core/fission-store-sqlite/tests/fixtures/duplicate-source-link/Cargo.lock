@@ -17,6 +17,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "fission-store"
 version = "0.16.0"
+source = "git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b#c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b"
 dependencies = [
  "serde",
  "serde_json",
@@ -24,8 +25,7 @@ dependencies = [
 
 [[package]]
 name = "fission-store"
-version = "0.16.0"
-source = "git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b#c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b"
+version = "0.17.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -34,6 +34,7 @@ dependencies = [
 [[package]]
 name = "fission-store-sqlite"
 version = "0.16.0"
+source = "git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b#c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b"
 dependencies = [
  "fission-store 0.16.0",
  "js-sys",
@@ -47,10 +48,9 @@ dependencies = [
 
 [[package]]
 name = "fission-store-sqlite"
-version = "0.16.0"
-source = "git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b#c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b"
+version = "0.17.0"
 dependencies = [
- "fission-store 0.16.0 (git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b)",
+ "fission-store 0.17.0",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -65,7 +65,7 @@ name = "fission-store-sqlite-duplicate-source-link"
 version = "0.1.0"
 dependencies = [
  "fission-store-sqlite 0.16.0",
- "fission-store-sqlite 0.16.0 (git+https://github.com/fission-ui/fission.git?rev=c7075c0e37c7d94d2e0ba3acd4e2963120a44c2b)",
+ "fission-store-sqlite 0.17.0",
  "wasm-bindgen",
 ]
 

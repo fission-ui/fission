@@ -8,7 +8,7 @@ The first alpha deliberately supports static scenes only. Skeletal animation,
 morph targets, shadows, spot lights, custom shaders, and post-processing are
 outside its current contract.
 
-Pin `fission-scene3d = "=0.1.0-alpha.1"` when depending on it directly. See
+Pin `fission-scene3d = "=0.1.0-alpha.2"` when depending on it directly. See
 the [scenes and games guide](https://fission.rs/docs/guides/scenes-and-games/)
 and the `scene3d-qualification` example in the Fission repository.
 
@@ -22,7 +22,7 @@ Applications normally enable the facade feature:
 
 ```toml
 [dependencies]
-fission = { version = "0.16.0", features = ["scene3d"] }
+fission = { version = "0.17.0", features = ["scene3d"] }
 ```
 
 `Scene3D` remains a normal Fission widget, so the surrounding application owns routes, state, forms, overlays and accessibility. Run `cargo run -p scene3d-qualification` in the repository for the maintained integration workload.

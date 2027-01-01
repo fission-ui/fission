@@ -28,7 +28,7 @@ fission init mobile-build-a-localised-mobile-settings-app-with-a-design-system
 cd mobile-build-a-localised-mobile-settings-app-with-a-design-system
 fission add-target android ios --project-dir .
 cargo add serde_yaml
-cargo add --build fission-design-system-codegen@0.16.0
+cargo add --build fission-design-system-codegen@0.17.0
 ```
 
 The build dependency is Fission's design-system generator, version-aligned with this app's runtime. The JSON files are checked-in design inputs; generated Rust belongs under Cargo's `OUT_DIR`, not in handwritten source.

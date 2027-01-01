@@ -524,17 +524,24 @@ fn init_updates_only_unmodified_legacy_agents_at_git_root() {
     init();
     let root = repo.join("AGENTS.md");
     let generated = fs::read_to_string(&root).unwrap();
-    // Reconstruct the template just before fission fmt (blob 9575a0da8).
-    let previous = generated
+    // The development CLI already included fission fmt before the 0.17 bump.
+    let before_version_bump = generated
         .replace("\r\n", "\n")
-        .replace(env!("CARGO_PKG_VERSION"), "0.16.0")
-        .replace(
-            concat!(
-                "- Run `fission fmt` before handing off code changes. It formats Rust and the\n",
-                "  widget trees in `fission_component!`. Use `fission fmt --check` in CI.",
-            ),
-            "- Run formatting before handing off code changes.",
-        );
+        .replace(env!("CARGO_PKG_VERSION"), "0.16.0");
+    assert_ne!(before_version_bump, generated);
+    fs::write(&root, &before_version_bump).unwrap();
+    init();
+    assert_eq!(fs::read_to_string(&root).unwrap(), generated);
+    assert!(!repo.join("AGENTS.fission.md").exists());
+
+    // Reconstruct the template just before fission fmt (blob 9575a0da8).
+    let previous = before_version_bump.replace(
+        concat!(
+            "- Run `fission fmt` before handing off code changes. It formats Rust and the\n",
+            "  widget trees in `fission_component!`. Use `fission fmt --check` in CI.",
+        ),
+        "- Run formatting before handing off code changes.",
+    );
     assert_ne!(previous, generated);
     fs::write(&root, &previous).unwrap();
     init();

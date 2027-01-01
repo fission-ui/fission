@@ -28,12 +28,12 @@ You should be comfortable reading a Rust struct, an `enum` and a `match` express
 Install the CLI, create the project and add the browser and mobile hosts:
 
 ```sh
-cargo install cargo-fission --version 0.16.0 --locked
+cargo install cargo-fission --version 0.17.0 --locked
 fission init rust-whatsapp-clone --app-id io.fission.whatsappclone
 cd rust-whatsapp-clone
 fission add-target web android ios --project-dir .
 cargo add serde_yaml@0.9
-cargo add --build fission-design-system-codegen@0.16.0
+cargo add --build fission-design-system-codegen@0.17.0
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack --locked
 fission doctor web --project-dir .
@@ -771,13 +771,13 @@ crate-type = ["cdylib", "rlib"]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
-fission = { version = "0.16.0", default-features = false, features = ["desktop", "web", "android", "ios"] }
+fission = { version = "0.17.0", default-features = false, features = ["desktop", "web", "android", "ios"] }
 
 [build-dependencies]
-fission-design-system-codegen = "0.16.0"
+fission-design-system-codegen = "0.17.0"
 
 [dev-dependencies]
-fission-test-driver = "0.16.0"
+fission-test-driver = "0.17.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"

@@ -7,7 +7,7 @@ export const { ui, platforms, project, stages, variants, lessons, chapters, inst
 );
 
 export const setupCommand =
-  'cargo install cargo-fission --version 0.16.0 --locked\nfission init estimate\ncd estimate';
+  'cargo install cargo-fission --version 0.17.0 --locked\nfission init estimate\ncd estimate';
 
 export function encode(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

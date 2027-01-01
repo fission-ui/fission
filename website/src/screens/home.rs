@@ -1,9 +1,9 @@
 use crate::navigation;
 use crate::state::DocsState;
 use crate::widgets::tour::{
-    Calculator, CaseStudies, TourFooter, TourHeader, TourIntroduction, TourRail, TourSteps,
-    WrapTeaser,
+    Calculator, CaseStudies, TourHeader, TourIntroduction, TourRail, TourSteps, WrapTeaser,
 };
+use crate::widgets::SiteFooter;
 use fission::prelude::*;
 
 fission_component! {
@@ -46,7 +46,7 @@ fission_component! {
                     ],
                 ),
             ),
-            TourFooter(),
+            SiteFooter(),
         ],
     )
 }

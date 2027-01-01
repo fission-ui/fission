@@ -1,6 +1,6 @@
 [package]
 name = "fission-physics-rapier3d"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/fission-ui/fission"
@@ -16,5 +16,5 @@ platforms = ["android", "ios", "linux", "macos", "windows", "web"]
 api-status = "alpha"
 
 [dependencies]
-fission-physics = { path = "../fission-physics", version = "=0.1.0-alpha.1" }
+fission-physics = { path = "../fission-physics", version = "=0.1.0-alpha.2" }
 rapier3d = { version = "0.35.3", default-features = false, features = ["dim3", "f32", "std", "block-solver", "enhanced-determinism"] }

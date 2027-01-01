@@ -1,0 +1,161 @@
+---
+title: "Fission 0.17.0: I only wanted the next three photos"
+description: Build a product gallery that loads three more photos without reloading the page. See how a Fission browser island runs a Rust job, handles a failed request and keeps the delivery form intact.
+authors:
+  - fission
+categories:
+  - Releases
+tags:
+  - release
+  - ssr
+  - tutorial
+slug: fission-0-17-0-browser-islands
+---
+
+Happy New Year!
+
+I'm buying a tripod. I've told you I want two of them, I've chosen how I want them delivered and I'm halfway through filling in the invoice details. It occurs to me that none of the three pictures you've shown me tells me whether the tripod will fit in my bag. I click **Load more photos**.
+
+Why should you have to send me the entire product page again? More to the point, why am I filling in the same form twice?
+
+You could send all six photos in the first place and hide three. That works quite well until someone asks you to do the same thing with the reviews. There might be ten thousand of those.
+
+This is the problem I want to use to introduce Fission 0.17.0. You can now run an asynchronous job in a browser island, give the result to your reducer and change just that part of a server-rendered page. Let's do it.
+
+## Try it with the network panel open
+
+You'll need Rust and the Fission CLI. Run these commands from a directory where you'd like to put a copy of the examples. The version of `wasm-bindgen-cli` below matches the lockfile in this release.
+
+```sh
+cargo install cargo-fission --version 0.17.0 --locked
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+git clone --branch v0.17.0 --depth 1 https://github.com/fission-ui/fission.git
+cd fission/examples/storefront-islands
+fission server serve --port 8124
+```
+
+Open `http://127.0.0.1:8124/products/travel-tripod`. Change the quantity to two. Pick a thumbnail, clear the network log and click **Load more photos**. Look for `GET /demo/photos?start=3`. There's no second request for the document. You've still got the photo you picked, the form still says two and you can now choose from six photos.
+
+Disable JavaScript and reload the page. **Load more photos** still works. This time it's a link to `?photos=all#product-gallery`. That's deliberate. The server already knows how to display a product. We don't need to wait for WebAssembly to download before someone can look at it.
+
+## Give the gallery a job
+
+In [server.rs](https://github.com/fission-ui/fission/blob/v0.17.0/examples/storefront-islands/src/server.rs) we attach two islands to the product page. One owns the gallery, the other the delivery quote. Notice the two entry points and the one module URL:
+
+```rust
+.island_with_props(
+    PATH,
+    WasmIsland::new(GALLERY_ID, "/assets/islands/storefront.mjs", GALLERY_ID)
+        .entry("storefront_islands::gallery_entry"),
+    |ctx| Ok(gallery_seed(ctx)),
+)
+.island_with_props(
+    PATH,
+    WasmIsland::new(PURCHASE_ID, "/assets/islands/storefront.mjs", PURCHASE_ID)
+        .entry("storefront_islands::purchase_entry"),
+    |ctx| Ok(purchase_seed(ctx)),
+)
+```
+
+A browser island is a part of the HTML page that Fission takes over in the browser. In this example the two islands share a WebAssembly download. They don't have to share their state. The quantity is none of the gallery's business.
+
+Which photos should the server send? We already have three, so the first photo we haven't seen is at offset three. That's the whole request. Here's the contract in [model.rs](https://github.com/fission-ui/fission/blob/v0.17.0/examples/storefront-islands/src/model.rs):
+
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PhotoPage {
+    pub(crate) start: usize,
+    pub(crate) photos: Vec<String>,
+}
+
+pub(crate) struct PhotoJob;
+impl JobSpec for PhotoJob {
+    const NAME: &'static str = "storefront.photos";
+    type Request = usize;
+    type Ok = PhotoPage;
+    type Err = String;
+}
+pub(crate) const PHOTOS: JobRef<PhotoJob> = JobRef::new(PhotoJob::NAME);
+```
+
+The response includes the offset as well as a list of URLs. We'll use the offset in a moment. The browser fetches the images; there's no reason for our Rust code to download each image and pass the bytes back to the browser.
+
+## What happens when I click?
+
+At the end of [gallery.rs](https://github.com/fission-ui/fission/blob/v0.17.0/examples/storefront-islands/src/gallery.rs) you'll find the job registered on the island:
+
+```rust
+.with_async(|registry| {
+    registry.register_job(PHOTOS, |start, ctx| async move {
+        request_json(&format!("/demo/photos?start={start}"), None, ctx).await
+    })
+})
+```
+
+`request_json` is a helper in the example, not a special HTTP client you have to use with Fission. It makes a request to the same server that sent the page. It also listens for cancellation through `ctx.cancelled()` so that leaving the page doesn't leave the job waiting for a response it can no longer use.
+
+The button dispatches `GalleryAction::Load`. Here are the relevant arms of the reducer:
+
+```rust
+GalleryAction::Load if !state.pending && state.photos.len() < PHOTO_COUNT => {
+    state.pending = true;
+    state.failed = false;
+    ctx.effects
+        .app(PHOTOS, state.photos.len())
+        .on_ok(GalleryAction::Loaded.into())
+        .on_err(GalleryAction::Failed.into())
+        .dispatch();
+}
+GalleryAction::Load => {}
+GalleryAction::Loaded => {
+    state.pending = false;
+    if let Some(page) = ctx.input.job_ok(PHOTOS) {
+        if page.start == state.photos.len() {
+            state.photos.extend(page.photos);
+        }
+    }
+}
+GalleryAction::Failed => {
+    state.pending = false;
+    state.failed = true;
+}
+```
+
+Try slowing the connection down. The first click sets `pending`, which changes the label and disables the button. Even if another load action reaches the reducer, it won't start a second request. Once the job completes, `ctx.input.job_ok(PHOTOS)` gives us the result.
+
+Why bother returning `start`? Suppose we asked for photos starting at three and, by the time the reply arrives, we already have six. Appending those same three photos again would be wrong. Comparing the offset with the length of the list costs us very little. For a list that can change order whilst you're looking at it, use a cursor from your server instead.
+
+Now block `/demo/photos?start=3` in your browser's network panel, reload and try again. The first three photos are still there. The error appears next to the gallery and the button is available again. Unblock the request and retry. You needn't start your order again.
+
+## Who decides what the two tripods cost?
+
+The server does. Choose **Courier** and request a quote. Two tripods at 89.99 PLN each plus 15.99 PLN for delivery comes to **195.97 PLN**. Try it again with JavaScript disabled. The form takes a different route to the same calculation.
+
+That's where I'd start on an existing site. Leave the product page and the price calculation where they are. Pick the first interaction for which a page refresh gets in the way. Make that an island. You can stop there.
+
+## Upgrading from 0.16
+
+Update your CLI and the Fission crates in your app together. Keep the features you already use. For this example the shared widgets and browser code use `site` and the server build adds `server`:
+
+```toml
+[dependencies]
+fission = { version = "0.17.0", default-features = false, features = ["site"] }
+
+[features]
+server = ["fission/server"]
+```
+
+If you construct `ServerRequest` directly, add `raw_query: None` or pass the original query string without the `?`. There's nothing to change if you use `ServerRequest::get` or `ServerRequest::post`. If you have the 0.16 starter with an unnamed `_` in its view, Compose now accepts it.
+
+If you've written out every field of a `TimerResource`, add `missed_tick_policy: TimerMissedTickPolicy::CatchUp` to keep the old behaviour. If you use the constructor, you already have it. The [migration notes](https://github.com/fission-ui/fission/releases/tag/v0.17.0) cover text wrapping, custom renderers and the separately versioned game and scene crates.
+
+## Also in 0.17.0
+
+- Run `fission fmt` to format the widget tree inside `fission_component!` along with the surrounding Rust. Use `fission fmt --all --check` in CI.
+- A `DataTable` cell can hold a widget. A download button can act on its file without also selecting the row.
+- Web canvas controls are available to assistive technology before the first click. Text entry still uses the browser's editor.
+- Desktop apps can supply their own title bars. Android and iOS apps can read text aloud and follow word progress where the speech engine supports it.
+- A duplicate widget ID in an interactive app now points you to the offending widget instead of taking the rest of the screen with it.
+
+See the [full release notes and migration details](https://github.com/fission-ui/fission/releases/tag/v0.17.0) or start with the [complete storefront example](https://github.com/fission-ui/fission/tree/v0.17.0/examples/storefront-islands).

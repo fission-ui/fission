@@ -1,6 +1,6 @@
 [package]
 name = "fission-compose-macros"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/fission-ui/fission"
@@ -10,7 +10,7 @@ description = "Procedural macros for Fission's declarative Compose authoring API
 proc-macro = true
 
 [dependencies]
-fission-compose-syntax = { path = "../fission-compose-syntax", version = "0.16.0" }
+fission-compose-syntax = { path = "../fission-compose-syntax", version = "0.17.0" }
 proc-macro2 = "1"
 proc-macro-crate = "3"
 quote = "1"
