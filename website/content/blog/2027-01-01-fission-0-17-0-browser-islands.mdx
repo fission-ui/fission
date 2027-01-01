@@ -143,8 +143,12 @@ Update your CLI and the Fission crates in your app together. Keep the features y
 fission = { version = "0.17.0", default-features = false, features = ["site"] }
 
 [features]
+default = ["server"]
 server = ["fission/server"]
+browser = []
 ```
+
+Why declare an empty `browser` feature? The CLI looks for it. When it builds the islands it switches off the default features and asks Cargo for `browser` instead. We want the gallery in the browser. We've no use for a second copy of the HTTP server in there.
 
 If you construct `ServerRequest` directly, add `raw_query: None` or pass the original query string without the `?`. There's nothing to change if you use `ServerRequest::get` or `ServerRequest::post`. If you have the 0.16 starter with an unnamed `_` in its view, Compose now accepts it.
 
