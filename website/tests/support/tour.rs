@@ -85,6 +85,20 @@ fn localized_homepage_keeps_the_tour_navigation_in_view() -> Result<()> {
                 })()"#,
             )
             .with_context(|| format!("homepage tour at {path} {width}x{height}"))?;
+            expect(
+                &browser,
+                r#"(() => {
+                    const footer = document.querySelector('footer[data-fission-semantics="site-footer"]');
+                    return document.querySelectorAll('footer').length === 1 && footer &&
+                        ['product', 'start', 'tutorials', 'reference', 'community'].every(group => {
+                            const link = footer.querySelector('[data-fission-semantics="site-footer-' + group + '"] a');
+                            if (!link) return false;
+                            const rect = link.getBoundingClientRect();
+                            return rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth + 1;
+                        });
+                })()"#,
+            )
+            .with_context(|| format!("homepage footer at {path} {width}x{height}"))?;
         }
     }
     Ok(())

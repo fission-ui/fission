@@ -5,16 +5,16 @@ html {
   scroll-behavior: auto;
   scroll-padding: 0;
 }
-.fission-site-root {
-  font-family: inherit;
+.fission-site-root :where(main, .fission-site-tour-skip) {
+  font-family: Space, Arial, sans-serif;
 }
-.fission-site-root div.fission-site-node:not(.fission-site-semantics),
+.fission-site-root div.fission-site-node:not(.fission-site-semantics, footer *),
 .fission-site-root nav > .fission-site-row,
 .fission-site-tour-nav nav {
   display: contents !important;
 }
-.fission-site-root .fission-site-rich-text,
-.fission-site-root .fission-site-text-run {
+.fission-site-root :where(main, .fission-site-tour-skip) .fission-site-rich-text,
+.fission-site-root :where(main, .fission-site-tour-skip) .fission-site-text-run {
   color: inherit !important;
   background: transparent;
   font: inherit !important;
@@ -24,7 +24,7 @@ html {
   overflow-wrap: inherit;
   text-align: inherit;
 }
-.fission-site-root .fission-site-rich-text {
+.fission-site-root :where(main, .fission-site-tour-skip) .fission-site-rich-text {
   display: contents;
 }
 .fission-site-root main :is(h1, h2, h3) {
@@ -32,22 +32,6 @@ html {
 }
 .fission-site-root :is(section, .fission-site-heading-1, .fission-site-heading-2, .fission-site-heading-3) {
   scroll-margin: 0;
-}
-.fission-site-root .fission-site-footer {
-  color: inherit;
-  background: none;
-  border: none;
-  padding-inline: 0;
-}
-.fission-site-root .fission-site-footer a,
-.fission-site-root .fission-site-footer a .fission-site-text-run {
-  color: inherit !important;
-}
-.fission-site-root .fission-site-footer > .fission-site-row > .fission-site-box {
-  display: block !important;
-}
-.fission-site-root .fission-site-footer .fission-site-text-run {
-  color: inherit !important;
 }
 .fission-site-root .fission-site-tour-nav nav > .fission-site-row > :last-child {
   flex: 0 0 auto;
@@ -162,8 +146,7 @@ a:hover,
   .fission-site-tour-stage,
   .fission-site-tour-routebar,
   .fission-site-tour-cases,
-  .fission-site-tour-teaser,
-  .fission-site-footer
+  .fission-site-tour-teaser
 ) {
   width: min(calc(100% - 2 * var(--edge)), var(--wrap));
   margin-inline: auto;
@@ -919,17 +902,6 @@ select {
 .fission-site-tour-teaser a:hover {
   color: #131439;
   background: #dcffeb;
-}
-.fission-site-footer {
-  padding-block: 32px;
-  display: flex;
-  gap: 12px 24px;
-  flex-wrap: wrap;
-  font-size: 14px;
-}
-.fission-site-footer > .fission-site-row > .fission-site-box {
-  color: var(--mid);
-  margin-right: auto;
 }
 
 @media (min-width: 1021px) and (max-height: 790px) {
