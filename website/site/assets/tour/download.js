@@ -82,7 +82,7 @@ export const targetFiles = (id, models) => {
     'Cargo.toml':
       '[package]\nname = "' +
       name +
-      '"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n\n[dependencies]\nanyhow = "1"\nserde = { version = "1", features = ["derive"] }\nfission = { version = "0.16.0", default-features = false, features = ["' +
+      '"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n\n[dependencies]\nanyhow = "1"\nserde = { version = "1", features = ["derive"] }\nfission = { version = "0.17.0", default-features = false, features = ["' +
       feature +
       '"] }\n',
     'fission.toml':

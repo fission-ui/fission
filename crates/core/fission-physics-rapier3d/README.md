@@ -6,13 +6,13 @@ behind the provider boundary and are absent unless `physics-rapier3d` is
 enabled.
 
 This crate is an **alpha API**. Use the exact prerelease requirement
-`=0.1.0-alpha.1` when depending on it directly.
+`=0.1.0-alpha.2` when depending on it directly.
 
 Applications should normally enable `physics-rapier3d` on the `fission` facade. `RapierPhysicsWorld3D` implements `PhysicsProvider3D`, translates Fission-owned bodies and shapes into Rapier resources, advances the fixed-step world and maps contacts, queries, character movement and snapshots back to provider-neutral values.
 
 ```toml
 [dependencies]
-fission = { version = "0.16.0", features = ["physics-rapier3d"] }
+fission = { version = "0.17.0", features = ["physics-rapier3d"] }
 ```
 
 Rapier handles are implementation details, not durable game identity. Keep `PhysicsBodyId` values in application state, run physics from `fission-game`'s fixed simulation step and treat the scene as a presentation of the resulting state.

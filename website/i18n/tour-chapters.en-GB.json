@@ -23,7 +23,7 @@
     "<h3 id=\"starterFile\">4. Replace src/app.rs</h3>",
     "<p>Adding a page and adding a screen have one thing in common. Each click changes a number. Let’s get that working with one number first. In the <code>src</code> folder, open <code>app.rs</code> and replace everything in it with this file. Leave the other files alone.</p>",
     "{{counterSource}}",
-    "<details class=\"asideNote\"><summary>Why replace the starter?</summary><p>The 0.16.0 command generates a counter with a bare <code>_</code> where its version of Compose expects a name. Our version uses <code>_counter</code>. It also uses the same <code>view</code> and <code>reduce</code> syntax as the calculator.</p></details>",
+    "<details class=\"asideNote\"><summary>Why replace the starter?</summary><p>We’ll reuse the same <code>view</code> and <code>reduce</code> pattern for the quote. For now, notice that the button changes <code>state.count</code> and the label reads it.</p></details>",
     "<h3>5. Save the file and run the counter</h3>",
     "<p>Back in your terminal, run the command below. Cargo builds the app and opens a desktop window.</p>",
     "{{runCommand}}",

@@ -4,7 +4,7 @@ Alpha retained 2D scenes for Fission: sprites, images, text, vector paths,
 batching, culling, picking, semantic interaction, and a normal Fission widget.
 
 The API is functional but may change between alpha releases. Pin
-`fission-scene2d = "=0.1.0-alpha.1"`. See the
+`fission-scene2d = "=0.1.0-alpha.2"`. See the
 [scenes and games guide](https://fission.rs/docs/guides/scenes-and-games/) and
 the `scene2d-qualification` example in the Fission repository.
 
@@ -16,7 +16,7 @@ Applications normally enable `scene2d` through the facade:
 
 ```toml
 [dependencies]
-fission = { version = "0.16.0", features = ["scene2d"] }
+fission = { version = "0.17.0", features = ["scene2d"] }
 ```
 
 `Scene2D` is a normal retained Fission widget and can sit beside forms, navigation and overlays. Use stable node and asset IDs, validate imported data before presentation, and treat rendering resources as rebuildable projections.

@@ -214,13 +214,13 @@ function finishGuide() {
 }
 function testGuide() {
   return prose('test', {
-    addTestCommand: command('cargo add --dev fission-test@0.16.0'),
+    addTestCommand: command('cargo add --dev fission-test@0.17.0'),
     testSource: codeBox(tests, 'tests/quote.rs', 'rust'),
     testCommand: command('cargo test --test quote'),
     controlsSource: codeBox(project['tests/controls.rs'], 'tests/controls.rs', 'rust'),
     windowSource: codeBox(project['tests/window.rs'], 'tests/window.rs', 'rust'),
     windowCommands: command(
-      'cargo add --dev fission-test-driver@0.16.0\ncargo test --test window -- --ignored',
+      'cargo add --dev fission-test-driver@0.17.0\ncargo test --test window -- --ignored',
     ),
   });
 }

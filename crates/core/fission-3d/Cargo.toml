@@ -1,6 +1,6 @@
 [package]
 name = "fission-3d"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 
 license = "Apache-2.0"
@@ -15,10 +15,10 @@ keywords = ["fission", "3d", "gpu-accelerated", "rendering", "cross-platform"]
 platforms = ["android", "ios", "linux", "macos", "windows", "web"]
 readme = "README.md"
 [dependencies]
-fission-core = { path = "../fission-core", version = "0.16.0" }
-fission-ir = { path = "../fission-ir", version = "0.16.0" }
+fission-core = { path = "../fission-core", version = "0.17.0" }
+fission-ir = { path = "../fission-ir", version = "0.17.0" }
 fission-scene = { path = "../fission-scene", version = "=0.1.0-alpha.1" }
-fission-scene3d = { path = "../fission-scene3d", version = "=0.1.0-alpha.1" }
+fission-scene3d = { path = "../fission-scene3d", version = "=0.1.0-alpha.2" }
 serde = { version = "1.0", features = ["derive"] }
 wgpu = "30.0.1"
 bytemuck = { version = "1.18", features = ["derive"] }

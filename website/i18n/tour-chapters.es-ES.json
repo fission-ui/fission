@@ -23,7 +23,7 @@
     "<h3 id=\"starterFile\">4. Sustituye src/app.rs</h3>",
     "<p>Añadir una página y añadir una pantalla tienen algo en común: cada clic cambia un número. Empecemos con un solo número. En la carpeta <code>src</code>, abre <code>app.rs</code> y sustituye todo su contenido por el de este archivo. Deja los demás archivos como están.</p>",
     "{{counterSource}}",
-    "<details class=\"asideNote\"><summary>¿Por qué sustituimos el código inicial?</summary><p>La versión 0.16.0 del comando genera un contador con un <code>_</code> donde su versión de Compose espera un nombre. En nuestro ejemplo usamos <code>_counter</code>. También usamos la misma sintaxis de <code>view</code> y <code>reduce</code> que en la calculadora.</p></details>",
+    "<details class=\"asideNote\"><summary>¿Por qué sustituimos el código inicial?</summary><p>Usaremos el mismo patrón de <code>view</code> y <code>reduce</code> para el presupuesto. Por ahora, fíjate en que el botón modifica <code>state.count</code> y la etiqueta lee ese valor.</p></details>",
     "<h3>5. Guarda el archivo y ejecuta el contador</h3>",
     "<p>Vuelve al terminal y ejecuta el siguiente comando. Cargo compila la aplicación y abre una ventana en el escritorio.</p>",
     "{{runCommand}}",

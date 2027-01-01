@@ -56,7 +56,7 @@ It saves estimate-before.png and estimate-after.png in this directory.
 Set your own app ID in fission.toml before preparing a build for distribution.
 Install the CLI and initialise any missing platform files in this directory.
 
-    cargo install cargo-fission --version 0.16.0 --locked
+    cargo install cargo-fission --version 0.17.0 --locked
     fission init .
 
 ### Android
